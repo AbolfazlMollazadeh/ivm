@@ -1,0 +1,1 @@
+ivm: renewal failed; the current certificate stays active: HTTP-01 needs port 5002 on this host, but it is in use (Address already in use (os error 98)). IVM never stops another service; free the port or import a certificate.

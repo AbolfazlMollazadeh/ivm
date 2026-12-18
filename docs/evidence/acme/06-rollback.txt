@@ -1,0 +1,2 @@
+y
+Previous certificate restored (expires 2026-12-24T18:16:17Z). The service reloads it within a minute.

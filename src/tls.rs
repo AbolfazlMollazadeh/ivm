@@ -44,12 +44,25 @@ pub enum TlsError {
 }
 
 /// Facts about the active certificate, shown in CLI and Settings.
+/// Certificate health for diagnostics: healthy while at least 7 days remain
+/// or the renewal point (two thirds of the validity) has not been reached.
+/// Short-lived certificates (about 6 days) are therefore healthy when fresh
+/// and only fail once their renewal is overdue.
+pub fn cert_healthy(not_before_ms: i64, not_after_ms: i64, now_ms: i64) -> bool {
+    if now_ms >= not_after_ms {
+        return false;
+    }
+    let life = (not_after_ms - not_before_ms).max(1);
+    not_after_ms - now_ms >= 7 * 86_400_000 || (not_after_ms - now_ms) * 3 > life
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CertSummary {
     pub subject_alt_names: Vec<String>,
     pub issuer: String,
     pub not_before: String,
     pub not_after: String,
+    pub not_before_ms: i64,
     pub not_after_ms: i64,
     pub chain_len: usize,
     pub sha256_fingerprint: String,
@@ -162,6 +175,7 @@ pub fn verify(
         issuer: leaf.issuer().to_string(),
         not_before: fmt(nb),
         not_after: fmt(na),
+        not_before_ms: nb,
         not_after_ms: na,
         chain_len: chain.len(),
         sha256_fingerprint: {
@@ -372,6 +386,21 @@ pub fn generate_lab(
         0o644,
     )?;
     Ok(files)
+}
+
+#[cfg(test)]
+mod health_tests {
+    use super::cert_healthy;
+    const D: i64 = 86_400_000;
+
+    #[test]
+    fn short_lived_certificates_are_healthy_until_renewal_is_overdue() {
+        assert!(cert_healthy(0, 6 * D, D)); // fresh 6-day cert
+        assert!(!cert_healthy(0, 6 * D, 5 * D)); // past 2/3, renewal overdue
+        assert!(cert_healthy(0, 90 * D, 80 * D)); // 10 days left of 90
+        assert!(!cert_healthy(0, 90 * D, 85 * D)); // 5 days left of 90
+        assert!(!cert_healthy(0, 6 * D, 6 * D)); // expired
+    }
 }
 
 #[cfg(test)]
