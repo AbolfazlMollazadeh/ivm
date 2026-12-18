@@ -380,6 +380,10 @@ impl Db {
     pub fn connection(&self) -> &Connection {
         &self.conn
     }
+
+    pub fn connection_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
 }
 
 /// Encrypted secret as stored. Plaintext never touches the database.

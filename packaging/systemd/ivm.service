@@ -1,0 +1,49 @@
+[Unit]
+Description=IVM (Intelligent VPN Monitor)
+Documentation=file:///usr/local/share/doc/ivm/README.md
+After=network-online.target
+Wants=network-online.target
+# Bounded restart: at most 5 starts in 5 minutes, then systemd stops trying
+# and `systemctl status ivm` shows why.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=ivm
+Group=ivm
+ExecStart=/usr/local/bin/ivm --config /etc/ivm/config.toml run
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15s
+UMask=0027
+
+# Hardening. IVM only needs its state directory and outbound network.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/ivm
+ReadOnlyPaths=/etc/ivm
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+LimitNOFILE=4096
+TasksMax=64
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

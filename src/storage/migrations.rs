@@ -9,10 +9,11 @@ pub struct Migration {
     pub sql: &'static str,
 }
 
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "foundation",
-    sql: r#"
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "foundation",
+        sql: r#"
 CREATE TABLE observers (
     id TEXT PRIMARY KEY,
     label TEXT NOT NULL,
@@ -65,4 +66,142 @@ CREATE TABLE audit (
     outcome TEXT NOT NULL
 ) STRICT;
 "#,
-}];
+    },
+    Migration {
+        version: 2,
+        name: "auth_and_sessions",
+        sql: r#"
+-- One administrator, one PIN verifier (A01). Argon2id PHC string only.
+CREATE TABLE auth_verifier (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    phc TEXT NOT NULL,
+    pepper_version INTEGER NOT NULL,
+    -- bumped on every PIN change/reset; sessions of older generations are invalid
+    generation INTEGER NOT NULL,
+    updated_ms INTEGER NOT NULL
+) STRICT;
+
+-- Login attempts for persistent rate limits (A02). 'pending' rows reserve
+-- budget before hashing; rows left 'pending' by a crash count as failures.
+CREATE TABLE auth_attempts (
+    id INTEGER PRIMARY KEY,
+    at_ms INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'failed', 'malformed', 'succeeded', 'cleared'))
+) STRICT;
+CREATE INDEX auth_attempts_time ON auth_attempts(at_ms);
+CREATE INDEX auth_attempts_source_time ON auth_attempts(source, at_ms);
+
+-- Opaque sessions: only SHA-256 hashes of the token and CSRF token are stored.
+CREATE TABLE sessions (
+    token_hash BLOB PRIMARY KEY,
+    csrf_hash BLOB NOT NULL,
+    generation INTEGER NOT NULL,
+    issued_ms INTEGER NOT NULL,
+    last_seen_ms INTEGER NOT NULL,
+    absolute_end_ms INTEGER NOT NULL,
+    source TEXT NOT NULL
+) STRICT;
+CREATE INDEX sessions_issued ON sessions(issued_ms);
+"#,
+    },
+    Migration {
+        version: 3,
+        name: "history_targets_checks",
+        sql: r#"
+-- Metric series dictionary and compact raw samples (M01, M03).
+CREATE TABLE series (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    unit TEXT NOT NULL,
+    source TEXT NOT NULL,
+    UNIQUE (kind, subject)
+) STRICT;
+
+CREATE TABLE samples (
+    series_id INTEGER NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+    ts_ms INTEGER NOT NULL,
+    value REAL,
+    reason TEXT,
+    PRIMARY KEY (series_id, ts_ms),
+    CHECK ((value IS NULL) <> (reason IS NULL))
+) STRICT, WITHOUT ROWID;
+CREATE INDEX samples_time ON samples(ts_ms);
+
+-- Rollups keep counts and denominators, never only averages (M03).
+CREATE TABLE rollups (
+    series_id INTEGER NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+    bucket_s INTEGER NOT NULL CHECK (bucket_s IN (300, 3600)),
+    bucket_start_ms INTEGER NOT NULL,
+    n INTEGER NOT NULL,
+    n_missing INTEGER NOT NULL,
+    sum REAL,
+    min REAL,
+    max REAL,
+    PRIMARY KEY (series_id, bucket_s, bucket_start_ms)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+) STRICT;
+
+-- Operator-approved destinations (M02). No discovery, no scanning.
+CREATE TABLE targets (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    grp TEXT NOT NULL CHECK (grp IN ('domestic', 'international', 'custom')),
+    protocol TEXT NOT NULL CHECK (protocol IN ('icmp', 'tcp', 'dns', 'http', 'https')),
+    host TEXT NOT NULL,
+    port INTEGER,
+    path TEXT,
+    expect TEXT,
+    families TEXT NOT NULL CHECK (families IN ('v4', 'v6', 'both')),
+    interval_s INTEGER NOT NULL CHECK (interval_s BETWEEN 10 AND 3600),
+    timeout_ms INTEGER NOT NULL CHECK (timeout_ms BETWEEN 100 AND 30000),
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    approved_at_ms INTEGER NOT NULL,
+    created_ms INTEGER NOT NULL
+) STRICT;
+
+-- Schedule history so eligibility is recomputed when the interval changes.
+CREATE TABLE target_schedule (
+    target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+    interval_s INTEGER NOT NULL,
+    enabled INTEGER NOT NULL,
+    effective_from_ms INTEGER NOT NULL,
+    PRIMARY KEY (target_id, effective_from_ms)
+) STRICT;
+
+-- One final outcome per scheduled slot and address family. 'unknown' means
+-- the collector could not produce a target result (no denominator).
+CREATE TABLE check_results (
+    target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+    family TEXT NOT NULL CHECK (family IN ('v4', 'v6')),
+    slot_start_ms INTEGER NOT NULL,
+    ts_ms INTEGER NOT NULL,
+    outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'failed', 'unknown')),
+    stage TEXT NOT NULL,
+    reason TEXT,
+    latency_ms REAL,
+    rtt_min_ms REAL,
+    rtt_avg_ms REAL,
+    rtt_max_ms REAL,
+    jitter_ms REAL,
+    sent INTEGER,
+    received INTEGER,
+    detail TEXT,
+    PRIMARY KEY (target_id, family, slot_start_ms)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX check_results_time ON check_results(ts_ms);
+
+CREATE TABLE maintenance (
+    id INTEGER PRIMARY KEY,
+    start_ms INTEGER NOT NULL,
+    end_ms INTEGER NOT NULL CHECK (end_ms > start_ms),
+    note TEXT NOT NULL
+) STRICT;
+"#,
+    },
+];

@@ -197,6 +197,10 @@ pub enum MissingReason {
     ParseError,
     CollectorFailed,
     TimedOut,
+    /// First reading of a counter: a rate needs a second sample.
+    Baseline,
+    /// Counter went backwards, the host rebooted or the device changed.
+    CounterReset,
 }
 
 impl MissingReason {
@@ -209,6 +213,8 @@ impl MissingReason {
             MissingReason::ParseError => "parse_error",
             MissingReason::CollectorFailed => "collector_failed",
             MissingReason::TimedOut => "timed_out",
+            MissingReason::Baseline => "baseline",
+            MissingReason::CounterReset => "counter_reset",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -220,6 +226,8 @@ impl MissingReason {
             "parse_error" => MissingReason::ParseError,
             "collector_failed" => MissingReason::CollectorFailed,
             "timed_out" => MissingReason::TimedOut,
+            "baseline" => MissingReason::Baseline,
+            "counter_reset" => MissingReason::CounterReset,
             _ => return None,
         })
     }

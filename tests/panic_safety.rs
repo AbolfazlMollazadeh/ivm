@@ -1,6 +1,7 @@
 //! Panic and stderr-pressure tests. Require `--features test-hooks`, which
 //! compiles deliberately misbehaving jobs into the test binary only.
 #![cfg(feature = "test-hooks")]
+#![allow(clippy::unwrap_used)]
 
 mod common;
 use common::*;

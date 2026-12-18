@@ -1,0 +1,426 @@
+//! HTTP routes and request controls (A03, E04).
+
+use super::{Peer, assets};
+use crate::auth::{self, Admission, AttemptEnd, Limits, SessionInfo, SessionPolicy, pin};
+use crate::config::Config;
+use crate::domain::UnixMillis;
+use crate::secrets::MasterKey;
+use crate::storage::Db;
+use crate::tls::ReloadableCert;
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Extension, Json, Router};
+use serde_json::json;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+use tokio::sync::Semaphore;
+
+pub const SESSION_COOKIE: &str = "__Host-ivm_session";
+pub const CSRF_HEADER: &str = "x-csrf-token";
+pub const MAX_BODY: usize = 8 * 1024;
+/// Bound on waiting for the single Argon2id hashing slot.
+pub const HASH_QUEUE_TIMEOUT: Duration = Duration::from_secs(10);
+
+const FORWARDED_HEADERS: [&str; 6] = [
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-real-ip",
+    "x-client-ip",
+];
+
+#[derive(Clone)]
+pub struct AppState {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    cfg: Config,
+    db: Arc<Mutex<Db>>,
+    pepper: Arc<MasterKey>,
+    hash_gate: Semaphore,
+    limits: Limits,
+    sessions: SessionPolicy,
+    cert: OnceLock<Arc<ReloadableCert>>,
+}
+
+impl AppState {
+    pub fn new(cfg: Config, db: Arc<Mutex<Db>>, pepper: Arc<MasterKey>) -> Self {
+        Self::with_policy(
+            cfg,
+            db,
+            pepper,
+            auth::DEFAULT_LIMITS,
+            auth::DEFAULT_SESSION_POLICY,
+        )
+    }
+    pub fn with_policy(
+        cfg: Config,
+        db: Arc<Mutex<Db>>,
+        pepper: Arc<MasterKey>,
+        limits: Limits,
+        sessions: SessionPolicy,
+    ) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                cfg,
+                db,
+                pepper,
+                // At most one active PIN hash (E05): bounds memory and CPU.
+                hash_gate: Semaphore::new(1),
+                limits,
+                sessions,
+                cert: OnceLock::new(),
+            }),
+        }
+    }
+    pub fn set_cert(&self, c: Arc<ReloadableCert>) {
+        let _ = self.inner.cert.set(c);
+    }
+
+    pub(super) fn cfg(&self) -> &Config {
+        &self.inner.cfg
+    }
+
+    /// Require a valid session; for mutations also the CSRF header.
+    pub(super) async fn require(
+        &self,
+        h: &HeaderMap,
+        mutation: bool,
+    ) -> Result<SessionInfo, Response> {
+        let Some((info, _)) = current_session(self, h).await else {
+            return Err(err(StatusCode::UNAUTHORIZED, "unauthenticated"));
+        };
+        if mutation
+            && !info.csrf_matches(
+                h.get(CSRF_HEADER)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or(""),
+            )
+        {
+            return Err(err(StatusCode::FORBIDDEN, "bad_csrf"));
+        }
+        Ok(info)
+    }
+
+    pub(super) async fn with_db<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Db) -> T + Send + 'static,
+    ) -> Option<T> {
+        let db = self.inner.db.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut g = db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            f(&mut g)
+        })
+        .await
+        .ok()
+    }
+}
+
+pub(super) fn err(status: StatusCode, code: &str) -> Response {
+    (status, Json(json!({ "error": code }))).into_response()
+}
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/", get(assets::index))
+        .route("/assets/app.js", get(assets::js))
+        .route("/assets/app.css", get(assets::css))
+        .route("/assets/monitor.js", get(assets::monitor_js))
+        .route("/favicon.ico", get(assets::favicon))
+        .route("/assets/icon.svg", get(assets::favicon))
+        .route("/api/v1/auth/login", post(login))
+        .route("/api/v1/auth/logout", post(logout))
+        .route("/api/v1/session", get(session))
+        .route("/api/v1/overview", get(overview))
+        .route("/api/v1/settings", get(settings))
+        .route("/api/v1/server", get(super::monitor::server))
+        .route("/api/v1/metrics", get(super::monitor::metrics))
+        .route(
+            "/api/v1/targets",
+            get(super::monitor::list_targets).post(super::monitor::add_target),
+        )
+        .route(
+            "/api/v1/targets/{id}/enable",
+            post(super::monitor::enable_target),
+        )
+        .route(
+            "/api/v1/targets/{id}/disable",
+            post(super::monitor::disable_target),
+        )
+        .route(
+            "/api/v1/targets/{id}",
+            axum::routing::delete(super::monitor::delete_target),
+        )
+        .route("/api/v1/diagnosis", get(super::monitor::diagnosis))
+        .fallback(|| async { err(StatusCode::NOT_FOUND, "not_found") })
+        .layer(DefaultBodyLimit::max(MAX_BODY))
+        .layer(middleware::from_fn_with_state(state.clone(), guard))
+        .with_state(state)
+}
+
+/// Host/Origin validation, forwarded-header rejection, content-type checks
+/// and security headers for every response.
+async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Response {
+    let w = &st.inner.cfg.web;
+    let h = req.headers();
+    let mut resp = if FORWARDED_HEADERS.iter().any(|n| h.contains_key(*n)) {
+        err(StatusCode::BAD_REQUEST, "forwarded_header_rejected")
+    } else if !h
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case(&w.authority()))
+    {
+        err(StatusCode::MISDIRECTED_REQUEST, "bad_host")
+    } else if !matches!(*req.method(), Method::GET | Method::HEAD)
+        && h.get(header::ORIGIN).and_then(|v| v.to_str().ok()) != Some(w.origin().as_str())
+    {
+        err(StatusCode::FORBIDDEN, "bad_origin")
+    } else if req.method() == Method::POST
+        && !h
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| {
+                v.split(';')
+                    .next()
+                    .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json"))
+            })
+    {
+        err(StatusCode::UNSUPPORTED_MEDIA_TYPE, "json_required")
+    } else {
+        next.run(req).await
+    };
+    let hs = resp.headers_mut();
+    let set = |hs: &mut HeaderMap, k: &'static str, v: &'static str| {
+        hs.insert(HeaderName::from_static(k), HeaderValue::from_static(v));
+    };
+    set(
+        hs,
+        "content-security-policy",
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; \
+         font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    );
+    set(hs, "cache-control", "no-store");
+    set(hs, "x-content-type-options", "nosniff");
+    set(hs, "referrer-policy", "no-referrer");
+    set(hs, "x-frame-options", "DENY");
+    set(hs, "cross-origin-opener-policy", "same-origin");
+    set(hs, "cross-origin-resource-policy", "same-origin");
+    set(
+        hs,
+        "permissions-policy",
+        "camera=(), microphone=(), geolocation=(), interest-cohort=()",
+    );
+    set(hs, "strict-transport-security", "max-age=31536000");
+    resp
+}
+
+fn cookie_token(h: &HeaderMap) -> Option<String> {
+    h.get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|kv| kv.trim().split_once('='))
+        .find(|(k, _)| *k == SESSION_COOKIE)
+        .map(|(_, v)| v.to_string())
+}
+
+async fn current_session(st: &AppState, h: &HeaderMap) -> Option<(SessionInfo, String)> {
+    let token = cookie_token(h)?;
+    let policy = st.inner.sessions;
+    let t2 = token.clone();
+    let info = st
+        .with_db(move |db| auth::validate_session(db.connection(), &t2, UnixMillis::now(), &policy))
+        .await?
+        .ok()??;
+    Some((info, token))
+}
+
+fn clear_cookie() -> HeaderValue {
+    HeaderValue::from_static(
+        "__Host-ivm_session=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0",
+    )
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoginBody {
+    pin: String,
+}
+
+async fn login(
+    State(st): State<AppState>,
+    Extension(Peer(peer)): Extension<Peer>,
+    body: Bytes,
+) -> Response {
+    let source = auth::source_key(peer.ip());
+    let limits = st.inner.limits;
+    let src2 = source.clone();
+    let Some(Ok(adm)) = st
+        .with_db(move |db| auth::reserve(db.connection_mut(), &src2, UnixMillis::now(), &limits))
+        .await
+    else {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+    };
+    let id = match adm {
+        Admission::Limited { retry_after } => {
+            let secs = retry_after.as_secs().max(1);
+            tracing::warn!(source = %source, retry_after_s = secs, "login rate limited");
+            let mut r = (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({ "error": "rate_limited", "retry_after_seconds": secs })),
+            )
+                .into_response();
+            if let Ok(v) = HeaderValue::from_str(&secs.to_string()) {
+                r.headers_mut().insert(header::RETRY_AFTER, v);
+            }
+            return r;
+        }
+        Admission::Reserved(id) => id,
+    };
+    let finish = |end: AttemptEnd| {
+        let st = st.clone();
+        async move {
+            st.with_db(move |db| auth::finish(db.connection(), id, end))
+                .await;
+        }
+    };
+
+    let parsed = serde_json::from_slice::<LoginBody>(&body)
+        .ok()
+        .and_then(|b| pin::parse(&b.pin).ok());
+    let Some(pin) = parsed else {
+        finish(AttemptEnd::Malformed).await;
+        return err(StatusCode::UNAUTHORIZED, "invalid_pin");
+    };
+    let Some(Ok(Some((phc, generation)))) =
+        st.with_db(|db| auth::load_verifier(db.connection())).await
+    else {
+        finish(AttemptEnd::Failed).await;
+        return err(StatusCode::SERVICE_UNAVAILABLE, "not_provisioned");
+    };
+    let Ok(Ok(permit)) =
+        tokio::time::timeout(HASH_QUEUE_TIMEOUT, st.inner.hash_gate.acquire()).await
+    else {
+        finish(AttemptEnd::Failed).await;
+        return err(StatusCode::SERVICE_UNAVAILABLE, "busy");
+    };
+    let pepper = st.inner.pepper.clone();
+    let ok =
+        tokio::task::spawn_blocking(move || auth::verify_pin(&pin, &phc, &pepper).unwrap_or(false))
+            .await
+            .unwrap_or(false);
+    drop(permit);
+    if !ok {
+        finish(AttemptEnd::Failed).await;
+        tracing::info!(source = %source, "login rejected");
+        return err(StatusCode::UNAUTHORIZED, "invalid_pin");
+    }
+    finish(AttemptEnd::Succeeded).await;
+    let policy = st.inner.sessions;
+    let src3 = source.clone();
+    let created = st
+        .with_db(move |db| {
+            // The PIN may have been reset while hashing; never issue a session
+            // for a superseded verifier.
+            if auth::current_generation(db.connection())? != Some(generation) {
+                return Ok(None);
+            }
+            auth::create_session(
+                db.connection_mut(),
+                generation,
+                &src3,
+                UnixMillis::now(),
+                &policy,
+            )
+            .map(Some)
+        })
+        .await;
+    let Some(Ok(Some(s))) = created else {
+        return err(StatusCode::UNAUTHORIZED, "invalid_pin");
+    };
+    tracing::info!(source = %source, "login accepted");
+    let cookie = format!(
+        "{SESSION_COOKIE}={}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={}",
+        s.token.expose(),
+        policy.absolute.as_secs()
+    );
+    let mut r = Json(json!({ "ok": true, "csrf": s.csrf.expose(), "absolute_expires_at": s.absolute_end.to_rfc3339() })).into_response();
+    if let Ok(v) = HeaderValue::from_str(&cookie) {
+        r.headers_mut().insert(header::SET_COOKIE, v);
+    }
+    r
+}
+
+async fn logout(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    let Some((info, _)) = current_session(&st, &headers).await else {
+        let mut r = err(StatusCode::UNAUTHORIZED, "unauthenticated");
+        r.headers_mut().insert(header::SET_COOKIE, clear_cookie());
+        return r;
+    };
+    let csrf = headers
+        .get(CSRF_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if !info.csrf_matches(csrf) {
+        return err(StatusCode::FORBIDDEN, "bad_csrf");
+    }
+    st.with_db(move |db| auth::revoke_session(db.connection(), &info))
+        .await;
+    let mut r = Json(json!({ "ok": true })).into_response();
+    r.headers_mut().insert(header::SET_COOKIE, clear_cookie());
+    r
+}
+
+async fn session(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    match current_session(&st, &headers).await {
+        Some((info, token)) => Json(json!({
+            "authenticated": true,
+            "csrf": auth::csrf_for(&token).expose(),
+            "idle_expires_at": info.idle_end.to_rfc3339(),
+            "absolute_expires_at": info.absolute_end.to_rfc3339(),
+        }))
+        .into_response(),
+        None => Json(json!({ "authenticated": false })).into_response(),
+    }
+}
+
+async fn overview(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if current_session(&st, &headers).await.is_none() {
+        return err(StatusCode::UNAUTHORIZED, "unauthenticated");
+    }
+    let cfg = st.inner.cfg.clone();
+    match tokio::task::spawn_blocking(move || crate::app::status(&cfg)).await {
+        Ok(Ok(s)) => Json(json!({ "status": s })).into_response(),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "status_unavailable"),
+    }
+}
+
+async fn settings(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    let Some((info, _)) = current_session(&st, &headers).await else {
+        return err(StatusCode::UNAUTHORIZED, "unauthenticated");
+    };
+    let w = &st.inner.cfg.web;
+    Json(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "observer": { "id": st.inner.cfg.observer.id.as_str(), "label": st.inner.cfg.observer.label },
+        "web": {
+            "origin": w.origin(),
+            "bind": w.bind.to_string(),
+            "allowed_sources": w.allowed_sources.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            "tls_mode": w.tls_mode,
+            "certificate": st.inner.cert.get().map(|c| c.summary()),
+        },
+        "session": {
+            "idle_expires_at": info.idle_end.to_rfc3339(),
+            "absolute_expires_at": info.absolute_end.to_rfc3339(),
+        },
+        "recovery": "sudo ivm auth reset",
+    }))
+    .into_response()
+}
