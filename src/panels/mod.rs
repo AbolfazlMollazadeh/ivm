@@ -808,6 +808,25 @@ impl PanelRunner {
             if g.running || g.next_due.is_some_and(|d| Instant::now() < d) {
                 continue;
             }
+            // First sight of this panel (start-up or just added): respect the
+            // interval from its last stored read instead of reading at once.
+            if g.next_due.is_none() {
+                let db = self.db.clone();
+                let id = p.id;
+                let last = tokio::task::spawn_blocking(move || recent_reads(lock(&db).connection(), id, 1))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .and_then(|v| v.last().map(|r| r.ts_ms));
+                if let Some(ts) = last {
+                    let age = u64::try_from(UnixMillis::now().0 - ts).unwrap_or(0);
+                    let interval = u64::from(p.interval_s) * 1000;
+                    if age < interval {
+                        g.next_due = Some(Instant::now() + Duration::from_millis(interval - age));
+                        continue;
+                    }
+                }
+            }
             g.running = true;
             let me = self.clone();
             tokio::spawn(async move {
