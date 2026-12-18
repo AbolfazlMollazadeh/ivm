@@ -407,3 +407,86 @@ fn target_failures_open_and_stale_results_do_not_recover() {
     put(db.connection(), t0 + 610_000, "ok");
     assert_eq!(run(&mut db, t0 + 615_000).resolved.len(), 1);
 }
+
+#[test]
+fn maintenance_quiets_new_incidents_and_digest_runs_once_a_day() {
+    let (_d, mut db) = db();
+    let e = Evidence {
+        value: None,
+        unit: String::new(),
+        threshold: String::new(),
+        window_s: 0,
+        observations: 0,
+        coverage_pct: None,
+        detail: String::new(),
+        next_check: String::new(),
+    };
+    let sig = |k: &str, v: Verdict| Signal {
+        key: k.into(),
+        rule: "host_cpu",
+        resource: "CPU".into(),
+        severity: "warning",
+        verdict: v,
+    };
+    apply(
+        db.connection_mut(),
+        "o",
+        &[sig("a", Verdict::Bad(e.clone()))],
+        UnixMillis(1_000),
+    )
+    .unwrap();
+    assert!(add_window(db.connection(), 5_000, 50_000, "kernel upgrade", 4_000).is_ok());
+    assert!(add_window(db.connection(), 10, 5, "x", 0).is_err());
+    assert!(add_window(db.connection(), 0, 8 * 86_400_000, "x", 0).is_err());
+    let a = apply(
+        db.connection_mut(),
+        "o",
+        &[
+            sig("b", Verdict::Bad(e.clone())),
+            sig("a", Verdict::Good(e.clone())),
+        ],
+        UnixMillis(10_000),
+    )
+    .unwrap();
+    assert!(
+        a.opened.is_empty(),
+        "no new incidents during planned maintenance"
+    );
+    assert_eq!(a.resolved.len(), 1, "recovery is still recorded");
+    let ob = outbox(db.connection(), 10).unwrap();
+    let rec = ob.iter().find(|o| o.kind == "recover").unwrap();
+    assert_eq!(
+        (rec.state.as_str(), rec.last_error.as_deref()),
+        ("expired", Some("planned maintenance"))
+    );
+    assert_eq!(
+        apply(
+            db.connection_mut(),
+            "o",
+            &[sig("b", Verdict::Bad(e))],
+            UnixMillis(60_000)
+        )
+        .unwrap()
+        .opened
+        .len(),
+        1
+    );
+    let day = 20_000 * 86_400_000i64;
+    assert!(!digest(db.connection(), "o", 10, 5, UnixMillis(day + 3_600_000)).unwrap());
+    assert!(digest(db.connection(), "o", 10, 5, UnixMillis(day + 6 * 3_600_000)).unwrap());
+    assert!(!digest(db.connection(), "o", 10, 5, UnixMillis(day + 7 * 3_600_000)).unwrap());
+    let d = outbox(db.connection(), 1).unwrap().remove(0);
+    let p: Payload = serde_json::from_str(&d.payload).unwrap();
+    let txt = render(
+        &p,
+        &Style {
+            lang: Lang::En,
+            humor: false,
+        },
+        false,
+    );
+    assert!(
+        txt.starts_with("DAILY SUMMARY") && txt.contains("open now"),
+        "{txt}"
+    );
+}

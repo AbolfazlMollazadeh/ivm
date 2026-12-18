@@ -162,9 +162,21 @@ pub fn enqueue(
             [],
         )?;
     }
+    // Incident messages created during planned maintenance are recorded but
+    // not sent (collection and incident history continue).
+    let quiet = incident.is_some() && in_maintenance(c, p.at_ms)?;
     let n = c.execute(
-        "INSERT OR IGNORE INTO outbox(event_id, incident_id, kind, created_ms, payload, state, next_ms) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6)",
-        params![event_id, incident, p.kind, p.at_ms, serde_json::to_string(p).unwrap_or_default(), next_ms],
+        "INSERT OR IGNORE INTO outbox(event_id, incident_id, kind, created_ms, payload, state, next_ms, last_error) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            event_id,
+            incident,
+            p.kind,
+            p.at_ms,
+            serde_json::to_string(p).unwrap_or_default(),
+            if quiet { "expired" } else { "pending" },
+            next_ms,
+            quiet.then_some("planned maintenance")
+        ],
     )?;
     Ok(n == 1)
 }
@@ -185,6 +197,7 @@ pub fn apply(
 ) -> rusqlite::Result<Applied> {
     let mut out = Applied::default();
     let tx = c.transaction()?;
+    let maint = in_maintenance(&tx, now.0)?;
     for s in signals {
         let open: Option<(i64, i64, Option<i64>)> = tx
             .query_row(
@@ -194,6 +207,7 @@ pub fn apply(
             )
             .optional()?;
         match (&s.verdict, open) {
+            (Verdict::Bad(_), None) if maint => {}
             (Verdict::Bad(e), None) => {
                 let j = serde_json::to_string(e).unwrap_or_default();
                 tx.execute(
@@ -493,3 +507,129 @@ pub fn milestones(
 
 #[cfg(test)]
 mod tests;
+
+// ------------------------------------------------------------ maintenance
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Window {
+    pub id: i64,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub note: String,
+}
+
+pub fn windows(c: &Connection, from_ms: i64) -> rusqlite::Result<Vec<Window>> {
+    let mut st = c.prepare(
+        "SELECT id, start_ms, end_ms, note FROM maintenance WHERE end_ms > ?1 ORDER BY start_ms",
+    )?;
+    st.query_map([from_ms], |r| {
+        Ok(Window {
+            id: r.get(0)?,
+            start_ms: r.get(1)?,
+            end_ms: r.get(2)?,
+            note: r.get(3)?,
+        })
+    })?
+    .collect()
+}
+
+pub fn in_maintenance(c: &Connection, at: i64) -> rusqlite::Result<bool> {
+    Ok(c.query_row(
+        "SELECT COUNT(*) FROM maintenance WHERE start_ms <= ?1 AND end_ms > ?1",
+        [at],
+        |r| r.get::<_, i64>(0),
+    )? > 0)
+}
+
+/// Plan a maintenance window: at most 7 days long, ending in the future.
+pub fn add_window(
+    c: &Connection,
+    start_ms: i64,
+    end_ms: i64,
+    note: &str,
+    now: i64,
+) -> Result<i64, String> {
+    let note: String = note.chars().filter(|c| !c.is_control()).take(120).collect();
+    if end_ms <= start_ms || end_ms <= now {
+        return Err("the window must end after it starts and in the future".into());
+    }
+    if end_ms - start_ms > 7 * 86_400_000 {
+        return Err("a window can last at most 7 days".into());
+    }
+    c.execute(
+        "INSERT INTO maintenance(start_ms, end_ms, note) VALUES (?1, ?2, ?3)",
+        params![start_ms, end_ms, note.trim()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(c.last_insert_rowid())
+}
+
+pub fn delete_window(c: &Connection, id: i64) -> rusqlite::Result<bool> {
+    Ok(c.execute("DELETE FROM maintenance WHERE id = ?1", [id])? == 1)
+}
+
+// ------------------------------------------------------------ daily digest
+
+pub const SETTING_DIGEST_DAY: &str = "digest_last_day";
+
+/// Queue the daily digest once per UTC day after `hour_utc`. Facts only:
+/// incidents opened and resolved in the last 24 h, open now, coverage of
+/// host samples and verified configurations.
+pub fn digest(
+    c: &Connection,
+    observer: &str,
+    interval_s: i64,
+    hour_utc: u8,
+    now: UnixMillis,
+) -> rusqlite::Result<bool> {
+    let day = now.0 / 86_400_000;
+    let hour = (now.0 % 86_400_000) / 3_600_000;
+    if hour < i64::from(hour_utc.min(23)) {
+        return Ok(false);
+    }
+    if crate::settings::get::<i64>(c, SETTING_DIGEST_DAY)?.is_some_and(|d| d >= day) {
+        return Ok(false);
+    }
+    let from = now.0 - 86_400_000;
+    let opened: i64 = c.query_row(
+        "SELECT COUNT(*) FROM incidents WHERE opened_ms >= ?1",
+        [from],
+        |r| r.get(0),
+    )?;
+    let resolved: i64 = c.query_row(
+        "SELECT COUNT(*) FROM incidents WHERE resolved_ms >= ?1",
+        [from],
+        |r| r.get(0),
+    )?;
+    let open: i64 = c.query_row(
+        "SELECT COUNT(*) FROM incidents WHERE state = 'open'",
+        [],
+        |r| r.get(0),
+    )?;
+    let samples = crate::analysis::window_values(c, "host.cpu.util", "cpu", from)?
+        .iter()
+        .flatten()
+        .count() as f64;
+    let coverage = (samples / (86_400.0 / interval_s.max(1) as f64) * 100.0).min(100.0);
+    let (tested, verified): (i64, i64) = c.query_row(
+        "SELECT COUNT(DISTINCT config_id), COUNT(DISTINCT CASE WHEN outcome = 'verified' THEN config_id END) FROM config_tests WHERE ts_ms >= ?1",
+        [from],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    crate::settings::put(c, SETTING_DIGEST_DAY, &day)?;
+    let text = format!("{opened}|{resolved}|{open}|{coverage:.1}|{verified}|{tested}");
+    let p = Payload {
+        kind: "digest".into(),
+        incident: None,
+        rule: "digest".into(),
+        resource: "daily".into(),
+        severity: "info".into(),
+        observer: observer.into(),
+        at_ms: now.0,
+        opened_ms: None,
+        evidence: None,
+        number: None,
+        text: Some(text),
+    };
+    enqueue(c, &format!("digest-{day}"), None, &p, now.0)
+}

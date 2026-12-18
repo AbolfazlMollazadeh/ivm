@@ -44,6 +44,8 @@ async function renderTelegram(){
     <label>Message language<select name="language"><option value="en" ${s?.language!=='fa'?'selected':''}>English</option><option value="fa" ${s?.language==='fa'?'selected':''}>Persian</option></select></label>
     <label class="inline"><input type="checkbox" name="humor" ${s?.humor?'checked':''}> Persian Humor Mode (adds one light line after the facts)</label>
     <label class="inline"><input type="checkbox" name="milestones" ${s?.milestones!==false?'checked':''}> Healthy milestones (1 h … 30 days without incidents)</label>
+    <label class="inline"><input type="checkbox" name="digest" ${s?.daily_digest?'checked':''}> Daily summary</label>
+    <label>Send the daily summary after (UTC)<select name="digest_hour">${Array.from({length:24},(_,h)=>`<option value="${h}" ${(s?.digest_hour_utc??5)===h?'selected':''}>${String(h).padStart(2,'0')}:00 UTC</option>`).join('')}</select></label>
     <div class="controls"><button class="primary" type="submit">${s?'Save and send test':'Connect and send test'}</button>${s?'<button type="button" data-aact="tgtest">Queue test</button><button type="button" data-aact="tgoff">Turn off</button>':''}</div>
   </form><div id="tgres" role="status" aria-live="polite"></div>
   <p class="note">The bot answers only your private chat, read-only: /status /server /network /panels /subs /alerts /capacity /help /start.</p>`;
@@ -58,6 +60,16 @@ async function renderThresholds(){
   <div class="controls"><button class="primary" type="submit">Save thresholds</button><button type="button" data-aact="thdefault">Restore defaults</button></div></form><div id="thres" role="status"></div>`;
   el._defaults=r.body.defaults;el._profile=p;
 }
+const pad=n=>String(n).padStart(2,'0');
+const localInput=ms=>{const d=new Date(ms);return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`};
+async function renderMaint(){
+  const el=by('maint');if(!el)return;
+  const r=await api('GET','/api/v1/maintenance');if(r.status!==200)return;
+  const now=Date.now(),w=r.body.windows;
+  el.innerHTML=`<h2>Maintenance windows</h2><p class="note">${r.body.active?'<b>Maintenance is active.</b> ':''}During a window, collection continues, new incidents are not opened and incident messages are not sent. Times use your local time zone.</p>
+  ${w.length?'<ul>'+w.map(x=>`<li data-wid="${x.id}">${new Date(x.start_ms).toLocaleString('en-US')} – ${new Date(x.end_ms).toLocaleString('en-US')}${x.note?' · '+esc(x.note):''}${x.start_ms<=now&&x.end_ms>now?' · <b>active</b>':''} <button data-aact="wdel">Remove</button></li>`).join('')+'</ul>':''}
+  <form id="mform" class="ivm-form" novalidate><label>Starts<input type="datetime-local" name="start" value="${localInput(now+5*60000)}"></label><label>Ends<input type="datetime-local" name="end" value="${localInput(now+65*60000)}"></label><label>Note (optional)<input name="note" maxlength="120"></label><div class="controls"><button class="primary" type="submit">Plan window</button></div></form><div id="mres" role="status"></div>`;
+}
 function renderSponsor(){
   const el=by('sponsor');if(!el)return;
   el.innerHTML='<h2>Sponsorship</h2><p class="note">IVM has no sponsor at the moment. Sponsorship contact: <a href="https://t.me/aqabolbol" rel="noopener noreferrer nofollow" target="_blank">@aqabolbol</a>. Nothing is loaded from or sent to sponsors.</p>';
@@ -66,9 +78,11 @@ function renderSponsor(){
 document.addEventListener('submit',async e=>{
   const f=e.target;
   if(f.id==='tgform'){e.preventDefault();const b=f.querySelector('button[type=submit]');b.disabled=true;by('tgres').innerHTML='<p class="note">Verifying the bot and sending a test message…</p>';
-    try{const r=await api('POST','/api/v1/telegram',{token:f.token.value.trim()||null,chat_id:Number(f.chat_id.value),language:f.language.value,humor:f.humor.checked,milestones:f.milestones.checked,approve:true});
+    try{const r=await api('POST','/api/v1/telegram',{token:f.token.value.trim()||null,chat_id:Number(f.chat_id.value),language:f.language.value,humor:f.humor.checked,milestones:f.milestones.checked,daily_digest:f.digest.checked,digest_hour_utc:+f.digest_hour.value,approve:true});
       by('tgres').innerHTML=r.status===200?`<p class="note"><span class="pill isok"><i class="dot go"></i>Delivered</span> Test message ${esc(r.body.test_message_id)} sent by @${esc(r.body.bot)}.</p>`:`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`;
       if(r.status===200)setTimeout(renderTelegram,600)}finally{b.disabled=false}}
+  if(f.id==='mform'){e.preventDefault();const r=await api('POST','/api/v1/maintenance',{start_ms:new Date(f.start.value).getTime(),end_ms:new Date(f.end.value).getTime(),note:f.note.value.trim()});
+    if(r.status===201)renderMaint();else by('mres').innerHTML=`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`}
   if(f.id==='thform'){e.preventDefault();const p={...by('thresholds')._profile};for(const[k]of PF)p[k]=Number(f[k].value);
     const r=await api('POST','/api/v1/settings/alerts',p);by('thres').innerHTML=r.status===200?'<p class="note">Saved. New thresholds apply from the next evaluation.</p>':`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`}
 });
@@ -77,6 +91,7 @@ document.addEventListener('click',async e=>{
   if(a==='tgtest'){await api('POST','/api/v1/telegram/test');by('tgres').innerHTML='<p class="note">Queued. See Alerts › Notification delivery for the result.</p>';return}
   if(a==='tgoff'){if(!confirm('Turn off Telegram notifications and delete the stored token?'))return;await api('DELETE','/api/v1/telegram');return renderTelegram()}
   if(a==='thdefault'){const d=by('thresholds')._defaults;const r=await api('POST','/api/v1/settings/alerts',d);if(r.status===200)renderThresholds();return}
+  if(a==='wdel'){const w=b.closest('[data-wid]')?.dataset.wid;if(w){await api('DELETE','/api/v1/maintenance/'+encodeURIComponent(w));renderMaint()}return}
   const id=b.closest('[data-iid]')?.dataset.iid;if(!id)return;
   if(a==='ack')await api('POST',`/api/v1/incidents/${encodeURIComponent(id)}/ack`);
   if(a==='silence')await api('POST',`/api/v1/incidents/${encodeURIComponent(id)}/silence`,{minutes:60});
@@ -84,7 +99,7 @@ document.addEventListener('click',async e=>{
 });
 document.addEventListener('ivm-render',e=>{
   clearTimeout(timer);
-  if(e.detail==='alerts'){const loop=()=>{renderIncidents().catch(()=>{});timer=setTimeout(loop,15000)};loop()}
+  if(e.detail==='alerts'){renderMaint().catch(()=>{});const loop=()=>{renderIncidents().catch(()=>{});timer=setTimeout(loop,15000)};loop()}
   if(e.detail==='settings'){renderTelegram().catch(()=>{});renderThresholds().catch(()=>{});renderSponsor()}
 });
 })();

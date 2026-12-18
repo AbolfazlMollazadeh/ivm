@@ -143,6 +143,8 @@ fn bot() -> (tempfile::TempDir, Arc<Bot>, Settings) {
         humor: false,
         milestones: true,
         bot_username: "ivm_test_bot".into(),
+        daily_digest: true,
+        digest_hour_utc: 5,
     };
     (
         d,

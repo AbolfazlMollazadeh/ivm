@@ -67,6 +67,13 @@ await p.waitForFunction(() => /acknowledged/.test(document.querySelector('#incLi
 await p.click('#incList [data-aact=silence]');
 await p.waitForFunction(() => /silenced until/.test(document.querySelector('#incList')?.innerText || ''));
 check('acknowledge and silence recorded separately', true);
+await p.waitForSelector('#mform');
+await p.click('#mform button[type=submit]');
+await p.waitForSelector('#maint [data-wid]');
+check('maintenance window planned from the Alerts page', /Remove/.test(await p.locator('#maint').innerText()));
+await p.click('#maint [data-aact=wdel]');
+await p.waitForFunction(() => !document.querySelector('#maint [data-wid]'));
+check('maintenance window removed', true);
 check('delivery state shown as pending (Telegram not set up)', /Pending: 1/.test(await p.locator('#deliv').innerText()));
 await p.screenshot({ path: `${outDir}/alerts-1280.png`, fullPage: true });
 await p.click('#bar nav [data-act="home"]');

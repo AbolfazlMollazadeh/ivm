@@ -200,6 +200,20 @@ pub fn incidents_job(cfg: &Config, db: Arc<Mutex<Db>>) -> JobFn {
                 }
                 crate::incidents::milestones(g.connection(), &observer, interval, now)
                     .map_err(|e| JobError(e.to_string()))?;
+                let tg: Option<crate::telegram::Settings> =
+                    crate::settings::get(g.connection(), crate::telegram::SETTING)
+                        .ok()
+                        .flatten();
+                if let Some(s) = tg.filter(|s| s.enabled && s.daily_digest) {
+                    crate::incidents::digest(
+                        g.connection(),
+                        &observer,
+                        interval,
+                        s.digest_hour_utc,
+                        now,
+                    )
+                    .map_err(|e| JobError(e.to_string()))?;
+                }
                 Ok(())
             })
             .await

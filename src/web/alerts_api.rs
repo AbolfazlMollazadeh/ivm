@@ -142,6 +142,10 @@ pub struct TgIn {
     #[serde(default = "yes")]
     milestones: bool,
     #[serde(default)]
+    daily_digest: bool,
+    #[serde(default)]
+    digest_hour_utc: Option<u8>,
+    #[serde(default)]
     approve: bool,
 }
 fn yes() -> bool {
@@ -229,6 +233,8 @@ pub async fn telegram_set(
         humor: t.humor,
         milestones: t.milestones,
         bot_username: res.bot_username.clone(),
+        daily_digest: t.daily_digest,
+        digest_hour_utc: t.digest_hour_utc.unwrap_or(5).min(23),
     };
     let stored = st
         .with_db(move |db| {
@@ -334,6 +340,67 @@ pub async fn profile_set(
         .await
     {
         Some(Ok(())) => Json(json!({ "ok": true })).into_response(),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct WindowIn {
+    start_ms: i64,
+    end_ms: i64,
+    #[serde(default)]
+    note: String,
+}
+
+pub async fn windows_get(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    let now = UnixMillis::now().0;
+    match st.with_db(move |db| incidents::windows(db.connection(), now - 86_400_000)).await {
+        Some(Ok(w)) => Json(json!({ "windows": w, "active": w.iter().any(|x| x.start_ms <= now && x.end_ms > now) })).into_response(),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+pub async fn windows_add(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    let Ok(w) = serde_json::from_slice::<WindowIn>(&body) else {
+        return err(StatusCode::BAD_REQUEST, "invalid");
+    };
+    let now = UnixMillis::now().0;
+    match st
+        .with_db(move |db| {
+            incidents::add_window(db.connection(), w.start_ms, w.end_ms, &w.note, now)
+        })
+        .await
+    {
+        Some(Ok(id)) => (StatusCode::CREATED, Json(json!({ "id": id }))).into_response(),
+        Some(Err(m)) => bad(StatusCode::BAD_REQUEST, "invalid", m),
+        None => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+pub async fn windows_delete(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    match st
+        .with_db(move |db| incidents::delete_window(db.connection(), id))
+        .await
+    {
+        Some(Ok(true)) => Json(json!({ "ok": true })).into_response(),
+        Some(Ok(false)) => err(StatusCode::NOT_FOUND, "not_found"),
         _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
 }

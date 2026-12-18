@@ -240,6 +240,42 @@ pub fn render(p: &Payload, st: &Style, combined: bool) -> String {
                 lines.push(t.clone());
             }
         }
+        "digest" => {
+            let v: Vec<&str> = p.text.as_deref().unwrap_or("").split('|').collect();
+            let g = |i: usize| v.get(i).copied().unwrap_or("?");
+            lines.push(match lang {
+                Lang::En => format!("DAILY SUMMARY  |  {}", sanitize(&p.observer)),
+                Lang::Fa => format!("خلاصه روزانه  |  {}", sanitize(&p.observer)),
+            });
+            lines.push(match lang {
+                Lang::En => format!(
+                    "Last 24 h: {} incident(s) opened, {} resolved, {} open now.",
+                    g(0),
+                    g(1),
+                    g(2)
+                ),
+                Lang::Fa => format!(
+                    "۲۴ ساعت گذشته: {} رخداد باز شد، {} برطرف شد، {} هم‌اکنون باز.",
+                    g(0),
+                    g(1),
+                    g(2)
+                ),
+            });
+            lines.push(match lang {
+                Lang::En => format!(
+                    "Host data coverage {}%. Configurations verified: {} of {} tested.",
+                    g(3),
+                    g(4),
+                    g(5)
+                ),
+                Lang::Fa => format!(
+                    "پوشش داده میزبان {}٪. کانفیگ‌های تأییدشده: {} از {} آزمون‌شده.",
+                    g(3),
+                    g(4),
+                    g(5)
+                ),
+            });
+        }
         "test" => lines.push(match lang {
             Lang::En => format!(
                 "IVM test message from {}. Notifications are set up.",

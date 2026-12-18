@@ -242,6 +242,14 @@ pub fn router(state: AppState) -> Router {
             post(super::alerts_api::telegram_test),
         )
         .route(
+            "/api/v1/maintenance",
+            get(super::alerts_api::windows_get).post(super::alerts_api::windows_add),
+        )
+        .route(
+            "/api/v1/maintenance/{id}",
+            axum::routing::delete(super::alerts_api::windows_delete),
+        )
+        .route(
             "/api/v1/settings/alerts",
             get(super::alerts_api::profile_get).post(super::alerts_api::profile_set),
         )

@@ -43,6 +43,15 @@ pub struct Settings {
     pub humor: bool,
     pub milestones: bool,
     pub bot_username: String,
+    #[serde(default)]
+    pub daily_digest: bool,
+    /// UTC hour after which the daily summary is sent.
+    #[serde(default = "digest_hour")]
+    pub digest_hour_utc: u8,
+}
+
+fn digest_hour() -> u8 {
+    5
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -454,6 +463,17 @@ impl Bot {
             );
             return MIN_SEND_GAP;
         };
+        if p.kind == "digest" && !s.daily_digest {
+            let _ = crate::incidents::mark(
+                lock(&self.db).connection(),
+                r.id,
+                "expired",
+                Some("daily summary is turned off"),
+                None,
+                now,
+            );
+            return Duration::ZERO;
+        }
         if p.kind == "milestone" && !s.milestones {
             let _ = crate::incidents::mark(
                 lock(&self.db).connection(),
