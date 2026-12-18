@@ -1,0 +1,24 @@
+# IVM example configuration. Copy to /etc/ivm/config.toml (mode 0640) or let
+# `ivm init` write one. Unknown keys are rejected.
+
+[observer]
+# Stable identifier: a-z, 0-9, '-', '.', '_' (max 64).
+id = "mother"
+# Shown in the dashboard, CLI and alerts. 1-80 printable characters.
+label = "Mother server"
+
+[paths]
+state_dir = "/var/lib/ivm"   # database and keys/ (keys/ is mode 0700)
+proc_root = "/proc"          # only tests should change this
+
+[collection]
+host_interval_secs = 10      # 1-3600
+host_deadline_ms = 2000      # 10 .. interval; completion at/after deadline = timeout
+
+[runtime]
+max_inflight_light = 4       # concurrent lightweight collector runs
+shutdown_grace_ms = 5000     # bound on graceful shutdown
+
+[logging]
+level = "info"               # error | warn | info | debug | trace (IVM_LOG overrides)
+format = "text"              # text | json
