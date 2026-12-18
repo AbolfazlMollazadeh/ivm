@@ -1,0 +1,10 @@
+Diagnostics
+  [pass] config             <work>/c.toml
+  [pass] database           schema v3
+  [fail] last_good_sample   never (missing)
+  [pass] clock              now 2026-12-18T18:16:19.302Z
+  [pass] disk_headroom      47537 MiB free in <work>/state
+  [pass] certificate        Acme, expires 2026-12-24T18:16:17Z (5 days)
+  [pass] acme_renewal       last success 2026-12-18T18:16:19.256Z, consecutive failures 0
+  [warn] renewal_timer      not installed under systemd
+  [warn] service            systemd not running on this host

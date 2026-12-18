@@ -1,0 +1,18 @@
+Planned changes:
+  web.enabled         false -> true
+  listen              127.0.0.1:17790
+  URL                 https://127.0.0.1:17790
+  allowed sources     127.0.0.1/32
+  Internet exposure   no
+  certificate         Acme
+No access PIN is set yet. Run `sudo ivm auth reset` in a terminal to create one.
+Configuration saved.
+ivm.service is not installed under systemd here. Restart your supervised `ivm run` to apply.
+
+  URL          https://127.0.0.1:17790
+  bind         127.0.0.1:17790
+  origin       https://127.0.0.1:17790
+  certificate  Acme, names 127.0.0.1, expires 2026-12-24T18:16:17Z
+  renewal      automatic: ivm-renew.timer renews at two thirds of the validity; IVM reloads it
+External check: not verified by IVM. Open the URL from an allowed device.
+IVM does not change the firewall. Allow TCP 17790 from your sources if needed.

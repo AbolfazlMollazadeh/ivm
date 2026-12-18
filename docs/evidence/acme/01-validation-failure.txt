@@ -1,0 +1,8 @@
+Planned changes:
+  web.enabled         false -> true
+  listen              127.0.0.1:17790
+  URL                 https://127.0.0.1:17790
+  allowed sources     127.0.0.1/32
+  Internet exposure   no
+  certificate         Acme
+ivm: ACME server error: the CA could not reach the HTTP-01 responder on this host; the challenge port (80 for public CAs) must be reachable from the Internet and forwarded to IVM (API error: Get "http://127.0.0.1:5002/.[REDACTED-BLOB]": dial tcp 127.0.0.1:5002: connect: connection refused (urn:ietf:params:acme:error:connection))

@@ -775,10 +775,15 @@ pub fn diagnose(config_path: &Path, json: bool) -> u8 {
         if cfg.web.enabled {
             match ops::cert_summary(cfg) {
                 Ok(c) => {
-                    let days = (c.not_after_ms - crate::domain::UnixMillis::now().0) / 86_400_000;
+                    let now = crate::domain::UnixMillis::now().0;
+                    let days = (c.not_after_ms - now) / 86_400_000;
                     push(
                         "certificate",
-                        Some(days >= 7),
+                        Some(crate::tls::cert_healthy(
+                            c.not_before_ms,
+                            c.not_after_ms,
+                            now,
+                        )),
                         format!(
                             "{:?}, expires {} ({days} days)",
                             cfg.web.tls_mode, c.not_after

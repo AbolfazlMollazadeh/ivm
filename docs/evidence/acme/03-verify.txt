@@ -1,0 +1,6 @@
+<work>/state/tls/server.pem: OK
+issuer=CN = Pebble Intermediate CA 75b787
+X509v3 Subject Alternative Name: critical
+    IP Address:127.0.0.1
+notBefore=Dec 18 18:16:18 2026 GMT
+notAfter=Dec 24 18:16:17 2026 GMT
