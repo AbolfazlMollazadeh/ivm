@@ -37,7 +37,12 @@ actually benefits (E02). Protocol workers (Phase 5) are the likely first split.
 | `auth`    | PIN normalization/policy, Argon2id verifier with pepper, persistent rate limits, opaque sessions, CSRF. | 2 |
 | `tls`     | Certificate load/verify (SAN, validity, key match), restricted lab CA, hot reload keeping the previous certificate. | 2 |
 | `web`     | HTTPS listener (source allowlist before TLS, connection and handshake bounds), request guard, API, bundled UI. | 2 |
-| `probes`, `panels`, `subs`, `notify` | Not yet created. | 3-6 |
+| `linux::host` | CPU, load, memory, swap, filesystems (statvfs via rustix), block I/O, interfaces, PSI with counter baselines. | 3 |
+| `history` | Series dictionary, raw samples, 5-min/hourly rollups with counts, retention, range queries, availability/coverage. | 3 |
+| `probes`  | ICMP (unprivileged DGRAM sockets via surge-ping), TCP, DNS (hickory-proto messages over UDP), HTTP/HTTPS (rustls, OS trust store). | 3 |
+| `targets`, `jobs` | Approved targets, schedule history, per-slot results; host metrics, maintenance and bounded check dispatch (max 4 in flight). | 3 |
+| `analysis` | Capacity (sustained/spike/insufficient) and diagnosis rules with confidence. | 3 |
+| `panels`, `subs`, `notify` | Not yet created. | 4-6 |
 
 The domain module has no dependency on storage, web or transport. One set of
 unit, outcome and reason names is shared by CLI, API and bot (E02).

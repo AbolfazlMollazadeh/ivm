@@ -6,6 +6,7 @@
 
 mod api;
 mod assets;
+mod monitor;
 
 pub use api::{AppState, router};
 

@@ -83,7 +83,32 @@ impl AppState {
         let _ = self.inner.cert.set(c);
     }
 
-    async fn with_db<T: Send + 'static>(
+    pub(super) fn cfg(&self) -> &Config {
+        &self.inner.cfg
+    }
+
+    /// Require a valid session; for mutations also the CSRF header.
+    pub(super) async fn require(
+        &self,
+        h: &HeaderMap,
+        mutation: bool,
+    ) -> Result<SessionInfo, Response> {
+        let Some((info, _)) = current_session(self, h).await else {
+            return Err(err(StatusCode::UNAUTHORIZED, "unauthenticated"));
+        };
+        if mutation
+            && !info.csrf_matches(
+                h.get(CSRF_HEADER)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or(""),
+            )
+        {
+            return Err(err(StatusCode::FORBIDDEN, "bad_csrf"));
+        }
+        Ok(info)
+    }
+
+    pub(super) async fn with_db<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Db) -> T + Send + 'static,
     ) -> Option<T> {
@@ -97,7 +122,7 @@ impl AppState {
     }
 }
 
-fn err(status: StatusCode, code: &str) -> Response {
+pub(super) fn err(status: StatusCode, code: &str) -> Response {
     (status, Json(json!({ "error": code }))).into_response()
 }
 
@@ -106,6 +131,7 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(assets::index))
         .route("/assets/app.js", get(assets::js))
         .route("/assets/app.css", get(assets::css))
+        .route("/assets/monitor.js", get(assets::monitor_js))
         .route("/favicon.ico", get(assets::favicon))
         .route("/assets/icon.svg", get(assets::favicon))
         .route("/api/v1/auth/login", post(login))
@@ -113,6 +139,25 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/session", get(session))
         .route("/api/v1/overview", get(overview))
         .route("/api/v1/settings", get(settings))
+        .route("/api/v1/server", get(super::monitor::server))
+        .route("/api/v1/metrics", get(super::monitor::metrics))
+        .route(
+            "/api/v1/targets",
+            get(super::monitor::list_targets).post(super::monitor::add_target),
+        )
+        .route(
+            "/api/v1/targets/{id}/enable",
+            post(super::monitor::enable_target),
+        )
+        .route(
+            "/api/v1/targets/{id}/disable",
+            post(super::monitor::disable_target),
+        )
+        .route(
+            "/api/v1/targets/{id}",
+            axum::routing::delete(super::monitor::delete_target),
+        )
+        .route("/api/v1/diagnosis", get(super::monitor::diagnosis))
         .fallback(|| async { err(StatusCode::NOT_FOUND, "not_found") })
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(middleware::from_fn_with_state(state.clone(), guard))

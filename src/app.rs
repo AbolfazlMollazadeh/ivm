@@ -180,7 +180,7 @@ impl Engine {
         Ok(o)
     }
 
-    pub fn build_scheduler(&self) -> Scheduler {
+    pub fn build_scheduler(&self, shutdown: CancellationToken) -> Scheduler {
         let mut s = Scheduler::new(
             self.cfg.runtime.max_inflight_light,
             Duration::from_millis(self.cfg.runtime.shutdown_grace_ms),
@@ -191,6 +191,27 @@ impl Engine {
             offset: Duration::ZERO,
             deadline: self.cfg.host_deadline(),
             run: uptime_job(self.cfg.clone(), self.db.clone()),
+        });
+        s.add(JobSpec {
+            id: TaskId::new("host.metrics").expect("static id"),
+            interval: self.cfg.host_interval(),
+            offset: Duration::from_millis(250),
+            deadline: self.cfg.host_deadline(),
+            run: crate::jobs::host_metrics_job(&self.cfg, self.db.clone()),
+        });
+        s.add(JobSpec {
+            id: TaskId::new("history.maintain").expect("static id"),
+            interval: Duration::from_secs(60),
+            offset: Duration::from_secs(5),
+            deadline: Duration::from_secs(30),
+            run: crate::jobs::maintenance_job(self.db.clone()),
+        });
+        s.add(JobSpec {
+            id: TaskId::new("targets.dispatch").expect("static id"),
+            interval: Duration::from_secs(5),
+            offset: Duration::from_millis(500),
+            deadline: Duration::from_secs(4),
+            run: crate::jobs::TargetRunner::new(self.db.clone(), shutdown).job(),
         });
         #[cfg(feature = "test-hooks")]
         crate::test_hooks::add_jobs(&mut s);
@@ -206,7 +227,7 @@ impl Engine {
             version = env!("CARGO_PKG_VERSION"),
             "engine started"
         );
-        let scheduler = self.build_scheduler();
+        let scheduler = self.build_scheduler(shutdown.clone());
         // The optional web listener. A failure here is reported and leaves
         // the engine running (I02): monitoring never depends on the panel.
         let web = if self.cfg.web.enabled {

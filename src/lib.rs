@@ -3,20 +3,25 @@
 //! Copyright (C) 2026 the IVM authors.
 //! Licensed under the GNU Affero General Public License v3.0 only.
 
+pub mod analysis;
 pub mod app;
 pub mod auth;
 pub mod cli;
 pub mod cli_i18n;
 pub mod config;
 pub mod domain;
+pub mod history;
+pub mod jobs;
 pub mod linux;
 pub mod logging;
 pub mod menu;
 pub mod ops;
+pub mod probes;
 pub mod redact;
 pub mod runtime;
 pub mod secrets;
 pub mod storage;
+pub mod targets;
 pub mod tls;
 pub mod web;
 
