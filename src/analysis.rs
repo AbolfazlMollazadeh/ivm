@@ -90,7 +90,7 @@ pub fn assess(values: &[Option<f64>], window_s: i64, interval_s: i64, cmp: Cmp) 
     }
 }
 
-fn window_values(
+pub(crate) fn window_values(
     conn: &Connection,
     kind: &str,
     subject: &str,
@@ -106,7 +106,7 @@ fn window_values(
     Ok(v)
 }
 
-fn subjects(conn: &Connection, kind: &str) -> rusqlite::Result<Vec<String>> {
+pub(crate) fn subjects(conn: &Connection, kind: &str) -> rusqlite::Result<Vec<String>> {
     let mut st = conn.prepare("SELECT subject FROM series WHERE kind = ?1 ORDER BY subject")?;
     let v = st
         .query_map([kind], |r| r.get(0))?
