@@ -179,6 +179,9 @@ pub fn forbidden(ip: &IpAddr) -> bool {
 }
 
 /// Resolve `host` for one family with the system resolver.
+// The error value is the check's final result (returned once per check,
+// not on a hot path), so boxing it would add an allocation for nothing.
+#[allow(clippy::result_large_err)]
 async fn resolve(
     host: &str,
     port: u16,
