@@ -57,7 +57,24 @@ pub enum AcmeError {
 
 impl From<instant_acme::Error> for AcmeError {
     fn from(e: instant_acme::Error) -> Self {
-        AcmeError::Server(crate::redact::redact(&e.to_string()).into_owned())
+        let text = crate::redact::redact(&e.to_string()).into_owned();
+        AcmeError::Server(explain_server_error(text))
+    }
+}
+
+/// Transport failures from the HTTP client read as "client error (Connect)";
+/// say what that means for the operator.
+fn explain_server_error(text: String) -> String {
+    if text.contains("(Connect)") {
+        format!(
+            "could not connect to the ACME directory; check the URL, DNS and outbound HTTPS ({text})"
+        )
+    } else if text.contains("acme:error:connection") {
+        format!(
+            "the CA could not reach the HTTP-01 responder on this host; the challenge port (80 for public CAs) must be reachable from the Internet and forwarded to IVM ({text})"
+        )
+    } else {
+        text
     }
 }
 
@@ -136,11 +153,10 @@ pub fn decide(cfg: &Config, now: UnixMillis, force: bool) -> Decision {
         now,
     ) {
         Ok((_, s)) => {
-            let nb = st
-                .not_before_ms
-                .filter(|_| st.not_after_ms == Some(s.not_after_ms))
-                .unwrap_or(s.not_after_ms - 90 * 86_400_000);
-            let at = renew_due_at(nb, s.not_after_ms);
+            // The installed certificate is the source of truth: after a
+            // rollback or a manual import the saved state may describe
+            // another certificate.
+            let at = renew_due_at(s.not_before_ms, s.not_after_ms);
             if now.0 >= at {
                 Decision::Due
             } else {
@@ -416,8 +432,14 @@ pub fn rollback(cfg: &Config) -> Result<CertSummary, AcmeError> {
         return Err(AcmeError::NoPrevious);
     }
     let (_, summary) = tls::load_and_verify(&pc, &pk, &cfg.web.public_host, UnixMillis::now())?;
-    std::fs::copy(&pk, &cfg.web.key_path).map_err(|e| AcmeError::Store(e.to_string()))?;
-    std::fs::copy(&pc, &cfg.web.cert_path).map_err(|e| AcmeError::Store(e.to_string()))?;
+    let read = |p: &Path| std::fs::read(p).map_err(|e| AcmeError::Store(e.to_string()));
+    let (key, cert) = (read(&pk)?, read(&pc)?);
+    write_atomic(&cfg.web.key_path, &key, 0o600).map_err(|e| AcmeError::Store(e.to_string()))?;
+    write_atomic(&cfg.web.cert_path, &cert, 0o644).map_err(|e| AcmeError::Store(e.to_string()))?;
+    let mut state = load_state(cfg);
+    state.not_before_ms = Some(summary.not_before_ms);
+    state.not_after_ms = Some(summary.not_after_ms);
+    save_state(cfg, &state)?;
     Ok(summary)
 }
 
@@ -472,6 +494,16 @@ pub async fn renew(cfg: &Config, key: &MasterKey, force: bool) -> Result<Outcome
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn connect_failures_are_explained() {
+        let t = super::explain_server_error("client error (Connect)".into());
+        assert!(t.starts_with("could not connect to the ACME directory"));
+        assert_eq!(
+            super::explain_server_error("rateLimited".into()),
+            "rateLimited"
+        );
+    }
+
     use super::*;
 
     #[test]

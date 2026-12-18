@@ -1,0 +1,10 @@
+Diagnostics
+  [pass] config             <work>/c.toml
+  [pass] database           schema v3
+  [pass] last_good_sample   2026-12-18T18:18:19.343Z (fresh)
+  [pass] clock              now 2026-12-18T18:18:22.23Z
+  [pass] disk_headroom      47536 MiB free in <work>/state
+  [pass] certificate        Acme, expires 2026-12-24T18:16:17Z (5 days)
+  [pass] acme_renewal       last success 2026-12-18T18:16:20.572Z, consecutive failures 2, last error: ACME server error: could not connect to the ACME directory; check the URL, DNS and outbound HTTPS (client error (Connect))
+  [warn] renewal_timer      not installed under systemd
+  [warn] service            systemd not running on this host
