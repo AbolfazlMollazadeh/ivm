@@ -190,6 +190,13 @@ fn private_dir() -> std::io::Result<TmpDir> {
 pub async fn run(c: &ProxyConfig, server: SocketAddr, dest: &Destination, env: &Env) -> TestResult {
     let cert_unverified = matches!(c.security, Security::Tls { insecure: true, .. });
     let mut r = run_stages(c, server, dest, env).await;
+    // The worker closed the local SOCKS connection without any reply (an
+    // I/O error, not a protocol verdict). Seen under heavy CPU load; run the
+    // whole test once more on a fresh worker and report that outcome.
+    if r.outcome == Outcome::HandshakeFailed && r.reason.contains("worker reply 255") {
+        r = run_stages(c, server, dest, env).await;
+        r.reason = format!("{} (second attempt after the worker closed without a reply)", r.reason);
+    }
     r.cert_unverified = cert_unverified;
     r.engine = ENGINE.into();
     r
