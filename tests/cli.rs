@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 //! End-to-end tests of the real `ivm` binary (Phase 1 exit tests).
 
 mod common;

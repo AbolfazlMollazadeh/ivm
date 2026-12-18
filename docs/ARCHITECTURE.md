@@ -32,8 +32,12 @@ actually benefits (E02). Protocol workers (Phase 5) are the likely first split.
 | `secrets` | Master key file and XChaCha20-Poly1305 sealing of reversible secrets. | 1 |
 | `redact`  | `SecretString` and pattern redaction for any outward text. | 1 |
 | `logging` | `tracing` subscriber, redacting writer, lossy bounded queue, panic hook. | 1 |
-| `cli`     | Commands. Root menu and bilingual prompts arrive in Phase 2. | 1, 2 |
-| `probes`, `panels`, `subs`, `notify`, `web` | Not yet created. | 3-7 |
+| `cli`, `menu`, `cli_i18n` | Commands, bilingual root menu (`sudo ivm`), recovery. | 1, 2 |
+| `ops`     | Privileged operator actions: PIN reset, TLS, web setup, systemd, local HTTPS check. Never runs in the HTTP process. | 2 |
+| `auth`    | PIN normalization/policy, Argon2id verifier with pepper, persistent rate limits, opaque sessions, CSRF. | 2 |
+| `tls`     | Certificate load/verify (SAN, validity, key match), restricted lab CA, hot reload keeping the previous certificate. | 2 |
+| `web`     | HTTPS listener (source allowlist before TLS, connection and handshake bounds), request guard, API, bundled UI. | 2 |
+| `probes`, `panels`, `subs`, `notify` | Not yet created. | 3-6 |
 
 The domain module has no dependency on storage, web or transport. One set of
 unit, outcome and reason names is shared by CLI, API and bot (E02).
@@ -99,3 +103,36 @@ locked package above 1.85. Current direct dependencies: clap, chacha20poly1305,
 getrandom, regex, rusqlite (bundled SQLite), serde, serde_json, thiserror,
 time, tokio, tokio-util, toml, tracing, tracing-appender, tracing-subscriber,
 zeroize. SBOM generation is a Phase 8 deliverable.
+
+## Web access (Phase 2)
+
+* One process: the web listener runs inside `ivm run` when `web.enabled`.
+  A bind or certificate failure is logged and the engine keeps monitoring.
+  The PIN reset and all host changes run in the root CLI, not in the HTTP
+  process; the engine notices a reset through the verifier generation.
+* Accept loop: peer checked against `web.allowed_sources` (IPv4-mapped IPv6
+  normalized) **before** the TLS handshake; at most 64 connections; 10 s
+  handshake and header timeouts; HTTP/1.1 only; no plaintext listener.
+* Guard on every request: forwarded headers rejected (no proxy trust),
+  `Host` must equal `public_host:port`, non-GET requests need the exact
+  `Origin` and `application/json`, 8 KiB body limit, strict CSP, `no-store`,
+  HSTS, no CORS headers.
+* Login: budgets reserved atomically in SQLite (`BEGIN IMMEDIATE`) before
+  any hashing; malformed input counts; one Argon2id hash at a time; the
+  session is issued only if the verifier generation is unchanged.
+* Sessions: 256-bit random token in a `__Host-` cookie (Secure, HttpOnly,
+  SameSite=Strict); only SHA-256 hashes stored; 30 min idle, 8 h absolute,
+  at most 5 active. The CSRF token is derived from the session token so a
+  reloaded page can obtain it from `/api/v1/session`.
+* Live updates use bounded polling (10 s) instead of a stream; every poll
+  re-validates the session, so revocation applies on the next request.
+
+## Open decisions recorded in Phase 2
+
+| Decision | Current choice | Why / next step |
+|----------|----------------|-----------------|
+| rustls crypto provider | `ring` (deprecated upstream in favour of `aws-lc-rs` for post-quantum key exchange) | `aws-lc-rs` needs CMake and a C toolchain on build hosts. Re-evaluate in Phase 8. |
+| Release build host / libc | Not decided | A build on Ubuntu 24.04 needs GLIBC 2.39 and is refused on Ubuntu 22.04 (2.35) and Debian 12 (2.36). Build releases on the oldest target or use musl. Phase 8. |
+| ACME (Let's Encrypt) | **Not implemented** | Import and restricted lab CA work. ACME needs a reviewed client crate, a public test host and staging runs (I05). Next Phase 2 follow-up. |
+| Event stream | Polling | Spec allows bounded polling (E04). |
+| Ubuntu 22.04 systemd | No `RestartSteps` | systemd 249 lacks it; bounded by `StartLimitBurst=5` in 300 s instead. |
