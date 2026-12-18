@@ -67,7 +67,9 @@ pub fn tr(lang: Lang, key: &str) -> &'static str {
         "web.apply" => "Apply these changes?",
         "web.applied" => "Configuration saved.",
         "web.restart" => "Restarting ivm.service…",
-        "web.no_systemd" => "systemd is not running here. Restart `ivm run` yourself to apply.",
+        "web.no_systemd" => {
+            "ivm.service is not installed under systemd here. Restart your supervised `ivm run` to apply."
+        }
         "web.firewall" => {
             "IVM does not change the firewall. Allow TCP {port} from your sources if needed."
         }

@@ -330,7 +330,7 @@ fn apply_web_plan(config_path: &Path, lang: Lang, plan: WebPlan, assume_yes: boo
         return fail(&e);
     }
     out(&format!("{}\n", tr(lang, "web.applied")));
-    if ops::systemd_available() {
+    if ops::ivm_unit_installed() {
         out(&format!("{}\n", tr(lang, "web.restart")));
         if let Err(e) = ops::systemctl(&["restart", "ivm.service"]) {
             // Roll back to the previous configuration.
@@ -365,7 +365,7 @@ fn apply_web_plan(config_path: &Path, lang: Lang, plan: WebPlan, assume_yes: boo
             f.ca_cert.display()
         ));
     }
-    if ops::systemd_available() {
+    if ops::ivm_unit_installed() {
         match ops::local_https_check(&cfg) {
             Ok(s) => out(&format!("\n{} ({s})\n", tr(lang, "web.local_ok"))),
             Err(e) => out(&format!("\n{}: {e}\n", tr(lang, "web.local_fail"))),
@@ -500,7 +500,7 @@ pub fn web_disable(config_path: &Path) -> u8 {
     if let Err(e) = ops::write_config(config_path, &cfg) {
         return fail(&e);
     }
-    if ops::systemd_available() {
+    if ops::ivm_unit_installed() {
         let _ = ops::systemctl(&["restart", "ivm.service"]);
     }
     out("Web panel disabled. Monitoring continues.\n");
@@ -648,13 +648,17 @@ pub fn diagnose(config_path: &Path, json: bool) -> u8 {
         push(
             "service",
             None,
-            if ops::systemd_available() {
+            if ops::ivm_unit_installed() {
                 ops::systemctl(&["is-active", "ivm.service"])
                     .unwrap_or_else(|e| e)
                     .trim()
                     .to_string()
             } else {
-                "systemd not running on this host".into()
+                if ops::systemd_available() {
+                    "systemd runs, but ivm.service is not installed".into()
+                } else {
+                    "systemd not running on this host".into()
+                }
             },
         );
     }

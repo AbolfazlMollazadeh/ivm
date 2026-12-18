@@ -213,6 +213,23 @@ pub fn systemd_available() -> bool {
     Path::new("/run/systemd/system").exists() && which("systemctl").is_some()
 }
 
+/// True when systemd runs here AND the ivm.service unit is installed. A
+/// host with systemd but without the unit (development, CI, a container
+/// supervising `ivm run` itself) must not get a restart attempt.
+pub fn ivm_unit_installed() -> bool {
+    systemd_available()
+        && std::process::Command::new("systemctl")
+            .args([
+                "list-unit-files",
+                "ivm.service",
+                "--no-legend",
+                "--no-pager",
+            ])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).contains("ivm.service"))
+            .unwrap_or(false)
+}
+
 pub fn which(cmd: &str) -> Option<PathBuf> {
     std::env::var_os("PATH")?
         .to_str()?
