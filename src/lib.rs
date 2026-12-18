@@ -12,6 +12,7 @@ pub mod cli_i18n;
 pub mod config;
 pub mod domain;
 pub mod history;
+pub mod incidents;
 pub mod jobs;
 pub mod linux;
 pub mod logging;
@@ -27,6 +28,7 @@ pub mod settings;
 pub mod storage;
 pub mod subs;
 pub mod targets;
+pub mod telegram;
 pub mod tls;
 pub mod web;
 

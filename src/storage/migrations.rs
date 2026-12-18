@@ -302,4 +302,45 @@ CREATE TABLE settings (
 ) STRICT;
 "#,
     },
+    Migration {
+        version: 6,
+        name: "incidents_and_outbox",
+        sql: r#"
+-- Durable incidents (N01). One open row per key at most.
+CREATE TABLE incidents (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL,
+    rule TEXT NOT NULL,
+    resource TEXT NOT NULL,
+    severity TEXT NOT NULL CHECK (severity IN ('info', 'warning', 'critical')),
+    state TEXT NOT NULL CHECK (state IN ('open', 'resolved')),
+    opened_ms INTEGER NOT NULL,
+    resolved_ms INTEGER,
+    open_evidence TEXT NOT NULL,
+    last_evidence TEXT NOT NULL,
+    recover_evidence TEXT,
+    ack_ms INTEGER,
+    silence_until_ms INTEGER,
+    policy_version INTEGER NOT NULL
+) STRICT;
+CREATE UNIQUE INDEX incidents_open_key ON incidents(key) WHERE state = 'open';
+CREATE INDEX incidents_time ON incidents(opened_ms);
+
+-- Bounded notification outbox (N04).
+CREATE TABLE outbox (
+    id INTEGER PRIMARY KEY,
+    event_id TEXT NOT NULL UNIQUE,
+    incident_id INTEGER REFERENCES incidents(id) ON DELETE SET NULL,
+    kind TEXT NOT NULL,
+    created_ms INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'delivered', 'expired', 'uncertain', 'failed', 'dropped', 'grouped')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_ms INTEGER NOT NULL,
+    last_error TEXT,
+    delivered_ms INTEGER
+) STRICT;
+CREATE INDEX outbox_pending ON outbox(state, next_ms);
+"#,
+    },
 ];

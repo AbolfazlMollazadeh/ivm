@@ -589,7 +589,11 @@ fn dashboard_assets_and_overview_contract() {
     assert_eq!(v["cpu"].as_array().unwrap().len(), 30);
     assert!(v["uptime"].as_f64().unwrap() > 0.0);
     // Not observable yet: null / empty / unknown, never zero or ok.
-    assert!(v["online"].is_null() && v["alerts"].is_null());
+    assert!(
+        v["online"].is_null(),
+        "no panel: online is unknown, not zero"
+    );
+    assert_eq!(v["alerts"], 0, "incidents are evaluated: a known zero");
     assert_eq!(v["telegram"], "unknown");
     assert!(
         v["panels"].as_array().unwrap().is_empty() && v["feeds"].as_array().unwrap().is_empty()
