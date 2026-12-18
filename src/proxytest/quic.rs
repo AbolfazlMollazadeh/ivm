@@ -238,7 +238,29 @@ fn done(res: Result<String, TestResult>, timings: Timings) -> TestResult {
     }
 }
 
+/// A stream reset with H3_NO_ERROR (0x0) before the auth response is not a
+/// refusal (a wrong password gets an HTTP answer). It was seen from busy
+/// servers right after connection setup; try once more on a fresh
+/// connection, and report the second outcome whatever it is.
 async fn hysteria2(
+    c: &ProxyConfig,
+    server: SocketAddr,
+    dest: &Destination,
+    env: &Env,
+) -> TestResult {
+    let first = hysteria2_once(c, server, dest, env).await;
+    if first.outcome == Outcome::HandshakeFailed && first.reason.contains("reset: 0x0") {
+        let mut second = hysteria2_once(c, server, dest, env).await;
+        second.reason = format!(
+            "{} (second attempt after a no-error stream reset)",
+            second.reason
+        );
+        return second;
+    }
+    first
+}
+
+async fn hysteria2_once(
     c: &ProxyConfig,
     server: SocketAddr,
     dest: &Destination,
