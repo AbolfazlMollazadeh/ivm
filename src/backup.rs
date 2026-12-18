@@ -227,10 +227,15 @@ pub fn restore(cfg: &Config, config_path: &Path, path: &Path) -> Result<Manifest
             }
             return Err(BackupError::Invalid(format!("unknown entry {}", e.name)));
         };
-        let mode = if matches!(e.name.as_str(), "key" | "pepper" | "cert_key" | "database") {
-            0o600
-        } else {
-            0o644
+        // Keep the replaced file's mode; new files get a safe default.
+        let mode = {
+            use std::os::unix::fs::PermissionsExt;
+            let default = if matches!(e.name.as_str(), "key" | "pepper" | "cert_key" | "database") {
+                0o600
+            } else {
+                0o640
+            };
+            std::fs::metadata(to).map_or(default, |m| m.permissions().mode() & 0o777)
         };
         if let Some(parent) = to.parent() {
             std::fs::create_dir_all(parent)?;
@@ -361,6 +366,8 @@ mod tests {
         );
         assert_eq!(std::fs::read(cfg.key_path()).unwrap(), key_before);
         assert!(cfg.database_path().with_extension("pre-restore").exists());
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&cfg.key_path()), 0o600, "key mode kept");
         // Tampering is detected before anything is touched.
         let mut b = std::fs::read(&out).unwrap();
         let n = b.len();
