@@ -199,10 +199,15 @@ fn is_private(ip: &IpAddr) -> bool {
 /// The address policy (V04): metadata and special addresses are always
 /// refused; private, loopback and link-local only when owner-approved.
 pub fn allowed(ip: &IpAddr, env: &Env) -> bool {
+    allowed_with(ip, &env.allow_private)
+}
+
+/// The same policy for any caller holding the approved ranges.
+pub fn allowed_with(ip: &IpAddr, approved: &[ipnet::IpNet]) -> bool {
     if crate::probes::forbidden(ip) {
         return false;
     }
-    !is_private(ip) || env.allow_private.iter().any(|n| n.contains(ip))
+    !is_private(ip) || approved.iter().any(|n| n.contains(ip))
 }
 
 /// Resolve and filter with the policy. Errors are stage-2 results.

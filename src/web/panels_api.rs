@@ -81,7 +81,10 @@ fn failure(status: StatusCode, e: &PanelError, ops: &[panels::http::OpRecord]) -
 }
 
 /// Validate the destination and certificate, sign in, read once.
-async fn probe(np: &NewPanel) -> Result<(panels::http::Origin, panels::ReadOutcome), Response> {
+async fn probe(
+    np: &NewPanel,
+    approved: &[ipnet::IpNet],
+) -> Result<(panels::http::Origin, panels::ReadOutcome), Response> {
     let origin = np
         .validate()
         .map_err(|e| failure(StatusCode::BAD_REQUEST, &e, &[]))?;
@@ -96,6 +99,7 @@ async fn probe(np: &NewPanel) -> Result<(panels::http::Origin, panels::ReadOutco
         &np.creds,
         &mut session,
         spec.as_ref(),
+        approved,
     )
     .await;
     Ok((origin, out))
@@ -116,7 +120,11 @@ pub async fn test(
         },
         Err(m) => return failure(StatusCode::BAD_REQUEST, &PanelError::InvalidUrl(m), &[]),
     };
-    let (origin, out) = match probe(&np).await {
+    let approved = st
+        .with_db(|db| crate::subs::env_from(db.connection()).allow_private)
+        .await
+        .unwrap_or_default();
+    let (origin, out) = match probe(&np, &approved).await {
         Ok(x) => x,
         Err(r) => return r,
     };
@@ -157,7 +165,11 @@ pub async fn create(
         return err(StatusCode::BAD_REQUEST, "approval_required");
     }
     // Save only after a successful validation in this same request.
-    let (origin, out) = match probe(&np).await {
+    let approved = st
+        .with_db(|db| crate::subs::env_from(db.connection()).allow_private)
+        .await
+        .unwrap_or_default();
+    let (origin, out) = match probe(&np, &approved).await {
         Ok(x) => x,
         Err(r) => return r,
     };

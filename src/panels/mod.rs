@@ -383,6 +383,7 @@ pub async fn read(
     creds: &Credentials,
     session: &mut Session,
     spec: Option<&generic::Spec>,
+    allow_private: &[ipnet::IpNet],
 ) -> ReadOutcome {
     let t0 = Instant::now();
     if kind == PanelKind::Generic && spec.is_none() {
@@ -399,6 +400,7 @@ pub async fn read(
             if let Some(s) = spec {
                 c.get_paths = s.reads.clone();
             }
+            c.allow_private = allow_private.to_vec();
             c
         }
         Err(e) => {
@@ -902,10 +904,11 @@ impl PanelRunner {
                     .ok()
                     .and_then(Result::ok);
                 let spec = p.spec.as_deref().and_then(|t| generic::Spec::parse(t).ok());
+                let approved = crate::subs::env_from(lock(&me.db).connection()).allow_private;
                 let outcome = match creds {
                     Some(c) => tokio::select! {
                         () = me.shutdown.cancelled() => None,
-                        o = read(p.kind, &p.origin, p.ca_pem.as_deref(), &c, &mut g.session, spec.as_ref()) => Some(o),
+                        o = read(p.kind, &p.origin, p.ca_pem.as_deref(), &c, &mut g.session, spec.as_ref(), &approved) => Some(o),
                     },
                     None => Some(ReadOutcome {
                         result: Err(PanelError::Refused(

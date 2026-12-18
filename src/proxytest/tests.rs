@@ -30,13 +30,13 @@ fn lab() -> Lab {
     let key = dir.path().join("s.key");
     let l = crate::tls::generate_lab(dir.path(), "127.0.0.1", &cert, &key).unwrap();
     let mut roots = rustls::RootCertStore::empty();
-    for c in rustls_pemfile::certs(&mut std::fs::read(&l.ca_cert).unwrap().as_slice()) {
+    for c in crate::pem::certs(&mut std::fs::read(&l.ca_cert).unwrap().as_slice()) {
         roots.add(c.unwrap()).unwrap();
     }
-    let chain: Vec<_> = rustls_pemfile::certs(&mut std::fs::read(&cert).unwrap().as_slice())
+    let chain: Vec<_> = crate::pem::certs(&mut std::fs::read(&cert).unwrap().as_slice())
         .collect::<Result<_, _>>()
         .unwrap();
-    let k = rustls_pemfile::private_key(&mut std::fs::read(&key).unwrap().as_slice())
+    let k = crate::pem::private_key(&mut std::fs::read(&key).unwrap().as_slice())
         .unwrap()
         .unwrap();
     let server_cfg = rustls::ServerConfig::builder_with_provider(crate::tls::provider())

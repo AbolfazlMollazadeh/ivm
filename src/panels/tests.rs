@@ -43,11 +43,10 @@ async fn start(flavor: Flavor, base: &'static str) -> Running {
         &dir.path().join("s.key"),
     )
     .unwrap();
-    let certs: Vec<_> =
-        rustls_pemfile::certs(&mut std::fs::read(&lab.server_cert).unwrap().as_slice())
-            .collect::<Result<_, _>>()
-            .unwrap();
-    let key = rustls_pemfile::private_key(&mut std::fs::read(&lab.server_key).unwrap().as_slice())
+    let certs: Vec<_> = crate::pem::certs(&mut std::fs::read(&lab.server_cert).unwrap().as_slice())
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let key = crate::pem::private_key(&mut std::fs::read(&lab.server_key).unwrap().as_slice())
         .unwrap()
         .unwrap();
     let cfg = rustls::ServerConfig::builder_with_provider(crate::tls::provider())
@@ -289,6 +288,7 @@ async fn xui_2x_password_flow_reads_distinct_counts() {
         &pw(),
         &mut s,
         None,
+        &lo(),
     )
     .await;
     let snap = o.result.as_ref().expect("read");
@@ -349,6 +349,7 @@ async fn xui_2x_password_flow_reads_distinct_counts() {
         &pw(),
         &mut s,
         None,
+        &lo(),
     )
     .await;
     assert!(o.result.is_ok());
@@ -367,7 +368,8 @@ async fn xui_session_expiry_logs_in_once_and_never_loops() {
             Some(&p.ca_pem),
             &pw(),
             &mut s,
-            None
+            None,
+            &lo()
         )
         .await
         .result
@@ -381,6 +383,7 @@ async fn xui_session_expiry_logs_in_once_and_never_loops() {
         &pw(),
         &mut s,
         None,
+        &lo(),
     )
     .await;
     assert!(o.result.is_ok());
@@ -402,6 +405,7 @@ async fn xui_session_expiry_logs_in_once_and_never_loops() {
         &pw(),
         &mut s,
         None,
+        &lo(),
     )
     .await;
     assert_eq!(o.result.as_ref().unwrap_err(), &PanelError::BadCredentials);
@@ -424,6 +428,7 @@ async fn xui_v3_token_flow_marks_missing_fields_unavailable() {
         &creds,
         &mut s,
         None,
+        &lo(),
     )
     .await;
     let snap = o.result.as_ref().expect("read");
@@ -441,6 +446,7 @@ async fn xui_v3_token_flow_marks_missing_fields_unavailable() {
         &bad,
         &mut Session::default(),
         None,
+        &lo(),
     )
     .await;
     assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
@@ -462,6 +468,7 @@ async fn failures_are_classified() {
         &wrong,
         &mut Session::default(),
         None,
+        &lo(),
     )
     .await;
     assert_eq!(o.result.clone().unwrap_err(), PanelError::BadCredentials);
@@ -475,6 +482,7 @@ async fn failures_are_classified() {
         &pw(),
         &mut Session::default(),
         None,
+        &lo(),
     )
     .await;
     assert_eq!(o.result.unwrap_err().kind(), "unsupported_version");
@@ -486,6 +494,7 @@ async fn failures_are_classified() {
         &pw(),
         &mut Session::default(),
         None,
+        &lo(),
     )
     .await;
     assert_eq!(
@@ -501,6 +510,7 @@ async fn failures_are_classified() {
         &pw(),
         &mut Session::default(),
         None,
+        &lo(),
     )
     .await;
     assert_eq!(o.result.unwrap_err(), PanelError::Redirect);
@@ -513,6 +523,7 @@ async fn failures_are_classified() {
         &pw(),
         &mut Session::default(),
         None,
+        &lo(),
     )
     .await;
     assert_eq!(o.result.unwrap_err().kind(), "unsupported_version");
@@ -529,6 +540,7 @@ async fn marzban_new_and_old_releases() {
         &pw(),
         &mut Session::default(),
         None,
+        &lo(),
     )
     .await;
     let snap = o.result.as_ref().expect("read");
@@ -571,6 +583,7 @@ async fn marzban_new_and_old_releases() {
         &pw(),
         &mut Session::default(),
         None,
+        &lo(),
     )
     .await;
     let snap = o.result.as_ref().expect("read");
@@ -590,6 +603,7 @@ async fn marzban_new_and_old_releases() {
         &Credentials::Token(SecretString::new("stale")),
         &mut Session::default(),
         None,
+        &lo(),
     )
     .await;
     assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
@@ -723,6 +737,12 @@ async fn one_hanging_panel_does_not_delay_another() {
         let o = np.validate().unwrap();
         add(&mut lock(&db), &key, &np, &o, None, UnixMillis(1)).unwrap();
     }
+    crate::settings::put(
+        lock(&db).connection(),
+        crate::subs::SETTING_ALLOW_PRIVATE,
+        &lo(),
+    )
+    .unwrap();
     let runner = PanelRunner::new(db.clone(), key, tokio_util::sync::CancellationToken::new());
     runner.clone().dispatch().await.unwrap();
     let t0 = Instant::now();
@@ -822,6 +842,7 @@ async fn generic_adapter_maps_typed_fields_read_only() {
         &key,
         &mut Session::default(),
         Some(&spec),
+        &lo(),
     )
     .await;
     let s = o.result.as_ref().expect("read");
@@ -871,6 +892,7 @@ async fn generic_adapter_maps_typed_fields_read_only() {
         &Credentials::Token(SecretString::new("nope")),
         &mut Session::default(),
         Some(&spec),
+        &lo(),
     )
     .await;
     assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
@@ -883,6 +905,7 @@ async fn generic_adapter_maps_typed_fields_read_only() {
         &key,
         &mut Session::default(),
         Some(&spec),
+        &lo(),
     )
     .await;
     assert_eq!(o.result.unwrap_err().kind(), "schema_drift");
@@ -966,6 +989,7 @@ async fn alireza_xui_uses_its_own_routes() {
         &pw(),
         &mut Session::default(),
         None,
+        &lo(),
     )
     .await;
     let s = o.result.as_ref().expect("read");
@@ -991,7 +1015,29 @@ async fn alireza_xui_uses_its_own_routes() {
         &pw(),
         &mut Session::default(),
         None,
+        &lo(),
     )
     .await;
     assert!(o.result.is_err());
+}
+
+fn lo() -> Vec<ipnet::IpNet> {
+    vec!["127.0.0.0/8".parse().unwrap()]
+}
+
+#[tokio::test]
+async fn loopback_panels_need_owner_approval() {
+    let p = start(Flavor::Xui2, "/").await;
+    let o = read(
+        PanelKind::ThreeXui,
+        &Origin::parse(&p.url).unwrap(),
+        Some(&p.ca_pem),
+        &pw(),
+        &mut Session::default(),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(o.result.unwrap_err().kind(), "refused");
+    assert!(lock(&p.fake.seen).is_empty(), "nothing was sent");
 }

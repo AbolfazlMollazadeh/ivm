@@ -57,6 +57,59 @@ jobs:
           sha256sum "$RUNNER_TEMP/engine/bin/shoes"
       - run: IVM_SHOES="$RUNNER_TEMP/engine/bin/shoes" cargo test --locked --lib proxytest -- --nocapture
 
+  arm64:
+    name: arm64 cross build (run under QEMU)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --target aarch64-unknown-linux-gnu && rustup default stable
+      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu qemu-user
+      - name: Build release for aarch64
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+        run: cargo build --release --locked --target aarch64-unknown-linux-gnu
+      - name: Run the arm64 binary under QEMU
+        run: |
+          B=target/aarch64-unknown-linux-gnu/release/ivm
+          file "$B" | grep -q 'ARM aarch64'
+          export QEMU_LD_PREFIX=/usr/aarch64-linux-gnu
+          qemu-aarch64 "$B" --version
+          qemu-aarch64 "$B" --config "$RUNNER_TEMP/c.toml" init --state-dir "$RUNNER_TEMP/s"
+          qemu-aarch64 "$B" --config "$RUNNER_TEMP/c.toml" collect-once
+          qemu-aarch64 "$B" --config "$RUNNER_TEMP/c.toml" backup create --out "$RUNNER_TEMP/b.ivmbak"
+          qemu-aarch64 "$B" --config "$RUNNER_TEMP/c.toml" backup verify "$RUNNER_TEMP/b.ivmbak"
+          sha256sum "$B"
+
+  debian:
+    name: Debian 12 compatibility (release binary from Ubuntu 22.04)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --release --locked
+      - name: Run in debian:12 and ubuntu:24.04 containers
+        run: |
+          for img in debian:12 ubuntu:24.04; do
+            docker run --rm -v "$PWD/target/release/ivm:/usr/local/bin/ivm:ro" "$img" sh -ec '
+              ivm --version
+              ivm --config /tmp/c.toml init --state-dir /tmp/s
+              ivm --config /tmp/c.toml collect-once
+              ivm --config /tmp/c.toml status || test $? -eq 4
+              ivm --config /tmp/c.toml backup create --out /tmp/b.ivmbak
+              ivm --config /tmp/c.toml backup verify /tmp/b.ivmbak
+              echo "$0 ok"' "$img"
+          done
+
+  supply-chain:
+    name: dependency review (cargo-deny)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories licenses sources bans
+
   release-build:
     name: release build (${{ matrix.toolchain }})
     runs-on: ubuntu-22.04

@@ -20,6 +20,7 @@ pub mod logging;
 pub mod menu;
 pub mod ops;
 pub mod panels;
+pub mod pem;
 pub mod probes;
 pub mod proxytest;
 pub mod redact;

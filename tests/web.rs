@@ -81,7 +81,7 @@ impl Web {
     fn tls_client(&self) -> Arc<rustls::ClientConfig> {
         let ca = std::fs::read(self.cfg.paths.state_dir.join("tls/lab-ca.pem")).unwrap();
         let mut roots = rustls::RootCertStore::empty();
-        for c in rustls_pemfile::certs(&mut ca.as_slice()) {
+        for c in ivm::pem::certs(&mut ca.as_slice()) {
             roots.add(c.unwrap()).unwrap();
         }
         Arc::new(
@@ -637,15 +637,16 @@ fn panels_api_contract() {
     );
     assert_eq!(r.status, 400);
     assert_eq!(r.json()["error"]["kind"], "invalid_url");
-    // Unreachable panel: a classified failure with a corrective action.
+    // A loopback panel without owner approval is refused before any
+    // connection, with a corrective action (address policy, V04).
     let r = w.req("POST", "/api/v1/panels/test", &h, Some(body));
     assert_eq!(r.status, 422, "{}", r.body);
-    assert_eq!(r.json()["error"]["kind"], "transport");
+    assert_eq!(r.json()["error"]["kind"], "refused");
     assert!(
         r.json()["error"]["action"]
             .as_str()
             .unwrap()
-            .contains("reachable")
+            .contains("allowed network")
     );
     assert!(!r.body.contains("\"p\""), "password echoed: {}", r.body);
     // Saving requires explicit approval and a successful test.

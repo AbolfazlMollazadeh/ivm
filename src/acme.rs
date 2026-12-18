@@ -402,13 +402,13 @@ pub fn install(
     chain_pem: &str,
     key_pem: &SecretString,
 ) -> Result<CertSummary, AcmeError> {
-    let chain: Vec<_> = rustls_pemfile::certs(&mut chain_pem.as_bytes())
+    let chain: Vec<_> = crate::pem::certs(&mut chain_pem.as_bytes())
         .collect::<Result<_, _>>()
         .map_err(|e| tls::TlsError::Parse(e.to_string()))?;
     if chain.is_empty() {
         return Err(tls::TlsError::Parse("empty certificate chain".into()).into());
     }
-    let key = rustls_pemfile::private_key(&mut key_pem.expose().as_bytes())
+    let key = crate::pem::private_key(&mut key_pem.expose().as_bytes())
         .map_err(|e| tls::TlsError::Parse(e.to_string()))?
         .ok_or_else(|| tls::TlsError::Parse("no private key".into()))?;
     let (_, summary) = tls::verify(chain, key, &cfg.web.public_host, UnixMillis::now())?;

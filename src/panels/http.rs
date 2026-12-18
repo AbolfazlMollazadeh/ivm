@@ -158,6 +158,8 @@ pub struct Client {
     pub get_paths: Vec<String>,
     /// Generic adapter: API token in a named header.
     pub api_header: Option<(String, SecretString)>,
+    /// Owner-approved internal ranges; others private/loopback are refused.
+    pub allow_private: Vec<ipnet::IpNet>,
     pub cookie: Option<SecretString>,
     pub bearer: Option<SecretString>,
     pub log: Vec<OpRecord>,
@@ -172,7 +174,7 @@ impl Client {
         let roots = match ca_pem {
             Some(pem) => {
                 let mut store = rustls::RootCertStore::empty();
-                for c in rustls_pemfile::certs(&mut pem.as_bytes()) {
+                for c in crate::pem::certs(&mut pem.as_bytes()) {
                     let c = c.map_err(|e| PanelError::InvalidUrl(format!("CA file: {e}")))?;
                     store
                         .add(c)
@@ -198,6 +200,7 @@ impl Client {
             allow,
             get_paths: Vec::new(),
             api_header: None,
+            allow_private: Vec::new(),
             cookie: None,
             bearer: None,
             log: Vec::new(),
@@ -351,10 +354,10 @@ impl Client {
                 .collect();
         let first = addrs
             .iter()
-            .find(|a| !crate::probes::forbidden(&a.ip()))
+            .find(|a| crate::proxytest::allowed_with(&a.ip(), &self.allow_private))
             .copied();
         first.ok_or_else(|| {
-            PanelError::Refused("the panel address resolves only to forbidden addresses".into())
+            PanelError::Refused("the panel address is private, loopback or forbidden; approve its range under Settings first".into())
         })
     }
 }

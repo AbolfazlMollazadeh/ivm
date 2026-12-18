@@ -88,7 +88,7 @@ pub fn load_pem(
     key_path: &Path,
 ) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), TlsError> {
     let cert_pem = read(cert_path)?;
-    let chain: Vec<CertificateDer<'static>> = rustls_pemfile::certs(&mut cert_pem.as_slice())
+    let chain: Vec<CertificateDer<'static>> = crate::pem::certs(&mut cert_pem.as_slice())
         .collect::<Result<_, _>>()
         .map_err(|e| TlsError::Parse(e.to_string()))?;
     if chain.is_empty() {
@@ -97,7 +97,7 @@ pub fn load_pem(
         });
     }
     let key_pem = zeroize::Zeroizing::new(read(key_path)?);
-    let key = rustls_pemfile::private_key(&mut key_pem.as_slice())
+    let key = crate::pem::private_key(&mut key_pem.as_slice())
         .map_err(|e| TlsError::Parse(e.to_string()))?
         .ok_or_else(|| TlsError::NoKey {
             path: key_path.to_path_buf(),
@@ -210,7 +210,7 @@ pub fn load_and_verify(
 pub fn not_before_ms(cert: &Path) -> Option<i64> {
     use x509_parser::prelude::*;
     let pem = std::fs::read(cert).ok()?;
-    let der = rustls_pemfile::certs(&mut pem.as_slice()).next()?.ok()?;
+    let der = crate::pem::certs(&mut pem.as_slice()).next()?.ok()?;
     let (_, x) = X509Certificate::from_der(der.as_ref()).ok()?;
     Some(x.validity().not_before.timestamp() * 1000)
 }
