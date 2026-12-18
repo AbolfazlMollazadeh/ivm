@@ -33,7 +33,7 @@ jobs:
           - { toolchain: stable, os: ubuntu-24.04 }
           - { toolchain: stable, os: ubuntu-22.04 }
           # Proposed minimum supported Rust (E01).
-          - { toolchain: "1.85.0", os: ubuntu-24.04 }
+          - { toolchain: "1.89.0", os: ubuntu-24.04 }
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal
@@ -116,7 +116,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        toolchain: [stable, "1.85.0"]
+        toolchain: [stable, "1.89.0"]
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal

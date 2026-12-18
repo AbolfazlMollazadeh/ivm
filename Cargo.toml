@@ -2,7 +2,7 @@
 name = "ivm"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 license = "AGPL-3.0-only"
 description = "IVM (Intelligent VPN Monitor): a self-hosted monitor for a Linux mother server, network paths, read-only VPN panels and subscriptions."
 readme = "README.md"
@@ -19,7 +19,7 @@ clap = { version = "4.5", features = ["derive"] }
 chacha20poly1305 = "0.10"
 getrandom = "0.2"
 regex = "1"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

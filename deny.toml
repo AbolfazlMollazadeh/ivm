@@ -7,18 +7,8 @@ all-features = false
 # Unmaintained crates are reviewed case by case; vulnerabilities fail.
 unmaintained = "workspace"
 yanked = "deny"
-# Each ignore needs a reachability analysis and an owner decision; see
-# docs/SECURITY-REVIEW.md. Both fixes need Rust >= 1.88/1.89, above the
-# approved minimum 1.85, so they wait for the owner's MSRV decision.
-ignore = [
-  # time < 0.3.47: stack exhaustion only when parsing RFC 2822 text. IVM never
-  # parses RFC 2822 (it only formats RFC 3339). Not reachable.
-  { id = "RUSTSEC-2026-0009", reason = "RFC 2822 parsing is not used; fix needs Rust 1.88 (owner decision pending)" },
-  # Bundled SQLite < 3.54: needs a crafted database + -wal pair opened by
-  # IVM. IVM opens only its own 0700 state directory, and backup restore
-  # deletes -wal/-shm before swapping the database. Low; fix needs Rust 1.89.
-  { id = "RUSTSEC-2026-0459", reason = "local-only, state dir is private, restore drops -wal; fix needs Rust 1.89 (owner decision pending)" },
-]
+# No ignores: every advisory must be fixed or analyzed here with an owner decision.
+ignore = []
 
 [licenses]
 # IVM is AGPL-3.0-only; every dependency must be compatible with it.
