@@ -17,6 +17,11 @@
 //! clients for Hysteria2 and TUIC v5 (QUIC). WireGuard has no engine yet and
 //! reports an explicit unsupported result.
 
+// Stage functions return the final, fully described test result as their
+// error; it is produced once per test, not on a hot path, so boxing it
+// would only add an allocation.
+#![allow(clippy::result_large_err)]
+
 pub mod quic;
 pub mod shoes;
 
