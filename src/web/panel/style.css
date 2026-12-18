@@ -312,3 +312,30 @@ dialog{padding:18px;max-height:90dvh}
 
 /* IVM integration: header link styled like the icon tools */
 .tools a.icon{display:inline-grid;place-items:center;height:42px;text-decoration:none}
+/* IVM integration: panel connections (same palette and radii as the design) */
+.full{grid-column:1/-1}
+.ivmx h2{margin-bottom:6px}
+.ivm-form{display:grid;gap:14px}
+.ivm-form label{display:grid;gap:6px;font-size:.9rem;color:var(--muted)}
+.ivm-form label.inline{display:flex;align-items:center;gap:8px;color:var(--text)}
+.ivm-form fieldset{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:8px 18px}
+.ivm-form legend{font-size:.9rem;color:var(--muted);margin-bottom:6px}
+.ivm-form input:not([type=radio]),.ivm-form select,.ivm-form textarea{background:var(--lift);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;min-height:44px;width:100%;max-width:100%}
+.ivm-form textarea{font-family:ui-monospace,monospace;font-size:.8rem;resize:vertical}
+.ivm-form input:focus-visible,.ivm-form select:focus-visible,.ivm-form textarea:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
+.ivm-form small{color:var(--dim);font-size:.8rem}
+.ivm-form input[type=radio]{accent-color:var(--gold)}
+.ivmx .controls button:not(.primary){border:1px solid var(--line);border-radius:12px;padding:10px 16px;min-height:44px;background:transparent;color:var(--text)}
+.ivmx .controls button:not(.primary):hover{background:var(--lift)}
+.ivm-kv{display:grid;grid-template-columns:minmax(120px,max-content) 1fr;gap:6px 18px;margin:8px 0;font-size:.9rem}
+.ivm-kv dt{color:var(--muted)}
+.ivm-kv dd{margin:0;overflow-wrap:anywhere}
+.ivm-kv dd small{display:block;color:var(--dim);font-size:.78rem}
+.ivm-panel{border-top:1px solid var(--line);padding:16px 0 4px}
+.ivm-panel:first-of-type{border-top:0}
+.ivm-panel .between{gap:12px;flex-wrap:wrap}
+.ivm-more summary,.ivm-cat summary{cursor:pointer;color:var(--muted);font-size:.875rem;padding:8px 0;min-height:44px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ivm-more ul,.ivmx ul{margin:0 0 8px 18px;color:var(--muted);font-size:.85rem;line-height:1.6}
+.ivm-cat details{border-top:1px solid var(--line)}
+.ivm-warn{color:var(--bad)}
+.ivmx code{font-size:.8rem;color:var(--gold2);overflow-wrap:anywhere}

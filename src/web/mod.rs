@@ -8,6 +8,7 @@ mod api;
 mod assets;
 mod monitor;
 mod panel;
+mod panels_api;
 
 pub use api::{AppState, router};
 

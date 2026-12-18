@@ -64,6 +64,8 @@ pub fn maintenance_job(db: Arc<Mutex<Db>>) -> JobFn {
         Box::pin(async move {
             let r = tokio::task::spawn_blocking(move || {
                 let mut g = lock(&db);
+                crate::panels::prune(g.connection(), UnixMillis::now())
+                    .map_err(|e| JobError(e.to_string()))?;
                 history::maintain(g.connection_mut(), UnixMillis::now(), 50)
                     .map(|_| ())
                     .map_err(|e| JobError(e.to_string()))
