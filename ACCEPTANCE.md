@@ -165,3 +165,20 @@ with synthetic data. **No authorized live panel was read.** Evidence:
 | T02/T03 | 3X-UI 2.x (session) and v3 (scoped Bearer token) | FIXTURE-TESTED | `xui_*` tests | Authorized live read per release line |
 | T07 | Marzban, new and old releases (optional per-status counts, sudo-only nodes) | FIXTURE-TESTED | `marzban_new_and_old_releases` | Authorized live read |
 | T01, T04-T06, T08-T13 | Explicit "no adapter" with missing evidence and next action | NOT IMPLEMENTED | catalog | See next actions |
+
+## Phase 5 evidence: subscriptions and per-configuration proof
+
+Sandbox host. `IVM_SHOES=… cargo test --locked --features test-hooks`
+(125 unit, 10 CLI, 3 panic, 11 web: pass) including the controlled interop
+run against independent `shoes` servers; `tests/browser/subs.mjs` 12/12
+against the real build. CI job `protocol interop` builds the pinned engine.
+**No customer or production feed was used.** Evidence:
+`docs/evidence/phase-5/`, engine disclosure `docs/ENGINE.md`.
+
+| ID | Expected observable result | Level | Evidence | Blocker / next check |
+|----|----------------------------|-------|----------|----------------------|
+| V01 | URL-only add (validated by a real fetch+parse, nothing stored on failure); HTTPS only, certificate checks, deadline, size limit, ≤3 HTTPS redirects re-checked by policy; plain and base64 feeds; size/record/field limits; opaque identities and dedupe; atomic reconcile (added/returned/removed/unchanged); removed items keep history; failed or empty refresh never erases membership; refresh age and parse issues shown; URL sealed | INTEGRATION-TESTED | `subs::tests`, `fetch::tests::urls`, `subs.mjs` | JSON/Clash formats reported as unsupported |
+| V02 | 9 families parsed with transport/security/flow; unsupported variants explicit (alterId, encryption, plugins, port hopping, gRPC…); insecure flags preserved and reported | FIXTURE-TESTED | `parse::tests` | - |
+| V03 | Stages with distinct outcomes; policy-checked resolution; transport connect; tunnel; HTTPS through the tunnel with per-test nonce (echo binding); teardown; healthy only after verified traffic; broken tunnel cannot reach the destination; unobservable timings stay unknown | INTEGRATION-TESTED (controlled) for VLESS(TLS), VMess(TCP, WS), Trojan, Shadowsocks, SOCKS5, HTTP, Hysteria2, TUIC | `proxytest::tests` | WireGuard: no engine (explicit unsupported). Live servers: not tested |
+| V03 views | Anonymized label, protocol, transport, last success/attempt, failed stage, latency, availability, coverage, recovery; no URLs, UUIDs, keys or remarks in views, API or logs | INTEGRATION-TESTED | `subs.mjs`, `reconcile_adds_removes_returns_and_seals` | - |
+| V04 | Engine disclosure, pinned version, resource limits, parent-death kill, cleanup, orphan reaping; address policy (metadata always refused; private only by owner approval) | INTEGRATION-TESTED | `docs/ENGINE.md`, `policy_and_unsupported_results_are_explicit` | Packaging of the engine into the .deb (Phase 8) |

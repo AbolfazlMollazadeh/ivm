@@ -29,8 +29,18 @@ English/Persian.
 * Remaining for Phase 4: research and adapters for T01, T04-T06, T08-T12,
   the constrained generic adapter (T13), authorized live reads.
 
+## Phase 5 (branch `phase-5/subscriptions`, based on #9)
+* `src/subs/` (parse, fetch, store, `SubRunner`), `src/proxytest/` (stages
+  2-5, `shoes` worker, own Hysteria2/TUIC clients), `src/settings.rs`,
+  migration 5, `/api/v1/subscriptions…`, `/api/v1/settings/test-destination`,
+  `/api/v1/settings/internal-ranges`, UI `src/web/panel/subs.js`.
+* Engine for local runs: `cargo install shoes --version 0.3.2 --locked --root /tmp/engine/root`
+  then `IVM_SHOES=/tmp/engine/root/bin/shoes`.
+* Remaining Phase 5: WireGuard engine (boringtun + userspace TCP), Hysteria2
+  obfs/pinning, packaging the engine.
+
 ## Next
-0. PR #7 (ACME Pebble run) is open separately.
+0. PR #9 must be merged first: PR #8 landed on `phase-7/web-panel`, not main.
 1. Pebble ACME run (owner authorized isolated local runs): Pebble v2.7.0 is
    built at /tmp/pebble-bin (source /tmp/pebble; rebuild with Go if the
    sandbox was reset). Record issuance, `ivm tls renew --force`, rollback and

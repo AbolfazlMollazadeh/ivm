@@ -1,0 +1,67 @@
+{
+  "base": "https://127.0.0.1:17787",
+  "browser": "Chrome (Playwright, headless)",
+  "engine": "shoes 0.3.2 (server and worker)",
+  "results": [
+    {
+      "name": "owner-approved internal range accepted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "tests wait until a destination is approved",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "feed fetched and parsed (2 configurations, 1 unparsed line)",
+      "ok": true,
+      "detail": "Added 2 configuration(s) (base64), 1 line(s) could not be parsed."
+    },
+    {
+      "name": "labels are anonymized",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "working configuration verified end to end",
+      "ok": true,
+      "detail": "destination hits 1"
+    },
+    {
+      "name": "broken configuration fails closed at transport stage",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "certificate-not-verified flag shown for insecure configuration",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "API never returns feed URL, credentials or remarks",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "home service health counts verified configurations",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "empty feed keeps the previous configurations",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no page errors (CSP-clean)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "subscriptions page: no horizontal page overflow at 390px",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

@@ -214,6 +214,14 @@ impl Engine {
             run: crate::jobs::TargetRunner::new(self.db.clone(), shutdown.clone()).job(),
         });
         s.add(JobSpec {
+            id: TaskId::new("subs.dispatch").expect("static id"),
+            interval: Duration::from_secs(5),
+            offset: Duration::from_millis(1250),
+            deadline: Duration::from_secs(4),
+            run: crate::subs::SubRunner::new(self.db.clone(), self._key.clone(), shutdown.clone())
+                .job(),
+        });
+        s.add(JobSpec {
             id: TaskId::new("panels.dispatch").expect("static id"),
             interval: Duration::from_secs(5),
             offset: Duration::from_millis(750),
@@ -385,9 +393,12 @@ impl Status {
 /// engine is running; freshness tells the operator if collection stalled.
 pub fn status(cfg: &Config) -> Result<Status, AppError> {
     let db = Db::open(&cfg.database_path(), OpenMode::ReadOnly)?;
-    let now = UnixMillis::now();
     let latest = db.latest_observation(uptime::KIND, "host")?;
     let good = db.last_good_observation(uptime::KIND, "host")?;
+    // Read the clock after the rows: a sample committed by the running
+    // engine between "now" and the query would otherwise look like it came
+    // from the future and be reported as clock skew.
+    let now = UnixMillis::now();
     let freshness = Freshness::classify(
         good.as_ref().map(|o| o.observed_at),
         now,
