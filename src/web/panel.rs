@@ -1,0 +1,287 @@
+//! The black-and-gold dashboard (design/web-panel) served from the Rust app,
+//! and the snapshot contract its live.js adapter reads.
+//!
+//! Every field comes from stored observations. Fields IVM cannot observe yet
+//! (online users, panels, feeds, Telegram delivery, open incidents) are sent
+//! as null / [] / "unknown", never as zero or "ok".
+
+use super::api::{AppState, err};
+use crate::analysis::{self, Sustain};
+use crate::domain::UnixMillis;
+use axum::Json;
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Redirect, Response};
+use rusqlite::{Connection, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+macro_rules! asset {
+    ($name:ident, $file:literal, $mime:literal) => {
+        pub async fn $name() -> impl IntoResponse {
+            (
+                [(header::CONTENT_TYPE, $mime)],
+                include_bytes!(concat!("panel/", $file)).as_slice(),
+            )
+        }
+    };
+}
+
+asset!(style, "style.css", "text/css; charset=utf-8");
+asset!(graphics, "graphics.js", "text/javascript; charset=utf-8");
+asset!(live, "live.js", "text/javascript; charset=utf-8");
+asset!(app, "app.js", "text/javascript; charset=utf-8");
+asset!(session_js, "session.js", "text/javascript; charset=utf-8");
+asset!(font, "en.woff", "font/woff");
+asset!(font_bold, "en-bold.woff", "font/woff");
+asset!(probe, "probe.txt", "text/plain; charset=utf-8");
+asset!(license, "Manrope-OFL.txt", "text/plain; charset=utf-8");
+
+/// `/`: the dashboard for a signed-in operator, otherwise the sign-in page.
+pub async fn dashboard(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if st.require(&headers, false).await.is_err() {
+        return Redirect::to("/login").into_response();
+    }
+    (
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        include_str!("panel/index.html"),
+    )
+        .into_response()
+}
+
+#[derive(Deserialize)]
+pub struct OverviewQuery {
+    range: Option<u32>,
+}
+
+/// Points per resource array (the adapter keeps the last 30).
+const POINTS: i64 = 30;
+
+fn bucketed(
+    conn: &Connection,
+    kind: &str,
+    subject: &str,
+    from: i64,
+    to: i64,
+) -> rusqlite::Result<Vec<Option<f64>>> {
+    let step = ((to - from) / POINTS).max(1);
+    let mut out = vec![(0.0, 0u32); POINTS as usize];
+    let mut st = conn.prepare(
+        "SELECT x.ts_ms, x.value FROM samples x JOIN series s ON s.id = x.series_id
+         WHERE s.kind = ?1 AND s.subject = ?2 AND x.ts_ms >= ?3 AND x.ts_ms <= ?4 AND x.value IS NOT NULL",
+    )?;
+    let rows = st.query_map(params![kind, subject, from, to], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))
+    })?;
+    for r in rows {
+        let (t, v) = r?;
+        let i = (((t - from) / step) as usize).min(POINTS as usize - 1);
+        out[i].0 += v;
+        out[i].1 += 1;
+    }
+    // Missing buckets stay null; they are never filled or counted as zero.
+    Ok(out
+        .into_iter()
+        .map(|(s, n)| (n > 0).then(|| s / f64::from(n)))
+        .collect())
+}
+
+fn latest_value(
+    conn: &Connection,
+    kind: &str,
+    subject: &str,
+) -> rusqlite::Result<Option<(i64, f64)>> {
+    use rusqlite::OptionalExtension;
+    conn.query_row(
+        "SELECT x.ts_ms, x.value FROM samples x JOIN series s ON s.id = x.series_id
+         WHERE s.kind = ?1 AND s.subject = ?2 AND x.value IS NOT NULL ORDER BY x.ts_ms DESC LIMIT 1",
+        params![kind, subject],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+}
+
+/// Receive/transmit in Mbps, summed over physical interfaces only (virtual
+/// interfaces, bridges' members and loopback would double count).
+fn traffic(conn: &Connection, from: i64) -> rusqlite::Result<Vec<Value>> {
+    let mut st = conn.prepare(
+        "SELECT x.ts_ms, s.kind, SUM(x.value), COUNT(x.value), COUNT(*) FROM samples x JOIN series s ON s.id = x.series_id
+         WHERE s.kind IN ('host.net.rx_bps', 'host.net.tx_bps') AND s.subject LIKE '%|physical' AND x.ts_ms >= ?1
+         GROUP BY x.ts_ms, s.kind ORDER BY x.ts_ms",
+    )?;
+    let mut by_ts: std::collections::BTreeMap<i64, (Option<f64>, Option<f64>)> = Default::default();
+    let rows = st.query_map([from], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, Option<f64>>(2)?,
+            r.get::<_, i64>(3)?,
+            r.get::<_, i64>(4)?,
+        ))
+    })?;
+    for r in rows {
+        let (t, k, sum, valid, all) = r?;
+        // A partial sum (some interfaces missing) is not a total: null.
+        let v = (valid == all)
+            .then_some(sum)
+            .flatten()
+            .map(|b| b * 8.0 / 1_000_000.0);
+        let e = by_ts.entry(t).or_default();
+        if k.ends_with("rx_bps") {
+            e.0 = v
+        } else {
+            e.1 = v
+        }
+    }
+    let all: Vec<Value> = by_ts
+        .into_iter()
+        .map(|(t, (rx, tx))| json!({ "at": t, "rx": rx, "tx": tx }))
+        .collect();
+    Ok(all[all.len().saturating_sub(400)..].to_vec())
+}
+
+/// RTT and loss from the first enabled ICMP target (host ICMP evidence).
+/// Latency and loss series, oldest first; `None` marks an unknown result.
+type Series = Vec<Option<f64>>;
+
+fn icmp(conn: &Connection, from: i64) -> rusqlite::Result<(Series, Series)> {
+    let mut st = conn.prepare(
+        "SELECT c.outcome, c.rtt_avg_ms, c.sent, c.received FROM check_results c JOIN targets t ON t.id = c.target_id
+         WHERE t.protocol = 'icmp' AND t.enabled = 1 AND c.ts_ms >= ?1
+           AND t.id = (SELECT MIN(id) FROM targets WHERE protocol = 'icmp' AND enabled = 1)
+         ORDER BY c.ts_ms DESC LIMIT 30",
+    )?;
+    let mut ping = Vec::new();
+    let mut loss = Vec::new();
+    let rows = st.query_map([from], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, Option<f64>>(1)?,
+            r.get::<_, Option<i64>>(2)?,
+            r.get::<_, Option<i64>>(3)?,
+        ))
+    })?;
+    for r in rows {
+        let (outcome, rtt, sent, recv) = r?;
+        // "unknown" (e.g. no ICMP permission) is a gap, not a measurement.
+        if outcome == "unknown" {
+            ping.push(None);
+            loss.push(None);
+            continue;
+        }
+        ping.push(rtt);
+        loss.push(match (sent, recv) {
+            (Some(s), Some(r)) if s > 0 => crate::probes::loss_pct(s as u32, r as u32),
+            _ => None,
+        });
+    }
+    ping.reverse();
+    loss.reverse();
+    Ok((ping, loss))
+}
+
+/// Down/recover transitions of checks over the last day, newest first.
+fn events(conn: &Connection, now: i64) -> rusqlite::Result<Vec<Value>> {
+    let mut st = conn.prepare(
+        "SELECT t.name, c.family, c.ts_ms, c.outcome FROM check_results c JOIN targets t ON t.id = c.target_id
+         WHERE c.ts_ms >= ?1 AND c.outcome != 'unknown' ORDER BY c.target_id, c.family, c.slot_start_ms",
+    )?;
+    let mut out = Vec::new();
+    let mut prev: Option<(String, String, String)> = None;
+    let rows = st.query_map([now - 86_400_000], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, String>(3)?,
+        ))
+    })?;
+    for r in rows {
+        let (name, fam, at, outcome) = r?;
+        if let Some((pn, pf, po)) = &prev {
+            if *pn == name && *pf == fam && *po != outcome {
+                let kind = if outcome == "ok" { "recover" } else { "down" };
+                out.push(json!({ "name": format!("{name} ({fam})"), "kind": kind, "at": at }));
+            }
+        }
+        prev = Some((name, fam, outcome));
+    }
+    out.sort_by_key(|e| std::cmp::Reverse(e["at"].as_i64().unwrap_or(0)));
+    out.truncate(20);
+    Ok(out)
+}
+
+pub async fn overview(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<OverviewQuery>,
+) -> Response {
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    let range = q.range.unwrap_or(300);
+    if ![60, 300, 3600].contains(&range) {
+        return err(StatusCode::BAD_REQUEST, "bad_range");
+    }
+    let interval = i64::try_from(st.cfg().collection.host_interval_secs).unwrap_or(10);
+    let host = st.cfg().observer.label.clone();
+    let r = st
+        .with_db(move |db| -> rusqlite::Result<Option<Value>> {
+            let c = db.connection();
+            let now = UnixMillis::now().0;
+            let from = now - i64::from(range) * 1000;
+            let Some((at, _)) = latest_value(c, "host.cpu.count", "cpu")? else {
+                return Ok(None); // no observation yet: nothing to show as "live"
+            };
+            let cpu = bucketed(c, "host.cpu.util", "cpu", from, now)?;
+            let ram: Vec<Option<f64>> = bucketed(c, "host.mem.available_pct", "memory", from, now)?.into_iter().map(|v| v.map(|a| 100.0 - a)).collect();
+            let (ping, loss) = icmp(c, from)?;
+            let recs = analysis::capacity(c, UnixMillis(now), interval)?;
+            let sustained = recs.iter().any(|r| r.assessment.state == Sustain::Sustained);
+            let failing: i64 = c.query_row(
+                "SELECT COUNT(*) FROM check_results c JOIN targets t ON t.id = c.target_id
+                 WHERE t.enabled = 1 AND c.outcome = 'failed' AND c.ts_ms >= ?1
+                   AND c.slot_start_ms = (SELECT MAX(slot_start_ms) FROM check_results WHERE target_id = c.target_id AND family = c.family)",
+                [now - 3 * 3_600_000],
+                |r| r.get(0),
+            )?;
+            let uptime: Option<f64> = c
+                .query_row(
+                    "SELECT value FROM observations WHERE kind = 'host.uptime' AND value IS NOT NULL ORDER BY observed_at_ms DESC LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .ok();
+            Ok(Some(json!({
+                "at": at,
+                "interval": interval,
+                "range": range,
+                "host": host,
+                "status": if sustained || failing > 0 { "warning" } else { "ok" },
+                "online": Value::Null,
+                "uptime": uptime,
+                "disk": latest_value(c, "host.fs.used_pct", "/")?.map(|v| v.1),
+                "cpu": cpu,
+                "ram": ram,
+                "ping": ping,
+                "loss": loss,
+                "history": traffic(c, from)?,
+                "panels": [],
+                "feeds": [],
+                "events": events(c, now)?,
+                "telegram": "unknown",
+                "capacity": if sustained { "warning" } else { "ok" },
+                "alerts": Value::Null,
+                "evidence": {
+                    "real": ["at", "interval", "uptime", "disk", "cpu", "ram", "ping", "loss", "history", "events", "capacity", "status"],
+                    "not_available": ["online", "panels", "feeds", "telegram", "alerts"]
+                }
+            })))
+        })
+        .await;
+    match r {
+        Some(Ok(Some(v))) => Json(v).into_response(),
+        Some(Ok(None)) => err(StatusCode::SERVICE_UNAVAILABLE, "no_samples_yet"),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}

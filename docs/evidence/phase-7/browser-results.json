@@ -1,0 +1,131 @@
+{
+  "base": "https://127.0.0.1:17780",
+  "browser": "Chrome (Playwright, headless)",
+  "results": [
+    {
+      "name": "label \"Access PIN\" bound to the logical input",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "six cells",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "masked dot flies from key to cell",
+      "ok": true,
+      "detail": "max concurrent dots 5"
+    },
+    {
+      "name": "cells show no digits while masked",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "exactly one login request on digit six",
+      "ok": true,
+      "detail": "requests 1"
+    },
+    {
+      "name": "sign-in lands on the black-and-gold dashboard",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no token in localStorage",
+      "ok": true,
+      "detail": "{}"
+    },
+    {
+      "name": "session cookie is HttpOnly, Secure, SameSite=Strict",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no page errors (CSP-clean)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logout returns to the sign-in page",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "wrong PIN scatters six masked glyphs",
+      "ok": true,
+      "detail": "glyphs 6"
+    },
+    {
+      "name": "after rejection: cleared, focused, particles cleaned up",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "wrong PIN: exactly one request",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "7-digit paste refused without truncation",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Persian digits paste fills all six and signs in once",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sign-in is English and LTR",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no language toggle and no Arabic-script text",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "phone: native keyboard suppressed when on-screen keypad is used",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "reduced motion: no flying dots",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "server limits after at most five failures",
+      "ok": true,
+      "detail": "limited on attempt 5"
+    },
+    {
+      "name": "429 explains the wait and SSH recovery",
+      "ok": true,
+      "detail": "Too many attempts. Try again in 14 m 52 s. To recover now, run sudo ivm auth reset over SSH."
+    },
+    {
+      "name": "429 does not play the wrong-PIN animation",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "inputs disabled while limited",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "offline: distinct message, no wrong animation, cleared",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "server error: distinct message",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

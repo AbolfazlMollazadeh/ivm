@@ -7,6 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <title>IVM</title>
 <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/en-bold.woff" as="font" type="font/woff" crossorigin>
 <link rel="stylesheet" href="/assets/app.css">
 <script src="/assets/app.js" defer></script>
 <script src="/assets/monitor.js" defer></script>
@@ -42,7 +43,6 @@
     </div>
   </section>
   <footer class="prefs">
-    <button type="button" class="link-btn" data-action="lang">فارسی</button>
     <button type="button" class="link-btn" data-action="theme" data-i18n="theme.system">Theme: system</button>
   </footer>
   <div class="particles" id="particles" aria-hidden="true"></div>
@@ -50,7 +50,7 @@
 
 <div id="app-view" class="app-view" hidden>
   <header class="topbar">
-    <div class="wordmark small" aria-hidden="true">IVM</div>
+    <a class="wordmark small" href="/" aria-label="IVM dashboard">IVM</a>
     <nav aria-label="Primary" id="nav">
       <a href="#overview" data-page="overview" data-i18n="nav.overview">Overview</a>
       <a href="#server" data-page="server" data-i18n="nav.server">Server &amp; Network</a>

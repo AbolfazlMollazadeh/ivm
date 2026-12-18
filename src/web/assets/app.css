@@ -1,14 +1,16 @@
+@font-face { font-family: Manrope; src: url(/en.woff) format("woff"); font-weight: 400 550; font-display: swap; }
+@font-face { font-family: Manrope; src: url(/en-bold.woff) format("woff"); font-weight: 600 950; font-display: swap; }
 /* IVM — original styles. No external fonts or assets. */
 :root {
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Vazirmatn", Tahoma, sans-serif;
+  --font: Manrope, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   --radius: 14px;
   --t: 220ms;
 }
 html[data-theme="dark"] {
-  --bg: #0b1017; --bg2: #101823; --card: #141e2b; --line: #23324a; --text: #e6edf6; --muted: #93a3b8;
-  --accent: #3fb6c9; --accent2: #5b8def; --glow: rgba(63, 182, 201, .45); --bad: #ef6f6c; --warn: #e5b45a; --ok: #49c28a;
-  --cell: #0f1823;
+  --bg: #090a0d; --bg2: #121318; --card: #101116; --line: #24262e; --text: #f4f4f2; --muted: #8d8f98;
+  --accent: #ffbf24; --accent2: #ffd56a; --glow: rgba(255, 191, 36, .35); --bad: #ff6b5e; --warn: #ffbf24; --ok: #3fd07a;
+  --cell: #0d0e12;
 }
 html[data-theme="light"] {
   --bg: #eef2f7; --bg2: #e3e9f1; --card: #ffffff; --line: #cfd8e3; --text: #142031; --muted: #5a6b80;
@@ -30,7 +32,7 @@ body {
 .noscript { padding: 2rem; text-align: center; }
 
 .wordmark { font-weight: 800; letter-spacing: .32em; font-size: 1.6rem; text-align: center; padding-left: .32em;
-  background: linear-gradient(90deg, var(--accent), var(--accent2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  color: var(--accent); text-decoration: none; }
 .wordmark.small { font-size: 1.05rem; text-align: start; }
 
 /* ---------------------------------------------------------------- login */
@@ -149,4 +151,4 @@ details summary { cursor: pointer; color: var(--accent); margin-top: .8rem; }
 .form .check-row { grid-column: 1 / -1; display: flex; gap: .5rem; align-items: center; color: var(--text); }
 .form .row { grid-column: 1 / -1; justify-content: flex-start; }
 .form .status { grid-column: 1 / -1; text-align: start; }
-button.primary { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: .55rem 1rem; font: inherit; font-weight: 600; cursor: pointer; }
+button.primary { background: var(--accent); color: #090a0d; border: 0; border-radius: 8px; padding: .55rem 1rem; font: inherit; font-weight: 600; cursor: pointer; }
