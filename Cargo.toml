@@ -1,0 +1,51 @@
+[package]
+name = "ivm"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "AGPL-3.0-only"
+description = "IVM (Intelligent VPN Monitor): a self-hosted monitor for a Linux mother server, network paths, read-only VPN panels and subscriptions."
+readme = "README.md"
+publish = false
+
+[features]
+default = []
+# Test-only hooks (for example a deliberately panicking job). Never enabled in
+# release builds; CI builds the release binary without this feature.
+test-hooks = []
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+chacha20poly1305 = "0.10"
+getrandom = "0.2"
+regex = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+time = { version = "0.3", features = ["formatting", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal", "sync"] }
+tokio-util = "0.7"
+toml = "0.8"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+zeroize = "1"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal", "sync", "test-util"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "unwind"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unwrap_used = "warn"
