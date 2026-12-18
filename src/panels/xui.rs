@@ -150,10 +150,59 @@ fn check(status: u16, what: &str) -> Result<(), PanelError> {
     }
 }
 
+/// Route layout of a 3X-UI-family panel.
+pub struct Routes {
+    pub list: &'static str,
+    pub onlines: &'static str,
+    pub status: &'static str,
+    pub name: &'static str,
+}
+
+pub const ROUTES_3XUI: Routes = Routes {
+    list: "panel/api/inbounds/list",
+    onlines: "panel/api/inbounds/onlines",
+    status: "panel/api/server/status",
+    name: "3X-UI",
+};
+
+/// alireza0/x-ui documents `/xui/API/inbounds/` (list), `/xui/API/inbounds/onlines`
+/// and `/xui/API/server/status` with the same session login and inbound model.
+pub const ROUTES_ALIREZA: Routes = Routes {
+    list: "xui/API/inbounds/",
+    onlines: "xui/API/inbounds/onlines",
+    status: "xui/API/server/status",
+    name: "Alireza X-UI",
+};
+
+pub const ALLOWED_ALIREZA: &[Allowed] = &[
+    Allowed {
+        method: "POST",
+        path: "login",
+        semantics: "documented session sign-in; creates only a login session",
+    },
+    Allowed {
+        method: "GET",
+        path: "xui/API/inbounds/",
+        semantics: "read inbounds and per-client counters",
+    },
+    Allowed {
+        method: "POST",
+        path: "xui/API/inbounds/onlines",
+        semantics: "documented read of online client emails; changes nothing",
+    },
+    Allowed {
+        method: "GET",
+        path: "xui/API/server/status",
+        semantics: "read panel host status",
+    },
+];
+
 pub async fn collect(c: &mut Client) -> Result<Snapshot, PanelError> {
-    let r = c
-        .send("GET", "panel/api/inbounds/list", Body::Empty)
-        .await?;
+    collect_routes(c, &ROUTES_3XUI).await
+}
+
+pub async fn collect_routes(c: &mut Client, routes: &Routes) -> Result<Snapshot, PanelError> {
+    let r = c.send("GET", routes.list, Body::Empty).await?;
     check(r.status.as_u16(), "the inbound list")?;
     let env: Envelope<Vec<Inbound>> = json(&r.body, "inbound list")?;
     if !env.success {
@@ -200,24 +249,26 @@ pub async fn collect(c: &mut Client) -> Result<Snapshot, PanelError> {
     snap.traffic = Some(Traffic {
         up_bytes: up,
         down_bytes: down,
-        scope: "sum of inbound counters since their last reset in 3X-UI".into(),
+        scope: format!(
+            "sum of inbound counters since their last reset in {}",
+            routes.name
+        ),
     });
-    snap.unavailable.push(
-        "on_hold: 3X-UI has no on-hold status (delayed-start clients count as active)".into(),
-    );
+    snap.unavailable.push(format!(
+        "on_hold: {} has no on-hold status (delayed-start clients count as active)",
+        routes.name
+    ));
 
     // Online now. Older and newer releases differ; a missing route is an
     // unavailable field, not a failure.
-    let r = c
-        .send("POST", "panel/api/inbounds/onlines", Body::Json("{}"))
-        .await?;
+    let r = c.send("POST", routes.onlines, Body::Json("{}")).await?;
     match r.status.as_u16() {
         200 => {
             let env: Envelope<Vec<String>> = json(&r.body, "online list")?;
             if env.success {
                 let n = env.obj.unwrap_or_default().len() as u64;
                 snap.users.online = Some(n);
-                snap.online_window = Some("connected now (3X-UI online list)".into());
+                snap.online_window = Some(format!("connected now ({} online list)", routes.name));
             } else {
                 snap.unavailable
                     .push("online: the panel refused the online list".into());
@@ -236,9 +287,7 @@ pub async fn collect(c: &mut Client) -> Result<Snapshot, PanelError> {
         }
     }
 
-    let r = c
-        .send("GET", "panel/api/server/status", Body::Empty)
-        .await?;
+    let r = c.send("GET", routes.status, Body::Empty).await?;
     match r.status.as_u16() {
         200 => {
             let env: Envelope<Status> = json(&r.body, "server status")?;
@@ -250,7 +299,10 @@ pub async fn collect(c: &mut Client) -> Result<Snapshot, PanelError> {
                 snap.remote_host = Some(RemoteHost {
                     cpu_pct: st.cpu.filter(|v| v.is_finite()),
                     mem_pct,
-                    source: "reported by 3X-UI about its own host (panel/api/server/status)".into(),
+                    source: format!(
+                        "reported by {} about its own host ({})",
+                        routes.name, routes.status
+                    ),
                 });
                 snap.version = st.panel_version;
                 if let Some(x) = st.xray {

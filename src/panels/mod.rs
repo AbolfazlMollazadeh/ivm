@@ -114,6 +114,8 @@ pub enum PanelKind {
     ThreeXui,
     Marzban,
     Generic,
+    #[serde(rename = "alireza-x-ui")]
+    AlirezaXui,
 }
 
 impl PanelKind {
@@ -122,6 +124,7 @@ impl PanelKind {
             Self::ThreeXui => "3x-ui",
             Self::Marzban => "marzban",
             Self::Generic => "generic",
+            Self::AlirezaXui => "alireza-x-ui",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -129,6 +132,7 @@ impl PanelKind {
             "3x-ui" => Some(Self::ThreeXui),
             "marzban" => Some(Self::Marzban),
             "generic" => Some(Self::Generic),
+            "alireza-x-ui" => Some(Self::AlirezaXui),
             _ => None,
         }
     }
@@ -137,6 +141,7 @@ impl PanelKind {
             Self::ThreeXui => "3X-UI (MHSanaei)",
             Self::Marzban => "Marzban (Gozargah)",
             Self::Generic => "Generic API (declarative mapping)",
+            Self::AlirezaXui => "Alireza X-UI (alireza0/x-ui)",
         }
     }
     pub fn allowed(self) -> &'static [http::Allowed] {
@@ -144,6 +149,7 @@ impl PanelKind {
             Self::ThreeXui => xui::ALLOWED,
             Self::Marzban => marzban::ALLOWED,
             Self::Generic => &[],
+            Self::AlirezaXui => xui::ALLOWED_ALIREZA,
         }
     }
     pub fn auth_modes(self) -> &'static [AuthMode] {
@@ -151,6 +157,7 @@ impl PanelKind {
             Self::ThreeXui => &[AuthMode::Password, AuthMode::Token],
             Self::Marzban => &[AuthMode::Password, AuthMode::Token],
             Self::Generic => &[AuthMode::Token],
+            Self::AlirezaXui => &[AuthMode::Password],
         }
     }
 }
@@ -222,9 +229,9 @@ pub const CATALOG: [CatalogEntry; 13] = [
     CatalogEntry {
         id: "T10",
         name: "Alireza X-UI",
-        kind: None,
-        evidence: "alireza0/x-ui documents /xui/API/... routes that differ from 3X-UI; the 3X-UI adapter is NOT certified for it.",
-        next_action: "Fixtures from alireza0/x-ui releases and a controlled instance.",
+        kind: Some(PanelKind::AlirezaXui),
+        evidence: "Separate adapter from the routes alireza0/x-ui documents in its README: session login, GET /xui/API/inbounds/, POST /xui/API/inbounds/onlines, GET /xui/API/server/status (same inbound model as 3X-UI). Controlled tests only.",
+        next_action: "Authorized live read; compare with the panel's published OpenAPI for the installed release.",
     },
     CatalogEntry {
         id: "T11",
@@ -420,6 +427,9 @@ pub async fn read(
             (PanelKind::ThreeXui, _) => xui::collect(&mut client).await,
             (PanelKind::Marzban, _) => marzban::collect(&mut client).await,
             (PanelKind::Generic, Some(s)) => generic::collect(&mut client, s).await,
+            (PanelKind::AlirezaXui, _) => {
+                xui::collect_routes(&mut client, &xui::ROUTES_ALIREZA).await
+            }
             (PanelKind::Generic, None) => Err(PanelError::InvalidUrl("missing mapping".into())),
         };
         match &result {
@@ -451,7 +461,10 @@ async fn login(
             session.bearer = Some(t.clone());
             Ok(())
         }
-        (PanelKind::ThreeXui, Credentials::Password { username, password }) => {
+        (
+            PanelKind::ThreeXui | PanelKind::AlirezaXui,
+            Credentials::Password { username, password },
+        ) => {
             session.cookie = Some(xui::login(client, username, password).await?);
             Ok(())
         }

@@ -73,7 +73,7 @@ function renderForm(){
   el.dataset.ready='1';
   el.innerHTML=`<h2>Connect a panel</h2>
   <form id="pform" class="ivm-form" autocomplete="off" novalidate>
-    <label>Panel type<select name="kind"><option value="3x-ui">3X-UI</option><option value="marzban">Marzban</option><option value="generic">Generic API (declarative mapping)</option></select></label>
+    <label>Panel type<select name="kind"><option value="3x-ui">3X-UI</option><option value="marzban">Marzban</option><option value="alireza-x-ui">Alireza X-UI</option><option value="generic">Generic API (declarative mapping)</option></select></label>
     <label>Name<input name="name" maxlength="48" required placeholder="Main panel"></label>
     <label>Panel address<input name="url" inputmode="url" spellcheck="false" required placeholder="https://panel.example.com:2053/base-path/"><small>The complete HTTPS address, including port and base path.</small></label>
     <div data-generic hidden><label>Mapping (JSON)<textarea name="spec" rows="8" spellcheck="false" placeholder='{"auth":{"kind":"bearer"},"reads":["api/stats"],"fields":{"total":{"read":0,"pointer":"/users/total"}}}'></textarea><small>GET-only paths relative to the address above, JSON Pointer fields (total, active, disabled, expired, limited, on_hold, online, up_bytes, down_bytes, nodes_total, nodes_connected, version, core_version). The token is sent as a bearer token or in one named header.</small></label></div>

@@ -15,6 +15,7 @@ enum Flavor {
     Hang,
     Redirect,
     Generic,
+    Alireza,
 }
 
 struct Fake {
@@ -180,6 +181,24 @@ impl Fake {
         auth: Option<String>,
         apikey: Option<String>,
     ) -> (u16, String, String) {
+        // Alireza X-UI: the same model under its own documented routes; the
+        // 3X-UI routes must NOT exist there.
+        let mut flavor = self.flavor;
+        let mapped;
+        let path = if flavor == Flavor::Alireza {
+            flavor = Flavor::Xui2;
+            let rel = path.strip_prefix(self.base).unwrap_or("");
+            mapped = match rel {
+                "xui/API/inbounds/" => format!("{}panel/api/inbounds/list", self.base),
+                "xui/API/inbounds/onlines" => format!("{}panel/api/inbounds/onlines", self.base),
+                "xui/API/server/status" => format!("{}panel/api/server/status", self.base),
+                "login" => format!("{}login", self.base),
+                _ => "/nowhere".into(),
+            };
+            mapped.as_str()
+        } else {
+            path
+        };
         let Some(rel) = path.strip_prefix(self.base) else {
             return (404, String::new(), "404 page not found".into());
         };
@@ -190,7 +209,7 @@ impl Fake {
         let authed = cookie.as_deref() == Some(&format!("3x-ui={}", self.token()))
             || auth.as_deref() == Some(&format!("Bearer {}", self.token()))
             || auth.as_deref() == Some("Bearer api-token-v3");
-        match (self.flavor, method, rel) {
+        match (flavor, method, rel) {
             (Flavor::Generic, "GET", "api/v2/stats") if apikey.as_deref() == Some("gen-key") => (
                 200,
                 String::new(),
@@ -934,4 +953,45 @@ fn generic_mapping_validation() {
         spec: None,
     };
     assert!(np.validate().is_err(), "generic needs a mapping");
+}
+
+#[tokio::test]
+async fn alireza_xui_uses_its_own_routes() {
+    let p = start(Flavor::Alireza, "/a/").await;
+    let origin = Origin::parse(&p.url).unwrap();
+    let o = read(
+        PanelKind::AlirezaXui,
+        &origin,
+        Some(&p.ca_pem),
+        &pw(),
+        &mut Session::default(),
+        None,
+    )
+    .await;
+    let s = o.result.as_ref().expect("read");
+    assert_eq!((s.users.total, s.users.online), (Some(5), Some(2)));
+    assert_eq!(
+        s.online_window.as_deref(),
+        Some("connected now (Alireza X-UI online list)")
+    );
+    assert_eq!(
+        ops(&o),
+        [
+            "POST login 200",
+            "GET xui/API/inbounds/ 200",
+            "POST xui/API/inbounds/onlines 200",
+            "GET xui/API/server/status 200"
+        ]
+    );
+    // The 3X-UI adapter is not certified for this fork: its routes do not exist.
+    let o = read(
+        PanelKind::ThreeXui,
+        &origin,
+        Some(&p.ca_pem),
+        &pw(),
+        &mut Session::default(),
+        None,
+    )
+    .await;
+    assert!(o.result.is_err());
 }
