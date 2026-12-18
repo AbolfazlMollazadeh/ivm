@@ -58,32 +58,22 @@ English/Persian.
    families, `feeds`), Phase 6 (incidents, outbox, Telegram, `telegram`/
    `alerts`), Phase 8 release work. Never merge or release without approval.
 
-## PR chain (verified 2026-12-18; never merge without owner approval)
-* #9  `phase-4/panels-to-main` -> main: brings Phase 4 (#8 merged into
-  `phase-7/web-panel` after #6 had landed, so it never reached main).
-* #10 `phase-5/subscriptions` -> main (contains #9).
-* #11 `phase-6/incidents-telegram` -> main (contains #9 and #10).
-  Merging #11 alone brings Phases 4-6. New work branches from
-  `phase-6/incidents-telegram` and targets `main` directly; never stack a
-  PR on another feature branch again.
+## PR chain (verified 2026-12-19; never merge without owner approval)
+* #9 merged into main (Phase 4).
+* #10 `phase-5/subscriptions` -> main: CI green.
+* #11 `phase-6/incidents-telegram` -> main (contains #10): CI green.
+* #12 `phase-8/completion` -> main (contains #10 and #11).
+Safe merge order: #10, #11, #12 (or #12 alone, which contains all).
 
-## Remaining work, in order
-1. Phase 4: adapters T01, T04-T06, T08-T12 need upstream contract research
-   (identity, version, auth, read endpoints) before code; T13 constrained
-   generic adapter (declarative origin + read ops + typed field mapping,
-   size/type limits, no scripts). Pattern: `src/panels/xui.rs`, catalog in
-   `src/panels/mod.rs`, fake-server tests in `src/panels/tests.rs`.
-2. Phase 5: WireGuard engine (boringtun + userspace TCP), Hysteria2 obfs and
-   pinning, ship `shoes` in the package (`/usr/lib/ivm/shoes`).
-3. Phase 6: daily digest, maintenance-window UI/API, high-RTT/DNS/TLS rules.
-4. Phase 7: audit the six destinations for leftover design-only controls
-   (probe card, bot sheet copy), Network page per-target detail, settings
-   for monitoring intervals; keep English-only and the design.
-5. Phase 8: regression, `cargo audit`/license review/SBOM, memory/CPU
-   budget measurement, install/upgrade/rollback and backup/restore tests,
-   Debian 12 + Ubuntu 22.04/24.04, amd64 + arm64 builds (cross or CI
-   matrix), release candidate notes. No release or tag without approval.
+## Remaining work
+1. Owner decision: raise MSRV to 1.89 to take rusqlite 0.41+/time 0.3.47+
+   (removes the two documented cargo-deny ignores).
+2. Phase 4: T01, T04-T06, T08, T09, T11, T12 need upstream contracts.
+3. Phase 5: WireGuard engine (boringtun + userspace TCP; CI can use a kernel
+   WireGuard peer via sudo as the independent side).
+4. Phase 8: signed release pipeline with SBOM, multi-day soak test.
+5. External: live panel reads, live feeds, Telegram bot, Let's Encrypt.
 
 ## Exact next command
-`git fetch origin && git checkout phase-6/incidents-telegram && cargo install shoes --version 0.3.2 --locked --root /tmp/engine/root && IVM_SHOES=/tmp/engine/root/bin/shoes cargo test --locked --features test-hooks && NODE_PATH=$(npm root -g) tests/browser/run.sh /tmp/ev`
-Expected: 133 unit + 24 integration tests; browser 14/14, 16/16, 14/14, 25/25.
+`git fetch origin && git checkout phase-8/completion && cargo install shoes --version 0.3.2 --locked --root /tmp/engine/root && IVM_SHOES=/tmp/engine/root/bin/shoes cargo test --locked --features test-hooks && NODE_PATH=$(npm root -g) tests/browser/run.sh /tmp/ev`
+Expected: 167 Rust tests; browser 14/14, 17/17, 16/16, 25/25.

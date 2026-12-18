@@ -200,3 +200,61 @@ commands were tested against a local fake Bot API only. Evidence:
 | N04 | Bounded outbox with unique event IDs, attempts, next retry, last safe error; exponential back-off with jitter; 429 retry_after honored; per-incident order; stale entries expire; old entries grouped into one summary; overflow drops milestones first and is visible; ambiguous timeout marked uncertain, never resent | INTEGRATION-TESTED | `outbox_order_silence_overflow_and_expiry`, `bot_commands_delivery_and_failures` | - |
 | N05 | Professional English and Persian with severity, resource, observer, time, value, coverage, next check, incident ID; labels sanitized; opt-in Persian Humor Mode on its own line; the combined CPU+RAM joke only with both sustained incidents, labelled a joke | FIXTURE-TESTED | `messages_facts_languages_and_humor_rules` | Native-speaker review of the Persian copy |
 | U-Alerts | Alerts page: incidents with evidence, next check, ack, silence, delivery states; Settings: Telegram, thresholds, sponsor slot (approved contact only, no tracking) | INTEGRATION-TESTED (Chrome) | `alerts.mjs` | - |
+
+## Final audit (2026-12-19, branch `phase-8/completion`)
+
+Sandbox gate: fmt and clippy clean; 167 Rust tests (unit, CLI, panic,
+web) pass with the protocol engine present; browser suites in Chrome:
+dashboard 14/14, panels 17/17, alerts 16/16, login 25/25, subscriptions
+12/12, management 11/11. Previously intermittent tests repeated: panic
+safety 12/12 + 10/10 under full CPU load; interop 12/12 + 20/20 under load;
+dashboard 10/10.
+
+### Phase status
+| Phase | Status | Remaining |
+|-------|--------|-----------|
+| 1 Core engine | VERIFIED (tests, CI) | Long soak beyond 5 minutes |
+| 2 Install and access | VERIFIED (systemd install/reinstall/uninstall in CI, ACME via Pebble) | Live Let's Encrypt; external HTTPS test from a public host |
+| 3 Server and network | VERIFIED (tests, browser) | Comparison over long windows; IPv6 paths |
+| 4 Panels | PARTIALLY IMPLEMENTED: 3X-UI, Sanaei (alias), Marzban, Alireza X-UI, Generic adapter; 0 of 13 live-verified | T01, T04, T05, T06, T08, T09, T11, T12 need upstream contracts; authorized live reads |
+| 5 Subscriptions | PARTIALLY IMPLEMENTED: 8 of 9 families verified end to end against an independent engine | WireGuard (needs userspace tunnel engine); live feeds |
+| 6 Alerts and Telegram | IMPLEMENTED, VERIFIED against a fake Bot API | Real Telegram delivery (api.telegram.org unreachable here) |
+| 7 Web dashboard | IMPLEMENTED: six destinations on real data, English-only, design preserved | Monitoring intervals are edited in the config file, not the UI |
+| 8 Hardening | PARTIALLY IMPLEMENTED: dependency review, security review, backup/restore/rollback, arm64 + Debian CI, docs | MSRV decision for two advisories; signed release artifacts and SBOM publication; long-run stability |
+
+### Panels (13)
+| ID | Target | Status |
+|----|--------|--------|
+| T01 | X-UI | NOT IMPLEMENTED (identity unresolved) |
+| T02 | 3X-UI | IMPLEMENTED (2.x session, v3 token), controlled tests |
+| T03 | MHSanaei/Sanaei | IMPLEMENTED as alias of T02 |
+| T04 | Rebecca | NOT IMPLEMENTED (identity unresolved) |
+| T05 | Pasarguard | NOT IMPLEMENTED (contract not found; Marzban adapter not certified) |
+| T06 | Marzneshin | NOT IMPLEMENTED |
+| T07 | Marzban | IMPLEMENTED, controlled tests |
+| T08 | Hiddify Manager | NOT IMPLEMENTED |
+| T09 | Remnawave | NOT IMPLEMENTED |
+| T10 | Alireza X-UI | IMPLEMENTED from documented routes, controlled tests |
+| T11 | S-UI | NOT IMPLEMENTED |
+| T12 | H-UI | NOT IMPLEMENTED |
+| T13 | Generic API Adapter | IMPLEMENTED, controlled tests (usable for unsupported panels with a reviewed mapping) |
+Live-verified: 0 of 13.
+
+### Protocols (9)
+| ID | Family | Status |
+|----|--------|--------|
+| F01 | VLESS (TLS) | VERIFIED controlled (shoes worker vs shoes server) |
+| F02 | VMess (TCP, WS) | VERIFIED controlled |
+| F03 | Trojan | VERIFIED controlled |
+| F04 | Shadowsocks | VERIFIED controlled |
+| F05 | Hysteria2 | VERIFIED controlled (IVM client vs shoes server) |
+| F06 | TUIC v5 | VERIFIED controlled (IVM client vs shoes server) |
+| F07 | WireGuard | NOT IMPLEMENTED (explicit "unsupported" result) |
+| F08 | SOCKS5 | VERIFIED controlled |
+| F09 | HTTP(S) proxy | VERIFIED controlled |
+
+### Performance (release build, sandbox container, 2 cores)
+Idle start 15.4 MB RSS, 5 threads. With 3 targets every 10 s, host
+metrics every 10 s and the dashboard polled every 10 s for 301 s: 0.15% of
+one core, peak RSS 36.7 MB, 6 threads, database 208 KB + 3 MB WAL. Binary
+14.6 MB. Not measured: multi-day soak, many panels/feeds.
