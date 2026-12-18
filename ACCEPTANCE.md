@@ -146,3 +146,22 @@ build. Evidence: `docs/evidence/phase-7/`.
 | D04 | Nine bot commands answer from the same live snapshot; labelled as a preview, not a Telegram delivery | INTEGRATION-TESTED (Chrome) | `dashboard.mjs` | Real delivery in Phase 6 |
 | D05 | Session expiry and sign-out return to `/login`; session revoked server-side | INTEGRATION-TESTED (Chrome) | `dashboard.mjs` | - |
 | D06 | No horizontal overflow at 320/390/430/1024/1440 px; English-only text | INTEGRATION-TESTED (Chrome) | `dashboard.mjs`, screenshots | Physical phones, Safari/Firefox, screen reader not tested |
+
+## Phase 4 evidence: read-only panel connections
+
+Same sandbox host. `cargo test --locked --features test-hooks` (111 unit incl.
+12 panel tests, 10 CLI, 3 panic, 11 web: all pass), clippy clean,
+`tests/browser/run.sh` (dashboard 14/14, panels 16/16, login 25/25).
+Controlled tests use a fake HTTPS panel speaking the documented contracts
+with synthetic data. **No authorized live panel was read.** Evidence:
+`docs/evidence/phase-4/`.
+
+| ID | Expected observable result | Level | Evidence | Blocker / next check |
+|----|----------------------------|-------|----------|----------------------|
+| P01 | One-screen Test & Connect: HTTPS address with port and base path, password or token, optional private CA; validate destination and certificate, sign in, minimal read, preview (version, counts, unavailable fields, requests sent); save only after a successful test in the same request plus explicit approval; multiple panels; local removal changes nothing upstream | INTEGRATION-TESTED (controlled) | `panels_api_contract`, `panels.mjs`, `store_seals_credentials_and_removal_deletes_them` | Live read on an authorized owner panel |
+| P02 | 13 catalog rows with status, evidence and next action; live-verified count reported (0 of 13) | IMPLEMENTED | `catalog_has_thirteen_rows_with_status`, Compatibility card | Resolve T01, T04-T06, T08-T13 identities and contracts |
+| P03 | Per-adapter allowlist of named operations (refused before sending otherwise); distinct total/active/disabled/expired/limited/on-hold/online; online window labelled; traffic scope; remote host figures labelled with source, never derived from latency | FIXTURE-TESTED + controlled | `allowlist_refuses_unlisted_operations`, adapter tests | - |
+| P04 | Bad credentials, expired session (one re-login, no loop), insufficient scope, certificate, timeout, throttling, schema drift, unsupported version, redirect refused; last good values kept with stale flag; never zero for missing; back-off; one hanging panel does not delay another | INTEGRATION-TESTED (controlled) | `failures_are_classified`, `xui_session_expiry_logs_in_once_and_never_loops`, `one_hanging_panel_does_not_delay_another`, `backoff_grows_and_caps` | Throttling and long outages against a real panel |
+| T02/T03 | 3X-UI 2.x (session) and v3 (scoped Bearer token) | FIXTURE-TESTED | `xui_*` tests | Authorized live read per release line |
+| T07 | Marzban, new and old releases (optional per-status counts, sudo-only nodes) | FIXTURE-TESTED | `marzban_new_and_old_releases` | Authorized live read |
+| T01, T04-T06, T08-T13 | Explicit "no adapter" with missing evidence and next action | NOT IMPLEMENTED | catalog | See next actions |

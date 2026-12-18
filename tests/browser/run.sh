@@ -26,4 +26,5 @@ until (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; do
   i=$((i + 1)); [ $i -gt 100 ] && { cat "$WORK/engine.log"; exit 1; }; sleep 0.1
 done
 node tests/browser/dashboard.mjs "https://127.0.0.1:$PORT" "$EVIDENCE"
+node tests/browser/panels.mjs "https://127.0.0.1:$PORT" "$EVIDENCE"
 node tests/browser/login.mjs "https://127.0.0.1:$PORT" "$EVIDENCE" "$BIN" "$WORK/c.toml"

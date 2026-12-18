@@ -17,6 +17,7 @@ pub mod linux;
 pub mod logging;
 pub mod menu;
 pub mod ops;
+pub mod panels;
 pub mod probes;
 pub mod redact;
 pub mod runtime;

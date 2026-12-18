@@ -86,13 +86,14 @@ function render(animate=false){
  let out='';
  if(route==='home')out=hero()+stats()+chart()+services;
  if(route==='server')out=stats()+chart()+card('Host','resources','four')+probeCard()+botCard();
- if(route==='panels')out=card(n.panels,'panelList','half')+recent;
+ if(route==='panels')out=card(n.panels,'panelList','half')+recent+'<section class="card full ivmx" id="panelConn" aria-live="polite"></section><section class="card half ivmx" id="panelAdmin"></section><section class="card half ivmx" id="panelCatalog"></section>';
  if(route==='subs')out=card(n.subs,'feedList','half')+botCard();
  if(route==='alerts')out=recent+(scenario||botCard());
  if(route==='settings')out=config()+botCard();
  by('view').dataset.page=route;by('view').innerHTML=(route==='home'?'':'<h1>'+n[route]+'</h1>')+out;
  if(animate&&motion())by('view').animate([{opacity:.4,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:270,easing:'ease-out'});
  painted={};originData=null;animationEnd=0;update();wireGraph();draw(1);drawGlobe();start();
+ document.dispatchEvent(new CustomEvent('ivm-render',{detail:route}));
 }
 function html(id,v){let a=by(id);if(a&&a._last!==v){a._last=v;const foc=a.contains(document.activeElement)?[...a.querySelectorAll('button')].indexOf(document.activeElement):-1;a.innerHTML=v;if(foc>=0)a.querySelectorAll('button')[foc]?.focus({preventScroll:true})}}
 function put(id,v){const el=by(id);if(el&&el.textContent!==String(v))el.textContent=String(v)}

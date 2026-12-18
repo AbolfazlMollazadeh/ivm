@@ -326,7 +326,7 @@ fn expected_status(expect: Option<&str>, status: u16) -> bool {
     }
 }
 
-fn tls_roots() -> rustls::RootCertStore {
+pub(crate) fn tls_roots() -> rustls::RootCertStore {
     let mut roots = rustls::RootCertStore::empty();
     let loaded = rustls_native_certs::load_native_certs();
     for c in loaded.certs {
@@ -486,7 +486,7 @@ async fn http(
     CheckResult::ok(family, "response", total).with_detail(detail)
 }
 
-fn classify_tls(e: &std::io::Error) -> &'static str {
+pub(crate) fn classify_tls(e: &std::io::Error) -> &'static str {
     let s = e.to_string().to_ascii_lowercase();
     if s.contains("expired") {
         "cert_expired"

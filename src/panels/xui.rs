@@ -1,0 +1,279 @@
+//! 3X-UI (MHSanaei/3x-ui) read-only adapter.
+//!
+//! Contracts used (documented by the project README for 2.x and by
+//! docs.sanaei.dev for v3):
+//! * 2.x: `POST {base}login` (form `username`, `password`) returns
+//!   `{"success": bool}` and a session cookie. An API request without a valid
+//!   session is answered with 404, which this adapter treats as an expired
+//!   session.
+//! * v3.0.2+: a scoped API token (Settings > Security > API Token) sent as
+//!   `Authorization: Bearer`.
+//! * `GET panel/api/inbounds/list`: inbounds with per-client `clientStats`.
+//! * `POST panel/api/inbounds/onlines`: emails of clients online now. POST,
+//!   but documented as a read ("Get online users"); body is empty JSON.
+//! * `GET panel/api/server/status`: CPU, memory, Xray state of the panel host.
+
+use serde::Deserialize;
+
+use super::http::{Allowed, Body, Client};
+use super::{PanelError, RemoteHost, Snapshot, Traffic, Users, json};
+use crate::domain::UnixMillis;
+use crate::redact::SecretString;
+
+pub const ALLOWED: &[Allowed] = &[
+    Allowed {
+        method: "POST",
+        path: "login",
+        semantics: "documented session sign-in; creates only a login session",
+    },
+    Allowed {
+        method: "GET",
+        path: "panel/api/inbounds/list",
+        semantics: "read inbounds and per-client counters",
+    },
+    Allowed {
+        method: "POST",
+        path: "panel/api/inbounds/onlines",
+        semantics: "documented read of online client emails; changes nothing",
+    },
+    Allowed {
+        method: "GET",
+        path: "panel/api/server/status",
+        semantics: "read panel host status",
+    },
+];
+
+#[derive(Deserialize)]
+struct Envelope<T> {
+    success: bool,
+    #[serde(default)]
+    msg: Option<String>,
+    obj: Option<T>,
+}
+
+#[derive(Deserialize)]
+struct Inbound {
+    #[serde(default)]
+    up: u64,
+    #[serde(default)]
+    down: u64,
+    #[serde(default, rename = "clientStats")]
+    client_stats: Option<Vec<ClientStat>>,
+}
+
+#[derive(Deserialize)]
+struct ClientStat {
+    email: String,
+    #[serde(default = "yes")]
+    enable: bool,
+    #[serde(default)]
+    up: u64,
+    #[serde(default)]
+    down: u64,
+    /// Data limit in bytes; 0 = unlimited.
+    #[serde(default)]
+    total: u64,
+    /// Unix ms; 0 = never, negative = starts counting after first use.
+    #[serde(default, rename = "expiryTime")]
+    expiry_time: i64,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+struct Status {
+    cpu: Option<f64>,
+    mem: Option<Mem>,
+    xray: Option<Xray>,
+    #[serde(rename = "panelVersion")]
+    panel_version: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Mem {
+    current: Option<f64>,
+    total: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct Xray {
+    state: Option<String>,
+    version: Option<String>,
+}
+
+pub async fn login(
+    c: &mut Client,
+    username: &str,
+    password: &SecretString,
+) -> Result<SecretString, PanelError> {
+    let r = c
+        .send(
+            "POST",
+            "login",
+            Body::Form(vec![
+                ("username", SecretString::new(username)),
+                ("password", password.clone()),
+            ]),
+        )
+        .await?;
+    match r.status.as_u16() {
+        200 => {}
+        401 | 403 => return Err(PanelError::BadCredentials),
+        404 => {
+            return Err(PanelError::Unsupported(
+                "no login endpoint at this base path; check the panel's web base path".into(),
+            ));
+        }
+        s => return Err(PanelError::Transport(format!("login answered HTTP {s}"))),
+    }
+    let env: Envelope<serde_json::Value> = json(&r.body, "login")?;
+    if !env.success {
+        return Err(PanelError::BadCredentials);
+    }
+    if r.set_cookies.is_empty() {
+        return Err(PanelError::SchemaDrift(
+            "login succeeded without a session cookie".into(),
+        ));
+    }
+    let _ = env.msg;
+    Ok(SecretString::new(r.set_cookies.join("; ")))
+}
+
+fn check(status: u16, what: &str) -> Result<(), PanelError> {
+    match status {
+        200 => Ok(()),
+        401 | 404 => Err(PanelError::SessionExpired),
+        403 => Err(PanelError::Forbidden(what.into())),
+        s => Err(PanelError::Transport(format!("{what} answered HTTP {s}"))),
+    }
+}
+
+pub async fn collect(c: &mut Client) -> Result<Snapshot, PanelError> {
+    let r = c
+        .send("GET", "panel/api/inbounds/list", Body::Empty)
+        .await?;
+    check(r.status.as_u16(), "the inbound list")?;
+    let env: Envelope<Vec<Inbound>> = json(&r.body, "inbound list")?;
+    if !env.success {
+        return Err(PanelError::SessionExpired);
+    }
+    let inbounds = env.obj.unwrap_or_default();
+    let mut snap = Snapshot::default();
+    let now = UnixMillis::now().0;
+    let mut seen = std::collections::HashSet::new();
+    let (mut disabled, mut expired, mut limited, mut active) = (0u64, 0u64, 0u64, 0u64);
+    let (mut up, mut down) = (0u64, 0u64);
+    for ib in &inbounds {
+        up = up.saturating_add(ib.up);
+        down = down.saturating_add(ib.down);
+        for cs in ib.client_stats.iter().flatten() {
+            if !seen.insert(cs.email.as_str()) {
+                continue;
+            }
+            let is_expired = cs.expiry_time > 0 && cs.expiry_time <= now;
+            let is_limited = cs.total > 0 && cs.up.saturating_add(cs.down) >= cs.total;
+            if !cs.enable {
+                disabled += 1;
+            }
+            if is_expired {
+                expired += 1;
+            }
+            if is_limited {
+                limited += 1;
+            }
+            if cs.enable && !is_expired && !is_limited {
+                active += 1;
+            }
+        }
+    }
+    snap.users = Users {
+        total: Some(seen.len() as u64),
+        active: Some(active),
+        disabled: Some(disabled),
+        expired: Some(expired),
+        limited: Some(limited),
+        on_hold: None,
+        online: None,
+    };
+    snap.traffic = Some(Traffic {
+        up_bytes: up,
+        down_bytes: down,
+        scope: "sum of inbound counters since their last reset in 3X-UI".into(),
+    });
+    snap.unavailable.push(
+        "on_hold: 3X-UI has no on-hold status (delayed-start clients count as active)".into(),
+    );
+
+    // Online now. Older and newer releases differ; a missing route is an
+    // unavailable field, not a failure.
+    let r = c
+        .send("POST", "panel/api/inbounds/onlines", Body::Json("{}"))
+        .await?;
+    match r.status.as_u16() {
+        200 => {
+            let env: Envelope<Vec<String>> = json(&r.body, "online list")?;
+            if env.success {
+                let n = env.obj.unwrap_or_default().len() as u64;
+                snap.users.online = Some(n);
+                snap.online_window = Some("connected now (3X-UI online list)".into());
+            } else {
+                snap.unavailable
+                    .push("online: the panel refused the online list".into());
+            }
+        }
+        403 => snap
+            .unavailable
+            .push("online: insufficient permission".into()),
+        404 | 405 => snap
+            .unavailable
+            .push("online: not exposed by this release".into()),
+        s => {
+            return Err(PanelError::Transport(format!(
+                "online list answered HTTP {s}"
+            )));
+        }
+    }
+
+    let r = c
+        .send("GET", "panel/api/server/status", Body::Empty)
+        .await?;
+    match r.status.as_u16() {
+        200 => {
+            let env: Envelope<Status> = json(&r.body, "server status")?;
+            if let Some(st) = env.obj.filter(|_| env.success) {
+                let mem_pct = st.mem.as_ref().and_then(|m| match (m.current, m.total) {
+                    (Some(c), Some(t)) if t > 0.0 => Some(c / t * 100.0),
+                    _ => None,
+                });
+                snap.remote_host = Some(RemoteHost {
+                    cpu_pct: st.cpu.filter(|v| v.is_finite()),
+                    mem_pct,
+                    source: "reported by 3X-UI about its own host (panel/api/server/status)".into(),
+                });
+                snap.version = st.panel_version;
+                if let Some(x) = st.xray {
+                    snap.core_running = x.state.as_deref().map(|s| s == "running");
+                    snap.core_version = x.version.filter(|v| !v.is_empty());
+                }
+            }
+        }
+        403 => snap
+            .unavailable
+            .push("host status: insufficient permission".into()),
+        404 | 405 => snap
+            .unavailable
+            .push("host status: not exposed by this release".into()),
+        s => {
+            return Err(PanelError::Transport(format!(
+                "server status answered HTTP {s}"
+            )));
+        }
+    }
+    if snap.version.is_none() {
+        snap.unavailable
+            .push("panel version: not reported by this release".into());
+    }
+    Ok(snap)
+}

@@ -1,0 +1,87 @@
+{
+  "base": "https://127.0.0.1:17780",
+  "browser": "Chrome (Playwright, headless)",
+  "fake_panel": "3X-UI 2.x contract, synthetic data",
+  "results": [
+    {
+      "name": "catalog shows 13 targets and 0 live-verified",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "wrong password: rejected with corrective action",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no save offered after a failed test",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "private CA required: certificate failure explained",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "preview shows distinct counts",
+      "ok": true,
+      "detail": "Connected 3X-UI (MHSanaei) at https://127.0.0.1:44837/…/ answered in 108 ms. Total 3 Active 1 Online now 1 Disabled 1 Expired 1 Data limit reached 0 On hold — Online: connected now (3X-UI online list)"
+    },
+    {
+      "name": "preview marks unavailable fields as not reported",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "preview labels remote host source",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "saved connection appears as connected",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "stored address masks the base path",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "password field cleared after save",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "API never returns credentials",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "panel received only allowlisted operations",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "home service health counts the connected panel",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "remove deletes the local connection without contacting the panel",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no page errors (CSP-clean)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "panels page: no horizontal overflow at 390px",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

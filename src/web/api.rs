@@ -47,6 +47,7 @@ struct Inner {
     limits: Limits,
     sessions: SessionPolicy,
     cert: OnceLock<Arc<ReloadableCert>>,
+    secret_key: OnceLock<Arc<MasterKey>>,
 }
 
 impl AppState {
@@ -76,9 +77,19 @@ impl AppState {
                 limits,
                 sessions,
                 cert: OnceLock::new(),
+                secret_key: OnceLock::new(),
             }),
         }
     }
+    /// The secret-store key, needed to seal panel credentials.
+    pub fn set_secret_key(&self, k: Arc<MasterKey>) {
+        let _ = self.inner.secret_key.set(k);
+    }
+
+    pub(super) fn secret_key(&self) -> Option<Arc<MasterKey>> {
+        self.inner.secret_key.get().cloned()
+    }
+
     pub fn set_cert(&self, c: Arc<ReloadableCert>) {
         let _ = self.inner.cert.set(c);
     }
@@ -136,6 +147,7 @@ pub fn router(state: AppState) -> Router {
         .route("/live.js", get(super::panel::live))
         .route("/app.js", get(super::panel::app))
         .route("/session.js", get(super::panel::session_js))
+        .route("/panels.js", get(super::panel::panels_js))
         .route("/en.woff", get(super::panel::font))
         .route("/en-bold.woff", get(super::panel::font_bold))
         .route("/probe.txt", get(super::panel::probe))
@@ -170,6 +182,23 @@ pub fn router(state: AppState) -> Router {
             axum::routing::delete(super::monitor::delete_target),
         )
         .route("/api/v1/diagnosis", get(super::monitor::diagnosis))
+        .route(
+            "/api/v1/panels",
+            get(super::panels_api::list).post(super::panels_api::create),
+        )
+        .route("/api/v1/panels/test", post(super::panels_api::test))
+        .route(
+            "/api/v1/panels/{id}/enable",
+            post(super::panels_api::enable),
+        )
+        .route(
+            "/api/v1/panels/{id}/disable",
+            post(super::panels_api::disable),
+        )
+        .route(
+            "/api/v1/panels/{id}",
+            axum::routing::delete(super::panels_api::delete),
+        )
         .fallback(|| async { err(StatusCode::NOT_FOUND, "not_found") })
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(middleware::from_fn_with_state(state.clone(), guard))
