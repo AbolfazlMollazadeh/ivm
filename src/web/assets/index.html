@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="referrer" content="no-referrer">
+<title>IVM</title>
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/app.css">
+<script src="/assets/app.js" defer></script>
+</head>
+<body>
+<noscript><p class="noscript">IVM needs JavaScript enabled in this browser.</p></noscript>
+
+<main id="login-view" class="login-view" hidden>
+  <section class="card" aria-labelledby="login-title">
+    <div class="wordmark" aria-hidden="true">IVM</div>
+    <h1 id="login-title" class="visually-hidden" data-i18n="login.title">Sign in to IVM</h1>
+    <label for="pin-input" class="pin-label" data-i18n="login.label">Access PIN</label>
+    <div class="pin-wrap" id="pin-wrap">
+      <input id="pin-input" class="pin-input" type="text" inputmode="numeric" autocomplete="off"
+             autocapitalize="off" spellcheck="false" aria-describedby="pin-hint pin-status" dir="ltr">
+      <div class="cells" id="cells" dir="ltr" aria-hidden="true">
+        <span class="cell"></span><span class="cell"></span><span class="cell"></span>
+        <span class="cell"></span><span class="cell"></span><span class="cell"></span>
+      </div>
+      <div class="check" id="check" aria-hidden="true"></div>
+    </div>
+    <p id="pin-hint" class="hint" data-i18n="login.hint">Enter your six-digit access code</p>
+    <p id="pin-status" class="status" role="status" aria-live="polite"></p>
+    <div class="row">
+      <button type="button" id="reveal" class="link-btn" aria-pressed="false" data-i18n="login.show">Show</button>
+    </div>
+    <div class="keypad" id="keypad" dir="ltr">
+      <button type="button" data-k="1">1</button><button type="button" data-k="2">2</button><button type="button" data-k="3">3</button>
+      <button type="button" data-k="4">4</button><button type="button" data-k="5">5</button><button type="button" data-k="6">6</button>
+      <button type="button" data-k="7">7</button><button type="button" data-k="8">8</button><button type="button" data-k="9">9</button>
+      <span class="spacer"></span><button type="button" data-k="0">0</button>
+      <button type="button" data-k="del" class="del" data-i18n-label="login.delete" aria-label="Delete">&#x232B;</button>
+    </div>
+  </section>
+  <footer class="prefs">
+    <button type="button" class="link-btn" data-action="lang">فارسی</button>
+    <button type="button" class="link-btn" data-action="theme" data-i18n="theme.system">Theme: system</button>
+  </footer>
+  <div class="particles" id="particles" aria-hidden="true"></div>
+</main>
+
+<div id="app-view" class="app-view" hidden>
+  <header class="topbar">
+    <div class="wordmark small" aria-hidden="true">IVM</div>
+    <nav aria-label="Primary" id="nav">
+      <a href="#overview" data-page="overview" data-i18n="nav.overview">Overview</a>
+      <a href="#server" data-page="server" data-i18n="nav.server">Server &amp; Network</a>
+      <a href="#panels" data-page="panels" data-i18n="nav.panels">VPN Panels</a>
+      <a href="#subs" data-page="subs" data-i18n="nav.subs">Subscriptions</a>
+      <a href="#alerts" data-page="alerts" data-i18n="nav.alerts">Alerts &amp; Telegram</a>
+      <a href="#settings" data-page="settings" data-i18n="nav.settings">Settings</a>
+    </nav>
+    <button type="button" class="link-btn" id="logout" data-i18n="nav.logout">Sign out</button>
+  </header>
+  <main id="page" class="page" tabindex="-1"></main>
+</div>
+</body>
+</html>

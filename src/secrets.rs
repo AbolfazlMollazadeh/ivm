@@ -136,6 +136,11 @@ impl MasterKey {
         }
     }
 
+    /// Raw key bytes, for crate-internal keyed primitives (the PIN pepper).
+    pub(crate) fn expose_bytes(&self) -> &[u8; KEY_LEN] {
+        &self.bytes
+    }
+
     #[cfg(test)]
     pub fn from_bytes(b: [u8; KEY_LEN]) -> Self {
         Self {

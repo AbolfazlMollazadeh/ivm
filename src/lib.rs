@@ -4,15 +4,21 @@
 //! Licensed under the GNU Affero General Public License v3.0 only.
 
 pub mod app;
+pub mod auth;
 pub mod cli;
+pub mod cli_i18n;
 pub mod config;
 pub mod domain;
 pub mod linux;
 pub mod logging;
+pub mod menu;
+pub mod ops;
 pub mod redact;
 pub mod runtime;
 pub mod secrets;
 pub mod storage;
+pub mod tls;
+pub mod web;
 
 #[cfg(feature = "test-hooks")]
 pub mod test_hooks;
