@@ -1,0 +1,100 @@
+IVM | WEB PANEL REDESIGN
+Implementation brief for Claude
+English only. Apply this now to the existing IVM worktree.
+
+Keep your current code and completed tests. Inspect the present Rust API,
+authentication and web assets before editing. This is a UI change within the
+current task. Do not start a new project or create extra development phases.
+Keep the existing GitHub review workflow and leave merging to the owner.
+
+This design supersedes previous dashboard, color and web-language directions.
+Use English throughout the web panel, sign-in screen, validation, charts,
+tooltips, dates, status messages, dialogs and embedded bot console. Use LTR,
+Latin digits and Manrope. No Persian fonts, language toggle or RTL in the web
+UI. Keep independent Telegram message localization, the CLI and operator
+documentation intact. Communicate with the owner in English.
+
+DESIGN TO PRESERVE
+
+Use the supplied HTML, CSS, JS and fonts as the visual implementation.
+Preserve the animated amber globe, sparse gold highlights, charcoal background,
+crisp white numbers, muted labels and green health indicators. Use a horizontal
+website navigation header on desktop and a small dropdown in that same header
+on mobile. No bottom tab bar, floating bot button or permanent sidebar.
+Keep the bot and theme switch in the header. Preserve the existing logout
+action in the authenticated menu. Keep the existing six-digit sign-in flow.
+
+Keep Overview to three areas. The identity and user count sit beside the globe.
+CPU, memory, latency and loss share one row. Below, show traffic and service
+health. Place full lists, event history and diagnostics in their own views.
+Keep uptime compact and single-line. Suppress unsupported online aggregates.
+If online counts are unavailable, show uptime or a genuine primary metric.
+Never imply the decorative globe shows measured geographic user positions.
+
+The globe and trend transitions should feel fluid. Keep chart and counter
+animations synchronized to real incoming samples. Pause on hidden tabs,
+respect reduced motion and avoid animating missing data. Pause display must
+not stop backend monitoring. A stale, disconnected or unauthenticated observer
+must be visibly distinct from a healthy one. Never count missing data as zero.
+Make the nine bot commands respond to the same underlying evidence as the
+existing Telegram implementation. Preserve all working forms, settings,
+management workflows and authentication protections while integrating this UI.
+
+FILES AND DATA
+
+Use web/index.html, web/style.css, web/graphics.js, web/app.js, web/live.js,
+the local Manrope fonts, their license and web/probe.txt. This folder contains
+no sample-data script. Serve the assets from the existing authenticated Rust
+application with the correct MIME types. Keep CSP, secure cookies, rate limits,
+origin checks, CSRF, logout and session invalidation in place. Do not deploy
+the reference files over the old application without integration and tests.
+
+The isolated design-preview folder is for visual comparison only. Its generated
+measurements and incident simulator must never enter a production build.
+
+web/live.js provides bounded same-origin polling. The proposed endpoint is
+GET /api/v1/overview?range=300. Inspect and adapt to the actual IVM routes and
+existing authenticated live stream where available. Do not assume that this
+route or its data already exists. Bind the ivm-session-expired event to the
+existing sign-in flow. Preserve real reconnect and credentials handling. Do
+not transmit tokens, API keys, panel URLs or customer identifiers to this demo.
+Never send private production metrics to the hosted preview.
+
+The adapter expects these fields in each normalized response.
+
+  at               Unix milliseconds of the actual observation
+  interval         nominal collection interval in seconds
+  range            selected duration in seconds, 60, 300 or 3600
+  host             redacted host label
+  status           ok, warning, down, stale or unknown
+  online           verified current online users or null
+  uptime           seconds since host boot or null
+  disk             disk utilization percent or null
+  cpu, ram         arrays of utilization percentages, oldest first
+  ping, loss       arrays of RTT in ms and packet loss in percent
+  history          ordered array of {at, rx, tx} with rates in Mbps
+  panels           array of {name, status, online, history}
+  feeds            array of {name, status, ms, history}
+  events           newest first array of {name, kind, at} for down or recover
+  telegram         measured delivery status or unknown
+  capacity         status derived from sustained resource evidence
+  alerts           count of open incidents or null
+
+Use null for gaps. Panel and feed history arrays contain 1 for known success,
+0 for known failure and null for no observation. Retain per-resource source
+times, availability and coverage in detail views. If backend endpoints differ,
+map to the actual contract without inventing fields. Distinguish partial data.
+The on-demand HTTP probe measures browser-to-web-host time. Keep that separate
+from host ICMP and network history. Do not add a public metrics endpoint.
+
+ACCEPTANCE
+
+Test fresh installation, partial integrations, online to stale to recovered,
+known zero, missing data, session expiry, out-of-order results, time ranges,
+and all bot commands. Verify English-only text in graphical and accessibility
+labels, including the sign-in flow. Check 320, 390, 430, 1024 and 1440 widths.
+Ensure no horizontal page overflow or clipped metric labels. Preserve current
+tests and add regression coverage. Show redacted desktop and phone screenshots
+from the actual Rust build and report which fields have real backend evidence.
+Continue independent work if an upstream is missing. Do not mark the static
+preview as production or remove existing capabilities to match its brevity.

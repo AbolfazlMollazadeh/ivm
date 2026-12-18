@@ -37,39 +37,10 @@
       'ov.pressure': 'Host pressure', 'ov.reach': 'Reachability from this server', 'ov.addFirst': 'Add your first network check',
       'ov.checks': '{ok} ok · {failed} failed · {unknown} unknown', 'ov.recs': 'recommendation(s)',
     },
-    fa: {
-      'srv.title': 'سرور و شبکه', 'srv.sample': 'آخرین نمونه', 'srv.every': 'هر {n} ثانیه', 'srv.scope': 'دامنه',
-      'srv.cpu': 'پردازنده', 'srv.mem': 'حافظه', 'srv.swap': 'حافظه مجازی', 'srv.load': 'بار (۱/۵/۱۵ دقیقه)', 'srv.cores': 'هسته',
-      'srv.user': 'کاربر', 'srv.system': 'سیستم', 'srv.iowait': 'انتظار ورودی/خروجی', 'srv.steal': 'ربایش',
-      'srv.available': 'در دسترس', 'srv.used': 'مصرف‌شده', 'srv.of': 'از', 'srv.fs': 'سامانه‌های پرونده', 'srv.mount': 'محل اتصال',
-      'srv.free': 'آزاد', 'srv.disks': 'فعالیت دیسک', 'srv.read': 'خواندن', 'srv.write': 'نوشتن', 'srv.net': 'رابط‌های شبکه',
-      'srv.iface': 'رابط', 'srv.kind': 'نوع', 'srv.rx': 'دریافت', 'srv.tx': 'ارسال', 'srv.errs': 'خطا/ثانیه', 'srv.drops': 'دورریز/ثانیه',
-      'srv.psi': 'فشار (زمان معطلی، میانگین ۱۰ ثانیه)', 'srv.history': 'تاریخچه', 'srv.capacity': 'ظرفیت', 'srv.noCapacity': 'در بازه‌های فعلی فشار پایداری دیده نشد.',
-      'srv.unavailable': 'در دسترس نیست', 'srv.baseline': 'نخستین خوانش (نرخ به نمونه دوم نیاز دارد)', 'srv.counter_reset': 'بازنشانی شمارنده',
-      'srv.chart.cpu': 'بهره‌وری پردازنده', 'srv.chart.mem': 'حافظه در دسترس', 'srv.chart.fs': 'مصرف سامانه پرونده ریشه',
-      'srv.chart.rx': 'نرخ دریافت', 'srv.chart.tx': 'نرخ ارسال', 'srv.gaps': 'فاصله‌ها یعنی داده‌ای جمع‌آوری نشده است؛ نه روشن حساب می‌شوند نه خاموش.',
-      'srv.nodata': 'هنوز داده‌ای برای این بازه نیست.',
-      'kind.physical': 'فیزیکی', 'kind.virtual': 'مجازی', 'kind.loopback': 'حلقه‌بازگشت', 'kind.bridge_member': 'عضو پل',
-      'tg.title': 'بررسی‌های شبکه', 'tg.add': 'افزودن بررسی', 'tg.name': 'نام', 'tg.group': 'گروه', 'tg.protocol': 'پروتکل',
-      'tg.host': 'میزبان یا IP', 'tg.port': 'درگاه', 'tg.path': 'مسیر (HTTP)', 'tg.expect': 'مقدار مورد انتظار (وضعیت|نشانه، یا نشانی DNS)',
-      'tg.families': 'خانواده نشانی', 'tg.interval': 'فاصله (ثانیه)', 'tg.timeout': 'مهلت (میلی‌ثانیه)',
-      'tg.approve': 'تأیید می‌کنم که IVM این مقصد را از همین سرور بررسی کند.', 'tg.save': 'افزودن بررسی', 'tg.cancel': 'انصراف',
-      'tg.domestic': 'داخلی', 'tg.international': 'بین‌المللی', 'tg.custom': 'سفارشی', 'tg.both': 'IPv4 و IPv6',
-      'tg.empty': 'هنوز بررسی‌ای اضافه نشده است. مقصدهایی را که می‌خواهید IVM اندازه بگیرد اضافه کنید؛ IVM هرگز خودش شبکه را پویش نمی‌کند یا مقصد کشف نمی‌کند.',
-      'tg.result': 'آخرین نتیجه', 'tg.lastok': 'آخرین موفقیت', 'tg.avail': 'دسترس‌پذیری', 'tg.cov': 'پوشش', 'tg.actions': 'اقدام‌ها',
-      'tg.disable': 'غیرفعال', 'tg.enable': 'فعال', 'tg.remove': 'حذف', 'tg.confirmRemove': 'این بررسی و تاریخچه محلی آن حذف شود؟ هیچ چیزی بیرون از IVM تغییر نمی‌کند.',
-      'tg.nodata': 'بدون داده', 'tg.disabled': 'غیرفعال', 'tg.stale': 'کهنه', 'tg.window': 'بازه',
-      'out.ok': 'سالم', 'out.failed': 'ناموفق', 'out.unknown': 'نامعلوم',
-      'dx.title': 'عیب‌یابی', 'dx.none': 'نتایج تازه فعلی یافته‌ای ندارند.', 'dx.confidence': 'اطمینان',
-      'dx.facts': 'شواهد', 'dx.alt': 'علت‌های احتمالی دیگر', 'dx.next': 'بررسی بعدی',
-      'conf.low': 'کم', 'conf.medium': 'متوسط', 'conf.high': 'زیاد',
-      'ov.pressure': 'فشار روی سرور', 'ov.reach': 'دسترس‌پذیری از این سرور', 'ov.addFirst': 'نخستین بررسی شبکه را اضافه کنید',
-      'ov.checks': '{ok} سالم · {failed} ناموفق · {unknown} نامعلوم', 'ov.recs': 'پیشنهاد',
-    },
   });
 
   // ----------------------------------------------------------- formatting
-  const fmtNum = (v, d = 1) => (v == null ? '-' : new Intl.NumberFormat(I.lang() === 'fa' ? 'fa-IR' : 'en-US', { maximumFractionDigits: d, minimumFractionDigits: 0 }).format(v));
+  const fmtNum = (v, d = 1) => (v == null ? '-' : new Intl.NumberFormat('en-US', { maximumFractionDigits: d, minimumFractionDigits: 0 }).format(v));
   function fmtBytes(b, perSec) {
     if (b == null) return '-';
     const u = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
@@ -132,7 +103,7 @@
       ? `<circle class="pt" cx="${sx(s[0].t).toFixed(1)}" cy="${sy(s[0].avg).toFixed(1)}" r="2"/>`
       : `<polyline class="line" points="${s.map((p) => `${sx(p.t).toFixed(1)},${sy(p.avg).toFixed(1)}`).join(' ')}"/>`).join('');
     const tick = (v) => `<text class="ax" x="${L - 6}" y="${sy(v).toFixed(1)}" text-anchor="end" dominant-baseline="middle">${esc(fmtValue(v, opts.unit))}</text><line class="grid" x1="${L}" x2="${W - R}" y1="${sy(v).toFixed(1)}" y2="${sy(v).toFixed(1)}"/>`;
-    const tf = (ms) => new Intl.DateTimeFormat(I.lang() === 'fa' ? 'fa-IR' : 'en-GB', data.range === '1h' || data.range === '1d' ? { hour: '2-digit', minute: '2-digit' } : { month: 'short', day: 'numeric' }).format(new Date(ms));
+    const tf = (ms) => new Intl.DateTimeFormat('en-GB', data.range === '1h' || data.range === '1d' ? { hour: '2-digit', minute: '2-digit' } : { month: 'short', day: 'numeric' }).format(new Date(ms));
     el.innerHTML = `
       <div class="chart-head"><strong>${esc(opts.title)}</strong> <span class="empty ltr">${esc(data.range)} · ${esc(data.source)}</span></div>
       <div class="chart-box" dir="ltr">

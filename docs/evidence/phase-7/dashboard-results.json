@@ -1,0 +1,76 @@
+{
+  "base": "https://127.0.0.1:17780",
+  "browser": "Chrome (Playwright, headless)",
+  "results": [
+    {
+      "name": "unauthenticated \"/\" goes to sign-in, then dashboard loads live data",
+      "ok": true,
+      "detail": "200"
+    },
+    {
+      "name": "English only (no Arabic-script text), LTR",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no demo or sample content",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "globe and charts rendered",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no page errors (CSP-clean)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "nine bot commands answer with real snapshot text",
+      "ok": true,
+      "detail": "9/9"
+    },
+    {
+      "name": "manage checks link in the header",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sign out from the header menu returns to sign-in",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "session invalidated after sign-out",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "session expiry redirects to sign-in",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no horizontal overflow at 320px",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no horizontal overflow at 390px",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no horizontal overflow at 430px",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no horizontal overflow at 1024px",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

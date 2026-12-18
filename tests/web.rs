@@ -261,9 +261,13 @@ fn login_session_csrf_and_logout() {
         w.req("GET", "/api/v1/session", &[], None).json()["authenticated"],
         false
     );
-    assert_eq!(w.req("GET", "/api/v1/overview", &[], None).status, 401);
+    assert_eq!(w.req("GET", "/api/v1/status", &[], None).status, 401);
     // Login page and assets are served with security headers.
-    let page = w.req("GET", "/", &[], None);
+    // Unauthenticated "/" redirects to the sign-in page.
+    let root = w.req("GET", "/", &[], None);
+    assert_eq!(root.status, 303);
+    assert_eq!(root.header("location"), Some("/login"));
+    let page = w.req("GET", "/login", &[], None);
     assert_eq!(page.status, 200);
     assert!(page.body.contains("Access PIN"));
     let csp = page.header("content-security-policy").unwrap();
@@ -296,7 +300,7 @@ fn login_session_csrf_and_logout() {
     let s = w.req("GET", "/api/v1/session", &[("Cookie", &cookie)], None);
     assert_eq!(s.json()["authenticated"], true);
     assert_eq!(s.json()["csrf"], csrf.as_str());
-    let ov = w.req("GET", "/api/v1/overview", &[("Cookie", &cookie)], None);
+    let ov = w.req("GET", "/api/v1/status", &[("Cookie", &cookie)], None);
     assert_eq!(ov.status, 200);
     assert!(ov.json()["status"]["uptime"]["source"] == "/proc/uptime");
     let st = w.req("GET", "/api/v1/settings", &[("Cookie", &cookie)], None);
@@ -335,7 +339,7 @@ fn login_session_csrf_and_logout() {
     assert_eq!(out.status, 200);
     assert!(out.header("set-cookie").unwrap().contains("Max-Age=0"));
     assert_eq!(
-        w.req("GET", "/api/v1/overview", &[("Cookie", &cookie)], None)
+        w.req("GET", "/api/v1/status", &[("Cookie", &cookie)], None)
             .status,
         401
     );
@@ -456,7 +460,7 @@ fn rate_limits_persist_across_restart_and_reset_clears_them() {
     // Root recovery while running: new verifier, lockout cleared, sessions revoked.
     ivm::ops::reset_pin(&w.cfg, Some(ivm::auth::pin::parse("481593").unwrap())).unwrap();
     assert_eq!(
-        w.req("GET", "/api/v1/overview", &[("Cookie", &cookie)], None)
+        w.req("GET", "/api/v1/status", &[("Cookie", &cookie)], None)
             .status,
         401
     );
@@ -513,5 +517,84 @@ fn local_https_check_passes_for_lab_certificate() {
     let r = ivm::ops::local_https_check(&w.cfg);
     assert!(r.is_ok(), "{r:?}");
     let _: SocketAddr = format!("127.0.0.1:{}", w.port).parse().unwrap();
+    w.stop();
+}
+
+#[test]
+fn dashboard_assets_and_overview_contract() {
+    let mut w = Web::new("127.0.0.1/32");
+    w.start();
+    // Assets are served with the right MIME types.
+    for (path, mime) in [
+        ("/style.css", "text/css"),
+        ("/app.js", "text/javascript"),
+        ("/live.js", "text/javascript"),
+        ("/graphics.js", "text/javascript"),
+        ("/session.js", "text/javascript"),
+        ("/en.woff", "font/woff"),
+        ("/en-bold.woff", "font/woff"),
+        ("/probe.txt", "text/plain"),
+    ] {
+        let r = w.req("GET", path, &[], None);
+        assert_eq!(r.status, 200, "{path}");
+        assert!(
+            r.header("content-type").unwrap().starts_with(mime),
+            "{path}"
+        );
+    }
+    // The contract is private.
+    assert_eq!(
+        w.req("GET", "/api/v1/overview?range=300", &[], None).status,
+        401
+    );
+    let cookie = w.login(PIN).cookie();
+    let dash = w.req("GET", "/", &[("Cookie", &cookie)], None);
+    assert_eq!(dash.status, 200);
+    assert!(dash.body.contains("live.js") && dash.body.contains("session.js"));
+    assert!(!dash.body.contains("preview.js"));
+    assert_eq!(
+        w.req(
+            "GET",
+            "/api/v1/overview?range=7",
+            &[("Cookie", &cookie)],
+            None
+        )
+        .status,
+        400
+    );
+    // Wait for the first host-metrics samples (1 s interval in tests).
+    let t0 = Instant::now();
+    let v = loop {
+        let r = w.req(
+            "GET",
+            "/api/v1/overview?range=60",
+            &[("Cookie", &cookie)],
+            None,
+        );
+        if r.status == 200 {
+            break r.json();
+        }
+        assert_eq!(r.json()["error"], "no_samples_yet", "{r:?}");
+        assert!(t0.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(300));
+    };
+    assert_eq!(v["range"], 60);
+    assert_eq!(v["interval"], 1);
+    let at = v["at"].as_i64().unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    assert!(at <= now && now - at < 10_000);
+    assert_eq!(v["cpu"].as_array().unwrap().len(), 30);
+    assert!(v["uptime"].as_f64().unwrap() > 0.0);
+    // Not observable yet: null / empty / unknown, never zero or ok.
+    assert!(v["online"].is_null() && v["alerts"].is_null());
+    assert_eq!(v["telegram"], "unknown");
+    assert!(
+        v["panels"].as_array().unwrap().is_empty() && v["feeds"].as_array().unwrap().is_empty()
+    );
+    // No ICMP target configured: no latency or loss values are invented.
+    assert!(v["ping"].as_array().unwrap().is_empty());
     w.stop();
 }

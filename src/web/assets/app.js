@@ -34,39 +34,12 @@
       'set.expires': 'Expires', 'set.san': 'Names', 'set.mode': 'Mode', 'set.mode.lab': 'restricted lab CA', 'set.mode.import': 'imported',
       'units.d': 'd', 'units.h': 'h', 'units.m': 'm', 'units.s': 's',
     },
-    fa: {
-      'login.title': 'ورود به IVM', 'login.label': 'کد دسترسی', 'login.hint': 'کد دسترسی شش‌رقمی خود را وارد کنید',
-      'login.show': 'نمایش', 'login.hide': 'پنهان', 'login.delete': 'حذف', 'login.verifying': 'در حال بررسی…',
-      'login.wrong': 'این کد پذیرفته نشد. دوباره تلاش کنید.', 'login.accepted': 'وارد شدید.',
-      'login.limited': 'تلاش‌ها بیش از حد مجاز بود. {t} دیگر دوباره تلاش کنید. برای بازیابی فوری، از طریق SSH دستور sudo ivm auth reset را اجرا کنید.',
-      'login.timeout': 'سرور به‌موقع پاسخ نداد. اتصال را بررسی کنید و دوباره تلاش کنید.',
-      'login.network': 'دسترسی به IVM ممکن نیست. شبکه یا VPN خود را بررسی کنید و دوباره تلاش کنید.',
-      'login.server': 'IVM با مشکل روبه‌رو شد ({code}). دوباره تلاش کنید یا از طریق SSH دستور sudo ivm status را بررسی کنید.',
-      'login.unprovisioned': 'هنوز کد دسترسی تنظیم نشده است. از طریق SSH دستور sudo ivm auth reset را اجرا کنید.',
-      'login.busy': 'IVM در حال بررسی تلاش دیگری است. کمی بعد دوباره تلاش کنید.',
-      'login.tooLong': 'کد دسترسی دقیقاً شش رقم دارد.',
-      'nav.overview': 'نمای کلی', 'nav.server': 'سرور و شبکه', 'nav.panels': 'پنل‌های VPN', 'nav.subs': 'اشتراک‌ها',
-      'nav.alerts': 'هشدارها و تلگرام', 'nav.settings': 'تنظیمات', 'nav.logout': 'خروج',
-      'theme.system': 'پوسته: سیستم', 'theme.dark': 'پوسته: تیره', 'theme.light': 'پوسته: روشن',
-      'ov.title': 'نمای کلی', 'ov.uptime': 'مدت روشن‌بودن سرور', 'ov.freshness': 'تازگی داده', 'ov.lastAttempt': 'آخرین تلاش',
-      'ov.lastSuccess': 'آخرین موفقیت', 'ov.source': 'منبع', 'ov.scope': 'دامنه', 'ov.observer': 'نقطه مشاهده',
-      'ov.every': 'هر {n} ثانیه', 'ov.ago': '{n} ثانیه پیش', 'ov.never': 'هرگز', 'ov.unavailable': 'در دسترس نیست ({r})',
-      'ov.db': 'پایگاه داده', 'ov.schema': 'نسخه طرح {n}', 'ov.loading': 'در حال بارگذاری…', 'ov.error': 'وضعیت فعلاً در دسترس نیست. دوباره تلاش می‌شود.',
-      'ov.next': 'گام بعد', 'ov.nextText': 'پایش منابع، شبکه، پنل‌ها و اشتراک‌ها در فازهای بعدی اضافه می‌شود. اینجا فقط اندازه‌گیری‌های واقعی نمایش داده می‌شود.',
-      'state.fresh': 'تازه', 'state.stale': 'کهنه', 'state.missing': 'ناموجود', 'state.clock_skew': 'ناهماهنگی ساعت', 'state.ok': 'سالم', 'state.degraded': 'دچار افت',
-      'soon': 'این صفحه هنوز در دسترس نیست. پس از پیاده‌سازی پایش مربوط، داده واقعی نمایش می‌دهد ({phase}).',
-      'set.title': 'تنظیمات', 'set.language': 'زبان', 'set.theme': 'پوسته', 'set.system': 'سیستم', 'set.dark': 'تیره', 'set.light': 'روشن',
-      'set.tls': 'گواهی', 'set.access': 'دسترسی', 'set.recovery': 'کد را فراموش کرده‌اید یا دسترسی قفل شده است؟ از طریق SSH اجرا کنید',
-      'set.session': 'پایان نشست', 'set.version': 'نسخه', 'set.origin': 'نشانی', 'set.sources': 'مبدأهای مجاز',
-      'set.expires': 'انقضا', 'set.san': 'نام‌ها', 'set.mode': 'نوع', 'set.mode.lab': 'مرجع آزمایشگاهی محدود', 'set.mode.import': 'واردشده',
-      'units.d': 'روز', 'units.h': 'ساعت', 'units.m': 'دقیقه', 'units.s': 'ثانیه',
-    },
   };
   const store = {
     get(k) { try { return localStorage.getItem('ivm.' + k); } catch { return null; } },
     set(k, v) { try { localStorage.setItem('ivm.' + k, v); } catch { /* storage unavailable */ } },
   };
-  let lang = store.get('lang') === 'fa' ? 'fa' : 'en';
+  const lang = 'en'; // the web panel is English-only (LTR)
   let themePref = ['dark', 'light', 'system'].includes(store.get('theme')) ? store.get('theme') : 'system';
   const t = (k, vars) => {
     let s = (T[lang] && T[lang][k]) || T.en[k] || k;
@@ -74,7 +47,7 @@
     return s;
   };
   // Numbers in the active locale (Persian digits in Persian).
-  const num = (n) => new Intl.NumberFormat(lang === 'fa' ? 'fa-IR' : 'en-US', { useGrouping: false }).format(n);
+  const num = (n) => new Intl.NumberFormat('en-US', { useGrouping: false }).format(n);
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -88,11 +61,9 @@
   function applyLang() {
     const html = document.documentElement;
     html.lang = lang;
-    html.dir = lang === 'fa' ? 'rtl' : 'ltr';
+    html.dir = 'ltr';
     $$('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
     $$('[data-i18n-label]').forEach((el) => el.setAttribute('aria-label', t(el.dataset.i18nLabel)));
-    const lb = $('[data-action="lang"]');
-    if (lb) lb.textContent = lang === 'fa' ? 'English' : 'فارسی';
     document.title = 'IVM';
     applyTheme();
     if (login) login.refreshText();
@@ -334,7 +305,7 @@
       wrap.classList.add('accepted');
       $('#check').classList.add('on');
       setStatus(t('login.accepted'), 'ok');
-      const go = () => { clearEntry(); $('#check').classList.remove('on'); wrap.classList.remove('accepted'); phase = 'ready'; setLocked(false); showApp(data && data.csrf); };
+      const go = () => { if (location.pathname === '/login') { location.replace('/'); return; } clearEntry(); $('#check').classList.remove('on'); wrap.classList.remove('accepted'); phase = 'ready'; setLocked(false); showApp(data && data.csrf); };
       later(go, reduceMotion() ? 150 : 650);
     }
     function fmtWait(s) {
@@ -445,7 +416,7 @@
     if (!iso) return t('ov.never');
     try {
       // dateStyle/timeStyle cannot be combined with timeZoneName, so list fields.
-      return new Intl.DateTimeFormat(lang === 'fa' ? 'fa-IR' : 'en-GB', {
+      return new Intl.DateTimeFormat('en-GB', {
         year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'short',
       }).format(new Date(iso));
     } catch { return iso; }
@@ -459,7 +430,7 @@
   async function renderOverview() {
     const page = $('#page');
     if (!page.dataset.loaded) page.innerHTML = `<h1>${esc(t('ov.title'))}</h1><p class="empty">${esc(t('ov.loading'))}</p>`;
-    const r = await api('/api/v1/overview');
+    const r = await api('/api/v1/status');
     if (currentPage !== 'overview') return;
     if (await handle401(r)) return;
     if (r.status !== 200 || !r.data) { page.innerHTML = `<h1>${esc(t('ov.title'))}</h1><p class="status bad">${esc(t('ov.error'))}</p>`; return; }
@@ -504,9 +475,7 @@
     page.innerHTML = `
       <h1>${esc(t('set.title'))}</h1>
       <div class="grid">
-        <section class="panel"><h2>${esc(t('set.language'))}</h2>
-          <div class="select-row">${btn('set-lang', 'en', 'English', lang === 'en')}${btn('set-lang', 'fa', 'فارسی', lang === 'fa')}</div>
-          <h2 class="sub">${esc(t('set.theme'))}</h2>
+        <section class="panel"><h2>${esc(t('set.theme'))}</h2>
           <div class="select-row">${['system', 'dark', 'light'].map((m) => btn('set-theme', m, t('set.' + m), themePref === m)).join('')}</div>
         </section>
         <section class="panel"><h2>${esc(t('set.access'))}</h2>
@@ -526,7 +495,6 @@
         </section>
         <section class="panel"><h2>${esc(t('set.version'))}</h2><div class="metric">${esc(d.version || '-')}</div></section>
       </div>`;
-    $$('[data-set-lang]', page).forEach((b) => b.addEventListener('click', () => { lang = b.dataset.setLang; store.set('lang', lang); applyLang(); renderSettings(); }));
     $$('[data-set-theme]', page).forEach((b) => b.addEventListener('click', () => { themePref = b.dataset.setTheme; store.set('theme', themePref); applyTheme(); renderSettings(); }));
   }
 
@@ -552,9 +520,8 @@
     $('#logout').addEventListener('click', async () => {
       await api('/api/v1/auth/logout', { method: 'POST', body: {}, csrf });
       csrf = null;
-      showLogin();
+      location.replace('/login');
     });
-    $('[data-action="lang"]').addEventListener('click', () => { lang = lang === 'fa' ? 'en' : 'fa'; store.set('lang', lang); applyLang(); });
     $('[data-action="theme"]').addEventListener('click', () => {
       themePref = { system: 'dark', dark: 'light', light: 'system' }[themePref];
       store.set('theme', themePref);
@@ -566,7 +533,7 @@
     applyLang();
     wire();
     const r = await api('/api/v1/session');
-    if (r.status === 200 && r.data && r.data.authenticated) { showApp(r.data.csrf); } else { showLogin(); }
+    if (r.status === 200 && r.data && r.data.authenticated) { if (location.pathname === '/login') { location.replace('/'); return; } showApp(r.data.csrf); } else { showLogin(); }
     applyLang();
   }
   // Deferred scripts (monitor.js) register first; boot after all have run.

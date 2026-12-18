@@ -1,28 +1,33 @@
 # Continuation checkpoint
 
-* **Repository:** github.com/AbolfazlMollazadeh/ivm (private).
-* **Merged so far (stacked):** #1 phase-1 -> `main`; #2 phase-2 -> `phase-1/foundation`;
-  #3 phase-3 -> `phase-2/install-access`. Therefore `main` holds Phase 1 only.
-* **Open PRs (CI green, GitHub: mergeable/clean):**
-  * #5 `phase-2/install-access` -> `main`: brings approved Phases 2+3 into `main`.
-  * #4 `phase-2/acme` -> `phase-2/install-access`: ACME issuance/renewal/rollback.
-    After #5 merges, retarget #4 to `main`.
-* **Owner decisions pending:** approval to run a locally built Pebble ACME
-  test server on loopback (auto mode blocked it), or a public host for Let's
-  Encrypt staging; merge of #5 and #4.
-* **Verified on CI:** Rust 1.85.0 and stable 1.100, Ubuntu 22.04 build needs
-  GLIBC 2.34 (Ubuntu 22.04 / Debian 12 compatible), real systemd install /
-  restart / reinstall / uninstall / renewal timer on Ubuntu 22.04, Chrome suites.
-* **Still open from Phases 1-3:** ACME live verification; TLS-ALPN-01 and
-  DNS-01; external HTTPS test from another network; benchmark on a named
-  reference host; owner UI review.
-* **Next phase:** Phase 4 (P01-P04, T01-T13). Start by verifying canonical
-  upstream repositories, documented read-only APIs, auth flows and versions
-  for all 13 entries and recording them in docs/COMPATIBILITY.md; then the
-  shared read-only adapter contract, Test & Connect, encrypted credentials,
-  session refresh, the VPN Panels page, and the constrained generic adapter.
-  Live compatibility needs an authorized test panel (3X-UI first).
-* **Exact next command:**
-  `git fetch origin && git checkout -b phase-4/panels origin/phase-2/acme && cargo test --locked --features test-hooks`
-  Expected: 99 unit + 22 integration tests pass.
-* **Known failures:** none in local or CI suites.
+## GitHub state (verified 2026-12-18)
+* `main` = Phases 1-3 + ACME (PR #5 merged, `1d05801`). PRs #1-#5 merged.
+* `phase-7/web-panel`: main merged in (`3612674`), then the dashboard
+  integration (this commit). PR into `main` open; owner merge pending.
+
+## Authoritative inputs
+IVM-Continue.txt [01]-[12], `design/web-panel/START-HERE.txt`. Web UI is
+English-only, LTR, Manrope, black + gold #FFBF24. CLI, docs and Telegram keep
+English/Persian.
+
+## Done in this branch
+* `src/web/panel/` = production copy of the design (demo paths removed,
+  `session.js` binds expiry + sign-out). `src/web/panel.rs` serves it and
+  implements `/api/v1/overview` from real samples (see ACCEPTANCE D01-D06).
+* Old console moved to `/login` + `/manage`, English-only, new palette;
+  its status endpoint is now `/api/v1/status`.
+* Tests: `tests/web.rs` contract test, `tests/browser/dashboard.mjs` (in
+  `run.sh`), `login.mjs` and `server.mjs` updated.
+
+## Next
+1. Pebble ACME run (owner authorized isolated local runs): Pebble v2.7.0 is
+   built at /tmp/pebble-bin (source /tmp/pebble; rebuild with Go if the
+   sandbox was reset). Record issuance, `ivm tls renew --force`, rollback and
+   failure evidence in `docs/evidence/acme/`, update I05-acme.
+2. Phase 4 (13 panels, fills `online`/`panels`), Phase 5 (9 protocol
+   families, `feeds`), Phase 6 (incidents, outbox, Telegram, `telegram`/
+   `alerts`), Phase 8 release work. Never merge or release without approval.
+
+## Exact next command
+`git fetch origin && git checkout phase-7/web-panel && cargo test --locked --features test-hooks && NODE_PATH=$(npm root -g) tests/browser/run.sh /tmp/ev`
+Expected: 99 unit + 23 integration tests pass; browser 14/14 and 25/25.

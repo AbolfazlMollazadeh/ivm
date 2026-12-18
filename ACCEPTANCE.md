@@ -103,7 +103,7 @@ build on 24.04 needs GLIBC 2.39 and is refused by the installer there.
 | A03 | Opaque sessions, cookie flags, CSRF, Host/Origin, forwarded headers, body/content-type limits, CSP, no-store, revocation | INTEGRATION-TESTED | `login_session_csrf_and_logout`, `request_controls` | - |
 | A04 | Original login: masked cells, reveal, keypad, curved dot flight, auto-submit once, scatter on rejection, check + navigate, limited/offline/server states, RTL, reduced motion, phone keypad | INTEGRATION-TESTED (Chrome emulation) | `docs/evidence/phase-2/*` | Physical phone, Safari/Firefox, screen reader: not tested. **Owner review pending** |
 | U01-shell | Six destinations; Overview and Settings with real data; others state honestly they are not available yet | IMPLEMENTED | screenshots | Pages filled in Phases 3-7 |
-| U02-shell | EN/FA, dark/light/system, time zone and sample age, locale digits | INTEGRATION-TESTED (Chrome) | browser checks | Full audit in Phase 7 |
+| U02-shell | Web UI English-only, LTR, Manrope, dark/light/system, time zone and sample age (superseded EN/FA web requirement per IVM-Continue.txt; CLI/Telegram keep EN/FA) | INTEGRATION-TESTED (Chrome) | `login.mjs`, `dashboard.mjs` | - |
 
 ## Phase 3 evidence
 
@@ -129,3 +129,20 @@ for a target added mid-slot (eligibility now uses wall-aligned slots); full
 
 All other requirement IDs (I06, U03, P01-P04, T01-T13, V01-V04, F01-F09,
 N01-N05, Q01-Q07) are PLANNED.
+
+## Phase 7 evidence: black-and-gold dashboard (IVM-Web-Panel.zip)
+
+Same sandbox host. `cargo test --locked --features test-hooks` (99 unit,
+10 CLI, 3 panic, 10 web: all pass), clippy clean on both feature sets,
+`tests/browser/run.sh` (dashboard 14/14, login 25/25) and
+`tests/browser/server.mjs` 11/11 in Chrome headless against the real Rust
+build. Evidence: `docs/evidence/phase-7/`.
+
+| ID | Expected observable result | Level | Evidence | Blocker / next check |
+|----|----------------------------|-------|----------|----------------------|
+| D01 | Supplied design served from the binary at `/` (globe, charts, motion, CSP-clean, local fonts); `/login` six-digit sign-in; `/manage` management console | INTEGRATION-TESTED (Chrome) | `dashboard_assets_and_overview_contract`, `dashboard.mjs` | Owner visual review |
+| D02 | `GET /api/v1/overview?range=60\|300\|3600` from real samples only; 401 without session; 400 bad range; 503 until first sample; null gaps; fields without a source yet are null/[]/unknown and listed in `evidence` | INTEGRATION-TESTED | web test | Panels (Phase 4), feeds (Phase 5), Telegram/alerts (Phase 6) fill the remaining fields |
+| D03 | No demo content in production: preview flag, sample incident, simulated fault and design-preview/ not shipped | INTEGRATION-TESTED | grep + `dashboard.mjs` text check | - |
+| D04 | Nine bot commands answer from the same live snapshot; labelled as a preview, not a Telegram delivery | INTEGRATION-TESTED (Chrome) | `dashboard.mjs` | Real delivery in Phase 6 |
+| D05 | Session expiry and sign-out return to `/login`; session revoked server-side | INTEGRATION-TESTED (Chrome) | `dashboard.mjs` | - |
+| D06 | No horizontal overflow at 320/390/430/1024/1440 px; English-only text | INTEGRATION-TESTED (Chrome) | `dashboard.mjs`, screenshots | Physical phones, Safari/Firefox, screen reader not tested |

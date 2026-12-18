@@ -19,7 +19,7 @@ async function signIn(ctxOpts) {
   const errors = [];
   p.on('pageerror', (e) => errors.push(String(e)));
   p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await p.goto(base + '/');
+  await p.goto(base + '/manage');
   await p.waitForSelector('#login-view:not([hidden])');
   await p.focus('#pin-input');
   await p.keyboard.type('012589', { delay: 15 });
@@ -85,25 +85,21 @@ const cpu = await p.locator('.panel', { hasText: 'CPU' }).first().innerText();
 check('CPU card shows a real percentage', /%/.test(cpu), cpu.split('\n').slice(0, 2).join(' '));
 check('history chart drawn from stored samples', (await p.locator('#ch-cpu svg polyline, #ch-cpu svg circle').count()) >= 1);
 check('no page errors', errors.length === 0, errors.join(' | '));
-await p.screenshot({ path: `${outDir}/server-desktop-dark-en.png`, fullPage: true });
+await p.screenshot({ path: `${outDir}/manage-server-desktop.png`, fullPage: true });
 await p.click('#nav a[data-page="overview"]');
 await p.waitForSelector('#ov-extra .panel');
 await p.waitForTimeout(500);
-await p.screenshot({ path: `${outDir}/overview-with-checks-desktop-dark-en.png`, fullPage: true });
+await p.screenshot({ path: `${outDir}/manage-overview-desktop.png`, fullPage: true });
 await ctx.close();
 
-// Phone, Persian, light.
+// Phone, light.
 const m = await signIn({ ...devices['iPhone 13'], colorScheme: 'light' });
-await m.p.click('[data-action="lang"]').catch(() => {});
-await m.p.evaluate(() => { localStorage.setItem('ivm.lang', 'fa'); });
-await m.p.reload();
-await m.p.waitForSelector('#app-view:not([hidden])');
 await m.p.click('#nav a[data-page="server"]');
 await m.p.waitForSelector('#targets tbody tr');
 await m.p.waitForTimeout(1500);
 const overflow = await m.p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
 check('phone: page itself does not overflow (tables scroll inside)', !overflow);
-await m.p.screenshot({ path: `${outDir}/server-phone-light-fa.png`, fullPage: false });
+await m.p.screenshot({ path: `${outDir}/manage-server-phone.png`, fullPage: false });
 await m.ctx.close();
 
 await browser.close();

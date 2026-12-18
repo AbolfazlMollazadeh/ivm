@@ -25,7 +25,7 @@ async function page(opts = {}) {
   const errors = [];
   p.on('pageerror', (e) => errors.push(String(e)));
   p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await p.goto(base + '/');
+  await p.goto(base + '/login');
   await p.waitForSelector('#login-view:not([hidden])');
   return { ctx, p, logins, errors };
 }
@@ -49,27 +49,25 @@ resetPin('012589');
   check('masked dot flies from key to cell', maxDots >= 1, `max concurrent dots ${maxDots}`);
   const cellText = await p.locator('#cells').innerText();
   check('cells show no digits while masked', !/\d/.test(cellText));
-  await p.waitForSelector('#app-view:not([hidden])', { timeout: 8000 });
-  await p.waitForSelector('.metric');
+  await p.waitForURL(base + '/', { timeout: 8000 });
+  await p.waitForSelector('#bar .topwrap');
   check('exactly one login request on digit six', logins.length === 1, `requests ${logins.length}`);
-  const up = await p.locator('.metric').first().innerText();
-  check('authenticated Overview shows real uptime', /\d+d \d+h/.test(up), up);
-  const when = await p.locator('.kv dd').nth(1).innerText();
-  check('sample time is formatted with a time zone, not raw ISO', !/T\d\d:\d\d/.test(when) && /UTC|GMT/.test(when), when);
-  await shot(p, 'overview-desktop-dark-en');
+  check('sign-in lands on the black-and-gold dashboard', (await p.title()).startsWith('IVM'));
   const ls = await p.evaluate(() => JSON.stringify(Object.assign({}, localStorage)));
   check('no token in localStorage', !/session|csrf|token/i.test(ls), ls);
   const cookies = await ctx.cookies();
   const c = cookies.find((x) => x.name === '__Host-ivm_session');
   check('session cookie is HttpOnly, Secure, SameSite=Strict', c && c.httpOnly && c.secure && c.sameSite === 'Strict');
-  check('no page errors (CSP-clean)', errors.length === 0, errors.join(' | '));
-  // Settings, then logout.
+  // Management console keeps the existing settings and recovery text.
+  await p.goto(base + '/manage');
+  await p.waitForSelector('#app-view:not([hidden])', { timeout: 8000 });
   await p.click('#nav a[data-page="settings"]');
   await p.waitForSelector('text=sudo ivm auth reset');
-  await shot(p, 'settings-desktop-dark-en');
+  await shot(p, 'manage-settings-desktop');
+  check('no page errors (CSP-clean)', errors.length === 0, errors.join(' | '));
   await p.click('#logout');
-  await p.waitForSelector('#login-view:not([hidden])');
-  check('logout returns to login', true);
+  await p.waitForURL(base + '/login');
+  check('logout returns to the sign-in page', true);
   await ctx.close();
 }
 
@@ -101,29 +99,23 @@ resetPin('012589');
   await p.waitForTimeout(200);
   check('7-digit paste refused without truncation', logins.length === 0 && (await p.inputValue('#pin-input')) === '' && /six digits/.test(await p.locator('#pin-status').innerText()));
   await p.keyboard.insertText('۰۱۲۵۸۹');
-  await p.waitForSelector('#app-view:not([hidden])', { timeout: 8000 });
+  await p.waitForURL(base + '/', { timeout: 8000 });
   check('Persian digits paste fills all six and signs in once', logins.length === 1);
   await ctx.close();
 }
 
-// 4. Persian RTL layout, light theme, phone viewport, reduced motion.
+// 4. English-only LTR sign-in, light theme, phone viewport, reduced motion.
 {
   const iphone = devices['iPhone 13'];
   const { ctx, p } = await page({ ...iphone, colorScheme: 'light', reducedMotion: 'reduce' });
-  await p.click('[data-action="lang"]');
-  check('Persian switches document to RTL', (await p.evaluate(() => document.documentElement.dir)) === 'rtl');
-  check('PIN cells stay left-to-right in RTL', (await p.getAttribute('#cells', 'dir')) === 'ltr');
-  check('Persian label', (await p.locator('.pin-label').innerText()).includes('کد دسترسی'));
+  check('sign-in is English and LTR', (await p.evaluate(() => document.documentElement.dir)) === 'ltr' && (await p.locator('.pin-label').innerText()) === 'Access PIN');
+  check('no language toggle and no Arabic-script text', (await p.locator('[data-action="lang"]').count()) === 0 && !/[\u0600-\u06FF]/.test(await p.evaluate(() => document.body.innerText)));
   check('phone: native keyboard suppressed when on-screen keypad is used', (await p.getAttribute('#pin-input', 'inputmode')) === 'none');
-  await shot(p, 'login-phone-light-fa');
+  await shot(p, 'login-phone');
   for (const d of '01258') await p.tap(`#keypad button[data-k="${d}"]`);
   check('reduced motion: no flying dots', (await p.locator('.dot').count()) === 0);
   await p.tap('#keypad button[data-k="9"]');
-  await p.waitForSelector('#app-view:not([hidden])', { timeout: 8000 });
-  await p.waitForSelector('.metric');
-  await shot(p, 'overview-phone-light-fa');
-  const overflow = await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
-  check('phone overview has no horizontal overflow', !overflow);
+  await p.waitForURL(base + '/', { timeout: 8000 });
   await ctx.close();
 }
 

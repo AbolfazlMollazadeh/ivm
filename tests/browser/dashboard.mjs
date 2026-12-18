@@ -1,0 +1,90 @@
+// Browser test of the black-and-gold dashboard served by the real Rust build.
+// Usage: node tests/browser/dashboard.mjs <base-url> <evidence-dir>
+// Harness note: the lab CA is not installed in this throwaway profile, so the
+// harness sets ignoreHTTPSErrors. The product never bypasses TLS.
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright'); // resolved via NODE_PATH
+
+const [base, outDir] = process.argv.slice(2);
+fs.mkdirSync(outDir, { recursive: true });
+const results = [];
+const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + detail : ''}`); };
+const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-background-networking', '--disable-component-update'] });
+
+async function signedIn(viewport) {
+  const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport, colorScheme: 'dark' });
+  const p = await ctx.newPage();
+  const errors = [];
+  p.on('pageerror', (e) => errors.push(String(e)));
+  p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  const overview = [];
+  p.on('response', (r) => { if (r.url().includes('/api/v1/overview')) overview.push(r.status()); });
+  await p.goto(base + '/');
+  await p.waitForURL(base + '/login');
+  await p.focus('#pin-input');
+  await p.keyboard.type('012589', { delay: 15 });
+  await p.waitForURL(base + '/', { timeout: 10000 });
+  await p.waitForSelector('#bar .topwrap');
+  await p.waitForFunction(() => /Live|Healthy|Degraded/.test(document.querySelector('#mode')?.textContent || ''), null, { timeout: 15000 });
+  await p.waitForTimeout(1200);
+  return { ctx, p, errors, overview };
+}
+
+{
+  const { ctx, p, errors, overview } = await signedIn({ width: 1440, height: 900 });
+  check('unauthenticated "/" goes to sign-in, then dashboard loads live data', overview.includes(200), overview.join(','));
+  const text = await p.evaluate(() => document.body.innerText);
+  check('English only (no Arabic-script text), LTR', !/[\u0600-\u06FF]/.test(text) && (await p.evaluate(() => document.documentElement.dir)) === 'ltr');
+  check('no demo or sample content', !/\bDemo\b|Sample incident|Simulate outage|sample data/i.test(text));
+  check('globe and charts rendered', (await p.locator('#earth, canvas, svg').count()) > 0);
+  check('no page errors (CSP-clean)', errors.length === 0, errors.join(' | '));
+  await p.screenshot({ path: `${outDir}/dashboard-1440.png` });
+  // Bot sheet: all nine commands answer from the live snapshot.
+  await p.click('#bar [data-act="bot"]');
+  await p.waitForSelector('#sheet[open] [data-act="cmd"]');
+  const cmds = await p.locator('#sheet [data-act="cmd"]').count();
+  let ok = 0;
+  for (let i = 0; i < cmds; i++) {
+    await p.locator('#sheet [data-act="cmd"]').nth(i).click();
+    await p.waitForTimeout(150);
+    const r = await p.locator('#reply').innerText();
+    if (r.trim().length > 10 && !/undefined|NaN|null/.test(r)) ok++;
+  }
+  check('nine bot commands answer with real snapshot text', cmds === 9 && ok === 9, `${ok}/${cmds}`);
+  await p.screenshot({ path: `${outDir}/dashboard-bot-1440.png` });
+  await p.keyboard.press('Escape');
+  // Sign out from the header menu.
+  check('manage checks link in the header', (await p.locator('#bar .tools a[href="/manage"]').count()) === 1);
+  await p.click('#bar .tools [data-act="logout"]');
+  await p.waitForURL(base + '/login', { timeout: 8000 });
+  check('sign out from the header menu returns to sign-in', true);
+  const back = await p.request.get(base + '/api/v1/overview?range=300');
+  check('session invalidated after sign-out', back.status() === 401);
+  await ctx.close();
+}
+
+// Session expiry while the dashboard is open ends on the sign-in page.
+{
+  const { ctx, p } = await signedIn({ width: 1024, height: 800 });
+  await ctx.clearCookies();
+  await p.waitForURL(base + '/login', { timeout: 40000 });
+  check('session expiry redirects to sign-in', true);
+  await ctx.close();
+}
+
+// Widths: no horizontal page overflow.
+for (const w of [320, 390, 430, 1024]) {
+  const { ctx, p } = await signedIn({ width: w, height: 860 });
+  const over = await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+  check(`no horizontal overflow at ${w}px`, !over);
+  if (w === 390) await p.screenshot({ path: `${outDir}/dashboard-390.png`, fullPage: true });
+  await ctx.close();
+}
+
+await browser.close();
+fs.writeFileSync(`${outDir}/dashboard-results.json`, JSON.stringify({ base, browser: 'Chrome (Playwright, headless)', results }, null, 2));
+const failed = results.filter((r) => !r.ok);
+console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
+process.exit(failed.length ? 1 : 0);
