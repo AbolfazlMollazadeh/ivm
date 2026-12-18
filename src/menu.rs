@@ -79,10 +79,41 @@ pub fn run(config_path: &Path, lang: Option<Lang>) -> u8 {
             "3" => tls_menu(config_path, lang),
             "4" => service_menu(lang),
             "5" => diagnose(config_path, false),
-            "6" | "7" => {
-                out(&format!("{}\n", tr(lang, "menu.unavailable")));
-                exit::OK
+            "6" => {
+                let _ = release_command(crate::cli::ReleaseAction::List);
+                match ask(
+                    "Roll back to which installed release? (empty = cancel)",
+                    None,
+                ) {
+                    Some(v) if !v.trim().is_empty() => {
+                        release_command(crate::cli::ReleaseAction::Rollback {
+                            version: v.trim().into(),
+                            yes: false,
+                        })
+                    }
+                    _ => exit::OK,
+                }
             }
+            "7" => match ask("1 = create backup, 2 = verify, 3 = restore", Some("1")).as_deref() {
+                Some("1") => {
+                    backup_command(config_path, crate::cli::BackupAction::Create { out: None })
+                }
+                Some(c @ ("2" | "3")) => match ask("Backup file path", None) {
+                    Some(p) if !p.trim().is_empty() => {
+                        let file = std::path::PathBuf::from(p.trim());
+                        if c == "2" {
+                            backup_command(config_path, crate::cli::BackupAction::Verify { file })
+                        } else {
+                            backup_command(
+                                config_path,
+                                crate::cli::BackupAction::Restore { file, yes: false },
+                            )
+                        }
+                    }
+                    _ => exit::OK,
+                },
+                _ => exit::OK,
+            },
             "8" => uninstall(lang),
             _ => {
                 out(&format!("{}\n", tr(lang, "menu.invalid")));
@@ -889,5 +920,144 @@ fn uninstall(lang: Lang) -> u8 {
     match c.status() {
         Ok(s) if s.success() => exit::OK,
         _ => exit::INTERNAL,
+    }
+}
+
+fn confirm_en(question: &str) -> bool {
+    matches!(
+        ask(&format!("{question} [y/N]"), Some("n")).as_deref(),
+        Some("y" | "Y" | "yes")
+    )
+}
+
+pub fn backup_command(config_path: &std::path::Path, action: crate::cli::BackupAction) -> u8 {
+    use crate::cli::BackupAction;
+    let cfg = match crate::config::Config::load(config_path) {
+        Ok(c) => c,
+        Err(e) => {
+            err(&e.to_string());
+            return exit::CONFIG;
+        }
+    };
+    match action {
+        BackupAction::Create { out: path } => {
+            let path = path.unwrap_or_else(|| {
+                let dir = cfg.paths.state_dir.join("backups");
+                let _ = std::fs::create_dir_all(&dir);
+                let t = crate::domain::UnixMillis::now()
+                    .to_rfc3339()
+                    .replace([':', '.'], "-");
+                dir.join(format!("ivm-{t}.ivmbak"))
+            });
+            match crate::backup::create(&cfg, config_path, &path) {
+                Ok(m) => {
+                    out(&format!(
+                        "Backup written: {} (schema {}, {} entries). It contains the master key: store it securely.\n",
+                        path.display(),
+                        m.schema_version,
+                        m.entries.len()
+                    ));
+                    exit::OK
+                }
+                Err(e) => {
+                    err(&e.to_string());
+                    exit::DEGRADED
+                }
+            }
+        }
+        BackupAction::Verify { file } => match crate::backup::read_verified(&file) {
+            Ok((m, _)) => {
+                out(&format!(
+                    "OK: IVM {} backup, schema {}, observer {}, {} entries, created {}.\n",
+                    m.ivm_version,
+                    m.schema_version,
+                    m.observer,
+                    m.entries.len(),
+                    crate::domain::UnixMillis(m.created_ms).to_rfc3339()
+                ));
+                exit::OK
+            }
+            Err(e) => {
+                err(&e.to_string());
+                exit::DEGRADED
+            }
+        },
+        BackupAction::Restore { file, yes } => {
+            if !yes
+                && !confirm_en(&format!(
+                    "Restore {} over the current data?",
+                    file.display()
+                ))
+            {
+                return exit::OK;
+            }
+            match crate::backup::restore(&cfg, config_path, &file) {
+                Ok(m) => {
+                    out(&format!(
+                        "Restored backup from {} (schema {}). Previous files kept as *.pre-restore. Start the service: sudo systemctl start ivm\n",
+                        crate::domain::UnixMillis(m.created_ms).to_rfc3339(),
+                        m.schema_version
+                    ));
+                    exit::OK
+                }
+                Err(e) => {
+                    err(&e.to_string());
+                    exit::DEGRADED
+                }
+            }
+        }
+    }
+}
+
+pub fn release_command(action: crate::cli::ReleaseAction) -> u8 {
+    use crate::cli::ReleaseAction;
+    let prefix = std::path::Path::new(crate::backup::PREFIX);
+    match action {
+        ReleaseAction::List => match crate::backup::releases(prefix) {
+            Ok((all, cur)) => {
+                for r in all {
+                    out(&format!(
+                        "  {r}{}\n",
+                        if cur.as_deref() == Some(r.as_str()) {
+                            "  (current)"
+                        } else {
+                            ""
+                        }
+                    ));
+                }
+                exit::OK
+            }
+            Err(e) => {
+                err(&format!(
+                    "no installed releases under {}: {e}",
+                    prefix.display()
+                ));
+                exit::CONFIG
+            }
+        },
+        ReleaseAction::Rollback { version, yes } => {
+            if !yes
+                && !confirm_en(&format!(
+                    "Switch to release {version} and restart the service?"
+                ))
+            {
+                return exit::OK;
+            }
+            match crate::backup::rollback(prefix, &version) {
+                Ok(prev) => {
+                    let _ = std::process::Command::new("systemctl")
+                        .args(["restart", "ivm.service"])
+                        .status();
+                    out(&format!(
+                        "Switched from {prev} to {version}. If the older release cannot open the newer database, restore the pre-upgrade backup from the state directory's backups folder with `ivm backup restore`.\n"
+                    ));
+                    exit::OK
+                }
+                Err(e) => {
+                    err(&e.to_string());
+                    exit::DEGRADED
+                }
+            }
+        }
     }
 }

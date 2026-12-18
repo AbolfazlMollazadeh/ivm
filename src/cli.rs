@@ -74,6 +74,47 @@ pub enum Command {
     },
     /// Open the interactive root menu.
     Menu,
+    /// Back up, verify or restore the database, configuration, keys and
+    /// web certificate (the backup contains the master key: keep it safe).
+    Backup {
+        #[command(subcommand)]
+        action: BackupAction,
+    },
+    /// List installed releases or roll back to a previous one.
+    Release {
+        #[command(subcommand)]
+        action: ReleaseAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BackupAction {
+    /// Write a consistent backup file (mode 0600).
+    Create {
+        /// Output file (default: <state>/backups/ivm-<time>.ivmbak).
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Check a backup file's checksums without restoring.
+    Verify { file: PathBuf },
+    /// Restore a backup (stop the service first). Replaced files are kept as *.pre-restore.
+    Restore {
+        file: PathBuf,
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ReleaseAction {
+    /// Show installed releases and the current one.
+    List,
+    /// Switch the current release to an installed one and restart the service.
+    Rollback {
+        version: String,
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -233,6 +274,8 @@ pub fn main_with(cli: Cli) -> u8 {
     };
     match command {
         Command::Menu => crate::menu::run(&config_path, cli.lang),
+        Command::Backup { action } => crate::menu::backup_command(&config_path, action),
+        Command::Release { action } => crate::menu::release_command(action),
         Command::Auth {
             action: AuthAction::Reset { custom },
         } => crate::menu::auth_reset(&config_path, lang, custom),

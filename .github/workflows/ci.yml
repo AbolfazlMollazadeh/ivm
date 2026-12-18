@@ -116,6 +116,14 @@ jobs:
           ! sudo ss -ltnp | grep -q '"ivm"'   # engine-only mode: no listener
           sudo ./install.sh --trust-root DEV-TRUST-ROOT.pub | grep -q 'Existing installation'
           sudo systemctl restart ivm.service && sleep 3 && systemctl is-active ivm.service
+          # Pre-upgrade backup was taken and verifies; manual backup, restore, release list.
+          sudo ls /var/lib/ivm/backups/pre-upgrade-*.ivmbak
+          sudo ivm backup verify "$(sudo ls /var/lib/ivm/backups/pre-upgrade-*.ivmbak | head -1)"
+          sudo ivm backup create --out /root/manual.ivmbak && sudo ivm backup verify /root/manual.ivmbak
+          ! sudo ivm backup restore /root/manual.ivmbak --yes   # refused while running
+          sudo systemctl stop ivm.service && sudo ivm backup restore /root/manual.ivmbak --yes
+          sudo systemctl start ivm.service && sleep 3 && systemctl is-active ivm.service && sudo ivm status
+          sudo ivm release list | grep -q current
           sudo /usr/local/lib/ivm/uninstall.sh && test -d /var/lib/ivm
           sudo ./uninstall.sh --purge && ! test -d /var/lib/ivm
       - name: Tampered package is refused

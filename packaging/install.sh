@@ -95,6 +95,23 @@ if [ "$DRY" -eq 1 ]; then
   exit 0
 fi
 
+# ------------------------------------------------------------- backup
+# An upgrade never starts without a verified backup of the existing data
+# (database, configuration, keys, certificate). Restore with
+# `ivm backup restore <file>`; roll back the binary with `ivm release rollback`.
+if [ -x "$BIN_LINK" ] && [ -f "$ETC/config.toml" ] && [ -d "$STATE" ]; then
+  install -d -m 0700 "$STATE/backups"
+  BK="$STATE/backups/pre-upgrade-$(date -u +%Y%m%dT%H%M%SZ).ivmbak"
+  if "$BIN_LINK" --config "$ETC/config.toml" backup create --out "$BK" >/dev/null 2>&1 \
+     && "$BIN_LINK" --config "$ETC/config.toml" backup verify "$BK" >/dev/null 2>&1; then
+    say "Pre-upgrade backup: $BK"
+  elif ! "$BIN_LINK" --help 2>/dev/null | grep -q '^  backup'; then
+    say "The installed IVM predates backups; continuing without a pre-upgrade backup"
+  else
+    die "Pre-upgrade backup failed. Nothing was installed."
+  fi
+fi
+
 # ------------------------------------------------------------- install
 if ! id ivm >/dev/null 2>&1; then
   useradd --system --home-dir "$STATE" --no-create-home --shell /usr/sbin/nologin ivm
