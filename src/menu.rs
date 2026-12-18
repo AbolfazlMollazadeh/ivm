@@ -1,0 +1,708 @@
+//! The root SSH menu (`sudo ivm`) and the scriptable operator commands it
+//! shares with the CLI (I03, I04, I06, A02).
+
+use crate::app::{self, AppError, exit};
+use crate::cli::{TlsAction, WebSetupArgs, err, fail, out};
+use crate::cli_i18n::{Lang, normalize_answer, tr};
+use crate::config::{Config, TlsMode};
+use crate::ops;
+use serde::Serialize;
+use std::io::{BufRead, IsTerminal, Write};
+use std::path::Path;
+
+fn interactive() -> bool {
+    std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+}
+
+fn ask(prompt: &str, default: Option<&str>) -> Option<String> {
+    match default {
+        Some(d) if !d.is_empty() => out(&format!("{prompt} [{d}]: ")),
+        _ => out(&format!("{prompt}: ")),
+    }
+    let mut line = String::new();
+    let n = std::io::stdin().lock().read_line(&mut line).ok()?;
+    if n == 0 {
+        return None; // EOF = cancel
+    }
+    let v = normalize_answer(&line);
+    if v.is_empty() {
+        default.map(str::to_string)
+    } else {
+        Some(v)
+    }
+}
+
+fn confirm(lang: Lang, prompt: &str) -> bool {
+    matches!(
+        ask(&format!("{prompt} {}", tr(lang, "yes_no")), Some("n")).as_deref(),
+        Some("y" | "Y" | "yes" | "YES")
+    )
+}
+
+fn pause(lang: Lang) {
+    let _ = ask(tr(lang, "menu.continue"), None);
+}
+
+fn load(config_path: &Path) -> Result<Config, AppError> {
+    Ok(Config::load(config_path)?)
+}
+
+// ------------------------------------------------------------------- menu
+
+pub fn run(config_path: &Path, lang: Option<Lang>) -> u8 {
+    if !interactive() {
+        err(tr(Lang::En, "menu.tty"));
+        return exit::CONFIG;
+    }
+    let lang = lang.unwrap_or_else(|| {
+        match ask("Language / زبان: 1 English, 2 فارسی", Some("1")).as_deref() {
+            Some("2") => Lang::Fa,
+            _ => Lang::En,
+        }
+    });
+    if ops::euid() != Some(0) {
+        err(tr(lang, "menu.root"));
+        return exit::CONFIG;
+    }
+    loop {
+        out(&format!("\n{}\n", tr(lang, "menu.title")));
+        for k in ["1", "2", "3", "4", "5", "6", "7", "8", "0"] {
+            out(&format!("  {k}  {}\n", tr(lang, &format!("menu.{k}"))));
+        }
+        let Some(choice) = ask(tr(lang, "menu.choose"), Some("0")) else {
+            return exit::OK;
+        };
+        let code = match choice.as_str() {
+            "0" => return exit::OK,
+            "1" => web_wizard(config_path, lang),
+            "2" => auth_reset(config_path, lang, false_or_custom(lang)),
+            "3" => tls_menu(config_path, lang),
+            "4" => service_menu(lang),
+            "5" => diagnose(config_path, false),
+            "6" | "7" => {
+                out(&format!("{}\n", tr(lang, "menu.unavailable")));
+                exit::OK
+            }
+            "8" => uninstall(lang),
+            _ => {
+                out(&format!("{}\n", tr(lang, "menu.invalid")));
+                continue;
+            }
+        };
+        if code != exit::OK {
+            out(&format!("(exit {code})\n"));
+        }
+        pause(lang);
+    }
+}
+
+fn false_or_custom(lang: Lang) -> bool {
+    matches!(ask(tr(lang, "pin.mode"), Some("1")).as_deref(), Some("2"))
+}
+
+// --------------------------------------------------------------- PIN reset
+
+pub fn auth_reset(config_path: &Path, lang: Lang, custom: bool) -> u8 {
+    if !interactive() {
+        err(tr(lang, "pin.tty"));
+        return exit::CONFIG;
+    }
+    let cfg = match load(config_path) {
+        Ok(c) => c,
+        Err(e) => return fail(&e),
+    };
+    let choice = if custom {
+        match ops::prompt_custom_pin(tr(lang, "pin.new"), tr(lang, "pin.again")) {
+            Ok(p) => Some(p),
+            Err(e) if e == "mismatch" => {
+                err(tr(lang, "pin.mismatch"));
+                return exit::CONFIG;
+            }
+            Err(_) => {
+                err(tr(lang, "pin.policy"));
+                return exit::CONFIG;
+            }
+        }
+    } else {
+        None
+    };
+    match ops::reset_pin(&cfg, choice) {
+        Ok(ops::NewPin::Generated(p)) => {
+            // Shown once, only on the interactive terminal, digits LTR.
+            out(&format!(
+                "\n{}\n\n        \u{2066}{}\u{2069}\n\n{}\n",
+                tr(lang, "pin.generated"),
+                p.as_str(),
+                tr(lang, "pin.effects")
+            ));
+            exit::OK
+        }
+        Ok(ops::NewPin::Custom) => {
+            out(&format!(
+                "{}\n{}\n",
+                tr(lang, "pin.custom_set"),
+                tr(lang, "pin.effects")
+            ));
+            exit::OK
+        }
+        Err(e) => fail(&e),
+    }
+}
+
+// --------------------------------------------------------------------- TLS
+
+pub fn tls_command(config_path: &Path, action: TlsAction) -> u8 {
+    let mut cfg = match load(config_path) {
+        Ok(c) => c,
+        Err(e) => return fail(&e),
+    };
+    match action {
+        TlsAction::Show => match ops::cert_summary(&cfg) {
+            Ok(s) => {
+                out(&format!(
+                    "{}\n",
+                    serde_json::to_string_pretty(&s).unwrap_or_default()
+                ));
+                exit::OK
+            }
+            Err(e) => {
+                err(&e.to_string());
+                exit::DEGRADED
+            }
+        },
+        TlsAction::Lab => match ops::tls_lab(&mut cfg) {
+            Ok(f) => match ops::write_config(config_path, &cfg) {
+                Ok(()) => {
+                    out(&format!(
+                        "Lab certificate written. Install this CA on your devices:\n  {}\n",
+                        f.ca_cert.display()
+                    ));
+                    exit::OK
+                }
+                Err(e) => fail(&e),
+            },
+            Err(e) => fail(&e),
+        },
+        TlsAction::Import { cert, key } => match ops::tls_import(&mut cfg, &cert, &key) {
+            Ok(s) => match ops::write_config(config_path, &cfg) {
+                Ok(()) => {
+                    out(&format!(
+                        "Imported. Names: {}. Expires {}.\nYou are responsible for renewing this certificate; IVM reloads a valid replacement at the same path within a minute.\n",
+                        s.subject_alt_names.join(", "),
+                        s.not_after
+                    ));
+                    exit::OK
+                }
+                Err(e) => fail(&e),
+            },
+            Err(e) => fail(&e),
+        },
+    }
+}
+
+fn tls_menu(config_path: &Path, lang: Lang) -> u8 {
+    match ask(tr(lang, "tls.menu"), Some("1")).as_deref() {
+        Some("1") => tls_command(config_path, TlsAction::Show),
+        Some("2") => tls_command(config_path, TlsAction::Lab),
+        Some("3") => {
+            let (Some(c), Some(k)) = (
+                ask(tr(lang, "web.cert"), None),
+                ask(tr(lang, "web.key"), None),
+            ) else {
+                return exit::OK;
+            };
+            tls_command(
+                config_path,
+                TlsAction::Import {
+                    cert: c.into(),
+                    key: k.into(),
+                },
+            )
+        }
+        _ => exit::OK,
+    }
+}
+
+// --------------------------------------------------------------- web setup
+
+struct WebPlan {
+    cfg: Config,
+    import: Option<(std::path::PathBuf, std::path::PathBuf)>,
+}
+
+fn describe_plan(old: &Config, new: &Config) -> String {
+    let w = &new.web;
+    let mut s = String::new();
+    s.push_str(&format!(
+        "  web.enabled         {} -> true\n",
+        old.web.enabled
+    ));
+    s.push_str(&format!("  listen              {}:{}\n", w.bind, w.port));
+    s.push_str(&format!("  URL                 {}\n", w.origin()));
+    s.push_str(&format!(
+        "  allowed sources     {}\n",
+        w.allowed_sources
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    ));
+    s.push_str(&format!(
+        "  Internet exposure   {}\n",
+        if w.allow_internet { "ACCEPTED" } else { "no" }
+    ));
+    s.push_str(&format!("  certificate         {:?}\n", w.tls_mode));
+    s
+}
+
+fn apply_web_plan(config_path: &Path, lang: Lang, plan: WebPlan, assume_yes: bool) -> u8 {
+    let old = match load(config_path) {
+        Ok(c) => c,
+        Err(e) => return fail(&e),
+    };
+    let mut cfg = plan.cfg;
+    if let Err(e) = cfg.validate() {
+        return fail(&e.into());
+    }
+    // Port conflict check (only meaningful when our own listener is not the
+    // current owner of that port).
+    let same_listener =
+        old.web.enabled && old.web.bind == cfg.web.bind && old.web.port == cfg.web.port;
+    if !same_listener {
+        if let Err(e) = ops::port_free(cfg.web.bind, cfg.web.port) {
+            err(&format!("{} ({e})", tr(lang, "web.port_busy")));
+            return exit::CONFIG;
+        }
+    }
+    out(&format!(
+        "{}\n{}",
+        tr(lang, "web.changes"),
+        describe_plan(&old, &cfg)
+    ));
+    if !assume_yes && !confirm(lang, tr(lang, "web.apply")) {
+        out(&format!("{}\n", tr(lang, "cancelled")));
+        return exit::OK;
+    }
+    // Certificate first; nothing is enabled unless it validates.
+    let lab = match (&plan.import, cfg.web.tls_mode) {
+        (Some((c, k)), _) => match ops::tls_import(&mut cfg, c, k) {
+            Ok(_) => None,
+            Err(e) => return fail(&e),
+        },
+        (None, TlsMode::Lab) => match ops::tls_lab(&mut cfg) {
+            Ok(f) => Some(f),
+            Err(e) => return fail(&e),
+        },
+        (None, TlsMode::Import) => {
+            if let Err(e) = ops::cert_summary(&cfg) {
+                err(&e.to_string());
+                return exit::CONFIG;
+            }
+            None
+        }
+    };
+    let summary = match ops::cert_summary(&cfg) {
+        Ok(s) => s,
+        Err(e) => {
+            err(&e.to_string());
+            return exit::CONFIG;
+        }
+    };
+    // PIN: preserve an existing verifier; provision one if none exists.
+    match ops::pin_is_set(&cfg) {
+        Ok(true) => {}
+        Ok(false) if interactive() => match ops::reset_pin(&cfg, None) {
+            Ok(ops::NewPin::Generated(p)) => out(&format!(
+                "\n{}\n\n        \u{2066}{}\u{2069}\n\n",
+                tr(lang, "pin.generated"),
+                p.as_str()
+            )),
+            Ok(ops::NewPin::Custom) => {}
+            Err(e) => return fail(&e),
+        },
+        Ok(false) => out(
+            "No access PIN is set yet. Run `sudo ivm auth reset` in a terminal to create one.\n",
+        ),
+        Err(e) => return fail(&e),
+    }
+    cfg.web.enabled = true;
+    if let Err(e) = ops::write_config(config_path, &cfg) {
+        return fail(&e);
+    }
+    out(&format!("{}\n", tr(lang, "web.applied")));
+    if ops::systemd_available() {
+        out(&format!("{}\n", tr(lang, "web.restart")));
+        if let Err(e) = ops::systemctl(&["restart", "ivm.service"]) {
+            // Roll back to the previous configuration.
+            err(&format!("restart failed: {e}"));
+            let _ = ops::write_config(config_path, &old);
+            let _ = ops::systemctl(&["restart", "ivm.service"]);
+            err("The previous configuration was restored.");
+            return exit::INTERNAL;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    } else {
+        out(&format!("{}\n", tr(lang, "web.no_systemd")));
+    }
+    out(&format!(
+        "\n  URL          {}\n  bind         {}:{}\n  origin       {}\n  certificate  {:?}, names {}, expires {}\n  renewal      {}\n",
+        cfg.web.origin(),
+        cfg.web.bind,
+        cfg.web.port,
+        cfg.web.origin(),
+        cfg.web.tls_mode,
+        summary.subject_alt_names.join(", "),
+        summary.not_after,
+        match cfg.web.tls_mode {
+            TlsMode::Lab => "re-issue with `sudo ivm tls lab` before expiry",
+            TlsMode::Import => "operator-managed; replace files at the same path, IVM reloads them",
+        }
+    ));
+    if let Some(f) = lab {
+        out(&format!(
+            "\n{}\n  {}\n",
+            tr(lang, "web.lab_ca"),
+            f.ca_cert.display()
+        ));
+    }
+    if ops::systemd_available() {
+        match ops::local_https_check(&cfg) {
+            Ok(s) => out(&format!("\n{} ({s})\n", tr(lang, "web.local_ok"))),
+            Err(e) => out(&format!("\n{}: {e}\n", tr(lang, "web.local_fail"))),
+        }
+    }
+    out(&format!(
+        "{}\n{}\n",
+        tr(lang, "web.external"),
+        tr(lang, "web.firewall").replace("{port}", &cfg.web.port.to_string())
+    ));
+    exit::OK
+}
+
+pub fn web_setup_noninteractive(config_path: &Path, lang: Lang, a: WebSetupArgs) -> u8 {
+    let mut cfg = match load(config_path) {
+        Ok(c) => c,
+        Err(e) => return fail(&e),
+    };
+    cfg.web.bind = a.bind;
+    cfg.web.port = a.port;
+    cfg.web.public_host = a.public_host;
+    cfg.web.allowed_sources = a.allow;
+    cfg.web.allow_internet = a.allow_internet;
+    let import = match (a.tls.as_str(), a.cert, a.key) {
+        ("import", Some(c), Some(k)) => Some((c, k)),
+        ("import", _, _) => {
+            err("--tls import requires --cert and --key");
+            return exit::CONFIG;
+        }
+        _ => None,
+    };
+    cfg.web.tls_mode = if import.is_some() {
+        TlsMode::Import
+    } else {
+        TlsMode::Lab
+    };
+    // Validate as if enabled before touching anything.
+    let mut probe = cfg.clone();
+    probe.web.enabled = true;
+    if let Err(e) = probe.validate() {
+        return fail(&e.into());
+    }
+    apply_web_plan(config_path, lang, WebPlan { cfg, import }, a.yes)
+}
+
+fn web_wizard(config_path: &Path, lang: Lang) -> u8 {
+    let old = match load(config_path) {
+        Ok(c) => c,
+        Err(e) => return fail(&e),
+    };
+    out(&format!("{}\n", tr(lang, "web.intro")));
+    if old.web.enabled {
+        out(&format!(
+            "Current: {} (bind {}:{})\n",
+            old.web.origin(),
+            old.web.bind,
+            old.web.port
+        ));
+    }
+    let mut cfg = old.clone();
+    let Some(bind) = ask(tr(lang, "web.bind"), Some(&old.web.bind.to_string())) else {
+        return exit::OK;
+    };
+    let Ok(bind) = bind.parse() else {
+        err("not an IP address");
+        return exit::CONFIG;
+    };
+    cfg.web.bind = bind;
+    let Some(port) = ask(tr(lang, "web.port"), Some(&old.web.port.to_string())) else {
+        return exit::OK;
+    };
+    let Ok(port) = port.parse() else {
+        err("not a port number");
+        return exit::CONFIG;
+    };
+    cfg.web.port = port;
+    let Some(host) = ask(tr(lang, "web.host"), Some(&old.web.public_host)) else {
+        return exit::OK;
+    };
+    cfg.web.public_host = host;
+    let current = old
+        .web
+        .allowed_sources
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let Some(src) = ask(tr(lang, "web.sources"), Some(&current)) else {
+        return exit::OK;
+    };
+    let parsed: Result<Vec<ipnet::IpNet>, _> = src.split(',').map(|s| s.trim().parse()).collect();
+    let Ok(nets) = parsed else {
+        err("invalid CIDR list");
+        return exit::CONFIG;
+    };
+    cfg.web.allow_internet = false;
+    if nets.iter().any(|n| n.prefix_len() == 0) {
+        out(&format!("\n{}\n", tr(lang, "web.internet_warn")));
+        if !confirm(lang, tr(lang, "web.internet_confirm")) {
+            out(&format!("{}\n", tr(lang, "cancelled")));
+            return exit::OK;
+        }
+        cfg.web.allow_internet = true;
+    }
+    cfg.web.allowed_sources = nets;
+    out(&format!("{}\n", tr(lang, "web.acme_note")));
+    let import = match ask(tr(lang, "web.tls"), Some("2")).as_deref() {
+        Some("1") => {
+            let (Some(c), Some(k)) = (
+                ask(tr(lang, "web.cert"), None),
+                ask(tr(lang, "web.key"), None),
+            ) else {
+                return exit::OK;
+            };
+            cfg.web.tls_mode = TlsMode::Import;
+            Some((c.into(), k.into()))
+        }
+        _ => {
+            cfg.web.tls_mode = TlsMode::Lab;
+            None
+        }
+    };
+    apply_web_plan(config_path, lang, WebPlan { cfg, import }, false)
+}
+
+pub fn web_disable(config_path: &Path) -> u8 {
+    let mut cfg = match load(config_path) {
+        Ok(c) => c,
+        Err(e) => return fail(&e),
+    };
+    cfg.web.enabled = false;
+    if let Err(e) = ops::write_config(config_path, &cfg) {
+        return fail(&e);
+    }
+    if ops::systemd_available() {
+        let _ = ops::systemctl(&["restart", "ivm.service"]);
+    }
+    out("Web panel disabled. Monitoring continues.\n");
+    exit::OK
+}
+
+// ----------------------------------------------------------------- service
+
+fn service_menu(lang: Lang) -> u8 {
+    let r = match ask(tr(lang, "svc.menu"), Some("1")).as_deref() {
+        Some("1") => ops::systemctl(&["status", "ivm.service", "--no-pager"]),
+        Some("2") => ops::systemctl(&["start", "ivm.service"]),
+        Some("3") => {
+            if !confirm(lang, "Stop monitoring?") {
+                return exit::OK;
+            }
+            ops::systemctl(&["stop", "ivm.service"])
+        }
+        Some("4") => ops::systemctl(&["restart", "ivm.service"]),
+        Some("5") => ops::journal(50),
+        _ => return exit::OK,
+    };
+    match r {
+        Ok(text) => {
+            out(&format!("{}\n", crate::redact::redact(&text)));
+            exit::OK
+        }
+        Err(e) => {
+            err(&e);
+            exit::INTERNAL
+        }
+    }
+}
+
+// ------------------------------------------------------------- diagnostics
+
+#[derive(Serialize)]
+struct Check {
+    name: &'static str,
+    result: &'static str,
+    detail: String,
+}
+
+fn free_bytes(path: &Path) -> Option<u64> {
+    let out = std::process::Command::new("df")
+        .arg("-Pk")
+        .arg(path)
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().nth(1)?;
+    line.split_whitespace()
+        .nth(3)?
+        .parse::<u64>()
+        .ok()
+        .map(|k| k * 1024)
+}
+
+pub fn diagnose(config_path: &Path, json: bool) -> u8 {
+    let mut checks = Vec::new();
+    let mut push = |name, ok: Option<bool>, detail: String| {
+        checks.push(Check {
+            name,
+            result: match ok {
+                Some(true) => "pass",
+                Some(false) => "fail",
+                None => "warn",
+            },
+            detail,
+        });
+    };
+    let cfg = match load(config_path) {
+        Ok(c) => {
+            push("config", Some(true), config_path.display().to_string());
+            Some(c)
+        }
+        Err(e) => {
+            push("config", Some(false), e.to_string());
+            None
+        }
+    };
+    if let Some(cfg) = &cfg {
+        match app::status(cfg) {
+            Ok(s) => {
+                push(
+                    "database",
+                    Some(s.database_ok),
+                    format!("schema v{}", s.schema_version),
+                );
+                let fresh = s.uptime.freshness == crate::domain::Freshness::Fresh;
+                push(
+                    "last_good_sample",
+                    Some(fresh),
+                    format!(
+                        "{} ({})",
+                        s.uptime
+                            .last_success_at
+                            .clone()
+                            .unwrap_or_else(|| "never".into()),
+                        s.uptime.freshness.as_str()
+                    ),
+                );
+                push(
+                    "clock",
+                    Some(s.uptime.freshness != crate::domain::Freshness::ClockSkew),
+                    format!("now {}", s.checked_at),
+                );
+            }
+            Err(e) => push("database", Some(false), e.to_string()),
+        }
+        match free_bytes(&cfg.paths.state_dir) {
+            Some(b) => push(
+                "disk_headroom",
+                Some(b > 256 * 1024 * 1024),
+                format!(
+                    "{} MiB free in {}",
+                    b / 1024 / 1024,
+                    cfg.paths.state_dir.display()
+                ),
+            ),
+            None => push("disk_headroom", None, "could not measure".into()),
+        }
+        if cfg.web.enabled {
+            match ops::cert_summary(cfg) {
+                Ok(c) => {
+                    let days = (c.not_after_ms - crate::domain::UnixMillis::now().0) / 86_400_000;
+                    push(
+                        "certificate",
+                        Some(days >= 7),
+                        format!(
+                            "{:?}, expires {} ({days} days)",
+                            cfg.web.tls_mode, c.not_after
+                        ),
+                    );
+                }
+                Err(e) => push("certificate", Some(false), e.to_string()),
+            }
+        } else {
+            push(
+                "web_panel",
+                None,
+                "disabled (engine-only mode; no inbound listener)".into(),
+            );
+        }
+        push(
+            "service",
+            None,
+            if ops::systemd_available() {
+                ops::systemctl(&["is-active", "ivm.service"])
+                    .unwrap_or_else(|e| e)
+                    .trim()
+                    .to_string()
+            } else {
+                "systemd not running on this host".into()
+            },
+        );
+    }
+    let failed = checks.iter().any(|c| c.result == "fail");
+    if json {
+        out(&format!(
+            "{}\n",
+            serde_json::json!({ "checks": checks, "ok": !failed })
+        ));
+    } else {
+        out(&format!("{}\n", tr(Lang::En, "diag.title")));
+        for c in &checks {
+            out(&format!(
+                "  [{:<4}] {:<18} {}\n",
+                c.result,
+                c.name,
+                crate::redact::redact(&c.detail)
+            ));
+        }
+    }
+    if failed { exit::DEGRADED } else { exit::OK }
+}
+
+// --------------------------------------------------------------- uninstall
+
+fn uninstall(lang: Lang) -> u8 {
+    let script = Path::new("/usr/local/lib/ivm/uninstall.sh");
+    if !script.exists() {
+        err(tr(lang, "uninstall.missing"));
+        return exit::CONFIG;
+    }
+    out(&format!("{}\n", tr(lang, "uninstall.keep")));
+    if ask(tr(lang, "confirm"), None).as_deref() != Some("YES") {
+        out(&format!("{}\n", tr(lang, "cancelled")));
+        return exit::OK;
+    }
+    let purge = confirm(
+        lang,
+        "Also delete /etc/ivm and /var/lib/ivm (IVM data only)?",
+    );
+    let mut c = std::process::Command::new("/bin/sh");
+    c.arg(script);
+    if purge {
+        c.arg("--purge");
+    }
+    let _ = std::io::stdout().flush();
+    match c.status() {
+        Ok(s) if s.success() => exit::OK,
+        _ => exit::INTERNAL,
+    }
+}
