@@ -92,6 +92,8 @@ jobs:
           sudo ./install.sh --dry-run --trust-root DEV-TRUST-ROOT.pub
           sudo ./install.sh --trust-root DEV-TRUST-ROOT.pub
           systemctl is-active ivm.service
+          systemctl is-enabled ivm-renew.timer
+          sudo systemctl start ivm-renew.service && sudo journalctl -u ivm-renew.service -n 5 --no-pager
           ps -o user=,cmd= -C ivm | grep '^ivm '
           sleep 12 && sudo ivm status
           ! sudo ss -ltnp | grep -q '"ivm"'   # engine-only mode: no listener
