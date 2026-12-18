@@ -105,7 +105,7 @@ impl Web {
         if !has("host") {
             head.push_str(&format!("Host: 127.0.0.1:{}\r\n", self.port));
         }
-        if method == "POST" && !has("origin") {
+        if !matches!(method, "GET" | "HEAD") && !has("origin") {
             head.push_str(&format!("Origin: https://127.0.0.1:{}\r\n", self.port));
         }
         if method == "POST" && !has("content-type") {
@@ -596,5 +596,65 @@ fn dashboard_assets_and_overview_contract() {
     );
     // No ICMP target configured: no latency or loss values are invented.
     assert!(v["ping"].as_array().unwrap().is_empty());
+    w.stop();
+}
+
+#[test]
+fn panels_api_contract() {
+    let mut w = Web::new("127.0.0.1/32");
+    w.start();
+    assert_eq!(w.req("GET", "/api/v1/panels", &[], None).status, 401);
+    assert_eq!(w.req("GET", "/panels.js", &[], None).status, 200);
+    let ok = w.login(PIN);
+    let csrf = ok.json()["csrf"].as_str().unwrap().to_string();
+    let cookie = ok.cookie();
+    let h = [
+        ("Cookie", cookie.as_str()),
+        ("X-CSRF-Token", csrf.as_str()),
+        ("Content-Type", "application/json"),
+    ];
+    let v = w.req("GET", "/api/v1/panels", &h[..1], None).json();
+    assert_eq!(v["panels"].as_array().unwrap().len(), 0);
+    assert_eq!(v["catalog"].as_array().unwrap().len(), 13);
+    assert_eq!(v["verified_live"], 0);
+    // Mutations need the CSRF token.
+    let body = r#"{"kind":"3x-ui","name":"A","url":"https://127.0.0.1:1/","auth":"password","username":"u","password":"p"}"#;
+    assert_eq!(
+        w.req("POST", "/api/v1/panels/test", &[h[0], h[2]], Some(body))
+            .status,
+        403
+    );
+    // Plain HTTP is refused before any connection.
+    let r = w.req(
+        "POST",
+        "/api/v1/panels/test",
+        &h,
+        Some(&body.replace("https://", "http://")),
+    );
+    assert_eq!(r.status, 400);
+    assert_eq!(r.json()["error"]["kind"], "invalid_url");
+    // Unreachable panel: a classified failure with a corrective action.
+    let r = w.req("POST", "/api/v1/panels/test", &h, Some(body));
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(r.json()["error"]["kind"], "transport");
+    assert!(
+        r.json()["error"]["action"]
+            .as_str()
+            .unwrap()
+            .contains("reachable")
+    );
+    assert!(!r.body.contains("\"p\""), "password echoed: {}", r.body);
+    // Saving requires explicit approval and a successful test.
+    let r = w.req("POST", "/api/v1/panels", &h, Some(body));
+    assert_eq!(r.json()["error"], "approval_required");
+    let approved = body.replace("{", r#"{"approve":true,"#);
+    let r = w.req("POST", "/api/v1/panels", &h, Some(&approved));
+    assert_eq!(r.status, 422);
+    let v = w.req("GET", "/api/v1/panels", &h[..1], None).json();
+    assert_eq!(v["panels"].as_array().unwrap().len(), 0, "nothing stored");
+    assert_eq!(
+        w.req("DELETE", "/api/v1/panels/99", &h[..2], None).status,
+        404
+    );
     w.stop();
 }

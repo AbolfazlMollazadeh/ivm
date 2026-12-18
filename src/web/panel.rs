@@ -32,6 +32,7 @@ asset!(graphics, "graphics.js", "text/javascript; charset=utf-8");
 asset!(live, "live.js", "text/javascript; charset=utf-8");
 asset!(app, "app.js", "text/javascript; charset=utf-8");
 asset!(session_js, "session.js", "text/javascript; charset=utf-8");
+asset!(panels_js, "panels.js", "text/javascript; charset=utf-8");
 asset!(font, "en.woff", "font/woff");
 asset!(font_bold, "en-bold.woff", "font/woff");
 asset!(probe, "probe.txt", "text/plain; charset=utf-8");
@@ -252,13 +253,14 @@ pub async fn overview(
                     |r| r.get(0),
                 )
                 .ok();
+            let (panel_items, online, panel_warn) = panel_cards(c, now)?;
             Ok(Some(json!({
                 "at": at,
                 "interval": interval,
                 "range": range,
                 "host": host,
-                "status": if sustained || failing > 0 { "warning" } else { "ok" },
-                "online": Value::Null,
+                "status": if sustained || failing > 0 || panel_warn { "warning" } else { "ok" },
+                "online": online,
                 "uptime": uptime,
                 "disk": latest_value(c, "host.fs.used_pct", "/")?.map(|v| v.1),
                 "cpu": cpu,
@@ -266,15 +268,16 @@ pub async fn overview(
                 "ping": ping,
                 "loss": loss,
                 "history": traffic(c, from)?,
-                "panels": [],
+                "panels": panel_items,
                 "feeds": [],
                 "events": events(c, now)?,
                 "telegram": "unknown",
                 "capacity": if sustained { "warning" } else { "ok" },
                 "alerts": Value::Null,
                 "evidence": {
-                    "real": ["at", "interval", "uptime", "disk", "cpu", "ram", "ping", "loss", "history", "events", "capacity", "status"],
-                    "not_available": ["online", "panels", "feeds", "telegram", "alerts"]
+                    "real": ["at", "interval", "uptime", "disk", "cpu", "ram", "ping", "loss", "history", "events", "capacity", "status", "panels", "online"],
+                    "online": "sum of panel-reported online users; null unless every enabled panel is fresh and reports it",
+                    "not_available": ["feeds", "telegram", "alerts"]
                 }
             })))
         })
@@ -284,4 +287,40 @@ pub async fn overview(
         Some(Ok(None)) => err(StatusCode::SERVICE_UNAVAILABLE, "no_samples_yet"),
         _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
+}
+
+/// Dashboard cards for remote panels plus the summed online count. The sum
+/// is only shown when every enabled panel is fresh and reports "online";
+/// a partial sum would understate the total.
+fn panel_cards(c: &rusqlite::Connection, now: i64) -> rusqlite::Result<(Vec<Value>, Value, bool)> {
+    let mut items = Vec::new();
+    let mut sum: Option<u64> = Some(0);
+    let mut any = false;
+    let mut warn = false;
+    for s in super::panels_api::summaries(c, now)? {
+        let state = s["state"].as_str().unwrap_or("unknown");
+        if state == "disabled" {
+            continue;
+        }
+        any = true;
+        let online = s["snapshot"]["users"]["online"].as_u64();
+        sum = match (sum, online, state) {
+            (Some(a), Some(b), "ok") => Some(a + b),
+            _ => None,
+        };
+        warn |= matches!(state, "stale" | "failed");
+        let recent = s["recent"].as_array().cloned().unwrap_or_default();
+        items.push(json!({
+            "name": s["panel"]["name"],
+            "ms": recent.last().and_then(|r| r["latency_ms"].as_f64()).map(f64::round),
+            "online": online,
+            "status": match state { "ok" => "ok", "stale" => "stale", "failed" => "down", _ => "unknown" },
+            "history": recent.iter().map(|r| if r["ok"].as_bool() == Some(true) { 1 } else { 0 }).collect::<Vec<_>>(),
+        }));
+    }
+    let online = match (any, sum) {
+        (true, Some(n)) => json!(n),
+        _ => Value::Null,
+    };
+    Ok((items, online, warn))
 }

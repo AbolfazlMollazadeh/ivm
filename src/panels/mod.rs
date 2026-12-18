@@ -1,0 +1,866 @@
+//! Read-only remote VPN panel connections (Phase 4: S03, P01-P04).
+//!
+//! One connection per panel, no agents on VPN nodes. Each adapter declares
+//! its exact allowed operations (see [`http::Allowed`]); collection never
+//! mutates upstream state. Distinct user counts stay distinct, unavailable
+//! fields stay `None` (never zero), and a failed read keeps the last good
+//! snapshot visible as stale with its age.
+
+pub mod http;
+pub mod marzban;
+pub mod xui;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+
+use crate::domain::UnixMillis;
+use crate::redact::SecretString;
+use crate::secrets::{MasterKey, SecretStore};
+use crate::storage::Db;
+
+/// Why a read failed. Each kind maps to one corrective action (P04).
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
+pub enum PanelError {
+    #[error("invalid panel address: {0}")]
+    InvalidUrl(String),
+    #[error("the panel rejected the credentials")]
+    BadCredentials,
+    #[error("the panel session expired and could not be renewed")]
+    SessionExpired,
+    #[error("the account lacks permission for {0}")]
+    Forbidden(String),
+    #[error("certificate problem: {0}")]
+    Certificate(String),
+    #[error("the panel did not answer in time")]
+    Timeout,
+    #[error("the panel is rate limiting requests")]
+    Throttled,
+    #[error("unexpected response format: {0}")]
+    SchemaDrift(String),
+    #[error("unsupported panel version or API: {0}")]
+    Unsupported(String),
+    #[error("connection failed: {0}")]
+    Transport(String),
+    #[error("the panel answered with a redirect; IVM does not follow redirects")]
+    Redirect,
+    #[error("refused by IVM policy: {0}")]
+    Refused(String),
+}
+
+impl PanelError {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::InvalidUrl(_) => "invalid_url",
+            Self::BadCredentials => "bad_credentials",
+            Self::SessionExpired => "session_expired",
+            Self::Forbidden(_) => "insufficient_scope",
+            Self::Certificate(_) => "certificate",
+            Self::Timeout => "timeout",
+            Self::Throttled => "throttled",
+            Self::SchemaDrift(_) => "schema_drift",
+            Self::Unsupported(_) => "unsupported_version",
+            Self::Transport(_) => "transport",
+            Self::Redirect => "redirect",
+            Self::Refused(_) => "refused",
+        }
+    }
+
+    /// The corrective action shown next to the failure.
+    pub fn action(&self) -> &'static str {
+        match self {
+            Self::InvalidUrl(_) => {
+                "Enter the complete HTTPS address including the port and base path."
+            }
+            Self::BadCredentials => "Recheck the user name and password or token.",
+            Self::SessionExpired => "Recheck the credentials; the panel ended the session.",
+            Self::Forbidden(_) => "Use an account with read access to these statistics.",
+            Self::Certificate(_) => {
+                "Fix the panel certificate or provide the panel's private CA file."
+            }
+            Self::Timeout | Self::Transport(_) => {
+                "Check that the panel is running and reachable from this server."
+            }
+            Self::Throttled => "IVM backs off automatically; lengthen the refresh interval.",
+            Self::SchemaDrift(_) | Self::Unsupported(_) => {
+                "This panel version is not verified; report the version to the IVM maintainers."
+            }
+            Self::Redirect => "Enter the final panel address, including the base path.",
+            Self::Refused(_) => "Use an address on an allowed network.",
+        }
+    }
+}
+
+/// Catalog of the 13 targets (P02). `adapter` names the code path that may
+/// read the target; it does not certify the target (see `evidence`).
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct CatalogEntry {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub kind: Option<PanelKind>,
+    /// What is established about the upstream contract.
+    pub evidence: &'static str,
+    pub next_action: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PanelKind {
+    #[serde(rename = "3x-ui")]
+    ThreeXui,
+    Marzban,
+}
+
+impl PanelKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ThreeXui => "3x-ui",
+            Self::Marzban => "marzban",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "3x-ui" => Some(Self::ThreeXui),
+            "marzban" => Some(Self::Marzban),
+            _ => None,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ThreeXui => "3X-UI (MHSanaei)",
+            Self::Marzban => "Marzban (Gozargah)",
+        }
+    }
+    pub fn allowed(self) -> &'static [http::Allowed] {
+        match self {
+            Self::ThreeXui => xui::ALLOWED,
+            Self::Marzban => marzban::ALLOWED,
+        }
+    }
+    pub fn auth_modes(self) -> &'static [AuthMode] {
+        match self {
+            Self::ThreeXui => &[AuthMode::Password, AuthMode::Token],
+            Self::Marzban => &[AuthMode::Password, AuthMode::Token],
+        }
+    }
+}
+
+pub const CATALOG: [CatalogEntry; 13] = [
+    CatalogEntry {
+        id: "T01",
+        name: "X-UI",
+        kind: None,
+        evidence: "Unresolved: several unrelated projects use this name (vaxilu/x-ui is unmaintained). No adapter.",
+        next_action: "Owner to name the exact repository and release in use.",
+    },
+    CatalogEntry {
+        id: "T02",
+        name: "3X-UI",
+        kind: Some(PanelKind::ThreeXui),
+        evidence: "Adapter from documented contracts: 2.x session login + /panel/api/inbounds/list, onlines; v3 scoped Bearer token + /panel/api/server/status (docs.sanaei.dev). Fixture and controlled integration tests. No authorized live read.",
+        next_action: "Authorized read-only account on an owner panel for a live read per release line.",
+    },
+    CatalogEntry {
+        id: "T03",
+        name: "MHSanaei / Sanaei",
+        kind: Some(PanelKind::ThreeXui),
+        evidence: "Alias of T02: MHSanaei is the 3X-UI maintainer; docs.sanaei.dev documents 3X-UI. Same adapter, same evidence.",
+        next_action: "Confirm with the owner that no separate Sanaei product is meant.",
+    },
+    CatalogEntry {
+        id: "T04",
+        name: "Rebecca",
+        kind: None,
+        evidence: "Unresolved: canonical project and API not identified.",
+        next_action: "Owner to name the repository; then document its API.",
+    },
+    CatalogEntry {
+        id: "T05",
+        name: "Pasarguard",
+        kind: None,
+        evidence: "Reported as a Marzban-derived project; the Marzban adapter is NOT certified for it.",
+        next_action: "Document its API and run the Marzban fixtures against a controlled instance.",
+    },
+    CatalogEntry {
+        id: "T06",
+        name: "Marzneshin",
+        kind: None,
+        evidence: "Distinct API from Marzban despite shared history; no adapter.",
+        next_action: "Document its admin API and aggregate endpoints.",
+    },
+    CatalogEntry {
+        id: "T07",
+        name: "Marzban",
+        kind: Some(PanelKind::Marzban),
+        evidence: "Adapter from the documented OpenAPI: OAuth2 password token, GET /api/system, /api/core, /api/nodes. Fixture and controlled integration tests. No authorized live read.",
+        next_action: "Authorized read-only admin on an owner panel for a live read.",
+    },
+    CatalogEntry {
+        id: "T08",
+        name: "Hiddify Manager",
+        kind: None,
+        evidence: "Not yet researched in this phase; no adapter.",
+        next_action: "Identify API versions and authentication.",
+    },
+    CatalogEntry {
+        id: "T09",
+        name: "Remnawave",
+        kind: None,
+        evidence: "Not yet researched in this phase; no adapter.",
+        next_action: "Identify read scopes for traffic and users.",
+    },
+    CatalogEntry {
+        id: "T10",
+        name: "Alireza X-UI",
+        kind: None,
+        evidence: "alireza0/x-ui documents /xui/API/... routes that differ from 3X-UI; the 3X-UI adapter is NOT certified for it.",
+        next_action: "Fixtures from alireza0/x-ui releases and a controlled instance.",
+    },
+    CatalogEntry {
+        id: "T11",
+        name: "S-UI",
+        kind: None,
+        evidence: "Not yet researched in this phase; no adapter.",
+        next_action: "Identify release and session flow.",
+    },
+    CatalogEntry {
+        id: "T12",
+        name: "H-UI",
+        kind: None,
+        evidence: "Not yet researched in this phase; no adapter.",
+        next_action: "Identify available metrics and units.",
+    },
+    CatalogEntry {
+        id: "T13",
+        name: "Generic API Adapter",
+        kind: None,
+        evidence: "Not implemented: needs the constrained declarative mapping (P02).",
+        next_action: "Implement the reviewed schema with origin, size and type limits.",
+    },
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AuthMode {
+    Password,
+    Token,
+}
+
+impl AuthMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Password => "password",
+            Self::Token => "token",
+        }
+    }
+}
+
+/// Credentials as entered. Never logged, never returned by the API.
+pub enum Credentials {
+    Password {
+        username: String,
+        password: SecretString,
+    },
+    Token(SecretString),
+}
+
+impl Credentials {
+    pub fn mode(&self) -> AuthMode {
+        match self {
+            Self::Password { .. } => AuthMode::Password,
+            Self::Token(_) => AuthMode::Token,
+        }
+    }
+    /// Sealed form: a JSON document stored only inside the secret store.
+    fn seal_text(&self) -> SecretString {
+        let v = match self {
+            Self::Password { username, password } => {
+                serde_json::json!({"u": username, "p": password.expose()})
+            }
+            Self::Token(t) => serde_json::json!({"t": t.expose()}),
+        };
+        SecretString::new(v.to_string())
+    }
+    fn unseal(s: &SecretString) -> Option<Self> {
+        let v: serde_json::Value = serde_json::from_str(s.expose()).ok()?;
+        if let Some(t) = v.get("t").and_then(|t| t.as_str()) {
+            return Some(Self::Token(SecretString::new(t)));
+        }
+        Some(Self::Password {
+            username: v.get("u")?.as_str()?.to_string(),
+            password: SecretString::new(v.get("p")?.as_str()?),
+        })
+    }
+}
+
+/// Distinct user counts. `None` means the panel does not expose the field.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Users {
+    pub total: Option<u64>,
+    pub active: Option<u64>,
+    pub disabled: Option<u64>,
+    pub expired: Option<u64>,
+    /// Data limit reached.
+    pub limited: Option<u64>,
+    pub on_hold: Option<u64>,
+    /// Currently online, in the upstream's own window (see `online_window`).
+    pub online: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Traffic {
+    pub up_bytes: u64,
+    pub down_bytes: u64,
+    /// What the counters cover and when they reset upstream.
+    pub scope: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Nodes {
+    pub total: u64,
+    pub connected: u64,
+}
+
+/// Resource figures the panel reports about ITS OWN host. Never derived from
+/// IVM's latency to the panel.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RemoteHost {
+    pub cpu_pct: Option<f64>,
+    pub mem_pct: Option<f64>,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Snapshot {
+    pub version: Option<String>,
+    pub core_version: Option<String>,
+    pub core_running: Option<bool>,
+    pub users: Users,
+    pub online_window: Option<String>,
+    pub traffic: Option<Traffic>,
+    pub nodes: Option<Nodes>,
+    pub remote_host: Option<RemoteHost>,
+    /// Fields the panel did not provide in this read, with the reason.
+    pub unavailable: Vec<String>,
+}
+
+/// A logged-in adapter session, reused across reads until it fails.
+#[derive(Default)]
+pub struct Session {
+    pub cookie: Option<SecretString>,
+    pub bearer: Option<SecretString>,
+}
+
+pub struct ReadOutcome {
+    pub result: Result<Snapshot, PanelError>,
+    pub ops: Vec<http::OpRecord>,
+    pub latency_ms: f64,
+}
+
+/// Authenticate if needed, read once; on an expired session log in again
+/// once (never a loop).
+pub async fn read(
+    kind: PanelKind,
+    origin: &http::Origin,
+    ca_pem: Option<&str>,
+    creds: &Credentials,
+    session: &mut Session,
+) -> ReadOutcome {
+    let t0 = Instant::now();
+    let mut client = match http::Client::new(origin.clone(), ca_pem, kind.allowed()) {
+        Ok(c) => c,
+        Err(e) => {
+            return ReadOutcome {
+                result: Err(e),
+                ops: vec![],
+                latency_ms: 0.0,
+            };
+        }
+    };
+    let mut result = Err(PanelError::SessionExpired);
+    for attempt in 0..2 {
+        let fresh = session.cookie.is_none() && session.bearer.is_none();
+        if fresh {
+            if let Err(e) = login(kind, &mut client, creds, session).await {
+                result = Err(e);
+                break;
+            }
+        }
+        client.cookie = session.cookie.clone();
+        client.bearer = session.bearer.clone();
+        result = match kind {
+            PanelKind::ThreeXui => xui::collect(&mut client).await,
+            PanelKind::Marzban => marzban::collect(&mut client).await,
+        };
+        match &result {
+            Err(PanelError::SessionExpired) if attempt == 0 && !fresh => {
+                *session = Session::default();
+            }
+            Err(PanelError::SessionExpired) if matches!(creds, Credentials::Token(_)) => {
+                result = Err(PanelError::BadCredentials);
+                break;
+            }
+            _ => break,
+        }
+    }
+    ReadOutcome {
+        result,
+        ops: std::mem::take(&mut client.log),
+        latency_ms: http::elapsed_ms(t0),
+    }
+}
+
+async fn login(
+    kind: PanelKind,
+    client: &mut http::Client,
+    creds: &Credentials,
+    session: &mut Session,
+) -> Result<(), PanelError> {
+    match (kind, creds) {
+        (_, Credentials::Token(t)) => {
+            session.bearer = Some(t.clone());
+            Ok(())
+        }
+        (PanelKind::ThreeXui, Credentials::Password { username, password }) => {
+            session.cookie = Some(xui::login(client, username, password).await?);
+            Ok(())
+        }
+        (PanelKind::Marzban, Credentials::Password { username, password }) => {
+            session.bearer = Some(marzban::login(client, username, password).await?);
+            Ok(())
+        }
+    }
+}
+
+/// Parse a JSON body, mapping malformed or unexpected shapes to schema drift.
+pub(crate) fn json<T: serde::de::DeserializeOwned>(
+    body: &[u8],
+    what: &str,
+) -> Result<T, PanelError> {
+    serde_json::from_slice(body).map_err(|e| {
+        PanelError::SchemaDrift(format!(
+            "{what}: {}",
+            e.to_string().chars().take(160).collect::<String>()
+        ))
+    })
+}
+
+// ------------------------------------------------------------------ storage
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Panel {
+    pub id: i64,
+    pub kind: PanelKind,
+    pub name: String,
+    #[serde(skip)]
+    pub origin: http::Origin,
+    pub address: String,
+    pub auth: AuthMode,
+    #[serde(skip)]
+    pub secret_id: String,
+    #[serde(skip)]
+    pub ca_pem: Option<String>,
+    pub private_ca: bool,
+    pub enabled: bool,
+    pub interval_s: u32,
+    pub verified_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StoredRead {
+    pub ts_ms: i64,
+    pub ok: bool,
+    pub error_kind: Option<String>,
+    pub detail: Option<String>,
+    pub latency_ms: Option<f64>,
+}
+
+pub struct NewPanel {
+    pub kind: PanelKind,
+    pub name: String,
+    pub url: String,
+    pub ca_pem: Option<String>,
+    pub interval_s: u32,
+    pub creds: Credentials,
+}
+
+impl NewPanel {
+    pub fn validate(&self) -> Result<http::Origin, PanelError> {
+        let n = self.name.trim();
+        if n.is_empty() || n.chars().count() > 48 || n.chars().any(char::is_control) {
+            return Err(PanelError::InvalidUrl(
+                "name must be 1-48 printable characters".into(),
+            ));
+        }
+        if !(30..=3600).contains(&self.interval_s) {
+            return Err(PanelError::InvalidUrl(
+                "refresh interval must be 30-3600 seconds".into(),
+            ));
+        }
+        if !self.kind.auth_modes().contains(&self.creds.mode()) {
+            return Err(PanelError::InvalidUrl("unsupported sign-in method".into()));
+        }
+        match &self.creds {
+            Credentials::Password { username, password }
+                if username.is_empty() || password.expose().is_empty() =>
+            {
+                return Err(PanelError::BadCredentials);
+            }
+            Credentials::Token(t) if t.expose().trim().is_empty() => {
+                return Err(PanelError::BadCredentials);
+            }
+            _ => {}
+        }
+        if self.ca_pem.as_deref().is_some_and(|p| p.len() > 6 * 1024) {
+            return Err(PanelError::InvalidUrl("CA file too large".into()));
+        }
+        http::Origin::parse(&self.url)
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error(transparent)]
+    Sql(#[from] rusqlite::Error),
+    #[error(transparent)]
+    Secret(#[from] crate::secrets::SecretError),
+    #[error("a panel named {0:?} already exists")]
+    Duplicate(String),
+}
+
+/// Store a verified connection. Credentials are sealed before the row is
+/// written; the secret and the row are written in one transaction scope.
+pub fn add(
+    db: &mut Db,
+    key: &MasterKey,
+    p: &NewPanel,
+    origin: &http::Origin,
+    version: Option<&str>,
+    now: UnixMillis,
+) -> Result<i64, StoreError> {
+    let exists: bool = db
+        .connection()
+        .query_row(
+            "SELECT 1 FROM panels WHERE name = ?1",
+            [p.name.trim()],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if exists {
+        return Err(StoreError::Duplicate(p.name.trim().into()));
+    }
+    let secret_id = format!("panel:{}", hex(&crate::secrets::random_bytes::<12>()?));
+    SecretStore { key }.put(db, &secret_id, "panel-credentials", &p.creds.seal_text())?;
+    let url = format!(
+        "https://{}:{}{}",
+        if origin.host.contains(':') {
+            format!("[{}]", origin.host)
+        } else {
+            origin.host.clone()
+        },
+        origin.port,
+        origin.base_path
+    );
+    db.connection().execute(
+        "INSERT INTO panels(kind, name, base_url, auth, secret_id, ca_pem, enabled, interval_s, created_ms, verified_version)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9)",
+        params![
+            p.kind.as_str(),
+            p.name.trim(),
+            url,
+            p.creds.mode().as_str(),
+            secret_id,
+            p.ca_pem,
+            p.interval_s,
+            now.0,
+            version
+        ],
+    )?;
+    Ok(db.connection().last_insert_rowid())
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+pub fn list(conn: &Connection) -> Result<Vec<Panel>, rusqlite::Error> {
+    let mut st = conn.prepare(
+        "SELECT id, kind, name, base_url, auth, secret_id, ca_pem, enabled, interval_s, verified_version FROM panels ORDER BY id",
+    )?;
+    let rows = st.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, String>(4)?,
+            r.get::<_, String>(5)?,
+            r.get::<_, Option<String>>(6)?,
+            r.get::<_, i64>(7)? == 1,
+            r.get::<_, i64>(8)?,
+            r.get::<_, Option<String>>(9)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, kind, name, url, auth, secret_id, ca_pem, enabled, interval, ver) = row?;
+        let (Some(kind), Ok(origin)) = (PanelKind::parse(&kind), http::Origin::parse(&url)) else {
+            continue;
+        };
+        out.push(Panel {
+            id,
+            kind,
+            name,
+            address: origin.display_masked(),
+            origin,
+            auth: if auth == "token" {
+                AuthMode::Token
+            } else {
+                AuthMode::Password
+            },
+            secret_id,
+            private_ca: ca_pem.is_some(),
+            ca_pem,
+            enabled,
+            interval_s: u32::try_from(interval).unwrap_or(300),
+            verified_version: ver,
+        });
+    }
+    Ok(out)
+}
+
+/// Remove the local connection and its sealed credentials. Nothing is sent
+/// to the panel.
+pub fn remove(db: &mut Db, id: i64) -> Result<bool, rusqlite::Error> {
+    let tx = db.connection_mut().transaction()?;
+    let secret: Option<String> = tx
+        .query_row("SELECT secret_id FROM panels WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    let Some(secret) = secret else {
+        return Ok(false);
+    };
+    tx.execute("DELETE FROM panels WHERE id = ?1", [id])?;
+    tx.execute("DELETE FROM secrets WHERE id = ?1", [secret])?;
+    tx.commit()?;
+    Ok(true)
+}
+
+pub fn set_enabled(conn: &Connection, id: i64, on: bool) -> Result<bool, rusqlite::Error> {
+    Ok(conn.execute(
+        "UPDATE panels SET enabled = ?2 WHERE id = ?1",
+        params![id, i64::from(on)],
+    )? == 1)
+}
+
+/// Load the sealed credentials of a stored panel.
+pub fn credentials(db: &Db, key: &MasterKey, p: &Panel) -> Result<Credentials, StoreError> {
+    let s = SecretStore { key }.get(db, &p.secret_id)?;
+    Credentials::unseal(&s).ok_or(StoreError::Secret(crate::secrets::SecretError::Decrypt {
+        id: p.secret_id.clone(),
+    }))
+}
+
+pub fn record(
+    conn: &Connection,
+    panel: i64,
+    ts: UnixMillis,
+    r: &ReadOutcome,
+) -> Result<(), rusqlite::Error> {
+    let (ok, kind, detail, snap) = match &r.result {
+        Ok(s) => (1, None, None, serde_json::to_string(s).ok()),
+        Err(e) => (
+            0,
+            Some(e.kind()),
+            Some(crate::redact::redact(&e.to_string()).into_owned()),
+            None,
+        ),
+    };
+    conn.execute(
+        "INSERT OR REPLACE INTO panel_reads(panel_id, ts_ms, ok, error_kind, detail, latency_ms, snapshot)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![panel, ts.0, ok, kind, detail, r.latency_ms, snap],
+    )?;
+    if let Ok(s) = &r.result {
+        conn.execute(
+            "UPDATE panels SET verified_version = COALESCE(?2, verified_version) WHERE id = ?1",
+            params![panel, s.version],
+        )?;
+    }
+    Ok(())
+}
+
+/// The newest successful snapshot and its time.
+pub fn last_good(
+    conn: &Connection,
+    panel: i64,
+) -> Result<Option<(i64, Snapshot)>, rusqlite::Error> {
+    let row: Option<(i64, String)> = conn
+        .query_row(
+            "SELECT ts_ms, snapshot FROM panel_reads WHERE panel_id = ?1 AND ok = 1 ORDER BY ts_ms DESC LIMIT 1",
+            [panel],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(row.and_then(|(t, s)| serde_json::from_str(&s).ok().map(|s| (t, s))))
+}
+
+pub fn recent_reads(
+    conn: &Connection,
+    panel: i64,
+    n: u32,
+) -> Result<Vec<StoredRead>, rusqlite::Error> {
+    let mut st = conn.prepare(
+        "SELECT ts_ms, ok, error_kind, detail, latency_ms FROM panel_reads WHERE panel_id = ?1 ORDER BY ts_ms DESC LIMIT ?2",
+    )?;
+    let mut v: Vec<StoredRead> = st
+        .query_map(params![panel, n], |r| {
+            Ok(StoredRead {
+                ts_ms: r.get(0)?,
+                ok: r.get::<_, i64>(1)? == 1,
+                error_kind: r.get(2)?,
+                detail: r.get(3)?,
+                latency_ms: r.get(4)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    v.reverse();
+    Ok(v)
+}
+
+/// Keep 30 days of read records.
+pub fn prune(conn: &Connection, now: UnixMillis) -> Result<usize, rusqlite::Error> {
+    conn.execute(
+        "DELETE FROM panel_reads WHERE ts_ms < ?1",
+        [now.0 - 30 * 86_400_000],
+    )
+}
+
+// ------------------------------------------------------------------ runner
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Back-off after consecutive failures: interval x 2^n, capped at one hour.
+pub fn backoff(interval_s: u32, failures: u32) -> Duration {
+    let base = u64::from(interval_s.max(30));
+    Duration::from_secs((base << failures.min(6)).min(3600).max(base))
+}
+
+#[derive(Default)]
+struct PanelState {
+    session: Session,
+    next_due: Option<Instant>,
+    failures: u32,
+    running: bool,
+}
+
+/// Reads each enabled panel on its own schedule in its own task, so one slow
+/// or unreachable panel cannot delay another. Sessions live only in memory;
+/// after a restart the first read logs in again.
+pub struct PanelRunner {
+    db: Arc<Mutex<Db>>,
+    key: Arc<MasterKey>,
+    state: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<PanelState>>>>,
+    shutdown: tokio_util::sync::CancellationToken,
+}
+
+impl PanelRunner {
+    pub fn new(
+        db: Arc<Mutex<Db>>,
+        key: Arc<MasterKey>,
+        shutdown: tokio_util::sync::CancellationToken,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            db,
+            key,
+            state: Mutex::new(HashMap::new()),
+            shutdown,
+        })
+    }
+
+    pub fn job(self: Arc<Self>) -> crate::runtime::JobFn {
+        Arc::new(move |_ctx: crate::runtime::JobCtx| {
+            let me = self.clone();
+            Box::pin(async move { me.dispatch().await })
+        })
+    }
+
+    async fn dispatch(self: Arc<Self>) -> Result<(), crate::runtime::JobError> {
+        let db = self.db.clone();
+        let panels = tokio::task::spawn_blocking(move || list(lock(&db).connection()))
+            .await
+            .map_err(|e| crate::runtime::JobError(e.to_string()))?
+            .map_err(|e| crate::runtime::JobError(e.to_string()))?;
+        let ids: Vec<i64> = panels.iter().map(|p| p.id).collect();
+        lock(&self.state).retain(|id, _| ids.contains(id));
+        for p in panels.into_iter().filter(|p| p.enabled) {
+            let st = lock(&self.state).entry(p.id).or_default().clone();
+            let Ok(mut g) = st.clone().try_lock_owned() else {
+                continue;
+            };
+            if g.running || g.next_due.is_some_and(|d| Instant::now() < d) {
+                continue;
+            }
+            g.running = true;
+            let me = self.clone();
+            tokio::spawn(async move {
+                let db = me.db.clone();
+                let key = me.key.clone();
+                let p2 = p.clone();
+                let creds = tokio::task::spawn_blocking(move || credentials(&lock(&db), &key, &p2))
+                    .await
+                    .ok()
+                    .and_then(Result::ok);
+                let outcome = match creds {
+                    Some(c) => tokio::select! {
+                        () = me.shutdown.cancelled() => None,
+                        o = read(p.kind, &p.origin, p.ca_pem.as_deref(), &c, &mut g.session) => Some(o),
+                    },
+                    None => Some(ReadOutcome {
+                        result: Err(PanelError::Refused(
+                            "stored credentials cannot be opened".into(),
+                        )),
+                        ops: vec![],
+                        latency_ms: 0.0,
+                    }),
+                };
+                if let Some(o) = outcome {
+                    let ok = o.result.is_ok();
+                    if let Err(e) = &o.result {
+                        tracing::warn!(panel = %p.name, kind = e.kind(), "panel read failed");
+                    }
+                    let db = me.db.clone();
+                    let id = p.id;
+                    let _ = tokio::task::spawn_blocking(move || {
+                        record(lock(&db).connection(), id, UnixMillis::now(), &o)
+                    })
+                    .await;
+                    g.failures = if ok { 0 } else { g.failures + 1 };
+                    let wait = if ok {
+                        Duration::from_secs(u64::from(p.interval_s))
+                    } else {
+                        backoff(p.interval_s, g.failures)
+                    };
+                    g.next_due = Some(Instant::now() + wait);
+                }
+                g.running = false;
+            });
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+fn http_form_for_tests(s: &str) -> String {
+    http::form_encode(s)
+}
+
+#[cfg(test)]
+mod tests;

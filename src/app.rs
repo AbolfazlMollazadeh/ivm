@@ -211,7 +211,19 @@ impl Engine {
             interval: Duration::from_secs(5),
             offset: Duration::from_millis(500),
             deadline: Duration::from_secs(4),
-            run: crate::jobs::TargetRunner::new(self.db.clone(), shutdown).job(),
+            run: crate::jobs::TargetRunner::new(self.db.clone(), shutdown.clone()).job(),
+        });
+        s.add(JobSpec {
+            id: TaskId::new("panels.dispatch").expect("static id"),
+            interval: Duration::from_secs(5),
+            offset: Duration::from_millis(750),
+            deadline: Duration::from_secs(4),
+            run: crate::panels::PanelRunner::new(
+                self.db.clone(),
+                self._key.clone(),
+                shutdown.clone(),
+            )
+            .job(),
         });
         #[cfg(feature = "test-hooks")]
         crate::test_hooks::add_jobs(&mut s);
@@ -236,6 +248,7 @@ impl Engine {
             match crate::web::WebServer::bind(self.cfg.clone(), state.clone()).await {
                 Ok(server) => {
                     state.set_cert(server.cert());
+                    state.set_secret_key(self._key.clone());
                     Some(tokio::spawn(server.serve(shutdown.clone())))
                 }
                 Err(e) => {

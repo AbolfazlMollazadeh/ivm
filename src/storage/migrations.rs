@@ -204,4 +204,39 @@ CREATE TABLE maintenance (
 ) STRICT;
 "#,
     },
+    Migration {
+        version: 4,
+        name: "panel_connections",
+        sql: r#"
+-- One read-only connection per remote VPN panel (S03, P01). Credentials live
+-- in the sealed secret store under `secret_id`; nothing secret is stored here.
+CREATE TABLE panels (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL UNIQUE,
+    base_url TEXT NOT NULL,
+    auth TEXT NOT NULL CHECK (auth IN ('password', 'token')),
+    secret_id TEXT NOT NULL,
+    ca_pem TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    interval_s INTEGER NOT NULL CHECK (interval_s BETWEEN 30 AND 3600),
+    created_ms INTEGER NOT NULL,
+    verified_version TEXT
+) STRICT;
+
+-- Every read attempt. A failed read keeps the last good snapshot in place
+-- (`snapshot` is NULL on failure) so stale values stay visible with their age.
+CREATE TABLE panel_reads (
+    panel_id INTEGER NOT NULL REFERENCES panels(id) ON DELETE CASCADE,
+    ts_ms INTEGER NOT NULL,
+    ok INTEGER NOT NULL CHECK (ok IN (0, 1)),
+    error_kind TEXT,
+    detail TEXT,
+    latency_ms REAL,
+    snapshot TEXT,
+    PRIMARY KEY (panel_id, ts_ms)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX panel_reads_time ON panel_reads(ts_ms);
+"#,
+    },
 ];
