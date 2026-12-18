@@ -24,6 +24,8 @@ mkdir -p "$STAGE"
 
 install -m 0755 target/release/ivm "$STAGE/ivm"
 install -m 0644 packaging/systemd/ivm.service "$STAGE/ivm.service"
+install -m 0644 packaging/systemd/ivm-renew.service "$STAGE/ivm-renew.service"
+install -m 0644 packaging/systemd/ivm-renew.timer "$STAGE/ivm-renew.timer"
 install -m 0755 packaging/install.sh "$STAGE/install.sh"
 install -m 0755 packaging/uninstall.sh "$STAGE/uninstall.sh"
 install -m 0644 config/ivm.example.toml "$STAGE/ivm.example.toml"
@@ -46,7 +48,7 @@ cat > "$STAGE/manifest.json" <<EOF
 }
 EOF
 
-( cd "$STAGE" && sha256sum ivm ivm.service install.sh uninstall.sh ivm.example.toml manifest.json LICENSE README.md > SHA256SUMS )
+( cd "$STAGE" && sha256sum ivm ivm.service ivm-renew.service ivm-renew.timer install.sh uninstall.sh ivm.example.toml manifest.json LICENSE README.md > SHA256SUMS )
 
 if [ ! -f "$KEYDIR/dev-signing.key" ]; then
   mkdir -p "$KEYDIR"

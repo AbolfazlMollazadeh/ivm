@@ -46,6 +46,7 @@ ipnet = { version = "2", features = ["serde"] }
 x509-parser = "0.16"
 rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
+instant-acme = { version = "0.8", default-features = false, features = ["ring", "hyper-rustls", "rcgen", "time"] }
 
 [dev-dependencies]
 tempfile = "3"

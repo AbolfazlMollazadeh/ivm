@@ -92,6 +92,41 @@ pub enum TlsAction {
     Show,
     /// Generate a restricted lab CA and server certificate for web.public_host.
     Lab,
+    /// Obtain a certificate automatically from an ACME CA (Let's Encrypt)
+    /// using HTTP-01 on a temporary listener (port 80 by default).
+    Acme {
+        /// ACME directory URL (default: Let's Encrypt production).
+        #[arg(long)]
+        directory: Option<String>,
+        /// Use the Let's Encrypt staging directory (untrusted test certificates).
+        #[arg(long)]
+        staging: bool,
+        /// Accept the CA's terms of service (required).
+        #[arg(long)]
+        agree_tos: bool,
+        /// Contact e-mail for the ACME account (optional).
+        #[arg(long)]
+        contact: Option<String>,
+        /// Port for the HTTP-01 responder. Public CAs always validate on 80.
+        #[arg(long, default_value_t = 80)]
+        http_port: u16,
+        /// Certificate profile (IP addresses use "shortlived" automatically).
+        #[arg(long)]
+        profile: Option<String>,
+        /// Extra trust root for the ACME directory (test CAs only).
+        #[arg(long)]
+        ca_root: Option<PathBuf>,
+    },
+    /// Renew the ACME certificate if due (run by ivm-renew.timer).
+    Renew {
+        /// Renew now even if not due.
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Restore the previous certificate (kept by each ACME installation).
+    Rollback,
     /// Verify and install an operator certificate chain and key.
     Import {
         #[arg(long)]
@@ -104,7 +139,7 @@ pub enum TlsAction {
 #[derive(Debug, Subcommand)]
 pub enum WebAction {
     /// Configure and enable the web panel (non-interactive form of menu 1).
-    Setup(WebSetupArgs),
+    Setup(Box<WebSetupArgs>),
     /// Disable the web panel. Monitoring continues.
     Disable,
 }
@@ -125,9 +160,27 @@ pub struct WebSetupArgs {
     /// Accept exposing the six-digit PIN login to the whole Internet.
     #[arg(long)]
     pub allow_internet: bool,
-    /// `lab` or `import`.
-    #[arg(long, value_parser = ["lab", "import"])]
+    /// `lab`, `import` or `acme`.
+    #[arg(long, value_parser = ["lab", "import", "acme"])]
     pub tls: String,
+    /// ACME directory URL (default: Let's Encrypt production).
+    #[arg(long)]
+    pub acme_directory: Option<String>,
+    /// Use the Let's Encrypt staging directory.
+    #[arg(long)]
+    pub acme_staging: bool,
+    /// Accept the ACME CA's terms of service.
+    #[arg(long)]
+    pub agree_tos: bool,
+    /// ACME account contact e-mail (optional).
+    #[arg(long)]
+    pub contact: Option<String>,
+    /// HTTP-01 responder port (public CAs validate on 80).
+    #[arg(long, default_value_t = 80)]
+    pub acme_http_port: u16,
+    /// Extra trust root for the ACME directory (test CAs only).
+    #[arg(long)]
+    pub acme_ca_root: Option<PathBuf>,
     #[arg(long)]
     pub cert: Option<PathBuf>,
     #[arg(long)]
@@ -186,7 +239,7 @@ pub fn main_with(cli: Cli) -> u8 {
         Command::Tls { action } => crate::menu::tls_command(&config_path, action),
         Command::Web {
             action: WebAction::Setup(a),
-        } => crate::menu::web_setup_noninteractive(&config_path, lang, a),
+        } => crate::menu::web_setup_noninteractive(&config_path, lang, *a),
         Command::Web {
             action: WebAction::Disable,
         } => crate::menu::web_disable(&config_path),

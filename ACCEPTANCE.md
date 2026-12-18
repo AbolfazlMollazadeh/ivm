@@ -72,6 +72,18 @@ and a separate blocker. Nothing here is LIVE-TESTED or OWNER-ACCEPTED yet.
 | `curl --cacert lab-ca.pem` login to installed instance | 0 | wrong PIN 401; right PIN 200 with `__Host-` Secure HttpOnly SameSite=Strict cookie; without CA: TLS verify failure (no bypass) |
 | reinstall; `uninstall.sh`; `uninstall.sh --purge` | 0 | config preserved; data kept; purge removed only IVM paths and user |
 
+## CI evidence (GitHub Actions, 2026-12-18)
+
+| Check | Result | Evidence |
+|-------|--------|----------|
+| Rust 1.85.0 test + release build with `--locked` | PASS on phase-1, phase-2, phase-3 | Actions runs 50346479005, 50348471188, 50348544703 |
+| Release binary GLIBC requirement when built on Ubuntu 22.04 | GLIBC_2.34 → runs on Ubuntu 22.04 (2.35), Debian 12 (2.36), Ubuntu 24.04, Debian 13 | `release-build` job output |
+| Signed package + real systemd install on `ubuntu-22.04` runner: install, `is-active`, engine as `ivm`, status, no listener, reinstall preserving config, restart, uninstall, purge; tampered package refused | PASS | `package` job |
+| Chrome login suite on CI | PASS after fixing `web setup` restarting a non-installed unit | run 50348471188 |
+
+Release artifacts must be built on Ubuntu 22.04 (oldest planned target); a
+build on 24.04 needs GLIBC 2.39 and is refused by the installer there.
+
 ## Phase 2 rows
 
 | ID | Expected observable result | Level | Evidence | Blocker / next check |
@@ -85,7 +97,7 @@ and a separate blocker. Nothing here is LIVE-TESTED or OWNER-ACCEPTED yet.
 | I04 | Web wizard: detect, interface/port/sources, Internet opt-in warning, cert, PIN preserved or provisioned, atomic config with rollback, final report | INTEGRATION-TESTED (non-interactive), IMPLEMENTED (interactive) | `web setup --yes` runs | External test from an allowed network: BLOCKED (no public host) |
 | I05-import | Imported cert: chain, SAN, validity, key match; keep previous on failed replacement; hot reload | FIXTURE-TESTED | `tls` tests | External rotation test BLOCKED |
 | I05-lab | Restricted, name-constrained lab CA as explicit alternative | INTEGRATION-TESTED | web tests, curl | - |
-| I05-acme | HTTP-01 / TLS-ALPN-01 / DNS-01, IP short-lived profile, managed renewal | **PLANNED (not implemented)** | - | Needs ACME client review, public IP/domain, staging runs |
+| I05-acme | HTTP-01 issuance for IP and DNS identifiers (instant-acme 0.8, ring), automatic `shortlived` profile for IPs when offered, account sealed in the secret store, verify-before-install (SAN, validity, key match), previous pair kept, `ivm tls rollback`, renewal at 2/3 of validity, failure back-off, persistent state, `ivm diagnose` monitoring, root `ivm-renew.timer` (hourly) | IMPLEMENTED, unit-tested (timing, identifiers, refuse-wrong-name, rollback) | `src/acme.rs` | **Integration test against Pebble BLOCKED** (auto mode refused running a locally built Pebble; owner decision). Live Let's Encrypt staging needs a public IP or domain with port 80. TLS-ALPN-01 and DNS-01 not implemented. |
 | A01 | Exactly six digits, leading zeros, Persian/Arabic-Indic mapping, no truncation, policy at setup, CSPRNG generation | INTEGRATION-TESTED | `pin` tests, `pin_formats_digits_and_lengths`, browser | - |
 | A02 | Argon2id + pepper, one hash at a time, persistent atomic budgets, 429 + Retry-After, concurrency, clock jump, success keeps history, root recovery | INTEGRATION-TESTED | auth tests, `rate_limits_persist...`, `concurrent_attempts...` | Argon2 calibration on reference host |
 | A03 | Opaque sessions, cookie flags, CSRF, Host/Origin, forwarded headers, body/content-type limits, CSP, no-store, revocation | INTEGRATION-TESTED | `login_session_csrf_and_logout`, `request_controls` | - |

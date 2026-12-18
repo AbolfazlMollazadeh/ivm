@@ -192,6 +192,15 @@ pub fn load_and_verify(
     verify(chain, k, host, now)
 }
 
+/// `notBefore` of the first certificate in a PEM file, in Unix ms.
+pub fn not_before_ms(cert: &Path) -> Option<i64> {
+    use x509_parser::prelude::*;
+    let pem = std::fs::read(cert).ok()?;
+    let der = rustls_pemfile::certs(&mut pem.as_slice()).next()?.ok()?;
+    let (_, x) = X509Certificate::from_der(der.as_ref()).ok()?;
+    Some(x.validity().not_before.timestamp() * 1000)
+}
+
 /// Certificate resolver that can be swapped atomically while serving.
 #[derive(Debug)]
 pub struct ReloadableCert {

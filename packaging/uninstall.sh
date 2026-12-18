@@ -8,8 +8,8 @@ PURGE=0
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
 
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-  systemctl disable --now ivm.service >/dev/null 2>&1 || true
-  rm -f /etc/systemd/system/ivm.service
+  systemctl disable --now ivm.service ivm-renew.timer >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/ivm.service /etc/systemd/system/ivm-renew.service /etc/systemd/system/ivm-renew.timer
   systemctl daemon-reload || true
 fi
 rm -f /usr/local/bin/ivm

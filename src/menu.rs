@@ -151,6 +151,20 @@ pub fn auth_reset(config_path: &Path, lang: Lang, custom: bool) -> u8 {
 
 // --------------------------------------------------------------------- TLS
 
+/// Run one ACME issuance/renewal from the root CLI.
+pub fn acme_issue(cfg: &Config, force: bool) -> Result<crate::acme::Outcome, String> {
+    let key = crate::secrets::MasterKey::load(&cfg.key_path()).map_err(|e| e.to_string())?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let r = rt
+        .block_on(crate::acme::renew(cfg, &key, force))
+        .map_err(|e| e.to_string());
+    ops::restore_ownership(cfg);
+    r
+}
+
 pub fn tls_command(config_path: &Path, action: TlsAction) -> u8 {
     let mut cfg = match load(config_path) {
         Ok(c) => c,
@@ -182,6 +196,116 @@ pub fn tls_command(config_path: &Path, action: TlsAction) -> u8 {
                 Err(e) => fail(&e),
             },
             Err(e) => fail(&e),
+        },
+        TlsAction::Acme {
+            directory,
+            agree_tos,
+            contact,
+            http_port,
+            profile,
+            ca_root,
+            staging,
+        } => {
+            let directory = directory.unwrap_or_else(|| {
+                if staging {
+                    crate::config::LETS_ENCRYPT_STAGING.to_string()
+                } else {
+                    crate::config::LETS_ENCRYPT.to_string()
+                }
+            });
+            cfg.web.acme = Some(crate::config::AcmeConfig {
+                directory_url: directory,
+                contact,
+                agree_tos,
+                http_port,
+                profile,
+                ca_root,
+            });
+            cfg.web.tls_mode = TlsMode::Acme;
+            let mut probe = cfg.clone();
+            probe.web.enabled = true;
+            if let Err(e) = probe.validate() {
+                return fail(&e.into());
+            }
+            match acme_issue(&cfg, true) {
+                Ok(o) => {
+                    if let Err(e) = ops::write_config(config_path, &cfg) {
+                        return fail(&e);
+                    }
+                    let s = o.issued.as_ref();
+                    out(&format!(
+                        "Certificate issued and installed. Names: {}. Expires {}.\nRenewal: enable `ivm-renew.timer` (installed with IVM); it renews at two thirds of the validity.\n",
+                        s.map(|s| s.subject_alt_names.join(", "))
+                            .unwrap_or_default(),
+                        s.map(|s| s.not_after.clone()).unwrap_or_default()
+                    ));
+                    exit::OK
+                }
+                Err(e) => {
+                    err(&format!(
+                        "ACME issuance failed; nothing was installed and the configuration is unchanged: {e}"
+                    ));
+                    exit::DEGRADED
+                }
+            }
+        }
+        TlsAction::Renew { force, json } => {
+            if cfg.web.tls_mode != TlsMode::Acme {
+                if !json {
+                    out("The web certificate is not managed by ACME; nothing to renew.\n");
+                }
+                return exit::OK;
+            }
+            match acme_issue(&cfg, force) {
+                Ok(o) => {
+                    if json {
+                        out(&format!(
+                            "{}\n",
+                            serde_json::to_string(&o).unwrap_or_default()
+                        ));
+                    } else {
+                        match (&o.decision, &o.issued) {
+                            (_, Some(s)) => out(&format!(
+                                "Renewed. Expires {}. The running service reloads it within a minute.\n",
+                                s.not_after
+                            )),
+                            (crate::acme::Decision::NotDue { renew_at_ms }, _) => out(&format!(
+                                "Not due. Renewal planned at {}.\n",
+                                crate::domain::UnixMillis(*renew_at_ms).to_rfc3339()
+                            )),
+                            (crate::acme::Decision::BackingOff { retry_at_ms }, _) => {
+                                out(&format!(
+                                    "Backing off after {} failure(s); next attempt after {}.\n",
+                                    o.state.consecutive_failures,
+                                    crate::domain::UnixMillis(*retry_at_ms).to_rfc3339()
+                                ))
+                            }
+                            _ => {}
+                        }
+                    }
+                    exit::OK
+                }
+                Err(e) => {
+                    err(&format!(
+                        "renewal failed; the current certificate stays active: {e}"
+                    ));
+                    exit::DEGRADED
+                }
+            }
+        }
+        TlsAction::Rollback => match crate::acme::rollback(&cfg) {
+            Ok(s) => {
+                ops::restore_ownership(&cfg);
+                out(&format!(
+                    "Previous certificate restored (expires {}). The service reloads it within a minute.\n",
+                    s.not_after
+                ));
+                exit::OK
+            }
+            Err(e) => {
+                err(&e.to_string());
+                exit::CONFIG
+            }
         },
         TlsAction::Import { cert, key } => match ops::tls_import(&mut cfg, &cert, &key) {
             Ok(s) => match ops::write_config(config_path, &cfg) {
@@ -293,6 +417,13 @@ fn apply_web_plan(config_path: &Path, lang: Lang, plan: WebPlan, assume_yes: boo
             Ok(f) => Some(f),
             Err(e) => return fail(&e),
         },
+        (None, TlsMode::Acme) => match acme_issue(&cfg, true) {
+            Ok(_) => None,
+            Err(e) => {
+                err(&e);
+                return exit::CONFIG;
+            }
+        },
         (None, TlsMode::Import) => {
             if let Err(e) = ops::cert_summary(&cfg) {
                 err(&e.to_string());
@@ -356,6 +487,8 @@ fn apply_web_plan(config_path: &Path, lang: Lang, plan: WebPlan, assume_yes: boo
         match cfg.web.tls_mode {
             TlsMode::Lab => "re-issue with `sudo ivm tls lab` before expiry",
             TlsMode::Import => "operator-managed; replace files at the same path, IVM reloads them",
+            TlsMode::Acme =>
+                "automatic: ivm-renew.timer renews at two thirds of the validity; IVM reloads it",
         }
     ));
     if let Some(f) = lab {
@@ -399,6 +532,22 @@ pub fn web_setup_noninteractive(config_path: &Path, lang: Lang, a: WebSetupArgs)
     };
     cfg.web.tls_mode = if import.is_some() {
         TlsMode::Import
+    } else if a.tls == "acme" {
+        cfg.web.acme = Some(crate::config::AcmeConfig {
+            directory_url: a.acme_directory.clone().unwrap_or_else(|| {
+                if a.acme_staging {
+                    crate::config::LETS_ENCRYPT_STAGING.into()
+                } else {
+                    crate::config::LETS_ENCRYPT.into()
+                }
+            }),
+            contact: a.contact.clone(),
+            agree_tos: a.agree_tos,
+            http_port: a.acme_http_port,
+            profile: None,
+            ca_root: a.acme_ca_root.clone(),
+        });
+        TlsMode::Acme
     } else {
         TlsMode::Lab
     };
@@ -637,6 +786,33 @@ pub fn diagnose(config_path: &Path, json: bool) -> u8 {
                     );
                 }
                 Err(e) => push("certificate", Some(false), e.to_string()),
+            }
+            if cfg.web.tls_mode == crate::config::TlsMode::Acme {
+                let st = crate::acme::load_state(cfg);
+                let detail = format!(
+                    "last success {}, consecutive failures {}{}",
+                    st.last_success_ms
+                        .map(|m| crate::domain::UnixMillis(m).to_rfc3339())
+                        .unwrap_or_else(|| "never".into()),
+                    st.consecutive_failures,
+                    st.last_error
+                        .as_deref()
+                        .map(|e| format!(", last error: {e}"))
+                        .unwrap_or_default()
+                );
+                push("acme_renewal", Some(st.consecutive_failures < 3), detail);
+                push(
+                    "renewal_timer",
+                    ops::ivm_unit_installed().then_some(true),
+                    if ops::ivm_unit_installed() {
+                        ops::systemctl(&["is-active", "ivm-renew.timer"])
+                            .unwrap_or_else(|e| e)
+                            .trim()
+                            .to_string()
+                    } else {
+                        "not installed under systemd".into()
+                    },
+                );
             }
         } else {
             push(

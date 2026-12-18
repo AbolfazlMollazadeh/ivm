@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the IVM web certificate for renewal every hour
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

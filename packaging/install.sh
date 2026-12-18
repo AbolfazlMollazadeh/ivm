@@ -127,8 +127,12 @@ chown -R ivm:ivm "$STATE"
 
 if [ "$SKIP_SYSTEMD" -eq 0 ]; then
   install -m 0644 "$PKG/ivm.service" "$UNIT"
+  install -m 0644 "$PKG/ivm-renew.service" /etc/systemd/system/ivm-renew.service
+  install -m 0644 "$PKG/ivm-renew.timer" /etc/systemd/system/ivm-renew.timer
   systemctl daemon-reload
   systemctl enable ivm.service >/dev/null
+  # Hourly check; a no-op unless ACME is configured and renewal is due.
+  systemctl enable --now ivm-renew.timer >/dev/null
   systemctl restart ivm.service
   sleep 2
   systemctl is-active --quiet ivm.service || { systemctl status ivm.service --no-pager || true; die "ivm.service did not start"; }
