@@ -105,5 +105,27 @@ build on 24.04 needs GLIBC 2.39 and is refused by the installer there.
 | U01-shell | Six destinations; Overview and Settings with real data; others state honestly they are not available yet | IMPLEMENTED | screenshots | Pages filled in Phases 3-7 |
 | U02-shell | EN/FA, dark/light/system, time zone and sample age, locale digits | INTEGRATION-TESTED (Chrome) | browser checks | Full audit in Phase 7 |
 
-All other requirement IDs (I06, U03, M01-M05, P01-P04, T01-T13, V01-V04,
-F01-F09, N01-N05, Q01-Q07) are PLANNED.
+## Phase 3 evidence
+
+Same sandbox host (container; outbound network restricted by the sandbox
+proxy, so public targets fail here for environmental reasons). Commands:
+`cargo test --locked --features test-hooks` (96 unit, 10 CLI, 3 panic, 9 web:
+all pass), clippy clean, `tests/browser/server.mjs` 11/11 and
+`tests/browser/run.sh` 28/28 in Chrome headless. Evidence:
+`docs/evidence/phase-3/`.
+
+| ID | Expected observable result | Level | Evidence | Blocker / next check |
+|----|----------------------------|-------|----------|----------------------|
+| M01 | CPU total/per-core/user/system/iowait/steal, load, CPU count, memory available vs used, swap, filesystems, block I/O rates, interfaces (physical/virtual/loopback/bridge member), PSI; counter baselines, reset and reboot handling; missing stays missing | INTEGRATION-TESTED | `linux::host` tests incl. `matches_os_tools_on_this_host` (nproc-equivalent, `free -b`, `df -P`), live UI | Comparison over a long window and on a VM with swap; container scope labelled "host" because no container marker exists here |
+| M02 | Approved targets only; ICMP/TCP/DNS/HTTP/HTTPS with distinct refusal, timeout, DNS failure, no answer vs no response, TLS untrusted/name mismatch, HTTP status/marker; per-family results; family unavailable is unknown; ICMP without permission explained; loss and jitter definitions | INTEGRATION-TESTED | `probes` tests (local TCP/HTTP/TLS/DNS servers), browser workflow | IPv6 paths and real public targets from an unrestricted host |
+| M03 | Raw 7 d, 5-min 30 d, hourly 365 d rollups with counts; gaps rendered as gaps; availability and coverage with denominators; 60-slot example; schedule changes; maintenance exclusion; one final outcome per slot | INTEGRATION-TESTED | `history` and `targets` tests, charts | Soak over a full retention cycle (Phase 8) |
+| M04 | Diagnosis rules with facts, alternatives, confidence and next check; stale results ignored; no ISP/country/actor claims; inbound visibility note | FIXTURE-TESTED + live UI | `analysis` tests, screenshot | Field validation with real domestic/international controls |
+| M05 | Sustained vs spike vs insufficient data with coverage ≥80% and ≥3 observations; CPU, steal, memory, disk, I/O pressure; practical next checks; no automatic actions | FIXTURE-TESTED | `spike_is_not_sustained` | Controlled load test on a VM |
+| U01 Server & Network / Overview | Real resource cards, charts (1h/1d/7d/30d), tables, target form with explicit approval, enable/disable/remove local only, diagnosis, capacity; Overview pressure and reachability summaries with empty-state action | INTEGRATION-TESTED (Chrome) | `server.mjs` | Owner review pending |
+
+Defects found and fixed during Phase 3: coverage could exceed eligible slots
+for a target added mid-slot (eligibility now uses wall-aligned slots); full
+-coverage-shortage was mislabelled as a "spike" (now "insufficient data").
+
+All other requirement IDs (I06, U03, P01-P04, T01-T13, V01-V04, F01-F09,
+N01-N05, Q01-Q07) are PLANNED.

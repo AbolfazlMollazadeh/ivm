@@ -405,7 +405,18 @@
   let csrf = null;
   let pollTimer = null;
   let currentPage = 'overview';
-  const PHASE_OF = { server: 'Phase 3', panels: 'Phase 4', subs: 'Phase 5', alerts: 'Phase 6' };
+  const PHASE_OF = { panels: 'Phase 4', subs: 'Phase 5', alerts: 'Phase 6' };
+  // Pages and Overview sections contributed by other bundled scripts.
+  const pages = {};
+  const overviewExtras = [];
+  window.IVM = {
+    t, num, esc: (s) => esc(s), api: (p, o) => api(p, o), fmtTime: (i) => fmtTime(i), $, $$,
+    lang: () => lang, csrf: () => csrf, onUnauthorized: () => { csrf = null; showLogin(); },
+    addStrings(dict) { for (const l of Object.keys(dict)) Object.assign(T[l], dict[l]); },
+    registerPage(name, fn) { pages[name] = fn; },
+    registerOverview(fn) { overviewExtras.push(fn); },
+    current: () => currentPage,
+  };
 
   function showLogin() {
     stopPolling();
@@ -420,7 +431,7 @@
     $('#login-view').hidden = true;
     $('#app-view').hidden = false;
     const page = (location.hash || '#overview').slice(1);
-    navigate(Object.prototype.hasOwnProperty.call(PHASE_OF, page) || page === 'settings' || page === 'overview' ? page : 'overview');
+    navigate(Object.prototype.hasOwnProperty.call(PHASE_OF, page) || pages[page] || page === 'settings' || page === 'overview' ? page : 'overview');
   }
   function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -477,11 +488,9 @@
             <dt>${esc(t('ov.db'))}</dt><dd>${esc(t('ov.schema', { n: num(s.schema_version) }))} · ${s.database_ok ? 'ok' : 'integrity failed'}</dd>
           </dl>
         </section>
-        <section class="panel">
-          <h2>${esc(t('ov.next'))}</h2>
-          <p class="empty">${esc(t('ov.nextText'))}</p>
-        </section>
-      </div>`;
+      </div>
+      <div id="ov-extra"></div>`;
+    for (const fn of overviewExtras) { try { await fn($('#ov-extra')); } catch (e) { /* section shows its own error state */ } }
   }
 
   async function renderSettings() {
@@ -533,6 +542,7 @@
     delete p.dataset.loaded;
     if (page === 'overview') { renderOverview(); pollTimer = setInterval(() => { if (document.visibilityState === 'visible') renderOverview(); }, 10000); }
     else if (page === 'settings') renderSettings();
+    else if (pages[page]) { pages[page](); pollTimer = setInterval(() => { if (document.visibilityState === 'visible') pages[page](true); }, 15000); }
     else renderSoon(page);
     p.focus({ preventScroll: true });
   }
@@ -559,5 +569,6 @@
     if (r.status === 200 && r.data && r.data.authenticated) { showApp(r.data.csrf); } else { showLogin(); }
     applyLang();
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+  // Deferred scripts (monitor.js) register first; boot after all have run.
+  if (document.readyState === 'complete') boot(); else document.addEventListener('DOMContentLoaded', boot);
 })();
