@@ -356,14 +356,14 @@ where
         ));
     }
     let body = text.split_once("\r\n\r\n").map(|x| x.1).unwrap_or("");
-    if let Some(m) = &dest.marker {
-        if !body.contains(m.as_str()) {
-            return Err(TestResult::new(
-                Outcome::TrafficFailed,
-                4,
-                "the expected marker is missing from the response",
-            ));
-        }
+    if let Some(m) = &dest.marker
+        && !body.contains(m.as_str())
+    {
+        return Err(TestResult::new(
+            Outcome::TrafficFailed,
+            4,
+            "the expected marker is missing from the response",
+        ));
     }
     if dest.echo_nonce {
         if !body.contains(&n) {

@@ -606,13 +606,11 @@ async fn dns(spec: &TargetSpec, family: Family) -> CheckResult {
             .expect
             .as_deref()
             .and_then(|e| e.parse::<IpAddr>().ok())
+            && !ips.contains(&want)
         {
-            if !ips.contains(&want) {
-                let mut r =
-                    CheckResult::fail(family, "query", "unexpected_answer").with_detail(detail);
-                r.latency_ms = Some(elapsed);
-                return r;
-            }
+            let mut r = CheckResult::fail(family, "query", "unexpected_answer").with_detail(detail);
+            r.latency_ms = Some(elapsed);
+            return r;
         }
         return CheckResult::ok(family, "query", elapsed).with_detail(detail);
     }

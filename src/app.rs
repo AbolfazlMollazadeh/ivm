@@ -336,10 +336,9 @@ fn note_reboot(db: &Db, o: &Observation) {
     if let (Ok(Some(prev)), Some(cur)) = (
         db.last_good_observation(&o.kind, &o.subject),
         o.boot_id.as_deref(),
-    ) {
-        if prev.boot_id.as_deref().is_some_and(|p| p != cur) {
-            tracing::info!(previous_sample = %prev.observed_at.to_rfc3339(), "reboot boundary detected (boot id changed)");
-        }
+    ) && prev.boot_id.as_deref().is_some_and(|p| p != cur)
+    {
+        tracing::info!(previous_sample = %prev.observed_at.to_rfc3339(), "reboot boundary detected (boot id changed)");
     }
 }
 

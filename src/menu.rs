@@ -423,11 +423,9 @@ fn apply_web_plan(config_path: &Path, lang: Lang, plan: WebPlan, assume_yes: boo
     // current owner of that port).
     let same_listener =
         old.web.enabled && old.web.bind == cfg.web.bind && old.web.port == cfg.web.port;
-    if !same_listener {
-        if let Err(e) = ops::port_free(cfg.web.bind, cfg.web.port) {
-            err(&format!("{} ({e})", tr(lang, "web.port_busy")));
-            return exit::CONFIG;
-        }
+    if !same_listener && let Err(e) = ops::port_free(cfg.web.bind, cfg.web.port) {
+        err(&format!("{} ({e})", tr(lang, "web.port_busy")));
+        return exit::CONFIG;
     }
     out(&format!(
         "{}\n{}",

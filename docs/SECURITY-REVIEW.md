@@ -10,8 +10,8 @@ the installer. Method: code review of trust boundaries, automated
 | 1 | `hickory-proto` 0.24: 11 RustSec advisories (panics, amplification, O(n²) encoding; DNSSEC items not used) | High for a probe parsing hostile replies | **Fixed**: replaced by a bounded in-house DNS codec (`src/probes/dns.rs`) with hostile-input tests |
 | 2 | `rustls-pemfile` unmaintained (RUSTSEC-2025-0134) | Low | **Fixed**: `rustls-pki-types` PEM decoding |
 | 3 | Panel connections allowed loopback/private targets without approval (V04) | Medium (SSRF toward local services) | **Fixed**: same policy as feeds and proxies; test proves nothing is sent |
-| 4 | Bundled SQLite CVE-2026-119375 (RUSTSEC-2026-0459) | Low: needs a crafted db+wal pair in IVM's private state dir; restore drops -wal | **Open**: fix needs Rust 1.89 (above the approved MSRV 1.85). Owner decision required |
-| 5 | `time` RFC 2822 parsing DoS (RUSTSEC-2026-0009) | Not reachable (IVM never parses RFC 2822) | **Open**: fix needs Rust 1.88. Owner decision required |
+| 4 | Bundled SQLite CVE-2026-119375 (RUSTSEC-2026-0459) | Low: needs a crafted db+wal pair in IVM's private state dir; restore drops -wal | **Fixed**: owner approved MSRV 1.89; rusqlite 0.44 bundles SQLite ≥ 3.54 |
+| 5 | `time` RFC 2822 parsing DoS (RUSTSEC-2026-0009) | Not reachable (IVM never parses RFC 2822) | **Fixed**: time 0.3.55 |
 | 6 | Status snapshot reported clock skew for a sample committed mid-read | Low (false "degraded") | **Fixed** |
 | 7 | Dashboard session-expiry events from page scripts were ignored | Low (stale page after expiry) | **Fixed** |
 

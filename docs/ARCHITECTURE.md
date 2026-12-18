@@ -103,8 +103,8 @@ unit, outcome and reason names is shared by CLI, API and bot (E02).
 Every dependency must be maintained, permissively licensed or
 AGPL-compatible, and justified. `Cargo.lock` is committed and CI builds with
 `--locked`. Edition 2024 uses the MSRV-aware resolver, and `rust-version =
-"1.85"` keeps the graph on 1.85-compatible releases; a metadata check showed no
-locked package above 1.85. Current direct dependencies: clap, chacha20poly1305,
+"1.89"` (raised from 1.85 with owner approval to take the SQLite and `time`
+security fixes) keeps the graph on 1.89-compatible releases. Current direct dependencies: clap, chacha20poly1305,
 getrandom, regex, rusqlite (bundled SQLite), serde, serde_json, thiserror,
 time, tokio, tokio-util, toml, tracing, tracing-appender, tracing-subscriber,
 zeroize. SBOM generation is a Phase 8 deliverable.

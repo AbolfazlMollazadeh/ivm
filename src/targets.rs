@@ -147,12 +147,12 @@ impl NewTarget {
         if !valid_host(&self.host) {
             return Err(Invalid("host must be an IP address or a DNS name"));
         }
-        if let Ok(ip) = self.host.parse::<std::net::IpAddr>() {
-            if crate::probes::forbidden(&ip) {
-                return Err(Invalid(
-                    "this address is never checked (metadata, link-local, unspecified or multicast)",
-                ));
-            }
+        if let Ok(ip) = self.host.parse::<std::net::IpAddr>()
+            && crate::probes::forbidden(&ip)
+        {
+            return Err(Invalid(
+                "this address is never checked (metadata, link-local, unspecified or multicast)",
+            ));
         }
         if self.host.contains('@') && self.protocol != Protocol::Dns {
             return Err(Invalid("name@resolver form is only for DNS targets"));
@@ -163,11 +163,12 @@ impl NewTarget {
         if self.port == Some(0) {
             return Err(Invalid("port must be 1-65535"));
         }
-        if let Some(p) = &self.path {
-            if !p.starts_with('/') || p.len() > 512 || p.chars().any(|c| c.is_control() || c == ' ')
-            {
-                return Err(Invalid("path must start with / and contain no spaces"));
-            }
+        if let Some(p) = &self.path
+            && (!p.starts_with('/')
+                || p.len() > 512
+                || p.chars().any(|c| c.is_control() || c == ' '))
+        {
+            return Err(Invalid("path must start with / and contain no spaces"));
         }
         if self.expect.as_ref().is_some_and(|e| e.len() > 200) {
             return Err(Invalid("expected value is too long"));

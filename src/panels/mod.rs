@@ -414,11 +414,9 @@ pub async fn read(
     let mut result = Err(PanelError::SessionExpired);
     for attempt in 0..2 {
         let fresh = session.cookie.is_none() && session.bearer.is_none();
-        if fresh {
-            if let Err(e) = login(kind, &mut client, creds, session).await {
-                result = Err(e);
-                break;
-            }
+        if fresh && let Err(e) = login(kind, &mut client, creds, session).await {
+            result = Err(e);
+            break;
         }
         client.cookie = session.cookie.clone();
         client.bearer = session.bearer.clone();
