@@ -29,6 +29,9 @@ pub struct Proposal {
     ca_pem: Option<String>,
     #[serde(default)]
     interval_s: Option<u32>,
+    /// Generic adapter mapping (JSON text).
+    #[serde(default)]
+    spec: Option<String>,
     /// Explicit operator intent to store the verified connection.
     #[serde(default)]
     approve: bool,
@@ -54,6 +57,7 @@ impl Proposal {
                 ca_pem: self.ca_pem.filter(|p| !p.trim().is_empty()),
                 interval_s: self.interval_s.unwrap_or(300),
                 creds,
+                spec: self.spec.filter(|s| !s.trim().is_empty()),
             },
             self.approve,
         ))
@@ -82,12 +86,16 @@ async fn probe(np: &NewPanel) -> Result<(panels::http::Origin, panels::ReadOutco
         .validate()
         .map_err(|e| failure(StatusCode::BAD_REQUEST, &e, &[]))?;
     let mut session = Session::default();
+    let spec = np
+        .spec()
+        .map_err(|e| failure(StatusCode::BAD_REQUEST, &e, &[]))?;
     let out = panels::read(
         np.kind,
         &origin,
         np.ca_pem.as_deref(),
         &np.creds,
         &mut session,
+        spec.as_ref(),
     )
     .await;
     Ok((origin, out))

@@ -14,6 +14,7 @@ enum Flavor {
     MarzbanOld,
     Hang,
     Redirect,
+    Generic,
 }
 
 struct Fake {
@@ -129,6 +130,7 @@ async fn start(flavor: Flavor, base: &'static str) -> Running {
                     &body,
                     header("cookie"),
                     header("authorization"),
+                    header("x-api-key"),
                 );
                 let resp = format!(
                     "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n{out}",
@@ -176,6 +178,7 @@ impl Fake {
         body: &str,
         cookie: Option<String>,
         auth: Option<String>,
+        apikey: Option<String>,
     ) -> (u16, String, String) {
         let Some(rel) = path.strip_prefix(self.base) else {
             return (404, String::new(), "404 page not found".into());
@@ -188,6 +191,17 @@ impl Fake {
             || auth.as_deref() == Some(&format!("Bearer {}", self.token()))
             || auth.as_deref() == Some("Bearer api-token-v3");
         match (self.flavor, method, rel) {
+            (Flavor::Generic, "GET", "api/v2/stats") if apikey.as_deref() == Some("gen-key") => (
+                200,
+                String::new(),
+                if lock(&self.password).as_str() == "drift" {
+                    r#"{"data":{"users":{"total":"ten"}}}"#.into()
+                } else {
+                    r#"{"data":{"users":{"total":10,"active":7,"online":3,"expired":null}},"traffic":{"up":5,"down":6},"version":"9.1"}"#.into()
+                },
+            ),
+            (Flavor::Generic, "GET", "api/v2/nodes") if apikey.as_deref() == Some("gen-key") => (200, String::new(), r#"{"count":4,"up":3.0}"#.into()),
+            (Flavor::Generic, _, _) => (401, String::new(), r#"{"error":"unauthorized"}"#.into()),
             (Flavor::Redirect, _, _) => (302, "Location: https://elsewhere.example/\r\n".into(), String::new()),
             (Flavor::Xui2 | Flavor::Xui3, "POST", "login") => {
                 if pw_ok {
@@ -249,7 +263,15 @@ async fn xui_2x_password_flow_reads_distinct_counts() {
     let p = start(Flavor::Xui2, "/hidden/base/").await;
     let origin = Origin::parse(&p.url).unwrap();
     let mut s = Session::default();
-    let o = read(PanelKind::ThreeXui, &origin, Some(&p.ca_pem), &pw(), &mut s).await;
+    let o = read(
+        PanelKind::ThreeXui,
+        &origin,
+        Some(&p.ca_pem),
+        &pw(),
+        &mut s,
+        None,
+    )
+    .await;
     let snap = o.result.as_ref().expect("read");
     // active1 (deduplicated across inbounds), delayed1 -> active; off1
     // disabled; old1 expired; full1 limited.
@@ -301,7 +323,15 @@ async fn xui_2x_password_flow_reads_distinct_counts() {
     );
 
     // The session is reused on the next read: no second login.
-    let o = read(PanelKind::ThreeXui, &origin, Some(&p.ca_pem), &pw(), &mut s).await;
+    let o = read(
+        PanelKind::ThreeXui,
+        &origin,
+        Some(&p.ca_pem),
+        &pw(),
+        &mut s,
+        None,
+    )
+    .await;
     assert!(o.result.is_ok());
     assert!(!ops(&o).iter().any(|x| x.starts_with("POST login")));
 }
@@ -312,13 +342,28 @@ async fn xui_session_expiry_logs_in_once_and_never_loops() {
     let origin = Origin::parse(&p.url).unwrap();
     let mut s = Session::default();
     assert!(
-        read(PanelKind::ThreeXui, &origin, Some(&p.ca_pem), &pw(), &mut s)
-            .await
-            .result
-            .is_ok()
+        read(
+            PanelKind::ThreeXui,
+            &origin,
+            Some(&p.ca_pem),
+            &pw(),
+            &mut s,
+            None
+        )
+        .await
+        .result
+        .is_ok()
     );
     p.fake.generation.fetch_add(1, Ordering::SeqCst); // panel restarted
-    let o = read(PanelKind::ThreeXui, &origin, Some(&p.ca_pem), &pw(), &mut s).await;
+    let o = read(
+        PanelKind::ThreeXui,
+        &origin,
+        Some(&p.ca_pem),
+        &pw(),
+        &mut s,
+        None,
+    )
+    .await;
     assert!(o.result.is_ok());
     assert_eq!(
         &ops(&o)[..3],
@@ -331,7 +376,15 @@ async fn xui_session_expiry_logs_in_once_and_never_loops() {
     // Password changed upstream: one failed re-login, then stop.
     p.fake.generation.fetch_add(1, Ordering::SeqCst);
     *lock(&p.fake.password) = "rotated".into();
-    let o = read(PanelKind::ThreeXui, &origin, Some(&p.ca_pem), &pw(), &mut s).await;
+    let o = read(
+        PanelKind::ThreeXui,
+        &origin,
+        Some(&p.ca_pem),
+        &pw(),
+        &mut s,
+        None,
+    )
+    .await;
     assert_eq!(o.result.as_ref().unwrap_err(), &PanelError::BadCredentials);
     assert_eq!(
         ops(&o),
@@ -351,6 +404,7 @@ async fn xui_v3_token_flow_marks_missing_fields_unavailable() {
         Some(&p.ca_pem),
         &creds,
         &mut s,
+        None,
     )
     .await;
     let snap = o.result.as_ref().expect("read");
@@ -367,6 +421,7 @@ async fn xui_v3_token_flow_marks_missing_fields_unavailable() {
         Some(&p.ca_pem),
         &bad,
         &mut Session::default(),
+        None,
     )
     .await;
     assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
@@ -387,6 +442,7 @@ async fn failures_are_classified() {
         Some(&p.ca_pem),
         &wrong,
         &mut Session::default(),
+        None,
     )
     .await;
     assert_eq!(o.result.clone().unwrap_err(), PanelError::BadCredentials);
@@ -399,6 +455,7 @@ async fn failures_are_classified() {
         Some(&p.ca_pem),
         &pw(),
         &mut Session::default(),
+        None,
     )
     .await;
     assert_eq!(o.result.unwrap_err().kind(), "unsupported_version");
@@ -409,6 +466,7 @@ async fn failures_are_classified() {
         None,
         &pw(),
         &mut Session::default(),
+        None,
     )
     .await;
     assert_eq!(
@@ -423,6 +481,7 @@ async fn failures_are_classified() {
         Some(&r.ca_pem),
         &pw(),
         &mut Session::default(),
+        None,
     )
     .await;
     assert_eq!(o.result.unwrap_err(), PanelError::Redirect);
@@ -434,6 +493,7 @@ async fn failures_are_classified() {
         Some(&p.ca_pem),
         &pw(),
         &mut Session::default(),
+        None,
     )
     .await;
     assert_eq!(o.result.unwrap_err().kind(), "unsupported_version");
@@ -449,6 +509,7 @@ async fn marzban_new_and_old_releases() {
         Some(&p.ca_pem),
         &pw(),
         &mut Session::default(),
+        None,
     )
     .await;
     let snap = o.result.as_ref().expect("read");
@@ -490,6 +551,7 @@ async fn marzban_new_and_old_releases() {
         Some(&p.ca_pem),
         &pw(),
         &mut Session::default(),
+        None,
     )
     .await;
     let snap = o.result.as_ref().expect("read");
@@ -508,6 +570,7 @@ async fn marzban_new_and_old_releases() {
         Some(&p.ca_pem),
         &Credentials::Token(SecretString::new("stale")),
         &mut Session::default(),
+        None,
     )
     .await;
     assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
@@ -566,6 +629,7 @@ async fn store_seals_credentials_and_removal_deletes_them() {
         ca_pem: None,
         interval_s: 60,
         creds: pw(),
+        spec: None,
     };
     let origin = np.validate().unwrap();
     let id = add(
@@ -635,6 +699,7 @@ async fn one_hanging_panel_does_not_delay_another() {
             ca_pem: Some(r.ca_pem.clone()),
             interval_s: 60,
             creds: pw(),
+            spec: None,
         };
         let o = np.validate().unwrap();
         add(&mut lock(&db), &key, &np, &o, None, UnixMillis(1)).unwrap();
@@ -706,4 +771,167 @@ fn catalog_has_thirteen_rows_with_status() {
             .iter()
             .all(|c| !c.evidence.to_ascii_lowercase().contains("live-verified"))
     );
+}
+
+const SPEC: &str = r#"{
+  "auth": {"kind": "header", "name": "X-Api-Key"},
+  "reads": ["api/v2/stats", "api/v2/nodes"],
+  "fields": {
+    "total": {"read": 0, "pointer": "/data/users/total"},
+    "active": {"read": 0, "pointer": "/data/users/active"},
+    "online": {"read": 0, "pointer": "/data/users/online"},
+    "expired": {"read": 0, "pointer": "/data/users/expired"},
+    "up_bytes": {"read": 0, "pointer": "/traffic/up"},
+    "down_bytes": {"read": 0, "pointer": "/traffic/down"},
+    "version": {"read": 0, "pointer": "/version"},
+    "nodes_total": {"read": 1, "pointer": "/count"},
+    "nodes_connected": {"read": 1, "pointer": "/up"}
+  },
+  "online_window": "connections in the last 60 s"
+}"#;
+
+#[tokio::test]
+async fn generic_adapter_maps_typed_fields_read_only() {
+    let p = start(Flavor::Generic, "/x/").await;
+    let origin = Origin::parse(&p.url).unwrap();
+    let spec = generic::Spec::parse(SPEC).unwrap();
+    let key = Credentials::Token(SecretString::new("gen-key"));
+    let o = read(
+        PanelKind::Generic,
+        &origin,
+        Some(&p.ca_pem),
+        &key,
+        &mut Session::default(),
+        Some(&spec),
+    )
+    .await;
+    let s = o.result.as_ref().expect("read");
+    assert_eq!(
+        (s.users.total, s.users.active, s.users.online),
+        (Some(10), Some(7), Some(3))
+    );
+    assert_eq!(
+        s.users.expired, None,
+        "null upstream is unavailable, never zero"
+    );
+    assert_eq!(s.users.disabled, None);
+    assert!(
+        s.unavailable
+            .iter()
+            .any(|u| u == "expired: not present in the response")
+    );
+    assert!(s.unavailable.iter().any(|u| u == "disabled: not mapped"));
+    assert_eq!(
+        s.traffic.as_ref().map(|t| (t.up_bytes, t.down_bytes)),
+        Some((5, 6))
+    );
+    assert_eq!(
+        s.nodes,
+        Some(Nodes {
+            total: 4,
+            connected: 3
+        })
+    );
+    assert_eq!(s.version.as_deref(), Some("9.1"));
+    assert_eq!(
+        s.online_window.as_deref(),
+        Some("connections in the last 60 s")
+    );
+    assert_eq!(ops(&o), ["GET api/v2/stats 200", "GET api/v2/nodes 200"]);
+    // The key went only in the named header.
+    assert!(
+        lock(&p.fake.seen)
+            .iter()
+            .all(|(m, path, _)| m == "GET" && path.starts_with("/x/api/v2/"))
+    );
+    // Wrong key: bad credentials, one request.
+    let o = read(
+        PanelKind::Generic,
+        &origin,
+        Some(&p.ca_pem),
+        &Credentials::Token(SecretString::new("nope")),
+        &mut Session::default(),
+        Some(&spec),
+    )
+    .await;
+    assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
+    // A string where a number is mapped: schema drift, not zero.
+    *lock(&p.fake.password) = "drift".into();
+    let o = read(
+        PanelKind::Generic,
+        &origin,
+        Some(&p.ca_pem),
+        &key,
+        &mut Session::default(),
+        Some(&spec),
+    )
+    .await;
+    assert_eq!(o.result.unwrap_err().kind(), "schema_drift");
+    // Only mapped GET paths can be sent.
+    let mut c = http::Client::new(origin.clone(), Some(&p.ca_pem), &[]).unwrap();
+    c.get_paths = spec.reads.clone();
+    for (m, path) in [
+        ("POST", "api/v2/stats"),
+        ("GET", "api/v2/users"),
+        ("DELETE", "api/v2/nodes"),
+    ] {
+        assert_eq!(
+            c.send(m, path, http::Body::Empty)
+                .await
+                .err()
+                .unwrap()
+                .kind(),
+            "refused",
+            "{m} {path}"
+        );
+    }
+}
+
+#[test]
+fn generic_mapping_validation() {
+    let ok = generic::Spec::parse(SPEC).unwrap();
+    assert_eq!(ok.reads.len(), 2);
+    let bad = |m: &str| {
+        generic::Spec::parse(&SPEC.replace("\"api/v2/nodes\"", m))
+            .unwrap_err()
+            .to_string()
+    };
+    for p in [
+        "\"/abs\"",
+        "\"../x\"",
+        "\"https://evil.example/x\"",
+        "\"a b\"",
+        "\"a//b\"",
+    ] {
+        assert!(bad(p).contains("read path"), "{p}");
+    }
+    let hdr = |h: &str| generic::Spec::parse(&SPEC.replace("X-Api-Key", h)).is_err();
+    for h in ["Cookie", "Host", "Authorization", "X Bad", ""] {
+        assert!(hdr(h), "{h}");
+    }
+    assert!(
+        generic::Spec::parse(&SPEC.replace("\"total\": {", "\"password\": {")).is_err(),
+        "unknown field"
+    );
+    assert!(
+        generic::Spec::parse(&SPEC.replace("\"read\": 1", "\"read\": 9")).is_err(),
+        "bad read index"
+    );
+    assert!(
+        generic::Spec::parse(
+            &SPEC.replace("\"online_window\"", "\"script\": \"x\", \"online_window\"")
+        )
+        .is_err(),
+        "unknown keys refused"
+    );
+    let np = NewPanel {
+        kind: PanelKind::Generic,
+        name: "G".into(),
+        url: "https://g.example/".into(),
+        ca_pem: None,
+        interval_s: 60,
+        creds: Credentials::Token(SecretString::new("k")),
+        spec: None,
+    };
+    assert!(np.validate().is_err(), "generic needs a mapping");
 }

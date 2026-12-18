@@ -154,6 +154,10 @@ pub struct Client {
     origin: Origin,
     tls: Arc<rustls::ClientConfig>,
     allow: &'static [Allowed],
+    /// Generic adapter: reviewed GET-only paths (relative to the base path).
+    pub get_paths: Vec<String>,
+    /// Generic adapter: API token in a named header.
+    pub api_header: Option<(String, SecretString)>,
     pub cookie: Option<SecretString>,
     pub bearer: Option<SecretString>,
     pub log: Vec<OpRecord>,
@@ -192,6 +196,8 @@ impl Client {
             origin,
             tls: Arc::new(tls),
             allow,
+            get_paths: Vec::new(),
+            api_header: None,
             cookie: None,
             bearer: None,
             log: Vec::new(),
@@ -212,6 +218,7 @@ impl Client {
             .allow
             .iter()
             .any(|a| a.method == method && a.path == path)
+            && !(method == "GET" && self.get_paths.iter().any(|p| p == path))
         {
             return Err(PanelError::Refused(format!(
                 "{method} {path} is not an allowed read operation"
@@ -272,6 +279,9 @@ impl Client {
             .header(hyper::header::ACCEPT, "application/json");
         if let Some(c) = &self.cookie {
             req = req.header(hyper::header::COOKIE, c.expose());
+        }
+        if let Some((name, value)) = &self.api_header {
+            req = req.header(name.as_str(), value.expose());
         }
         if let Some(t) = &self.bearer {
             req = req.header(

@@ -6,6 +6,7 @@
 //! fields stay `None` (never zero), and a failed read keeps the last good
 //! snapshot visible as stale with its age.
 
+pub mod generic;
 pub mod http;
 pub mod marzban;
 pub mod xui;
@@ -112,6 +113,7 @@ pub enum PanelKind {
     #[serde(rename = "3x-ui")]
     ThreeXui,
     Marzban,
+    Generic,
 }
 
 impl PanelKind {
@@ -119,12 +121,14 @@ impl PanelKind {
         match self {
             Self::ThreeXui => "3x-ui",
             Self::Marzban => "marzban",
+            Self::Generic => "generic",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "3x-ui" => Some(Self::ThreeXui),
             "marzban" => Some(Self::Marzban),
+            "generic" => Some(Self::Generic),
             _ => None,
         }
     }
@@ -132,18 +136,21 @@ impl PanelKind {
         match self {
             Self::ThreeXui => "3X-UI (MHSanaei)",
             Self::Marzban => "Marzban (Gozargah)",
+            Self::Generic => "Generic API (declarative mapping)",
         }
     }
     pub fn allowed(self) -> &'static [http::Allowed] {
         match self {
             Self::ThreeXui => xui::ALLOWED,
             Self::Marzban => marzban::ALLOWED,
+            Self::Generic => &[],
         }
     }
     pub fn auth_modes(self) -> &'static [AuthMode] {
         match self {
             Self::ThreeXui => &[AuthMode::Password, AuthMode::Token],
             Self::Marzban => &[AuthMode::Password, AuthMode::Token],
+            Self::Generic => &[AuthMode::Token],
         }
     }
 }
@@ -236,9 +243,9 @@ pub const CATALOG: [CatalogEntry; 13] = [
     CatalogEntry {
         id: "T13",
         name: "Generic API Adapter",
-        kind: None,
-        evidence: "Not implemented: needs the constrained declarative mapping (P02).",
-        next_action: "Implement the reviewed schema with origin, size and type limits.",
+        kind: Some(PanelKind::Generic),
+        evidence: "Implemented: reviewed declarative mapping (GET-only paths on the configured origin, JSON Pointer fields, type and size checks, token as bearer or named header). Controlled tests only.",
+        next_action: "Write and review a mapping for the target panel, then run Test & Connect.",
     },
 ];
 
@@ -368,10 +375,25 @@ pub async fn read(
     ca_pem: Option<&str>,
     creds: &Credentials,
     session: &mut Session,
+    spec: Option<&generic::Spec>,
 ) -> ReadOutcome {
     let t0 = Instant::now();
+    if kind == PanelKind::Generic && spec.is_none() {
+        return ReadOutcome {
+            result: Err(PanelError::InvalidUrl(
+                "the generic adapter needs a mapping".into(),
+            )),
+            ops: vec![],
+            latency_ms: 0.0,
+        };
+    }
     let mut client = match http::Client::new(origin.clone(), ca_pem, kind.allowed()) {
-        Ok(c) => c,
+        Ok(mut c) => {
+            if let Some(s) = spec {
+                c.get_paths = s.reads.clone();
+            }
+            c
+        }
         Err(e) => {
             return ReadOutcome {
                 result: Err(e),
@@ -391,9 +413,14 @@ pub async fn read(
         }
         client.cookie = session.cookie.clone();
         client.bearer = session.bearer.clone();
-        result = match kind {
-            PanelKind::ThreeXui => xui::collect(&mut client).await,
-            PanelKind::Marzban => marzban::collect(&mut client).await,
+        if let Some(generic::Auth::Header { name }) = spec.map(|s| &s.auth) {
+            client.api_header = client.bearer.take().map(|t| (name.clone(), t));
+        }
+        result = match (kind, spec) {
+            (PanelKind::ThreeXui, _) => xui::collect(&mut client).await,
+            (PanelKind::Marzban, _) => marzban::collect(&mut client).await,
+            (PanelKind::Generic, Some(s)) => generic::collect(&mut client, s).await,
+            (PanelKind::Generic, None) => Err(PanelError::InvalidUrl("missing mapping".into())),
         };
         match &result {
             Err(PanelError::SessionExpired) if attempt == 0 && !fresh => {
@@ -432,6 +459,9 @@ async fn login(
             session.bearer = Some(marzban::login(client, username, password).await?);
             Ok(())
         }
+        (PanelKind::Generic, Credentials::Password { .. }) => Err(PanelError::InvalidUrl(
+            "the generic adapter uses an API token".into(),
+        )),
     }
 }
 
@@ -464,6 +494,8 @@ pub struct Panel {
     #[serde(skip)]
     pub ca_pem: Option<String>,
     pub private_ca: bool,
+    /// Generic adapter mapping (not secret).
+    pub spec: Option<String>,
     pub enabled: bool,
     pub interval_s: u32,
     pub verified_version: Option<String>,
@@ -485,10 +517,24 @@ pub struct NewPanel {
     pub ca_pem: Option<String>,
     pub interval_s: u32,
     pub creds: Credentials,
+    /// Generic adapter mapping (JSON).
+    pub spec: Option<String>,
 }
 
 impl NewPanel {
+    /// The parsed mapping for the generic adapter.
+    pub fn spec(&self) -> Result<Option<generic::Spec>, PanelError> {
+        match (self.kind, self.spec.as_deref()) {
+            (PanelKind::Generic, Some(t)) => generic::Spec::parse(t).map(Some),
+            (PanelKind::Generic, None) => Err(PanelError::InvalidUrl(
+                "the generic adapter needs a mapping".into(),
+            )),
+            _ => Ok(None),
+        }
+    }
+
     pub fn validate(&self) -> Result<http::Origin, PanelError> {
+        self.spec()?;
         let n = self.name.trim();
         if n.is_empty() || n.chars().count() > 48 || n.chars().any(char::is_control) {
             return Err(PanelError::InvalidUrl(
@@ -566,8 +612,8 @@ pub fn add(
         origin.base_path
     );
     db.connection().execute(
-        "INSERT INTO panels(kind, name, base_url, auth, secret_id, ca_pem, enabled, interval_s, created_ms, verified_version)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9)",
+        "INSERT INTO panels(kind, name, base_url, auth, secret_id, ca_pem, enabled, interval_s, created_ms, verified_version, spec)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9, ?10)",
         params![
             p.kind.as_str(),
             p.name.trim(),
@@ -577,7 +623,8 @@ pub fn add(
             p.ca_pem,
             p.interval_s,
             now.0,
-            version
+            version,
+            p.spec
         ],
     )?;
     Ok(db.connection().last_insert_rowid())
@@ -589,7 +636,7 @@ fn hex(b: &[u8]) -> String {
 
 pub fn list(conn: &Connection) -> Result<Vec<Panel>, rusqlite::Error> {
     let mut st = conn.prepare(
-        "SELECT id, kind, name, base_url, auth, secret_id, ca_pem, enabled, interval_s, verified_version FROM panels ORDER BY id",
+        "SELECT id, kind, name, base_url, auth, secret_id, ca_pem, enabled, interval_s, verified_version, spec FROM panels ORDER BY id",
     )?;
     let rows = st.query_map([], |r| {
         Ok((
@@ -603,11 +650,12 @@ pub fn list(conn: &Connection) -> Result<Vec<Panel>, rusqlite::Error> {
             r.get::<_, i64>(7)? == 1,
             r.get::<_, i64>(8)?,
             r.get::<_, Option<String>>(9)?,
+            r.get::<_, Option<String>>(10)?,
         ))
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (id, kind, name, url, auth, secret_id, ca_pem, enabled, interval, ver) = row?;
+        let (id, kind, name, url, auth, secret_id, ca_pem, enabled, interval, ver, spec) = row?;
         let (Some(kind), Ok(origin)) = (PanelKind::parse(&kind), http::Origin::parse(&url)) else {
             continue;
         };
@@ -625,6 +673,7 @@ pub fn list(conn: &Connection) -> Result<Vec<Panel>, rusqlite::Error> {
             secret_id,
             private_ca: ca_pem.is_some(),
             ca_pem,
+            spec,
             enabled,
             interval_s: u32::try_from(interval).unwrap_or(300),
             verified_version: ver,
@@ -839,10 +888,11 @@ impl PanelRunner {
                     .await
                     .ok()
                     .and_then(Result::ok);
+                let spec = p.spec.as_deref().and_then(|t| generic::Spec::parse(t).ok());
                 let outcome = match creds {
                     Some(c) => tokio::select! {
                         () = me.shutdown.cancelled() => None,
-                        o = read(p.kind, &p.origin, p.ca_pem.as_deref(), &c, &mut g.session) => Some(o),
+                        o = read(p.kind, &p.origin, p.ca_pem.as_deref(), &c, &mut g.session, spec.as_ref()) => Some(o),
                     },
                     None => Some(ReadOutcome {
                         result: Err(PanelError::Refused(

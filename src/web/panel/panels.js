@@ -73,10 +73,11 @@ function renderForm(){
   el.dataset.ready='1';
   el.innerHTML=`<h2>Connect a panel</h2>
   <form id="pform" class="ivm-form" autocomplete="off" novalidate>
-    <label>Panel type<select name="kind"><option value="3x-ui">3X-UI</option><option value="marzban">Marzban</option></select></label>
+    <label>Panel type<select name="kind"><option value="3x-ui">3X-UI</option><option value="marzban">Marzban</option><option value="generic">Generic API (declarative mapping)</option></select></label>
     <label>Name<input name="name" maxlength="48" required placeholder="Main panel"></label>
     <label>Panel address<input name="url" inputmode="url" spellcheck="false" required placeholder="https://panel.example.com:2053/base-path/"><small>The complete HTTPS address, including port and base path.</small></label>
-    <fieldset><legend>Sign in with</legend><label class="inline"><input type="radio" name="auth" value="password" checked> User name and password</label><label class="inline"><input type="radio" name="auth" value="token"> API token</label></fieldset>
+    <div data-generic hidden><label>Mapping (JSON)<textarea name="spec" rows="8" spellcheck="false" placeholder='{"auth":{"kind":"bearer"},"reads":["api/stats"],"fields":{"total":{"read":0,"pointer":"/users/total"}}}'></textarea><small>GET-only paths relative to the address above, JSON Pointer fields (total, active, disabled, expired, limited, on_hold, online, up_bytes, down_bytes, nodes_total, nodes_connected, version, core_version). The token is sent as a bearer token or in one named header.</small></label></div>
+    <fieldset data-authset><legend>Sign in with</legend><label class="inline"><input type="radio" name="auth" value="password" checked> User name and password</label><label class="inline"><input type="radio" name="auth" value="token"> API token</label></fieldset>
     <div data-auth="password"><label>User name<input name="username" autocomplete="off" spellcheck="false"></label><label>Password<input name="password" type="password" autocomplete="new-password"></label></div>
     <div data-auth="token" hidden><label>API token<input name="token" type="password" autocomplete="off" spellcheck="false"></label></div>
     <label>Refresh<select name="interval_s"><option value="60">Every minute</option><option value="300" selected>Every 5 minutes</option><option value="900">Every 15 minutes</option></select></label>
@@ -87,7 +88,8 @@ function renderForm(){
   <div id="presult" role="status" aria-live="polite"></div>`;
   const f=by('pform');
   f.addEventListener('change',e=>{
-    if(e.target.name==='auth')for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==f.auth.value;
+    if(e.target.name==='kind'){const g=f.kind.value==='generic';f.querySelector('[data-generic]').hidden=!g;f.querySelector('[data-authset]').hidden=g;if(g)f.auth.value='token'}
+    if(e.target.name==='auth'||e.target.name==='kind')for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==f.auth.value;
     if(e.target.name==='kind'||e.target.name==='auth'){tested=null}
   });
   f.addEventListener('input',()=>{if(tested){tested=null;by('presult').innerHTML='<p class="note">Changed. Test again before saving.</p>'}});
@@ -114,7 +116,7 @@ function opsHtml(ops){
   return `<details class="ivm-more"><summary>Requests sent (${ops.length})</summary><ul>${ops.map(o=>`<li><code>${esc(o.method)} ${esc(o.path)}</code> → ${o.status??'no answer'}</li>`).join('')}</ul></details>`;
 }
 function formBody(f){
-  const b={kind:f.kind.value,name:f.name.value.trim(),url:f.url.value.trim(),auth:f.auth.value,interval_s:Number(f.interval_s.value),ca_pem:f.ca_pem.value.trim()||null};
+  const b={kind:f.kind.value,name:f.name.value.trim(),url:f.url.value.trim(),auth:f.auth.value,interval_s:Number(f.interval_s.value),ca_pem:f.ca_pem.value.trim()||null,spec:f.kind.value==='generic'?f.spec.value.trim():null};
   if(b.auth==='password'){b.username=f.username.value.trim();b.password=f.password.value}else b.token=f.token.value.trim();
   return b;
 }
