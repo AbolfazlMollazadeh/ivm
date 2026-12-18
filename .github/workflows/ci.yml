@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "phase-*/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  lint:
+    name: fmt + clippy (stable)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - run: cargo +stable fmt --all -- --check
+      - run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo +stable clippy --workspace --all-targets --locked --features test-hooks -- -D warnings
+
+  test:
+    name: test (${{ matrix.toolchain }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { toolchain: stable, os: ubuntu-24.04 }
+          - { toolchain: stable, os: ubuntu-22.04 }
+          # Proposed minimum supported Rust (E01).
+          - { toolchain: "1.85.0", os: ubuntu-24.04 }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal
+      - run: cargo +${{ matrix.toolchain }} test --workspace --locked
+      - run: cargo +${{ matrix.toolchain }} test --workspace --locked --features test-hooks
+
+  release-build:
+    name: release build (${{ matrix.toolchain }})
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [stable, "1.85.0"]
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal
+      - run: cargo +${{ matrix.toolchain }} build --workspace --release --locked
+      - name: Inspect binary requirements
+        run: |
+          sha256sum target/release/ivm
+          objdump -T target/release/ivm | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
+          ldd target/release/ivm
+          # The release binary must not contain test hooks.
+          ! strings target/release/ivm | grep -q IVM_TEST_PANIC_JOB
