@@ -167,11 +167,13 @@ jobs:
           ps -o user=,cmd= -C ivm | grep '^ivm '
           sleep 12 && sudo ivm status
           ! sudo ss -ltnp | grep -q '"ivm"'   # engine-only mode: no listener
-          sudo ./install.sh --trust-root DEV-TRUST-ROOT.pub | grep -q 'Existing installation'
+          # Capture first: grep -q would close the pipe and kill the installer mid-run.
+          sudo ./install.sh --trust-root DEV-TRUST-ROOT.pub > "$RUNNER_TEMP/reinstall.log" 2>&1
+          grep -q 'Existing installation' "$RUNNER_TEMP/reinstall.log" && grep -q 'Pre-upgrade backup' "$RUNNER_TEMP/reinstall.log"
           sudo systemctl restart ivm.service && sleep 3 && systemctl is-active ivm.service
           # Pre-upgrade backup was taken and verifies; manual backup, restore, release list.
-          sudo ls /var/lib/ivm/backups/pre-upgrade-*.ivmbak
-          sudo ivm backup verify "$(sudo ls /var/lib/ivm/backups/pre-upgrade-*.ivmbak | head -1)"
+          BK=$(sudo sh -c 'ls /var/lib/ivm/backups/pre-upgrade-*.ivmbak' | head -1) && test -n "$BK"
+          sudo ivm backup verify "$BK"
           sudo ivm backup create --out /root/manual.ivmbak && sudo ivm backup verify /root/manual.ivmbak
           ! sudo ivm backup restore /root/manual.ivmbak --yes   # refused while running
           sudo systemctl stop ivm.service && sudo ivm backup restore /root/manual.ivmbak --yes
