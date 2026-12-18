@@ -1,0 +1,61 @@
+{
+  "base": "https://127.0.0.1:17782",
+  "browser": "Chrome (Playwright, headless)",
+  "results": [
+    {
+      "name": "empty state explains no discovery",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "a target cannot be added without explicit approval",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "five targets added through the form",
+      "ok": true,
+      "detail": "six rows: one target has two families"
+    },
+    {
+      "name": "local HTTP service measured ok with status",
+      "ok": true,
+      "detail": "Local web service domestic http 127.0.0.1:18080 · v4 ok response · 1.7 ms 18 Dec 2026, 20:27:03 GMT+3:30 100% 5/5 100% 5/5 Disable Remove"
+    },
+    {
+      "name": "closed port is a refusal, not a timeout",
+      "ok": true,
+      "detail": "Closed local port custom tcp 127.0.0.1:9 · v4 failed connect · refused never 0% 0/4 80% 4/5 Disable Remove"
+    },
+    {
+      "name": "ICMP without permission is unknown with a reason",
+      "ok": true,
+      "detail": "Loopback ICMP custom icmp 127.0.0.1 · v4 ok icmp · rtt 0.2 ms, 5/5 18 Dec 2026, 20:27:04 GMT+3:30 100% 4/4 80% 4/5 Disable Remove"
+    },
+    {
+      "name": "availability and coverage shown with denominators",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "CPU card shows a real percentage",
+      "ok": true,
+      "detail": "CPU 1.9%"
+    },
+    {
+      "name": "history chart drawn from stored samples",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "phone: page itself does not overflow (tables scroll inside)",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}
