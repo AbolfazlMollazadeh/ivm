@@ -250,6 +250,8 @@ fn classify_connect(e: &std::io::Error) -> &'static str {
     }
 }
 
+// Same reason as `resolve`: the error is the check's final result.
+#[allow(clippy::result_large_err)]
 async fn connect(
     addr: SocketAddr,
     family: Family,
