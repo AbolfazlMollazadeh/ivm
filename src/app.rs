@@ -214,6 +214,13 @@ impl Engine {
             run: crate::jobs::TargetRunner::new(self.db.clone(), shutdown.clone()).job(),
         });
         s.add(JobSpec {
+            id: TaskId::new("incidents.evaluate").expect("static id"),
+            interval: Duration::from_secs(30),
+            offset: Duration::from_secs(7),
+            deadline: Duration::from_secs(20),
+            run: crate::jobs::incidents_job(&self.cfg, self.db.clone()),
+        });
+        s.add(JobSpec {
             id: TaskId::new("subs.dispatch").expect("static id"),
             interval: Duration::from_secs(5),
             offset: Duration::from_millis(1250),
@@ -267,7 +274,17 @@ impl Engine {
         } else {
             None
         };
+        // Telegram delivery and the private bot (idle until configured).
+        let bot = crate::telegram::Bot::new(
+            self.db.clone(),
+            self._key.clone(),
+            self.cfg.observer.label.clone(),
+            i64::try_from(self.cfg.collection.host_interval_secs).unwrap_or(10),
+            shutdown.clone(),
+        );
+        let bot_task = tokio::spawn(bot.run());
         let report = scheduler.run(shutdown).await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), bot_task).await;
         if let Some(h) = web {
             let _ = tokio::time::timeout(Duration::from_secs(5), h).await;
         }

@@ -27,4 +27,5 @@ until (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; do
 done
 node tests/browser/dashboard.mjs "https://127.0.0.1:$PORT" "$EVIDENCE"
 node tests/browser/panels.mjs "https://127.0.0.1:$PORT" "$EVIDENCE"
+node tests/browser/alerts.mjs "https://127.0.0.1:$PORT" "$EVIDENCE"
 node tests/browser/login.mjs "https://127.0.0.1:$PORT" "$EVIDENCE" "$BIN" "$WORK/c.toml"

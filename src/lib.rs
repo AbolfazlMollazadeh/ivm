@@ -28,6 +28,7 @@ pub mod settings;
 pub mod storage;
 pub mod subs;
 pub mod targets;
+pub mod telegram;
 pub mod tls;
 pub mod web;
 

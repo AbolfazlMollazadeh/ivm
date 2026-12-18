@@ -68,6 +68,8 @@ pub fn maintenance_job(db: Arc<Mutex<Db>>) -> JobFn {
                     .map_err(|e| JobError(e.to_string()))?;
                 crate::subs::prune(g.connection(), UnixMillis::now())
                     .map_err(|e| JobError(e.to_string()))?;
+                crate::incidents::prune(g.connection(), UnixMillis::now())
+                    .map_err(|e| JobError(e.to_string()))?;
                 history::maintain(g.connection_mut(), UnixMillis::now(), 50)
                     .map(|_| ())
                     .map_err(|e| JobError(e.to_string()))
@@ -152,4 +154,56 @@ impl TargetRunner {
         }
         Ok(())
     }
+}
+
+/// Evaluates incident rules and healthy milestones every 30 s (N01, N02).
+pub fn incidents_job(cfg: &Config, db: Arc<Mutex<Db>>) -> JobFn {
+    let observer = cfg.observer.label.clone();
+    let interval = i64::try_from(cfg.collection.host_interval_secs).unwrap_or(10);
+    let cfg = cfg.clone();
+    Arc::new(move |_ctx: JobCtx| {
+        let db = db.clone();
+        let observer = observer.clone();
+        let cfg = cfg.clone();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || {
+                let cert = if cfg.web.enabled {
+                    crate::ops::cert_summary(&cfg)
+                        .ok()
+                        .map(|c| (c.not_before_ms, c.not_after_ms))
+                } else {
+                    None
+                };
+                let mut g = lock(&db);
+                let now = UnixMillis::now();
+                let profile: crate::incidents::rules::Profile =
+                    crate::settings::get(g.connection(), crate::incidents::rules::SETTING_PROFILE)
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default();
+                let signals = crate::incidents::rules::evaluate(
+                    g.connection(),
+                    cfg.observer.id.as_str(),
+                    now.0,
+                    interval,
+                    &profile,
+                    cert,
+                )
+                .map_err(|e| JobError(e.to_string()))?;
+                let a = crate::incidents::apply(g.connection_mut(), &observer, &signals, now)
+                    .map_err(|e| JobError(e.to_string()))?;
+                for id in &a.opened {
+                    tracing::warn!(incident = id, "incident opened");
+                }
+                for id in &a.resolved {
+                    tracing::info!(incident = id, "incident resolved");
+                }
+                crate::incidents::milestones(g.connection(), &observer, interval, now)
+                    .map_err(|e| JobError(e.to_string()))?;
+                Ok(())
+            })
+            .await
+            .unwrap_or_else(|e| Err(JobError(format!("incident task failed: {e}"))))
+        })
+    })
 }

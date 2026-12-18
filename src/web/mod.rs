@@ -4,6 +4,7 @@
 //! handshake, bounds concurrent connections and handshake time, and serves
 //! HTTP/1.1 through an axum router. There is no plaintext listener.
 
+mod alerts_api;
 mod api;
 mod assets;
 mod monitor;
@@ -12,6 +13,11 @@ mod panels_api;
 mod subs_api;
 
 pub use api::{AppState, router};
+
+/// Panel health summaries (also used by the Telegram /panels command).
+pub fn panel_summaries(c: &rusqlite::Connection, now: i64) -> Vec<serde_json::Value> {
+    panels_api::summaries(c, now).unwrap_or_default()
+}
 
 use crate::config::{Config, WebConfig};
 use crate::domain::UnixMillis;

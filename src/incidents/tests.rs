@@ -361,3 +361,49 @@ fn messages_facts_languages_and_humor_rules() {
     );
     assert_eq!(messages::sanitize("<b>evil</b>`x`"), "bevil/bx");
 }
+
+#[test]
+fn target_failures_open_and_stale_results_do_not_recover() {
+    let (_d, mut db) = db();
+    let t = crate::targets::NewTarget {
+        name: "Closed port".into(),
+        group: crate::targets::Group::Custom,
+        protocol: crate::probes::Protocol::Tcp,
+        host: "127.0.0.1".into(),
+        port: Some(9),
+        path: None,
+        expect: None,
+        families: crate::targets::Families::V4,
+        interval_s: 10,
+        timeout_ms: 2000,
+        approved: true,
+    };
+    let id = crate::targets::add(db.connection_mut(), &t, UnixMillis(0)).unwrap();
+    let put = |c: &Connection, slot: i64, outcome: &str| {
+        c.execute(
+            "INSERT INTO check_results(target_id, family, slot_start_ms, ts_ms, outcome, stage) VALUES (?1, 'v4', ?2, ?2, ?3, 'connect')",
+            params![id, slot, outcome],
+        )
+        .unwrap();
+    };
+    let t0 = 1_000_000_000_000i64;
+    for i in 0..3 {
+        put(db.connection(), t0 + i * 10_000, "failed");
+    }
+    let run = |db: &mut Db, now: i64| {
+        let sig: Vec<_> = evaluate(db.connection(), "obs", now, 10, &Profile::default(), None)
+            .unwrap()
+            .into_iter()
+            .filter(|s| s.rule == "check_failure")
+            .collect();
+        apply(db.connection_mut(), "o", &sig, UnixMillis(now)).unwrap()
+    };
+    // 8 s after the latest slot started (more than half an interval).
+    assert_eq!(run(&mut db, t0 + 28_000).opened.len(), 1);
+    // Collection stops: stale, the incident stays open.
+    assert!(run(&mut db, t0 + 600_000).resolved.is_empty());
+    // Two fresh successes recover it.
+    put(db.connection(), t0 + 600_000, "ok");
+    put(db.connection(), t0 + 610_000, "ok");
+    assert_eq!(run(&mut db, t0 + 615_000).resolved.len(), 1);
+}

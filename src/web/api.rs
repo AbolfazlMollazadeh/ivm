@@ -153,6 +153,7 @@ pub fn router(state: AppState) -> Router {
         .route("/session.js", get(super::panel::session_js))
         .route("/panels.js", get(super::panel::panels_js))
         .route("/subs.js", get(super::panel::subs_js))
+        .route("/alerts.js", get(super::panel::alerts_js))
         .route("/en.woff", get(super::panel::font))
         .route("/en-bold.woff", get(super::panel::font_bold))
         .route("/probe.txt", get(super::panel::probe))
@@ -223,6 +224,26 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/settings/internal-ranges",
             post(super::subs_api::set_internal),
+        )
+        .route("/api/v1/incidents", get(super::alerts_api::list))
+        .route("/api/v1/incidents/{id}/ack", post(super::alerts_api::ack))
+        .route(
+            "/api/v1/incidents/{id}/silence",
+            post(super::alerts_api::silence),
+        )
+        .route(
+            "/api/v1/telegram",
+            get(super::alerts_api::telegram_get)
+                .post(super::alerts_api::telegram_set)
+                .delete(super::alerts_api::telegram_delete),
+        )
+        .route(
+            "/api/v1/telegram/test",
+            post(super::alerts_api::telegram_test),
+        )
+        .route(
+            "/api/v1/settings/alerts",
+            get(super::alerts_api::profile_get).post(super::alerts_api::profile_set),
         )
         .route(
             "/api/v1/settings/test-destination",

@@ -34,6 +34,7 @@ asset!(app, "app.js", "text/javascript; charset=utf-8");
 asset!(session_js, "session.js", "text/javascript; charset=utf-8");
 asset!(panels_js, "panels.js", "text/javascript; charset=utf-8");
 asset!(subs_js, "subs.js", "text/javascript; charset=utf-8");
+asset!(alerts_js, "alerts.js", "text/javascript; charset=utf-8");
 asset!(font, "en.woff", "font/woff");
 asset!(font_bold, "en-bold.woff", "font/woff");
 asset!(probe, "probe.txt", "text/plain; charset=utf-8");
@@ -260,7 +261,7 @@ pub async fn overview(
                 "interval": interval,
                 "range": range,
                 "host": host,
-                "status": if sustained || failing > 0 || panel_warn { "warning" } else { "ok" },
+                "status": if sustained || failing > 0 || panel_warn || c.query_row("SELECT COUNT(*) FROM incidents WHERE state = 'open'", [], |r| r.get::<_, i64>(0))? > 0 { "warning" } else { "ok" },
                 "online": online,
                 "uptime": uptime,
                 "disk": latest_value(c, "host.fs.used_pct", "/")?.map(|v| v.1),
@@ -272,14 +273,16 @@ pub async fn overview(
                 "panels": panel_items,
                 "feeds": feed_cards(c, now)?,
                 "events": events(c, now)?,
-                "telegram": "unknown",
+                "telegram": telegram_state(c),
                 "capacity": if sustained { "warning" } else { "ok" },
-                "alerts": Value::Null,
+                "alerts": c.query_row("SELECT COUNT(*) FROM incidents WHERE state = 'open'", [], |r| r.get::<_, i64>(0))?,
                 "evidence": {
                     "real": ["at", "interval", "uptime", "disk", "cpu", "ram", "ping", "loss", "history", "events", "capacity", "status", "panels", "online"],
                     "online": "sum of panel-reported online users; null unless every enabled panel is fresh and reports it",
                     "feeds": "configuration health from verified end-to-end tests",
-                    "not_available": ["telegram", "alerts"]
+                    "alerts": "open incidents",
+                    "telegram": "ok after a delivery, warning on delivery errors or polling conflicts, unknown when not set up",
+                    "not_available": []
                 }
             })))
         })
@@ -347,4 +350,20 @@ fn feed_cards(c: &rusqlite::Connection, now: i64) -> rusqlite::Result<Vec<Value>
         }));
     }
     Ok(out)
+}
+
+fn telegram_state(c: &rusqlite::Connection) -> &'static str {
+    let s: Option<crate::telegram::Settings> = crate::settings::get(c, crate::telegram::SETTING)
+        .ok()
+        .flatten();
+    let st: Option<crate::telegram::Status> =
+        crate::settings::get(c, crate::telegram::SETTING_STATUS)
+            .ok()
+            .flatten();
+    match (s.filter(|s| s.enabled), st) {
+        (None, _) => "unknown",
+        (Some(_), Some(st)) if st.state == "ok" => "ok",
+        (Some(_), Some(st)) if st.state == "conflict" || st.state == "error" => "warning",
+        _ => "unknown",
+    }
 }

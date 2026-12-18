@@ -1,0 +1,76 @@
+{
+  "base": "https://127.0.0.1:17780",
+  "browser": "Chrome (Playwright, headless)",
+  "results": [
+    {
+      "name": "failing target added",
+      "ok": true,
+      "detail": "201"
+    },
+    {
+      "name": "thresholds: recovery above opening is refused",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "thresholds saved",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Telegram setup reports the real failure (no network to Telegram here)",
+      "ok": true,
+      "detail": "Telegram is unreachable from this server (uncategorized error)"
+    },
+    {
+      "name": "token never echoed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "nothing stored after a failed setup",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sponsor slot shows only the approved contact",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sustained target failure opened one incident",
+      "ok": true,
+      "detail": "after 43 s"
+    },
+    {
+      "name": "evidence and next check shown",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "acknowledge and silence recorded separately",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "delivery state shown as pending (Telegram not set up)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "home shows the open alert count from real incidents",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no page errors (CSP-clean)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "alerts page: no horizontal page overflow at 390px",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

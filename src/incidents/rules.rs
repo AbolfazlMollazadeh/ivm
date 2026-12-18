@@ -90,6 +90,9 @@ impl Profile {
 
 pub const SETTING_PROFILE: &str = "alert_profile";
 
+/// slot, outcome, reason, sent, received
+type CheckRow = (i64, String, Option<String>, Option<i64>, Option<i64>);
+
 fn evidence(a: &crate::analysis::Assessment, unit: &str, detail: String, next: &str) -> Evidence {
     Evidence {
         value: a.avg.map(|v| (v * 10.0).round() / 10.0),
@@ -261,7 +264,7 @@ pub fn evaluate(
         .filter(|t| t.enabled)
     {
         for fam in ["v4", "v6"] {
-            let rows: Vec<(i64, String, Option<String>, Option<i64>, Option<i64>)> = {
+            let rows: Vec<CheckRow> = {
                 let mut st = c.prepare(
                     "SELECT slot_start_ms, outcome, reason, sent, received FROM check_results WHERE target_id = ?1 AND family = ?2 ORDER BY slot_start_ms DESC LIMIT 20",
                 )?;
@@ -275,7 +278,12 @@ pub fn evaluate(
             }
             let step = i64::from(t.interval_s) * 1000;
             let mut seq = Vec::new();
-            let mut prev = now + step;
+            // The newest result must belong to the current or previous slot;
+            // older means collection stopped (unknown, never "recovered").
+            if now - rows[0].0 > step * 2 + i64::from(t.timeout_ms) {
+                seq.push(None);
+            }
+            let mut prev = rows[0].0 + step;
             for r in &rows {
                 if prev - r.0 > step * 3 / 2 {
                     seq.push(None); // missed slot

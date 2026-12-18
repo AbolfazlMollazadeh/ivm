@@ -182,3 +182,21 @@ against the real build. CI job `protocol interop` builds the pinned engine.
 | V03 | Stages with distinct outcomes; policy-checked resolution; transport connect; tunnel; HTTPS through the tunnel with per-test nonce (echo binding); teardown; healthy only after verified traffic; broken tunnel cannot reach the destination; unobservable timings stay unknown | INTEGRATION-TESTED (controlled) for VLESS(TLS), VMess(TCP, WS), Trojan, Shadowsocks, SOCKS5, HTTP, Hysteria2, TUIC | `proxytest::tests` | WireGuard: no engine (explicit unsupported). Live servers: not tested |
 | V03 views | Anonymized label, protocol, transport, last success/attempt, failed stage, latency, availability, coverage, recovery; no URLs, UUIDs, keys or remarks in views, API or logs | INTEGRATION-TESTED | `subs.mjs`, `reconcile_adds_removes_returns_and_seals` | - |
 | V04 | Engine disclosure, pinned version, resource limits, parent-death kill, cleanup, orphan reaping; address policy (metadata always refused; private only by owner approval) | INTEGRATION-TESTED | `docs/ENGINE.md`, `policy_and_unsupported_results_are_explicit` | Packaging of the engine into the .deb (Phase 8) |
+
+## Phase 6 evidence: incidents, notifications and Telegram
+
+Sandbox host. 133 unit (incl. lifecycle, outbox, milestones, messages and a
+fake HTTPS Bot API), 10 CLI, 3 panic, 11 web: pass; clippy clean.
+Browser: dashboard 14/14, panels 16/16, alerts 14/14, login 25/25.
+**Telegram's real API is unreachable from this sandbox**; delivery and
+commands were tested against a local fake Bot API only. Evidence:
+`docs/evidence/phase-6/`.
+
+| ID | Expected observable result | Level | Evidence | Blocker / next check |
+|----|----------------------------|-------|----------|----------------------|
+| N01 | Durable key; open needs window, observations, coverage; separate recovery threshold/window; unknown never opens or closes; one opening and one recovery; change and notification in one transaction; ack, silence independent | INTEGRATION-TESTED | `spike_quiet_sustained_opens_once_missing_keeps_open_recovers_once`, `target_failures_open_and_stale_results_do_not_recover`, `alerts.mjs` | Maintenance-window UI |
+| N02 | Host CPU, memory, disk, I/O; target failure (missed slot breaks runs), ICMP loss (≥30 packets); panel reads; feed refresh; configuration failures; certificate; stuck queue; healthy milestones (≥95% coverage, fresh data, once per run, not "proof of uptime"); operator-adjustable profile with validation and policy version | INTEGRATION-TESTED (host, target, milestones), FIXTURE-TESTED (others) | `incidents::tests`, `alerts.mjs` | Daily digest, high-RTT baseline rule, DNS/TLS-specific rules, outbound-reachability direction rule |
+| N03 | Two-field setup: getMe, refuses to take over a webhook, private chat only, real test message with delivery result; token sealed and never echoed; exact private sender+chat match; groups, forwards, edits, stale/replayed updates ignored silently; persisted offset; polling conflict reported; nine read-only commands in English and Persian | INTEGRATION-TESTED against a fake Bot API | `telegram::tests`, `alerts.mjs` | **Real test bot and chat: BLOCKED** (no route to api.telegram.org here). Owner can run the setup from Settings |
+| N04 | Bounded outbox with unique event IDs, attempts, next retry, last safe error; exponential back-off with jitter; 429 retry_after honored; per-incident order; stale entries expire; old entries grouped into one summary; overflow drops milestones first and is visible; ambiguous timeout marked uncertain, never resent | INTEGRATION-TESTED | `outbox_order_silence_overflow_and_expiry`, `bot_commands_delivery_and_failures` | - |
+| N05 | Professional English and Persian with severity, resource, observer, time, value, coverage, next check, incident ID; labels sanitized; opt-in Persian Humor Mode on its own line; the combined CPU+RAM joke only with both sustained incidents, labelled a joke | FIXTURE-TESTED | `messages_facts_languages_and_humor_rules` | Native-speaker review of the Persian copy |
+| U-Alerts | Alerts page: incidents with evidence, next check, ack, silence, delivery states; Settings: Telegram, thresholds, sponsor slot (approved contact only, no tracking) | INTEGRATION-TESTED (Chrome) | `alerts.mjs` | - |

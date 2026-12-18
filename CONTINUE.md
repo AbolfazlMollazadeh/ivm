@@ -39,6 +39,15 @@ English/Persian.
 * Remaining Phase 5: WireGuard engine (boringtun + userspace TCP), Hysteria2
   obfs/pinning, packaging the engine.
 
+## Phase 6 (branch `phase-6/incidents-telegram`, based on `phase-5/subscriptions`)
+* `src/incidents/` (rules, lifecycle, outbox, milestones, messages EN/FA +
+  humor), `src/telegram.rs` (client, sender, private bot, 9 commands),
+  migration 6, `/api/v1/incidents…`, `/api/v1/telegram…`,
+  `/api/v1/settings/alerts`, UI `src/web/panel/alerts.js` (Alerts page and
+  Settings: Telegram, thresholds, sponsor).
+* Remaining: daily digest, maintenance-window UI, high-RTT and DNS/TLS
+  rules, real Telegram test (needs network access to api.telegram.org).
+
 ## Next
 0. PR #9 must be merged first: PR #8 landed on `phase-7/web-panel`, not main.
 1. Pebble ACME run (owner authorized isolated local runs): Pebble v2.7.0 is
