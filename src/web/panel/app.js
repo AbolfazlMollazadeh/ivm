@@ -87,7 +87,7 @@ function render(animate=false){
  if(route==='home')out=hero()+stats()+chart()+services;
  if(route==='server')out=stats()+chart()+card('Host','resources','four')+probeCard()+botCard();
  if(route==='panels')out=card(n.panels,'panelList','half')+recent+'<section class="card full ivmx" id="panelConn" aria-live="polite"></section><section class="card half ivmx" id="panelAdmin"></section><section class="card half ivmx" id="panelCatalog"></section>';
- if(route==='subs')out=card(n.subs,'feedList','half')+botCard();
+ if(route==='subs')out=card(n.subs,'feedList','half')+'<section class="card half ivmx" id="subsDest"></section><section class="card full ivmx" id="subsList" aria-live="polite"></section><section class="card half ivmx" id="subsAdmin"></section>'+botCard();
  if(route==='alerts')out=recent+(scenario||botCard());
  if(route==='settings')out=config()+botCard();
  by('view').dataset.page=route;by('view').innerHTML=(route==='home'?'':'<h1>'+n[route]+'</h1>')+out;

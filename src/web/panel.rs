@@ -33,6 +33,7 @@ asset!(live, "live.js", "text/javascript; charset=utf-8");
 asset!(app, "app.js", "text/javascript; charset=utf-8");
 asset!(session_js, "session.js", "text/javascript; charset=utf-8");
 asset!(panels_js, "panels.js", "text/javascript; charset=utf-8");
+asset!(subs_js, "subs.js", "text/javascript; charset=utf-8");
 asset!(font, "en.woff", "font/woff");
 asset!(font_bold, "en-bold.woff", "font/woff");
 asset!(probe, "probe.txt", "text/plain; charset=utf-8");
@@ -269,7 +270,7 @@ pub async fn overview(
                 "loss": loss,
                 "history": traffic(c, from)?,
                 "panels": panel_items,
-                "feeds": [],
+                "feeds": feed_cards(c, now)?,
                 "events": events(c, now)?,
                 "telegram": "unknown",
                 "capacity": if sustained { "warning" } else { "ok" },
@@ -277,7 +278,8 @@ pub async fn overview(
                 "evidence": {
                     "real": ["at", "interval", "uptime", "disk", "cpu", "ram", "ping", "loss", "history", "events", "capacity", "status", "panels", "online"],
                     "online": "sum of panel-reported online users; null unless every enabled panel is fresh and reports it",
-                    "not_available": ["feeds", "telegram", "alerts"]
+                    "feeds": "configuration health from verified end-to-end tests",
+                    "not_available": ["telegram", "alerts"]
                 }
             })))
         })
@@ -323,4 +325,26 @@ fn panel_cards(c: &rusqlite::Connection, now: i64) -> rusqlite::Result<(Vec<Valu
         _ => Value::Null,
     };
     Ok((items, online, warn))
+}
+
+/// One dashboard row per active configuration (anonymized label).
+fn feed_cards(c: &rusqlite::Connection, now: i64) -> rusqlite::Result<Vec<Value>> {
+    let mut out = Vec::new();
+    for row in crate::subs::configs(c, None, false)?.into_iter().take(64) {
+        let h = crate::subs::health(c, &row.id, now, 86_400_000)?;
+        let recent = crate::subs::recent_tests(c, &row.id, 18)?;
+        let status = match h.last_outcome.as_deref() {
+            None | Some("waiting" | "unsupported" | "inconclusive") => "unknown",
+            Some("verified") if h.last_attempt_ms.is_some_and(|t| now - t < 3 * 3_600_000) => "ok",
+            Some("verified") => "stale",
+            Some(_) => "down",
+        };
+        out.push(json!({
+            "name": row.label,
+            "ms": h.latency_ms.map(f64::round),
+            "status": status,
+            "history": recent.iter().map(|t| i32::from(t.outcome == "verified")).collect::<Vec<_>>(),
+        }));
+    }
+    Ok(out)
 }

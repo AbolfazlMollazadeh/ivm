@@ -214,6 +214,14 @@ impl Engine {
             run: crate::jobs::TargetRunner::new(self.db.clone(), shutdown.clone()).job(),
         });
         s.add(JobSpec {
+            id: TaskId::new("subs.dispatch").expect("static id"),
+            interval: Duration::from_secs(5),
+            offset: Duration::from_millis(1250),
+            deadline: Duration::from_secs(4),
+            run: crate::subs::SubRunner::new(self.db.clone(), self._key.clone(), shutdown.clone())
+                .job(),
+        });
+        s.add(JobSpec {
             id: TaskId::new("panels.dispatch").expect("static id"),
             interval: Duration::from_secs(5),
             offset: Duration::from_millis(750),

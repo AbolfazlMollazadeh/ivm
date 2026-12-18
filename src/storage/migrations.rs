@@ -239,4 +239,67 @@ CREATE TABLE panel_reads (
 CREATE INDEX panel_reads_time ON panel_reads(ts_ms);
 "#,
     },
+    Migration {
+        version: 5,
+        name: "subscriptions_and_settings",
+        sql: r#"
+-- Subscription feeds (V01). The source URL is sealed in the secret store
+-- (`secret_id`); `host_hint` is the masked host only.
+CREATE TABLE subscriptions (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    secret_id TEXT NOT NULL,
+    host_hint TEXT NOT NULL,
+    interval_s INTEGER NOT NULL CHECK (interval_s BETWEEN 300 AND 86400),
+    test_interval_s INTEGER NOT NULL CHECK (test_interval_s BETWEEN 60 AND 86400),
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    created_ms INTEGER NOT NULL,
+    last_fetch_ms INTEGER,
+    last_ok_ms INTEGER,
+    last_error TEXT,
+    last_format TEXT,
+    parse_issues INTEGER NOT NULL DEFAULT 0,
+    duplicates INTEGER NOT NULL DEFAULT 0
+) STRICT;
+
+-- Configurations by opaque identity; material sealed under `secret_id`.
+-- Removed items keep their history until retention (`removed_ms`).
+CREATE TABLE sub_configs (
+    id TEXT PRIMARY KEY,
+    sub_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+    family TEXT NOT NULL,
+    transport TEXT NOT NULL,
+    secret_id TEXT NOT NULL,
+    first_seen_ms INTEGER NOT NULL,
+    last_seen_ms INTEGER NOT NULL,
+    removed_ms INTEGER
+) STRICT;
+CREATE INDEX sub_configs_sub ON sub_configs(sub_id);
+
+CREATE TABLE config_tests (
+    config_id TEXT NOT NULL REFERENCES sub_configs(id) ON DELETE CASCADE,
+    ts_ms INTEGER NOT NULL,
+    outcome TEXT NOT NULL,
+    stage INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    resolve_ms REAL,
+    connect_ms REAL,
+    handshake_ms REAL,
+    request_ms REAL,
+    cert_unverified INTEGER NOT NULL DEFAULT 0,
+    engine TEXT NOT NULL,
+    bound TEXT,
+    PRIMARY KEY (config_id, ts_ms)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX config_tests_time ON config_tests(ts_ms);
+
+-- Operator settings edited from the web panel (test destination, alert
+-- thresholds, Telegram…). Values are JSON; secrets never go here.
+CREATE TABLE settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_ms INTEGER NOT NULL
+) STRICT;
+"#,
+    },
 ];

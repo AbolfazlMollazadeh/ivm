@@ -86,6 +86,10 @@ impl AppState {
         let _ = self.inner.secret_key.set(k);
     }
 
+    pub(super) fn db_arc(&self) -> Arc<Mutex<Db>> {
+        self.inner.db.clone()
+    }
+
     pub(super) fn secret_key(&self) -> Option<Arc<MasterKey>> {
         self.inner.secret_key.get().cloned()
     }
@@ -148,6 +152,7 @@ pub fn router(state: AppState) -> Router {
         .route("/app.js", get(super::panel::app))
         .route("/session.js", get(super::panel::session_js))
         .route("/panels.js", get(super::panel::panels_js))
+        .route("/subs.js", get(super::panel::subs_js))
         .route("/en.woff", get(super::panel::font))
         .route("/en-bold.woff", get(super::panel::font_bold))
         .route("/probe.txt", get(super::panel::probe))
@@ -187,6 +192,42 @@ pub fn router(state: AppState) -> Router {
             get(super::panels_api::list).post(super::panels_api::create),
         )
         .route("/api/v1/panels/test", post(super::panels_api::test))
+        .route(
+            "/api/v1/subscriptions",
+            get(super::subs_api::list).post(super::subs_api::create),
+        )
+        .route(
+            "/api/v1/subscriptions/{id}/refresh",
+            post(super::subs_api::refresh),
+        )
+        .route(
+            "/api/v1/subscriptions/{id}/enable",
+            post(super::subs_api::enable),
+        )
+        .route(
+            "/api/v1/subscriptions/{id}/disable",
+            post(super::subs_api::disable),
+        )
+        .route(
+            "/api/v1/subscriptions/{id}/tests",
+            get(super::subs_api::tests),
+        )
+        .route(
+            "/api/v1/subscriptions/{id}",
+            axum::routing::delete(super::subs_api::delete),
+        )
+        .route(
+            "/api/v1/configs/{id}/test",
+            post(super::subs_api::test_config),
+        )
+        .route(
+            "/api/v1/settings/internal-ranges",
+            post(super::subs_api::set_internal),
+        )
+        .route(
+            "/api/v1/settings/test-destination",
+            post(super::subs_api::set_destination).delete(super::subs_api::clear_destination),
+        )
         .route(
             "/api/v1/panels/{id}/enable",
             post(super::panels_api::enable),

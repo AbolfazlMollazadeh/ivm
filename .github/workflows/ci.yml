@@ -40,6 +40,23 @@ jobs:
       - run: cargo +${{ matrix.toolchain }} test --workspace --locked
       - run: cargo +${{ matrix.toolchain }} test --workspace --locked --features test-hooks
 
+  interop:
+    name: protocol interop (shoes 0.3.2)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/engine
+          key: shoes-0.3.2-${{ runner.os }}-v1
+      - name: Build the pinned test engine (crates.io checksum verified by cargo --locked)
+        run: |
+          test -x "$RUNNER_TEMP/engine/bin/shoes" || cargo install shoes --version 0.3.2 --locked --root "$RUNNER_TEMP/engine"
+          "$RUNNER_TEMP/engine/bin/shoes" --version
+          sha256sum "$RUNNER_TEMP/engine/bin/shoes"
+      - run: IVM_SHOES="$RUNNER_TEMP/engine/bin/shoes" cargo test --locked --lib proxytest -- --nocapture
+
   release-build:
     name: release build (${{ matrix.toolchain }})
     runs-on: ubuntu-22.04

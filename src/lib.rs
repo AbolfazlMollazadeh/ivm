@@ -23,6 +23,7 @@ pub mod proxytest;
 pub mod redact;
 pub mod runtime;
 pub mod secrets;
+pub mod settings;
 pub mod storage;
 pub mod subs;
 pub mod targets;

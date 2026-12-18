@@ -339,3 +339,10 @@ dialog{padding:18px;max-height:90dvh}
 .ivm-cat details{border-top:1px solid var(--line)}
 .ivm-warn{color:var(--bad)}
 .ivmx code{font-size:.8rem;color:var(--gold2);overflow-wrap:anywhere}
+.ivm-table{overflow-x:auto;margin:8px 0}
+.ivm-table table{width:100%;border-collapse:collapse;font-size:.86rem;min-width:640px}
+.ivm-table th{color:var(--muted);font-weight:500;text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+.ivm-table td{padding:10px;border-bottom:1px solid var(--line);vertical-align:top}
+.ivm-table td small{display:block;color:var(--dim);font-size:.76rem;margin-top:3px}
+.ivm-table tr.dim{opacity:.6}
+.ivm-table button{border:1px solid var(--line);border-radius:10px;padding:6px 12px;min-height:36px;background:transparent;color:var(--text)}
