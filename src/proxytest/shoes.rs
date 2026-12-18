@@ -195,7 +195,10 @@ pub async fn run(c: &ProxyConfig, server: SocketAddr, dest: &Destination, env: &
     // whole test once more on a fresh worker and report that outcome.
     if r.outcome == Outcome::HandshakeFailed && r.reason.contains("worker reply 255") {
         r = run_stages(c, server, dest, env).await;
-        r.reason = format!("{} (second attempt after the worker closed without a reply)", r.reason);
+        r.reason = format!(
+            "{} (second attempt after the worker closed without a reply)",
+            r.reason
+        );
     }
     r.cert_unverified = cert_unverified;
     r.engine = ENGINE.into();
