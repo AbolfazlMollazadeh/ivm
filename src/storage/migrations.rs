@@ -9,10 +9,11 @@ pub struct Migration {
     pub sql: &'static str,
 }
 
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "foundation",
-    sql: r#"
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "foundation",
+        sql: r#"
 CREATE TABLE observers (
     id TEXT PRIMARY KEY,
     label TEXT NOT NULL,
@@ -65,4 +66,43 @@ CREATE TABLE audit (
     outcome TEXT NOT NULL
 ) STRICT;
 "#,
-}];
+    },
+    Migration {
+        version: 2,
+        name: "auth_and_sessions",
+        sql: r#"
+-- One administrator, one PIN verifier (A01). Argon2id PHC string only.
+CREATE TABLE auth_verifier (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    phc TEXT NOT NULL,
+    pepper_version INTEGER NOT NULL,
+    -- bumped on every PIN change/reset; sessions of older generations are invalid
+    generation INTEGER NOT NULL,
+    updated_ms INTEGER NOT NULL
+) STRICT;
+
+-- Login attempts for persistent rate limits (A02). 'pending' rows reserve
+-- budget before hashing; rows left 'pending' by a crash count as failures.
+CREATE TABLE auth_attempts (
+    id INTEGER PRIMARY KEY,
+    at_ms INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'failed', 'malformed', 'succeeded', 'cleared'))
+) STRICT;
+CREATE INDEX auth_attempts_time ON auth_attempts(at_ms);
+CREATE INDEX auth_attempts_source_time ON auth_attempts(source, at_ms);
+
+-- Opaque sessions: only SHA-256 hashes of the token and CSRF token are stored.
+CREATE TABLE sessions (
+    token_hash BLOB PRIMARY KEY,
+    csrf_hash BLOB NOT NULL,
+    generation INTEGER NOT NULL,
+    issued_ms INTEGER NOT NULL,
+    last_seen_ms INTEGER NOT NULL,
+    absolute_end_ms INTEGER NOT NULL,
+    source TEXT NOT NULL
+) STRICT;
+CREATE INDEX sessions_issued ON sessions(issued_ms);
+"#,
+    },
+];

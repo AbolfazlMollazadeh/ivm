@@ -1,21 +1,25 @@
 # Continuation checkpoint
 
-* **Branch / last tested revision:** `phase-1/foundation` at `2de00d5`
-  (code) plus documentation commits.
+* **Branches:** `main` (license + README), `phase-1/foundation`,
+  `phase-2/install-access` (branched from phase 1). Last tested revision:
+  head of `phase-2/install-access`.
 * **Uncommitted work:** none.
-* **Last completed task:** Phase 1 foundation. All local Phase 1 exit tests
-  pass on stable; 1.85.0 is pending CI.
-* **GitHub:** not connected in this session. The repository
-  `AbolfazlMollazadeh/ivm` must be created empty by the owner and GitHub
-  linked in claude.ai. Then push `main` and every `phase-*` branch and open
-  one PR per phase.
-* **Next phase:** Phase 2 (I01-I05, A01-A04, U01-U02 shell): installer
-  preflight, `ivm` system user, systemd unit, root menu (EN/FA), PIN
-  provisioning with Argon2id, rate limits, sessions, HTTPS on 7780, login UI.
+* **GitHub:** not connected in this session (no linked account; workspace
+  token invalid). The owner must link GitHub in claude.ai and create an
+  empty `AbolfazlMollazadeh/ivm`. Then: push `main`, `phase-1/foundation`,
+  `phase-2/install-access`; open PR phase-1 -> main and PR phase-2 ->
+  phase-1 (or rebase phase-2 onto main after phase 1 merges).
+* **Last completed:** Phase 2 local scope (see ACCEPTANCE.md). Open Phase 2
+  items: ACME issuance/renewal (I05-acme), real systemd/VM install, external
+  HTTPS test, owner review of login and menu.
+* **Next phase:** Phase 3 (M01-M05): CPU, memory, storage, network and
+  pressure collectors; approved targets with ICMP/TCP/DNS/HTTP/HTTPS
+  checks; history, rollups, coverage; Overview and Server & Network pages.
 * **Exact next command:**
-  `git checkout -b phase-2/install-access phase-1/foundation && cargo test --features test-hooks`
-  Expected: all Phase 1 tests pass before Phase 2 edits.
-* **Live access still needed (later phases):** a clean Ubuntu 22.04 VM with
-  root, a public IP or domain for ACME, an authorized 3X-UI test panel, a
-  synthetic subscription with owned endpoints, a test Telegram bot and chat.
-* **Known failures / rollback point:** none known. Rollback point `a5df4d5`.
+  `git checkout -b phase-3/monitoring phase-2/install-access && cargo test --locked --features test-hooks`
+  Expected: 94 Rust tests pass before Phase 3 edits.
+* **Live access needed:** clean Ubuntu 22.04 VM with systemd and a public
+  IP or domain (ACME staging, external HTTPS); later a 3X-UI test panel,
+  owned subscription endpoints, a test Telegram bot and chat.
+* **Known failures:** none in the local suite. Rollback point: end of
+  `phase-1/foundation`.

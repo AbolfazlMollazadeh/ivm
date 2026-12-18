@@ -58,3 +58,48 @@ jobs:
           ldd target/release/ivm
           # The release binary must not contain test hooks.
           ! strings target/release/ivm | grep -q IVM_TEST_PANIC_JOB
+
+  browser:
+    name: browser login test (Chrome)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Playwright (test harness only, not shipped)
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm install playwright@1.63.0
+          echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
+      - run: tests/browser/run.sh "$RUNNER_TEMP/evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-evidence
+          path: ${{ runner.temp }}/evidence
+
+  package:
+    name: development package and installer verification
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: IVM_DEV_KEY_DIR="$RUNNER_TEMP/devkey" packaging/build-dev-package.sh "$RUNNER_TEMP/dist"
+      - name: Install with systemd on Ubuntu 22.04, check service, reinstall, uninstall
+        run: |
+          cd "$RUNNER_TEMP/dist" && tar xzf ivm-*.tar.gz && cd ivm-*-linux-*/
+          sudo ./install.sh --dry-run --trust-root DEV-TRUST-ROOT.pub
+          sudo ./install.sh --trust-root DEV-TRUST-ROOT.pub
+          systemctl is-active ivm.service
+          ps -o user=,cmd= -C ivm | grep '^ivm '
+          sleep 12 && sudo ivm status
+          ! sudo ss -ltnp | grep -q '"ivm"'   # engine-only mode: no listener
+          sudo ./install.sh --trust-root DEV-TRUST-ROOT.pub | grep -q 'Existing installation'
+          sudo systemctl restart ivm.service && sleep 3 && systemctl is-active ivm.service
+          sudo /usr/local/lib/ivm/uninstall.sh && test -d /var/lib/ivm
+          sudo ./uninstall.sh --purge && ! test -d /var/lib/ivm
+      - name: Tampered package is refused
+        run: |
+          cd "$RUNNER_TEMP/dist" && cd ivm-*-linux-*/
+          printf x >> ivm && ! sudo ./install.sh --dry-run --trust-root DEV-TRUST-ROOT.pub

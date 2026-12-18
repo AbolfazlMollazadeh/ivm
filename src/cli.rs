@@ -1,8 +1,8 @@
-//! Command-line interface. Phase 1 provides `init`, `run`, `status`,
-//! `collect-once` and `config check`. The interactive root menu, bilingual
-//! prompts and recovery commands arrive in Phase 2.
+//! Command-line interface. `sudo ivm` opens the bilingual root menu; the
+//! subcommands below are the scriptable equivalents (I03).
 
 use crate::app::{self, AppError, exit};
+use crate::cli_i18n::Lang;
 use crate::config::{Config, DEFAULT_CONFIG_PATH, EnvInputs};
 use clap::{Parser, Subcommand};
 use std::io::Write;
@@ -20,8 +20,12 @@ pub struct Cli {
     /// Configuration file (default: $IVM_CONFIG or /etc/ivm/config.toml).
     #[arg(long, global = true, value_name = "PATH")]
     pub config: Option<PathBuf>,
+    /// Language for interactive prompts.
+    #[arg(long, global = true, value_enum)]
+    pub lang: Option<Lang>,
+    /// Without a subcommand, `ivm` opens the interactive root menu.
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -48,6 +52,89 @@ pub enum Command {
         #[command(subcommand)]
         action: ConfigAction,
     },
+    /// Access PIN recovery (works when the web panel is locked or stopped).
+    Auth {
+        #[command(subcommand)]
+        action: AuthAction,
+    },
+    /// Web certificate management.
+    Tls {
+        #[command(subcommand)]
+        action: TlsAction,
+    },
+    /// Optional web panel setup.
+    Web {
+        #[command(subcommand)]
+        action: WebAction,
+    },
+    /// Check service health, clock, disk, database, certificate and freshness.
+    Diagnose {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Open the interactive root menu.
+    Menu,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AuthAction {
+    /// Replace the access PIN, sign out every session and clear the lockout.
+    Reset {
+        /// Enter a custom PIN (twice, hidden) instead of generating one.
+        #[arg(long)]
+        custom: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TlsAction {
+    /// Show the configured certificate, its names and expiry.
+    Show,
+    /// Generate a restricted lab CA and server certificate for web.public_host.
+    Lab,
+    /// Verify and install an operator certificate chain and key.
+    Import {
+        #[arg(long)]
+        cert: PathBuf,
+        #[arg(long)]
+        key: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum WebAction {
+    /// Configure and enable the web panel (non-interactive form of menu 1).
+    Setup(WebSetupArgs),
+    /// Disable the web panel. Monitoring continues.
+    Disable,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct WebSetupArgs {
+    /// Interface address to bind (an address of this host).
+    #[arg(long)]
+    pub bind: std::net::IpAddr,
+    #[arg(long, default_value_t = 7780)]
+    pub port: u16,
+    /// IP address or DNS name used in the dashboard URL.
+    #[arg(long)]
+    pub public_host: String,
+    /// Allowed source network (CIDR). Repeat for several.
+    #[arg(long = "allow", required = true)]
+    pub allow: Vec<ipnet::IpNet>,
+    /// Accept exposing the six-digit PIN login to the whole Internet.
+    #[arg(long)]
+    pub allow_internet: bool,
+    /// `lab` or `import`.
+    #[arg(long, value_parser = ["lab", "import"])]
+    pub tls: String,
+    #[arg(long)]
+    pub cert: Option<PathBuf>,
+    #[arg(long)]
+    pub key: Option<PathBuf>,
+    /// Apply without asking for confirmation.
+    #[arg(long)]
+    pub yes: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -57,13 +144,13 @@ pub enum ConfigAction {
 }
 
 /// Write to stdout without panicking if stdout is closed.
-fn out(s: &str) {
+pub(crate) fn out(s: &str) {
     let mut o = std::io::stdout().lock();
     let _ = o.write_all(s.as_bytes());
     let _ = o.flush();
 }
 
-fn err(s: &str) {
+pub(crate) fn err(s: &str) {
     let _ = writeln!(
         std::io::stderr().lock(),
         "ivm: {}",
@@ -71,7 +158,7 @@ fn err(s: &str) {
     );
 }
 
-fn fail(e: &AppError) -> u8 {
+pub(crate) fn fail(e: &AppError) -> u8 {
     err(&e.to_string());
     e.exit_code()
 }
@@ -87,7 +174,23 @@ pub fn main_with(cli: Cli) -> u8 {
         .or_else(|| env.config_path.clone())
         .unwrap_or_else(|| PathBuf::from(DEFAULT_CONFIG_PATH));
 
-    match cli.command {
+    let lang = cli.lang.unwrap_or(Lang::En);
+    let Some(command) = cli.command else {
+        return crate::menu::run(&config_path, cli.lang);
+    };
+    match command {
+        Command::Menu => crate::menu::run(&config_path, cli.lang),
+        Command::Auth {
+            action: AuthAction::Reset { custom },
+        } => crate::menu::auth_reset(&config_path, lang, custom),
+        Command::Tls { action } => crate::menu::tls_command(&config_path, action),
+        Command::Web {
+            action: WebAction::Setup(a),
+        } => crate::menu::web_setup_noninteractive(&config_path, lang, a),
+        Command::Web {
+            action: WebAction::Disable,
+        } => crate::menu::web_disable(&config_path),
+        Command::Diagnose { json } => crate::menu::diagnose(&config_path, json),
         Command::Init { state_dir } => match app::init(&config_path, state_dir.as_deref()) {
             Ok(r) => {
                 out(&format!(

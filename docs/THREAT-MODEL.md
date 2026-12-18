@@ -14,7 +14,15 @@ Scope: single-operator monitor on one Linux host (spec E06). Updated per phase.
 | Stuck stderr / journald | Logging goes through a bounded lossy queue on its own thread; panic hook never writes stderr directly | Implemented, tested with full and closed pipes |
 | Failed migration / downgrade | Per-migration transaction; newer schema refused | Implemented, tested |
 | Late results after timeout | Generation supersession under the commit lock | Implemented, tested |
-| PIN guessing, session theft, CSRF, forged proxy headers | Argon2id, persistent rate limits, opaque sessions, Origin/Host checks | Planned (Phase 2) |
+| PIN guessing (1,000,000 values) | Restricted sources by default, separate Internet opt-in with warning, 5/source and 5/global per 15 min, 10 per 24 h, persisted, reserved before hashing; residual risk documented | Implemented, integration-tested |
+| Offline verifier attack (stolen DB) | Argon2id m=19 MiB t=2 p=1 keyed with a separate pepper file; a DB alone cannot be brute-forced without the pepper | Implemented, fixture-tested; params need calibration on the reference host |
+| Account-wide lockout of the owner | Root `ivm auth reset` works with the service stopped or running, clears the lockout, keeps audit history | Implemented, integration-tested |
+| Session theft / fixation | Fresh random token per login, `__Host-` Secure HttpOnly SameSite=Strict cookie, hashed at rest, idle/absolute expiry, revoked by reset | Implemented, integration-tested |
+| CSRF / cross-origin | Exact Origin check on mutations, CSRF header on logout, JSON-only, no CORS | Implemented, integration-tested |
+| Forged proxy headers | Any Forwarded / X-Forwarded-* / X-Real-IP header is rejected; peer address from the socket only | Implemented, integration-tested |
+| Host header attacks / DNS rebinding | Host must equal configured `public_host:port` | Implemented, integration-tested |
+| Invalid certificates | Key match, SAN, validity checked before use; reload keeps the previous valid certificate; no bypass instructions | Implemented, fixture-tested |
+| Tampered installer payload | Ed25519 signature over SHA256SUMS and per-file hashes verified before any change; fails closed | Implemented, tested locally (development trust root only) |
 | SSRF via panels, feeds, probes | Destination policy at resolve and connect time | Planned (Phases 3-5) |
 | Malicious subscription feeds | Size/record limits, untrusted parsing, isolated workers | Planned (Phase 5) |
 | Telegram spoofing / replay | Exact private sender+chat match, persisted update offset | Planned (Phase 6) |

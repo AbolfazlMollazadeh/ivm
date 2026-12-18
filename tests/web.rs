@@ -1,0 +1,517 @@
+//! End-to-end tests of the web panel over real TLS against the real binary.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+use common::*;
+use ivm::config::Config;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::process::{Child, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const PIN: &str = "012589";
+
+struct Web {
+    env: Env,
+    cfg: Config,
+    port: u16,
+    child: Option<Child>,
+}
+
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+impl Web {
+    fn new(allowed: &str) -> Self {
+        let env = Env::init();
+        let mut cfg = Config::load(&env.config).unwrap();
+        let port = free_port();
+        cfg.web.enabled = true;
+        cfg.web.bind = "127.0.0.1".parse().unwrap();
+        cfg.web.port = port;
+        cfg.web.public_host = "127.0.0.1".into();
+        cfg.web.allowed_sources = vec![allowed.parse().unwrap()];
+        ivm::ops::tls_lab(&mut cfg).unwrap();
+        ivm::ops::write_config(&env.config, &cfg).unwrap();
+        ivm::ops::reset_pin(&cfg, Some(ivm::auth::pin::parse(PIN).unwrap())).unwrap();
+        Self {
+            env,
+            cfg,
+            port,
+            child: None,
+        }
+    }
+
+    fn start(&mut self) {
+        let child = self
+            .env
+            .ivm()
+            .arg("run")
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        self.child = Some(child);
+        let t0 = Instant::now();
+        while TcpStream::connect(("127.0.0.1", self.port)).is_err() {
+            assert!(
+                t0.elapsed() < Duration::from_secs(10),
+                "web listener did not start"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn stop(&mut self) -> String {
+        let mut child = self.child.take().unwrap();
+        sigterm(&child);
+        let st = wait_bounded(&mut child, Duration::from_secs(8));
+        let mut e = String::new();
+        child.stderr.take().unwrap().read_to_string(&mut e).unwrap();
+        assert!(st.success(), "{st:?}: {e}");
+        e
+    }
+
+    fn tls_client(&self) -> Arc<rustls::ClientConfig> {
+        let ca = std::fs::read(self.cfg.paths.state_dir.join("tls/lab-ca.pem")).unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        for c in rustls_pemfile::certs(&mut ca.as_slice()) {
+            roots.add(c.unwrap()).unwrap();
+        }
+        Arc::new(
+            rustls::ClientConfig::builder_with_provider(ivm::tls::provider())
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(roots)
+                .with_no_client_auth(),
+        )
+    }
+
+    /// Raw HTTPS request. `extra` headers are added verbatim.
+    fn req(&self, method: &str, path: &str, extra: &[(&str, &str)], body: Option<&str>) -> Resp {
+        let tcp = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        let name = rustls::pki_types::ServerName::try_from("127.0.0.1").unwrap();
+        let conn = rustls::ClientConnection::new(self.tls_client(), name).unwrap();
+        let mut s = rustls::StreamOwned::new(conn, tcp);
+        let mut head = format!("{method} {path} HTTP/1.1\r\nConnection: close\r\n");
+        let has = |k: &str| extra.iter().any(|(h, _)| h.eq_ignore_ascii_case(k));
+        if !has("host") {
+            head.push_str(&format!("Host: 127.0.0.1:{}\r\n", self.port));
+        }
+        if method == "POST" && !has("origin") {
+            head.push_str(&format!("Origin: https://127.0.0.1:{}\r\n", self.port));
+        }
+        if method == "POST" && !has("content-type") {
+            head.push_str("Content-Type: application/json\r\n");
+        }
+        for (k, v) in extra {
+            if !v.is_empty() {
+                head.push_str(&format!("{k}: {v}\r\n"));
+            }
+        }
+        let b = body.unwrap_or("");
+        head.push_str(&format!("Content-Length: {}\r\n\r\n", b.len()));
+        s.write_all(head.as_bytes()).unwrap();
+        s.write_all(b.as_bytes()).unwrap();
+        let mut raw = Vec::new();
+        let _ = s.read_to_end(&mut raw);
+        Resp::parse(&raw)
+    }
+
+    fn login(&self, pin: &str) -> Resp {
+        self.req(
+            "POST",
+            "/api/v1/auth/login",
+            &[],
+            Some(&format!("{{\"pin\":\"{pin}\"}}")),
+        )
+    }
+}
+
+impl Drop for Web {
+    fn drop(&mut self) {
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Resp {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: String,
+}
+
+impl Resp {
+    fn parse(raw: &[u8]) -> Self {
+        let text = String::from_utf8_lossy(raw).to_string();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        let mut lines = head.lines();
+        let status = lines
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
+        let headers = lines
+            .filter_map(|l| l.split_once(':'))
+            .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))
+            .collect();
+        Self {
+            status,
+            headers,
+            body: body.to_string(),
+        }
+    }
+    fn header(&self, k: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(h, _)| h == k)
+            .map(|(_, v)| v.as_str())
+    }
+    fn json(&self) -> serde_json::Value {
+        serde_json::from_str(&self.body).unwrap_or(serde_json::Value::Null)
+    }
+    fn cookie(&self) -> String {
+        let c = self.header("set-cookie").unwrap();
+        c.split(';').next().unwrap().to_string()
+    }
+}
+
+/// Count LISTEN sockets owned by `pid` (from /proc, like `ss -ltnp`).
+fn listening_sockets(pid: u32) -> usize {
+    let inodes: Vec<String> = std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .unwrap()
+        .filter_map(|e| std::fs::read_link(e.ok()?.path()).ok())
+        .filter_map(|l| {
+            l.to_str()?
+                .strip_prefix("socket:[")?
+                .strip_suffix(']')
+                .map(str::to_string)
+        })
+        .collect();
+    ["/proc/net/tcp", "/proc/net/tcp6"]
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(f).ok())
+        .flat_map(|t| t.lines().skip(1).map(str::to_string).collect::<Vec<_>>())
+        .filter(|l| {
+            let c: Vec<&str> = l.split_whitespace().collect();
+            c.get(3) == Some(&"0A") && c.get(9).is_some_and(|i| inodes.iter().any(|x| x == i))
+        })
+        .count()
+}
+
+#[test]
+fn engine_only_mode_opens_no_listener() {
+    let env = Env::init();
+    let mut child = env
+        .ivm()
+        .arg("run")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert_eq!(listening_sockets(child.id()), 0);
+    sigterm(&child);
+    assert!(wait_bounded(&mut child, Duration::from_secs(5)).success());
+}
+
+#[test]
+fn port_collision_leaves_engine_and_other_service_running() {
+    let mut w = Web::new("127.0.0.1/32");
+    let other = TcpListener::bind(("127.0.0.1", w.port)).unwrap();
+    let mut child = w
+        .env
+        .ivm()
+        .arg("run")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(2_200));
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "engine must keep running"
+    );
+    let (code, v) = status_json(&w.env);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(listening_sockets(child.id()), 0);
+    // The other service's socket is untouched.
+    assert_eq!(other.local_addr().unwrap().port(), w.port);
+    w.child = Some(child);
+    let log = w.stop();
+    assert!(log.contains("web panel not started"), "{log}");
+}
+
+#[test]
+fn login_session_csrf_and_logout() {
+    let mut w = Web::new("127.0.0.1/32");
+    w.start();
+    // Unauthenticated session probe and protected route.
+    assert_eq!(
+        w.req("GET", "/api/v1/session", &[], None).json()["authenticated"],
+        false
+    );
+    assert_eq!(w.req("GET", "/api/v1/overview", &[], None).status, 401);
+    // Login page and assets are served with security headers.
+    let page = w.req("GET", "/", &[], None);
+    assert_eq!(page.status, 200);
+    assert!(page.body.contains("Access PIN"));
+    let csp = page.header("content-security-policy").unwrap();
+    assert!(csp.contains("default-src 'none'") && csp.contains("frame-ancestors 'none'"));
+    assert_eq!(page.header("cache-control"), Some("no-store"));
+    assert!(page.header("access-control-allow-origin").is_none());
+    assert_eq!(w.req("GET", "/assets/app.js", &[], None).status, 200);
+
+    let bad = w.login("012588");
+    assert_eq!(bad.status, 401);
+    assert_eq!(bad.json()["error"], "invalid_pin");
+    assert!(bad.header("set-cookie").is_none());
+
+    let ok = w.login(PIN);
+    assert_eq!(ok.status, 200, "{ok:?}");
+    let set = ok.header("set-cookie").unwrap();
+    for attr in [
+        "__Host-ivm_session=",
+        "Path=/",
+        "Secure",
+        "HttpOnly",
+        "SameSite=Strict",
+    ] {
+        assert!(set.contains(attr), "{set}");
+    }
+    assert!(!set.contains("Domain"), "{set}");
+    let csrf = ok.json()["csrf"].as_str().unwrap().to_string();
+    let cookie = ok.cookie();
+
+    let s = w.req("GET", "/api/v1/session", &[("Cookie", &cookie)], None);
+    assert_eq!(s.json()["authenticated"], true);
+    assert_eq!(s.json()["csrf"], csrf.as_str());
+    let ov = w.req("GET", "/api/v1/overview", &[("Cookie", &cookie)], None);
+    assert_eq!(ov.status, 200);
+    assert!(ov.json()["status"]["uptime"]["source"] == "/proc/uptime");
+    let st = w.req("GET", "/api/v1/settings", &[("Cookie", &cookie)], None);
+    assert_eq!(
+        st.json()["web"]["certificate"]["subject_alt_names"][0],
+        "127.0.0.1"
+    );
+
+    // Logout needs the CSRF token.
+    assert_eq!(
+        w.req(
+            "POST",
+            "/api/v1/auth/logout",
+            &[("Cookie", &cookie)],
+            Some("{}")
+        )
+        .status,
+        403
+    );
+    assert_eq!(
+        w.req(
+            "POST",
+            "/api/v1/auth/logout",
+            &[("Cookie", &cookie), ("X-CSRF-Token", "forged")],
+            Some("{}")
+        )
+        .status,
+        403
+    );
+    let out = w.req(
+        "POST",
+        "/api/v1/auth/logout",
+        &[("Cookie", &cookie), ("X-CSRF-Token", &csrf)],
+        Some("{}"),
+    );
+    assert_eq!(out.status, 200);
+    assert!(out.header("set-cookie").unwrap().contains("Max-Age=0"));
+    assert_eq!(
+        w.req("GET", "/api/v1/overview", &[("Cookie", &cookie)], None)
+            .status,
+        401
+    );
+    w.stop();
+}
+
+#[test]
+fn pin_formats_digits_and_lengths() {
+    let mut w = Web::new("127.0.0.1/32");
+    w.start();
+    // Persian and Arabic-Indic digits are normalized on the server.
+    assert_eq!(w.login("۰۱۲۵۸۹").status, 200);
+    assert_eq!(w.login("٠١٢٥٨٩").status, 200);
+    // Five, seven and eight digits fail (no truncation): counted as malformed.
+    for p in ["01258", "0125890", "01258900"] {
+        assert_eq!(w.login(p).status, 401, "{p}");
+    }
+    // Not JSON / unknown fields also fail generically.
+    assert_eq!(
+        w.req("POST", "/api/v1/auth/login", &[], Some("pin=012589"))
+            .status,
+        401
+    );
+    assert_eq!(
+        w.req(
+            "POST",
+            "/api/v1/auth/login",
+            &[],
+            Some(r#"{"pin":"012589","x":1}"#)
+        )
+        .status,
+        401
+    );
+    w.stop();
+}
+
+#[test]
+fn request_controls() {
+    let mut w = Web::new("127.0.0.1/32");
+    w.start();
+    let body = Some(r#"{"pin":"012589"}"#);
+    assert_eq!(
+        w.req("GET", "/", &[("Host", "evil.example.com")], None)
+            .status,
+        421
+    );
+    assert_eq!(
+        w.req(
+            "POST",
+            "/api/v1/auth/login",
+            &[("Origin", "https://evil.example.com")],
+            body
+        )
+        .status,
+        403
+    );
+    assert_eq!(
+        w.req(
+            "POST",
+            "/api/v1/auth/login",
+            &[("Origin", &format!("http://127.0.0.1:{}", w.port))],
+            body
+        )
+        .status,
+        403
+    );
+    assert_eq!(
+        w.req("GET", "/", &[("X-Forwarded-For", "203.0.113.9")], None)
+            .status,
+        400
+    );
+    assert_eq!(
+        w.req(
+            "POST",
+            "/api/v1/auth/login",
+            &[("Forwarded", "for=203.0.113.9")],
+            body
+        )
+        .status,
+        400
+    );
+    assert_eq!(
+        w.req(
+            "POST",
+            "/api/v1/auth/login",
+            &[("Content-Type", "text/plain")],
+            body
+        )
+        .status,
+        415
+    );
+    let big = format!(r#"{{"pin":"{}"}}"#, "1".repeat(9_000));
+    assert_eq!(
+        w.req("POST", "/api/v1/auth/login", &[], Some(&big)).status,
+        413
+    );
+    // None of the refused requests created a session or consumed the login.
+    assert_eq!(w.login(PIN).status, 200);
+    w.stop();
+}
+
+#[test]
+fn rate_limits_persist_across_restart_and_reset_clears_them() {
+    let mut w = Web::new("127.0.0.1/32");
+    w.start();
+    let good = w.login(PIN);
+    let cookie = good.cookie();
+    for _ in 0..5 {
+        assert_eq!(w.login("730416").status, 401);
+    }
+    let limited = w.login(PIN);
+    assert_eq!(limited.status, 429, "{limited:?}");
+    let ra: u64 = limited.header("retry-after").unwrap().parse().unwrap();
+    assert!(ra > 800 && ra <= 900, "{ra}");
+    w.stop();
+    w.start();
+    assert_eq!(w.login(PIN).status, 429, "limits must survive a restart");
+    // Root recovery while running: new verifier, lockout cleared, sessions revoked.
+    ivm::ops::reset_pin(&w.cfg, Some(ivm::auth::pin::parse("481593").unwrap())).unwrap();
+    assert_eq!(
+        w.req("GET", "/api/v1/overview", &[("Cookie", &cookie)], None)
+            .status,
+        401
+    );
+    assert_eq!(w.login(PIN).status, 401, "old PIN must stop working");
+    assert_eq!(w.login("481593").status, 200);
+    w.stop();
+}
+
+#[test]
+fn concurrent_attempts_respect_the_global_budget() {
+    let mut w = Web::new("127.0.0.1/32");
+    w.start();
+    let w = Arc::new(w);
+    let hs: Vec<_> = (0..10)
+        .map(|_| {
+            let w = w.clone();
+            std::thread::spawn(move || w.login("730416").status)
+        })
+        .collect();
+    let mut codes: Vec<u16> = hs.into_iter().map(|h| h.join().unwrap()).collect();
+    codes.sort_unstable();
+    assert_eq!(codes.iter().filter(|&&c| c == 401).count(), 5, "{codes:?}");
+    assert_eq!(codes.iter().filter(|&&c| c == 429).count(), 5, "{codes:?}");
+    let mut w = Arc::try_unwrap(w).ok().unwrap();
+    w.stop();
+}
+
+#[test]
+fn disallowed_source_gets_no_tls() {
+    let mut w = Web::new("10.0.0.0/8");
+    w.start();
+    let tcp = TcpStream::connect(("127.0.0.1", w.port)).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let name = rustls::pki_types::ServerName::try_from("127.0.0.1").unwrap();
+    let conn = rustls::ClientConnection::new(w.tls_client(), name).unwrap();
+    let mut s = rustls::StreamOwned::new(conn, tcp);
+    let r = s
+        .write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        .and_then(|()| {
+            let mut b = [0u8; 16];
+            s.read(&mut b)
+        });
+    assert!(
+        matches!(r, Err(_) | Ok(0)),
+        "disallowed source must not be served: {r:?}"
+    );
+    w.stop();
+}
+
+#[test]
+fn local_https_check_passes_for_lab_certificate() {
+    let mut w = Web::new("127.0.0.1/32");
+    w.start();
+    let r = ivm::ops::local_https_check(&w.cfg);
+    assert!(r.is_ok(), "{r:?}");
+    let _: SocketAddr = format!("127.0.0.1:{}", w.port).parse().unwrap();
+    w.stop();
+}

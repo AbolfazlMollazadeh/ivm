@@ -22,3 +22,15 @@ shutdown_grace_ms = 5000     # bound on graceful shutdown
 [logging]
 level = "info"               # error | warn | info | debug | trace (IVM_LOG overrides)
 format = "text"              # text | json
+
+[web]
+# Optional dashboard. Disabled by default; `sudo ivm` > 1 configures it.
+enabled = false
+bind = "127.0.0.1"               # explicitly selected interface address
+port = 7780
+public_host = "127.0.0.1"        # IP or DNS name in the URL (Host/Origin must match)
+allowed_sources = ["127.0.0.1/32"]  # CIDRs allowed to connect; empty denies all
+allow_internet = false           # required to list 0.0.0.0/0 or ::/0
+tls_mode = "lab"                 # "import" or "lab" (restricted lab CA)
+cert_path = "/var/lib/ivm/tls/server.pem"
+key_path = "/var/lib/ivm/tls/server.key"

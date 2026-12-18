@@ -93,6 +93,7 @@ pub fn init(config_path: &Path, state_dir: Option<&Path>) -> Result<InitReport, 
     set_mode(&cfg.paths.state_dir, 0o750)
         .map_err(|e| io("cannot secure", &cfg.paths.state_dir, e))?;
     let (_, created_key) = MasterKey::load_or_create(&cfg.key_path())?;
+    MasterKey::load_or_create(&cfg.pepper_path())?;
     let db = Db::open(&cfg.database_path(), OpenMode::ReadWriteMigrate)?;
     db.upsert_observer(
         &cfg.observer.id,
@@ -141,12 +142,14 @@ pub struct Engine {
     pub cfg: Config,
     pub db: Arc<Mutex<Db>>,
     pub _key: Arc<MasterKey>,
+    pub pepper: Arc<MasterKey>,
     pub scope: Scope,
 }
 
 impl Engine {
     pub fn open(cfg: Config) -> Result<Self, AppError> {
         let key = MasterKey::load(&cfg.key_path())?;
+        let pepper = MasterKey::load(&cfg.pepper_path())?;
         let db = Db::open(&cfg.database_path(), OpenMode::ReadWriteMigrate)?;
         let scope = detect_scope();
         db.upsert_observer(
@@ -160,6 +163,7 @@ impl Engine {
             cfg,
             db: Arc::new(Mutex::new(db)),
             _key: Arc::new(key),
+            pepper: Arc::new(pepper),
             scope,
         })
     }
@@ -203,7 +207,29 @@ impl Engine {
             "engine started"
         );
         let scheduler = self.build_scheduler();
-        scheduler.run(shutdown).await
+        // The optional web listener. A failure here is reported and leaves
+        // the engine running (I02): monitoring never depends on the panel.
+        let web = if self.cfg.web.enabled {
+            let state =
+                crate::web::AppState::new(self.cfg.clone(), self.db.clone(), self.pepper.clone());
+            match crate::web::WebServer::bind(self.cfg.clone(), state.clone()).await {
+                Ok(server) => {
+                    state.set_cert(server.cert());
+                    Some(tokio::spawn(server.serve(shutdown.clone())))
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "web panel not started; the engine continues without it");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let report = scheduler.run(shutdown).await;
+        if let Some(h) = web {
+            let _ = tokio::time::timeout(Duration::from_secs(5), h).await;
+        }
+        report
     }
 }
 
