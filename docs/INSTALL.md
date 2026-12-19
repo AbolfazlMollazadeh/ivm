@@ -1,0 +1,55 @@
+# Installing IVM
+
+## Requirements
+* Linux with systemd: Ubuntu 22.04, Ubuntu 24.04 or Debian 12, amd64 or arm64.
+* Root access, a correct clock, 100 MiB free under `/usr/local` and `/var/lib`.
+* `sha256sum`, `openssl`, `useradd`, `install` (present on these systems).
+* A package whose GLIBC requirement your OS meets. Release builds target
+  GLIBC 2.35 (Ubuntu 22.04); the installer checks and refuses a mismatch.
+
+## From a signed release
+1. Download for your architecture: `ivm-v<version>-linux-<arch>.tar.gz`,
+   `SHA256SUMS`, `SHA256SUMS.sig` and `RELEASE-KEY.pub`. Compare the key's
+   fingerprint with the one published in the repository README.
+2. Verify, unpack, preview, install:
+   ```sh
+   openssl pkeyutl -verify -rawin -pubin -inkey RELEASE-KEY.pub -in SHA256SUMS -sigfile SHA256SUMS.sig
+   sha256sum --ignore-missing -c SHA256SUMS
+   tar -xzf ivm-v<version>-linux-amd64.tar.gz && cd ivm-v<version>-linux-amd64
+   sudo ./install.sh --dry-run --trust-root ../RELEASE-KEY.pub
+   sudo ./install.sh --trust-root ../RELEASE-KEY.pub
+   ```
+   The installer verifies the package signature and every file hash before
+   changing anything, creates the unprivileged `ivm` user, installs the
+   binary under `/usr/local/lib/ivm/releases/<version>` (linked from
+   `/usr/local/bin/ivm`), `ivm.service` and the `ivm-renew.timer`, and
+   starts the engine. No inbound port is opened until you enable the web
+   dashboard.
+
+## Building a package yourself
+On a build machine with Rust 1.89 or newer (build on the oldest OS you
+will install on, because of GLIBC):
+```sh
+packaging/build-dev-package.sh        # development signature, for testing the path
+# or, with your own Ed25519 key kept outside the repository:
+packaging/build-release.sh --target amd64 --sign-key /secure/ivm-release.key
+```
+
+## After installing
+* `sudo ivm` → **1** web dashboard: interface address, port, public host,
+  allowed source networks, TLS (Let's Encrypt via ACME, imported
+  certificate or a restricted lab CA). IVM never changes your firewall.
+* `sudo ivm auth reset` prints the six-digit PIN once.
+* Add checks, panels and subscriptions in the dashboard; set up Telegram in
+  Settings.
+
+Files: configuration `/etc/ivm/config.toml` (root:ivm 0640), data and keys
+`/var/lib/ivm` (ivm:ivm, keys 0600), logs in the journal
+(`journalctl -u ivm`).
+
+## Upgrade, rollback, uninstall
+* Upgrade: run the newer package's `install.sh`. It first writes and
+  verifies a backup in `/var/lib/ivm/backups/` and stops if that fails.
+* Rollback: `sudo ivm release rollback <version>` (or menu 6).
+* Uninstall: `sudo /usr/local/lib/ivm/uninstall.sh` keeps data;
+  `--purge` also deletes `/var/lib/ivm` and `/etc/ivm` (the `sudo ivm` menu asks for confirmation first).

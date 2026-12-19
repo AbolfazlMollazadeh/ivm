@@ -1,122 +1,105 @@
 # IVM — Intelligent VPN Monitor
 
-IVM is a self-hosted monitor for one Linux "mother server": its resources,
-its network paths, read-only VPN panel connections and subscription health.
-It is written in Rust and licensed under the GNU Affero General Public
-License v3.0. Persian guide: [README.fa.md](README.fa.md).
+IVM is a lightweight, self-hosted monitor for VPN operators. It runs on one
+Linux "mother" server and watches that host, the network paths you choose,
+your VPN panels (read-only) and whether your subscription configurations
+really carry traffic. Alerts go to a private Telegram bot. Written in Rust,
+licensed AGPL-3.0. Persian guide: [README.fa.md](README.fa.md).
 
-> **Status: development, not released.** No public installer or release
-> exists yet. The steps below use a locally built development package.
-> Only host uptime is monitored so far; resource, network, panel,
-> subscription and alert features are planned (see `ACCEPTANCE.md`).
+> **Status: release candidate 1.0.0-rc.1.** Feature complete; stable
+> v1.0.0 waits for live verification and signed artifacts (see
+> [RELEASE.md](RELEASE.md)). Download links will appear on the GitHub
+> release page once a signed release exists; until then build a package
+> yourself (below).
 
-## What works today
+## Features
 
-* Engine (`ivm run`) as the unprivileged `ivm` user, with a fair, bounded
-  scheduler, SQLite storage and real host uptime from `/proc/uptime`.
-* `ivm status` / `ivm status --json`, `ivm diagnose`.
-* Root menu `sudo ivm` in English and Persian.
-* Optional HTTPS web panel with a six-digit access PIN, an animated login,
-  an Overview of real uptime and a Settings page.
-* SSH recovery: `sudo ivm auth reset`.
+* **Server** — CPU (per core, iowait, steal, pressure), memory and swap,
+  disks and inodes, interfaces and traffic, uptime, history with rollups and
+  capacity advice. Missing data is shown as missing, never as zero.
+* **Network** — ICMP, TCP, DNS, HTTP and HTTPS checks you authorize: latency,
+  loss, jitter, availability, coverage, certificate health.
+* **Panels (read-only)** — 3X-UI / MHSanaei, X-UI 0.3.x, Alireza X-UI,
+  Marzban, Rebecca, PasarGuard, Marzneshin, Remnawave, Hiddify Manager,
+  S-UI, H-UI and a reviewed generic REST mapping. Nothing is installed on
+  VPN nodes and nothing on the panel is changed.
+  See [docs/PANEL-COMPATIBILITY.md](docs/PANEL-COMPATIBILITY.md).
+* **Subscriptions** — URL feeds or pasted text: share links, base64,
+  sing-box/Xray JSON, Clash/Mihomo YAML, WireGuard files. Each configuration
+  is tested end to end (VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC v5,
+  WireGuard, SOCKS5, HTTP/HTTPS); it is healthy only after verified traffic.
+  See [docs/PROTOCOL-COMPATIBILITY.md](docs/PROTOCOL-COMPATIBILITY.md).
+* **Incidents** — thresholds with hysteresis, acknowledgement, silence,
+  maintenance windows, durable notification queue, daily summary.
+* **Telegram** — private read-only bot in English or Persian, optional
+  Persian Humor Mode. See [docs/TELEGRAM.md](docs/TELEGRAM.md).
+* **Dashboard** — black-and-gold HTTPS dashboard with a six-digit animated
+  PIN login, live updates, panels, subscriptions, alerts and settings.
+* **Operations** — `sudo ivm` menu in English and Persian, signed
+  installer, verified backups, release rollback.
 
-## Install (local development package)
+## Supported systems
 
-Requirements: Linux x86_64 or arm64 with systemd, root access, and a build
-whose GLIBC requirement your OS meets (the installer checks this).
+Linux with systemd on amd64 or arm64: Ubuntu 22.04, Ubuntu 24.04, Debian 12.
+The installer checks the OS, architecture and GLIBC and refuses a mismatch.
+Details and evidence: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
+## Install
+
+Full guide: [docs/INSTALL.md](docs/INSTALL.md). In short, with a signed
+package and its trusted public key:
 
 ```sh
-# on a build machine with Rust installed
-packaging/build-dev-package.sh            # writes dist/ivm-<version>-linux-<arch>.tar.gz
-# copy the tarball and DEV-TRUST-ROOT.pub to the server separately, then:
-tar xzf ivm-0.1.0-linux-x86_64.tar.gz && cd ivm-0.1.0-linux-x86_64
-sudo ./install.sh --trust-root /path/to/DEV-TRUST-ROOT.pub
+tar -xzf ivm-v<version>-linux-amd64.tar.gz
+sudo ./ivm-v<version>-linux-amd64/install.sh --trust-root RELEASE-KEY.pub
+sudo ivm            # menu: 1 sets up the web dashboard, 2 sets the PIN
 ```
 
-The installer checks OS, architecture, GLIBC, systemd, clock and free space,
-verifies the Ed25519 signature and every file hash **before** installing,
-and fails closed on any mismatch. The development signature only tests this
-path; it is not a release signature. Re-running the installer keeps your
-configuration and data.
+## First login
 
-Files: binary under `/usr/local/lib/ivm/releases/<version>` (linked from
-`/usr/local/bin/ivm`), configuration `/etc/ivm/config.toml` (root:ivm 0640),
-data and keys `/var/lib/ivm` (ivm:ivm, keys 0600). Without the web panel
-IVM opens **no** inbound port.
+`sudo ivm` → 1 configures the dashboard (address, allowed sources, TLS) and
+prints its URL; `sudo ivm auth reset` shows a new six-digit PIN once. Open
+the URL and enter the PIN. Forgot it or locked out: `sudo ivm auth reset`.
 
 ## Everyday commands
 
 | Command | Purpose |
 |---------|---------|
 | `sudo ivm` | Interactive menu (English / فارسی) |
-| `sudo ivm status [--json]` | Uptime sample, freshness, database state |
-| `sudo ivm diagnose` | Config, database, last good sample, clock, disk, certificate, service |
-| `sudo ivm auth reset` | New random PIN, shown once; signs out all sessions, clears lockout |
-| `sudo ivm auth reset --custom` | Enter your own PIN twice, hidden |
-| `sudo ivm tls show` / `lab` / `import --cert F --key F` | Certificate management |
-| `sudo ivm web setup …` / `sudo ivm web disable` | Scriptable web panel setup |
+| `sudo ivm status [--json]` | Engine state, freshness, database |
+| `sudo ivm diagnose [--json]` | Config, database, clock, disk, certificate, service |
+| `sudo ivm auth reset [--custom]` | New access PIN; signs out every session |
+| `sudo ivm tls show` / `lab` / `acme …` / `renew` / `import …` / `rollback` | Certificates |
+| `sudo ivm backup create` / `verify FILE` / `restore FILE --yes` | Backups |
+| `sudo ivm release list` / `rollback VERSION` | Installed releases |
 
-Exit codes: 0 ok, 1 internal error, 2 configuration or usage error,
-3 storage problem or not initialized, 4 degraded (data missing or stale),
-5 master key missing or unsafe.
+Exit codes: 0 ok, 1 internal, 2 configuration/usage, 3 storage, 4 degraded,
+5 master key problem.
 
-## Web panel
+## Documentation
 
-Enable it with `sudo ivm` → **1**, or:
+[Configuration](docs/CONFIGURATION.md) ·
+[Operations](docs/OPERATIONS.md) ·
+[Backup and restore](docs/BACKUP-RESTORE.md) ·
+[Troubleshooting](docs/TROUBLESHOOTING.md) ·
+[Security policy](SECURITY.md) ·
+[Security review](docs/SECURITY-REVIEW.md) ·
+[Architecture](docs/ARCHITECTURE.md) ·
+[Releasing](RELEASE.md) ·
+[Changelog](CHANGELOG.md) ·
+[Contributing](CONTRIBUTING.md) ·
+[Acceptance evidence](ACCEPTANCE.md)
 
-```sh
-sudo ivm web setup --bind 192.0.2.10 --public-host 192.0.2.10 \
-  --allow 203.0.113.0/24 --tls lab --yes
-```
+## Known limitations
 
-* Default port **7780**, on the interface you choose. Only the source
-  networks you list may connect; `0.0.0.0/0` requires a separate,
-  explicit opt-in because a six-digit PIN has only one million values.
-* IVM never changes your firewall. Open TCP 7780 for your sources yourself.
-* **Automatic certificates (Let's Encrypt, HTTP-01):**
-  `sudo ivm tls acme --agree-tos [--contact you@example.com] [--staging]`
-  or `web setup --tls acme --agree-tos`. Needs public TCP 80 free for a few
-  seconds per issuance; IVM never stops another service on it. IP addresses
-  get the short-lived profile automatically. `ivm-renew.timer` checks hourly
-  and renews at two thirds of the validity; a failed renewal keeps the
-  current certificate, backs off and shows in `sudo ivm diagnose`.
-  `sudo ivm tls rollback` restores the previous certificate. This path is
-  implemented and unit-tested but **not yet verified against a live CA**.
-* Other certificates: **import** an existing certificate and key
-  (you renew it; IVM reloads a valid replacement at the same path within a
-  minute and keeps the old one if the new one is invalid), or a
-  **restricted lab CA** generated by IVM that you install on your own
-  devices. IVM never asks you to ignore browser certificate warnings.
-* URL formats: `https://192.0.2.10:7780`, `https://[2001:db8::10]:7780`,
-  `https://monitor.example.com:7780`.
+* Live compatibility with each panel family has not yet been verified
+  against real panels (controlled tests only).
+* Hysteria2 obfuscation, WARP `reserved` bytes, gRPC/XHTTP transports and
+  X-UI 1.x are reported as unsupported, never as healthy.
+* An isolated or powered-off server cannot alert anyone; the gap is shown
+  when it returns.
 
-### Signing in
+## License
 
-Enter the six digits. The request is sent automatically, once, when the
-sixth digit lands. Persian (۰-۹) and Arabic-Indic (٠-٩) digits are accepted
-and mean the same as 0-9. Leading zeros count.
-
-Limits: 5 failures per source and 5 in total per 15 minutes, 10 per
-24 hours. When limited, the page shows the wait. Sessions end after
-30 minutes idle or 8 hours in total.
-
-### Locked out or forgot the PIN?
-
-Over SSH, run `sudo ivm auth reset`. It works whether the service runs or
-not, replaces the PIN, signs out every session and clears the lockout.
-
-## Uninstall
-
-`sudo ivm` → **8**, or `sudo /usr/local/lib/ivm/uninstall.sh`. Configuration
-and data are kept unless you also pass `--purge`, which deletes only
-`/etc/ivm`, `/var/lib/ivm` and the `ivm` user.
-
-## Development
-
-```sh
-cargo test --features test-hooks          # unit, CLI, web and panic-safety tests
-tests/browser/run.sh                      # real Chrome login test (needs Playwright)
-```
-
-Documentation: `docs/ARCHITECTURE.md`, `docs/THREAT-MODEL.md`,
-`docs/DESIGN.md`, `docs/COMPATIBILITY.md`, `ACCEPTANCE.md`, `CONTINUE.md`.
+GNU Affero General Public License v3.0 only. Third-party notices ship in
+each release as `THIRD-PARTY-LICENSES.html`.
