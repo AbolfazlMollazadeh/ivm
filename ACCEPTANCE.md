@@ -304,3 +304,10 @@ builds must come from Ubuntu 22.04 (release workflow). arm64: BLOCKED here.
 | Secret and privacy audit | DONE | `docs/PUBLIC-LAUNCH-AUDIT.md` |
 | Rust gate | LOCALLY VERIFIED | 182 tests (185 with test-hooks) passed, clippy `-D warnings`, cargo-deny clean |
 | Public installation from GitHub | NOT YET POSSIBLE | needs the public repository, the owner's release key pinned, and a published signed release |
+
+Resource re-measurement with the glibc-2.31 release build (2026-12-19, same
+container, 5 min each): 3 checks — 0.147 % avg CPU, 0.39 % peak (5 s),
+35.8 MB RSS, 6 threads, 14 FDs; with 2,000 imported (untested)
+configurations — 0.317 % avg, 1.19 % peak, 42.5 MB, 6 threads, 14 FDs,
+1.5 MB DB + 4.0 MB WAL. Installer tests ran concurrently during part of the
+first run.

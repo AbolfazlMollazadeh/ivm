@@ -457,12 +457,12 @@ TLS). Everything else is configured in the dashboard. Reference:
 
 ## Resource consumption
 
-Measured on a 2-vCPU Xeon (2.3 GHz) container, release build, 5 minutes each:
+Measured on a 2-vCPU Xeon (2.3 GHz) container with the 1.0.0-rc.1 release build (glibc 2.31 target), 5 minutes each:
 
 | Scenario | Average CPU | Peak RSS | Threads |
 |----------|:-----------:|:--------:|:-------:|
-| 3 checks every 10 s + server metrics + dashboard open | 0.14 % of one core | 35.8 MB | 6 |
-| Same + 2,000 imported configurations (stored, not tested) | 0.29 % of one core | 42.1 MB | 6 |
+| 3 checks every 10 s + server metrics + dashboard open | 0.15 % of one core | 35.8 MB | 6 |
+| Same + 2,000 imported configurations (stored, not tested) | 0.32 % of one core | 42.5 MB | 6 |
 
 Importing 2,000 configurations is not the same as testing them: each test runs one short-lived
 engine worker at a time per configuration interval. These are short measurements, not
