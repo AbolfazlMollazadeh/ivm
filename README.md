@@ -176,6 +176,8 @@ your system and refuses unsupported combinations instead of guessing.
 4. Finds the latest **stable** release (release candidates only when you choose them).
 5. Downloads the package for your architecture with bounded retries.
 6. Verifies `SHA256SUMS` with the **pinned IVM release key** (Ed25519).
+   Release key fingerprint (SHA-256 of the DER public key):
+   `324064988d516df6f0a25898e240cbccfab44d1b71367583e750361e81abc8da`
 7. Verifies the package checksum and refuses archives with links or unsafe paths.
 8. Runs the verified package installer: creates the unprivileged `ivm` user, installs the
    binary, the protocol test engine and the systemd service, keeps your data.

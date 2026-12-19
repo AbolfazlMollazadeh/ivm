@@ -37,8 +37,10 @@ BIN=/usr/local/bin/ivm
 # project owner. A key downloaded next to a release is never trusted by
 # itself: it must match this one (or a key given with --trust-root).
 # Empty until the owner publishes the first signed release.
-PINNED_KEY_PEM=""
-PINNED_KEY_SHA256=""
+PINNED_KEY_PEM="-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAw4q+6h2pJKx3KLi1wsYm8R3qdmtN2tK/Exah3XQXoZM=
+-----END PUBLIC KEY-----"
+PINNED_KEY_SHA256="324064988d516df6f0a25898e240cbccfab44d1b71367583e750361e81abc8da"
 # ---------------------------------------------------------------------------
 
 HELP=0 VERSION_REQ="" ALLOW_PRE=0 OFFLINE="" TRUST="" ACTION="" LANG_SEL="" YES=0
