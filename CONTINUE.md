@@ -1,44 +1,40 @@
 # Continuation checkpoint
 
-Last updated 2026-12-19 (release candidate 1.0.0-rc.1).
+Last updated 2026-12-19 (public launch preparation, 1.0.0-rc.1).
 
 ## Repository state
-* `main` = 61eefb3 (PRs #9, #10, #11 merged by the owner).
-* Working branch `phase-8/completion` → PR #12 (open, not merged). It
-  contains everything since main; merging #12 alone is sufficient.
-* GitHub Actions: blocked by account billing. Do not re-trigger jobs.
-  Workflows are preserved: `ci.yml` (now with `wireguard-kernel`) and the
-  tag-only `release.yml` (draft releases).
+* `main` = 61eefb3. Branch `phase-8/completion` → PR #12 (open, mergeable,
+  not merged) holds everything since main.
+* Repository is still private; no tag, no release exists.
+* GitHub Actions: billing-blocked; jobs were not re-triggered. New jobs
+  (`bootstrap-installer`, `wireguard-kernel`) are ready for when Actions runs.
 
 ## Done in this round
-WireGuard tester (boringtun + smoltcp) and its pump fix; adapters for all
-13 panel targets; sing-box/Xray JSON, Clash YAML, WireGuard file and pasted
-imports; per-route body limits; sponsor system; Settings › System; menu
-items 9/10 and boot start; checkbox and hidden-fieldset UI fixes; release
-tooling (reproducible build, SBOM, license notices, signing path); docs;
-acceptance matrix (`ACCEPTANCE.md` + `acceptance.json`).
+Root one-line installer (`install.sh`) with pinned-key verification and
+update/reinstall/repair/rollback/uninstall/offline; bundled `shoes`
+engine (release-critical fix); glibc 2.31 builds via cargo-zigbuild;
+auto switch-back on failed start; `sudo ivm` status header and submenus;
+`ivm setup`; terminal Telegram setup; complete English and Persian
+READMEs; banners and real screenshots; community files; launch audit;
+owner key, pin and offline signing scripts; installer acceptance tests.
 
-## Latest results (this sandbox)
-179 Rust tests (182 with test-hooks), 107/107 browser checks, cargo-deny
-clean, repeats 10/10 (interop, WireGuard, panic safety idle and loaded,
-dashboard). Resource figures in ACCEPTANCE.md.
+## Latest results
+Rust 182 (185 with test-hooks) passed; clippy/cargo-deny clean; browser
+107/107 (before the menu work, web unchanged since); installer 30/30
+(twice, including owner-signed artifacts).
 
-## Blockers needing the owner or other infrastructure
-1. Authorized read-only accounts on real panels (live verification 0/13).
-2. A real Telegram bot token + chat for one live delivery.
-3. A public host/DNS name for live Let's Encrypt issuance.
-4. GitHub Actions billing (CI, arm64 build, kernel WireGuard, installer on
-   22.04/Debian 12), or approval of the local evidence as an alternative.
-5. An offline Ed25519 release key and its published fingerprint.
-6. Approval to defer items 1-3 for v1.0.0, or time to verify them.
+## Waiting on the owner
+1. Release key: run `packaging/release-key.sh` offline, share the PUBLIC key.
+2. Approval of the launch sequence (see the last report).
+3. Decision on the commit e-mail visible in history (docs/PUBLIC-LAUNCH-AUDIT.md).
 
-## Next commands
+## Still blocked here
+arm64 build (no aarch64 std / registry), install tests on real Ubuntu
+22.04 / Debian 12 hosts with systemd, live panels/Telegram/Let's Encrypt.
+
+## Next commands after the public key arrives
 ```sh
-cd ivm && git checkout phase-8/completion
-IVM_SHOES=/path/to/shoes cargo test && cargo test --features test-hooks
-NODE_PATH=$(npm root -g) IVM_SHOES=/path/to/shoes tests/browser/run.sh /tmp/evidence
-IVM_TOOLS=~/.cargo/bin packaging/build-release.sh --target amd64 --target arm64 --sign-key /secure/ivm-release.key
+packaging/pin-release-key.sh /path/ivm-release.pub && git commit -am "Pin the IVM release key" && git push
+PATH=/tmp/tools/bin:$PATH IVM_TOOLS=/tmp/tools/bin packaging/build-release.sh --target amd64 --out dist/unsigned
+gh release create v1.0.0-rc.1 --draft --prerelease --target main --title "IVM v1.0.0-rc.1" --notes-file docs/RELEASE-NOTES-v1.0.0.md dist/unsigned/*.tar.gz dist/unsigned/SBOM*.json dist/unsigned/THIRD-PARTY-LICENSES*.html
 ```
-After the owner approves the release: merge #12, tag `v1.0.0` after
-setting the version, let `release.yml` create the draft, verify the
-downloads on clean hosts, publish.

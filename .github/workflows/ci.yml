@@ -93,6 +93,20 @@ jobs:
           echo "IVM_WG_CA=$W/ca.pem" >> "$GITHUB_ENV"
       - run: cargo test --locked --lib wireguard -- --include-ignored --nocapture
 
+  bootstrap-installer:
+    name: one-line installer acceptance (bash <(…), mock release server)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: pip install --break-system-packages ziglang && cargo install --locked cargo-zigbuild cargo-cyclonedx@0.5.10 && cargo install --locked cargo-about@0.9.3 --features cli
+      - run: bash -n install.sh && shellcheck install.sh packaging/*.sh tests/installer/run.sh
+      - name: Build a package signed with a throwaway test key
+        run: |
+          umask 077; openssl genpkey -algorithm ed25519 -out "$RUNNER_TEMP/test.key"
+          packaging/build-release.sh --target amd64 --out "$RUNNER_TEMP/rel" --sign-key "$RUNNER_TEMP/test.key"
+      - run: sudo -E tests/installer/run.sh "$RUNNER_TEMP/rel" "$RUNNER_TEMP/test.key"
+
   arm64:
     name: arm64 cross build (run under QEMU)
     runs-on: ubuntu-24.04

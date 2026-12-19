@@ -68,11 +68,20 @@ checked only on one host so far (see ACCEPTANCE.md).
 
 ## Procedure (after owner approval)
 
-1. Merge the release PR into `main` (owner).
-2. Tag `v<version>` on the tested `main` commit.
-3. Build both architectures (CI `release` workflow or locally), sign with
-   the offline key, verify every file, upload to a **draft** GitHub release.
-4. Check downloads and the installer from the draft assets on a clean
-   Ubuntu 22.04/24.04 and Debian 12 host, then publish.
-
-Release notes draft: `docs/RELEASE-NOTES-v1.0.0.md`.
+1. Owner, on a machine they control: `packaging/release-key.sh /secure/ivm-release.key`
+   (once). Share only the **public** key or its fingerprint.
+2. Pin it: `packaging/pin-release-key.sh ivm-release.pub`, commit, merge #12.
+3. Make the repository public (owner, repository settings).
+4. Build unsigned artifacts from the merged `main` commit
+   (`packaging/build-release.sh --target amd64`; arm64 when a toolchain is
+   available) and attach them to a **draft** release for the tag.
+5. Owner signs offline: `packaging/sign-release.sh UNSIGNED_DIR ivm-release.key OUT`
+   (verifies every package hash, signs each package's SHA256SUMS, repacks,
+   writes and signs the top-level SHA256SUMS), then uploads OUT to the draft:
+   `gh release upload <tag> OUT/* --clobber`.
+   Alternative: store the key as the `IVM_RELEASE_KEY` Actions secret and
+   push the tag; `release.yml` builds, signs, verifies and drafts.
+6. Verify the draft assets anonymously after publishing: download,
+   `openssl pkeyutl -verify`, `sha256sum -c`, then run the public one-line
+   command on a clean Ubuntu 22.04/24.04 and Debian 12 host.
+7. Publish (a pre-release while stable gates are open).

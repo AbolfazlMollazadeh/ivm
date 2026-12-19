@@ -287,3 +287,20 @@ installer dry run passed, a modified file and a wrong key were refused.
 Binary SHA-256 `21b11e3a…5215a` reproduced exactly by a clean rebuild.
 The local binary requires GLIBC 2.39 (built on Ubuntu 24.04); published
 builds must come from Ubuntu 22.04 (release workflow). arm64: BLOCKED here.
+
+## Public launch preparation (2026-12-19)
+
+| Item | Status | Evidence |
+|------|--------|----------|
+| Root `install.sh` one-line bootstrap | LOCALLY VERIFIED | `bash -n`, ShellCheck clean; `tests/installer/run.sh` 30/30 through `bash <(…)` against a local HTTPS stand-in for GitHub; interactive `/dev/tty` prompts verified in a pty (transcript rendered as `assets/screenshots/installation.png`) |
+| Pinned-key signature check, checksum, safe extraction | LOCALLY VERIFIED | tampered, truncated, unsigned, foreign-key and symlink archives refused; nothing installed by a refused run |
+| Stable by default, release candidates only by explicit choice; no silent downgrade | LOCALLY VERIFIED | installer tests |
+| Update / reinstall / repair / rollback / uninstall / purge / offline | LOCALLY VERIFIED (without systemd) | installer tests; systemd start and auto-switch-back not exercised here (no systemd in the sandbox) |
+| Bundled protocol test engine (`shoes` 0.3.2, MIT) | LOCALLY VERIFIED | built from the checksum-pinned crate with glibc floor 2.31; interop tests pass with this build; linked at `/usr/lib/ivm/shoes` by the package installer |
+| glibc 2.31 floor (cargo-zigbuild) | IMPLEMENTED | highest symbol GLIBC_2.30 for `ivm` and `shoes`; executed on Ubuntu 24.04 only |
+| arm64 artifact | BLOCKED | no aarch64 Rust standard library or container registry reachable from this sandbox |
+| `sudo ivm` header and submenus, `ivm setup`, terminal Telegram setup | LOCALLY VERIFIED (menu, header, wizard in a pty); Telegram setup BLOCKED (api.telegram.org unreachable) | `console::tests`, pty runs |
+| README.md, README_FA.md, banners, screenshots | IMPLEMENTED | real lab captures (`tests/browser/screenshots.mjs`), rendered transcripts |
+| Secret and privacy audit | DONE | `docs/PUBLIC-LAUNCH-AUDIT.md` |
+| Rust gate | LOCALLY VERIFIED | 182 tests (185 with test-hooks) passed, clippy `-D warnings`, cargo-deny clean |
+| Public installation from GitHub | NOT YET POSSIBLE | needs the public repository, the owner's release key pinned, and a published signed release |
