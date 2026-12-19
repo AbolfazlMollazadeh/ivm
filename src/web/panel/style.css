@@ -319,6 +319,7 @@ dialog{padding:18px;max-height:90dvh}
 .ivm-form label{display:grid;gap:6px;font-size:.9rem;color:var(--muted)}
 .ivm-form label.inline{display:flex;align-items:center;gap:8px;color:var(--text)}
 .ivm-form fieldset{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:8px 18px}
+.ivm-form [hidden]{display:none!important}
 .ivm-form legend{font-size:.9rem;color:var(--muted);margin-bottom:6px}
 .ivm-form input:not([type=radio]),.ivm-form select,.ivm-form textarea{background:var(--lift);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;min-height:44px;width:100%;max-width:100%}
 .ivm-form textarea{font-family:ui-monospace,monospace;font-size:.8rem;resize:vertical}

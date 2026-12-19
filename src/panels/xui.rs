@@ -329,3 +329,87 @@ pub async fn collect_routes(c: &mut Client, routes: &Routes) -> Result<Snapshot,
     }
     Ok(snap)
 }
+
+/// Legacy X-UI (vaxilu/x-ui 0.3.x, the last release line before the 1.x
+/// rewrite). Contract read from the tagged 0.3.2 source:
+/// `POST login` (form), `POST xui/inbound/list` (returns the admin's
+/// inbounds; read-only despite the method), `POST server/status`.
+/// 0.3.x has no per-client accounts: inbounds are NOT users, so user counts
+/// stay unavailable and only inbound traffic and host status are reported.
+pub const ALLOWED_LEGACY: &[Allowed] = &[
+    Allowed {
+        method: "POST",
+        path: "login",
+        semantics: "session sign-in (web/controller/index.go); creates only a login session",
+    },
+    Allowed {
+        method: "POST",
+        path: "xui/inbound/list",
+        semantics: "read the inbound list (web/controller/inbound.go getInbounds); changes nothing",
+    },
+    Allowed {
+        method: "POST",
+        path: "server/status",
+        semantics: "read cached host status (web/controller/server.go status); changes nothing",
+    },
+];
+
+pub async fn collect_legacy(c: &mut Client) -> Result<Snapshot, PanelError> {
+    let r = c.send("POST", "xui/inbound/list", Body::Empty).await?;
+    check(r.status.as_u16(), "the inbound list")?;
+    let env: Envelope<Vec<Inbound>> = json(&r.body, "inbound list")?;
+    if !env.success {
+        return Err(PanelError::SessionExpired);
+    }
+    let inbounds = env.obj.unwrap_or_default();
+    let mut snap = Snapshot::default();
+    let (mut up, mut down) = (0u64, 0u64);
+    for ib in &inbounds {
+        up = up.saturating_add(ib.up);
+        down = down.saturating_add(ib.down);
+    }
+    snap.traffic = Some(Traffic {
+        up_bytes: up,
+        down_bytes: down,
+        scope: format!(
+            "sum of {} inbound counters since their last reset (X-UI 0.3.x)",
+            inbounds.len()
+        ),
+    });
+    snap.unavailable.push(
+        "users: X-UI 0.3.x has no client accounts (inbounds are not users); online: not exposed"
+            .into(),
+    );
+    let r = c.send("POST", "server/status", Body::Empty).await?;
+    match r.status.as_u16() {
+        200 => {
+            let env: Envelope<Status> = json(&r.body, "server status")?;
+            if let Some(st) = env.obj.filter(|_| env.success) {
+                let mem_pct = st.mem.as_ref().and_then(|m| match (m.current, m.total) {
+                    (Some(c), Some(t)) if t > 0.0 => Some(c / t * 100.0),
+                    _ => None,
+                });
+                snap.remote_host = Some(RemoteHost {
+                    cpu_pct: st.cpu.filter(|v| v.is_finite()),
+                    mem_pct,
+                    source: "reported by X-UI about its own host (server/status)".into(),
+                });
+                if let Some(x) = st.xray {
+                    snap.core_running = x.state.as_deref().map(|s| s == "running");
+                    snap.core_version = x.version.filter(|v| !v.is_empty());
+                }
+            }
+        }
+        404 | 405 => snap
+            .unavailable
+            .push("host status: not exposed by this release".into()),
+        s => {
+            return Err(PanelError::Transport(format!(
+                "server status answered HTTP {s}"
+            )));
+        }
+    }
+    snap.unavailable
+        .push("panel version: X-UI 0.3.x does not report it".into());
+    Ok(snap)
+}

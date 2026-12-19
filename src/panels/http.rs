@@ -142,6 +142,8 @@ pub enum Body {
     /// `application/x-www-form-urlencoded`; values are percent-encoded here.
     Form(Vec<(&'static str, SecretString)>),
     Json(&'static str),
+    /// JSON object of string fields; values may be secrets.
+    JsonFields(Vec<(&'static str, SecretString)>),
 }
 
 pub struct Response {
@@ -297,6 +299,14 @@ impl Client {
             Body::Json(s) => {
                 req = req.header(hyper::header::CONTENT_TYPE, "application/json");
                 Bytes::from_static(s.as_bytes())
+            }
+            Body::JsonFields(fields) => {
+                req = req.header(hyper::header::CONTENT_TYPE, "application/json");
+                let m: serde_json::Map<String, serde_json::Value> = fields
+                    .iter()
+                    .map(|(k, v)| ((*k).to_string(), serde_json::Value::from(v.expose())))
+                    .collect();
+                Bytes::from(serde_json::Value::Object(m).to_string())
             }
             Body::Form(fields) => {
                 req = req.header(
