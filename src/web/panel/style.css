@@ -353,3 +353,65 @@ dialog{padding:18px;max-height:90dvh}
 .sp-card b a{color:inherit;text-decoration:underline;text-decoration-color:var(--gold,#D4AF37)}
 .sp-logo{width:48px;height:48px;object-fit:contain;border-radius:8px;flex:none}
 .ivm-kv code{font-size:12px}
+/* rc.3: unified pages (VPN Panels, Subscriptions, Network, Server) */
+html{-webkit-text-size-adjust:100%}
+body{padding-bottom:env(safe-area-inset-bottom);overflow-x:hidden}
+main{padding-inline:max(env(safe-area-inset-left),0px) max(env(safe-area-inset-right),0px)}
+#view .full{grid-column:span 12;min-width:0}
+#panelsView .grid,#panelsView{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:var(--gap)}
+#panelsView>*,#panelsView .grid>*{grid-column:span 12;min-width:0}
+#panelsView .grid>.half{grid-column:span 6}
+#subsView{display:grid;gap:var(--gap)}
+.pagehead{display:grid;gap:6px;margin:4px 0 2px}
+.pagehead.between,.pagehead .between{display:flex;flex-wrap:wrap;gap:10px}
+.pagehead h1{margin:0}
+.link{color:var(--gold);font-weight:600;padding:8px 2px;min-height:44px;justify-self:start}
+.secondary.danger{color:var(--bad)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.kpi{border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;gap:2px;min-width:0}
+.kpi small{color:var(--muted);font-size:.8rem}
+.kpi b{font-size:1.2rem;overflow-wrap:anywhere}
+.kpi span{font-size:.78rem}
+.pcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:var(--gap)}
+.pcard{text-align:start;display:grid;gap:14px;width:100%}
+.pcard:hover{border-color:var(--gl)}
+.pcard .grow{display:grid;gap:2px;min-width:0}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:10px}
+.pgrid>div{display:grid;gap:2px}.pgrid small{color:var(--muted);font-size:.8rem}.pgrid b{font-size:1.12rem}
+.pfoot{gap:10px;font-size:.8rem}
+.tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--line);-webkit-overflow-scrolling:touch}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{padding:10px 14px;min-height:44px;color:var(--muted);font-weight:600;white-space:nowrap;border-bottom:2px solid transparent}
+.tabs .sel{color:var(--gold);border-color:var(--gold)}
+#panelsView .range{justify-self:start}
+.chart{width:100%;height:190px;display:block}
+.narrow{max-width:640px}
+.empty h2{margin-bottom:4px}
+.lineList .row{min-height:56px}
+.ndetail h3,.card h3{font-size:.95rem;margin:14px 0 4px}
+.timeline{list-style:none;padding:0;margin:0;display:grid;gap:6px;font-size:.88rem}
+.timeline b{color:var(--gold);margin-inline-end:8px}
+.mlist,.clist{display:grid}
+.mrow,.ccard{border-top:1px solid var(--line);padding:12px 0;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.ccard{display:block}
+.mrow .grow,.crow .grow{display:grid;gap:2px;min-width:0;flex:1 1 220px}
+.mrow small,.crow small{color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
+.mright,.cright{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+.mright .controls{gap:6px}.mright .secondary{min-height:40px;padding:8px 12px;font-size:.85rem}
+.crow{display:flex;width:100%;gap:12px;align-items:center;justify-content:space-between;text-align:start;min-height:52px;flex-wrap:wrap}
+.cright b{min-width:58px;text-align:end}
+.cdetail{padding:6px 0 4px}
+.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-bottom:6px}
+.filters input,.filters select{background:var(--lift);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:9px 11px;min-height:44px;width:100%;font-size:16px}
+.destline{gap:10px;flex-wrap:wrap;margin-top:14px;font-size:.92rem}
+#dform{margin-top:10px}
+@media (max-width:700px){
+ #panelsView .grid>.half{grid-column:span 12}
+ .pcards{grid-template-columns:1fr}
+ .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .ivm-kv{grid-template-columns:minmax(96px,max-content) 1fr;gap:6px 12px}
+ .mright,.cright{width:100%;justify-content:space-between}
+ .chart{height:160px}
+ .ivm-form input,.ivm-form select,.ivm-form textarea{font-size:16px}
+}
+@media (max-width:360px){.kpis{grid-template-columns:1fr 1fr}.kpi b{font-size:1.02rem}}

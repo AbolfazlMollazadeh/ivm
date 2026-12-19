@@ -10,6 +10,7 @@ let connected=false,last='',d={},originData=null,animationEnd=0,tickAt=0,painted
 const motion=()=>prefs.motion&&!media.matches&&!paused;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const glyphs={
+network:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M2 12h20 M12 2C5 8 5 16 12 22 19 16 19 8 12 2',
 menu:'M3 6h18M3 12h18M3 18h18',
 home:'M3 4a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v6H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
 server:'M5 3h14q2 0 2 2v4q0 1-2 1H5q-2 0-2-2V5q0-2 2-2z M5 14h14q2 0 2 2v3q0 2-2 2H5q-2 0-2-2v-3q0-2 2-2z M6.8 6.5h.3 M6.8 17.5h.3 M16 6.5h2 M16 17.5h2',
@@ -36,7 +37,7 @@ exit:'M10 3H4v18h6M10 12h12m-5-5 5 5-5 5'
 const ico=(k,cl='')=>`<svg aria-hidden="true" class="i ${cl}" viewBox="0 0 24 24"><path d="${glyphs[k]||glyphs.info}"/></svg>`;
 const botLogo=`<svg class="botLogo" viewBox="0 0 32 32" stroke="currentColor" stroke-width="2.1" fill="none" stroke-linecap="round" aria-hidden="true"><rect x="4" y="8" width="24" height="19" rx="7"/><path d="M16 8V4M2 16v4m28-4v4"/><circle cx="16" cy="3" r="1" fill="currentColor"/><path class="eye" d="M11 15v4m10-4v4" stroke-width="3"/><path d="M14 23q2 1 4 0" stroke-width="1.5"/></svg>`;
 const brand=`<div class="brand"><svg viewBox="0 0 40 36" aria-hidden="true"><path fill="#ffb400" d="M1 31 6 17h8L9 31z"/><path fill="#ffc630" d="M12 31 20 9h8l-8 22z"/><path fill="#ffdb69" d="M23 31 34 1h6L31 31z"/></svg>IVM</div>`;
-const names=()=>({home:'Overview',server:'Network',panels:'Panels',subs:'Subscriptions',alerts:'Alerts',settings:'Settings',bot:'IVM Bot',more:'Menu',cpu:'CPU',ram:'Memory',ping:'Latency',loss:'Loss'});
+const names=()=>({home:'Overview',server:'Server',network:'Network',panels:'VPN Panels',subs:'Subscriptions',alerts:'Alerts',settings:'Settings',bot:'Telegram Bot',more:'Menu',cpu:'CPU',ram:'Memory',ping:'Latency',loss:'Loss'});
 const num=(n,k=0)=>Number.isFinite(n)?n.toLocaleString('en-US',{minimumFractionDigits:k,maximumFractionDigits:k}):'—';
 const p2=v=>String(v).padStart(2,'0');
 const time=(at,sec=false)=>{if(!Number.isFinite(at))return '—';const z=new Date(at);return [p2(z.getHours()),p2(z.getMinutes()),...(sec?[p2(z.getSeconds())]:[])].join(':')};
@@ -46,6 +47,7 @@ const fresh=()=>['demo','live'].includes(state());
 const statuses=()=>({ok:'Healthy',warning:'Degraded',down:'Down',unknown:'Unknown',stale:'Stale',paused:'Paused',offline:'Offline',unauth:'Sign in',waiting:'Waiting',live:'Live'});
 function pill(s,txt){return `<span class="pill ${['ok','live'].includes(s)?'isok':['down','offline','unauth'].includes(s)?'isbad':['unknown','paused','waiting'].includes(s)?'unknown':''}"><i class="dot ${['ok','live','demo'].includes(s)&&fresh()?'go':''}"></i>${txt||statuses()[s]||statuses().unknown}</span>`}
 const tool=(id,cont,lab)=>`<button class="icon" data-act="${id}" title="${lab}" aria-label="${lab}">${cont}</button>`;
+const ROUTES=['home','server','network','panels','subs','alerts','settings'];
 const nav=(k,lbl)=>`<button data-act="${k}" class="tab ${route===k?'sel':''}" ${route===k?'aria-current="page"':''}>${ico(k)}${lbl||names()[k]}</button>`;
 const metricKey=['cpu','ram','ping','loss'],kUnit=k=>k==='ping'?'ms':'%', decimals=k=>k==='ping'?0:1;
 const keyVal=k=>k==='online'?d.online:k==='rx'||k==='tx'?d.history?.at(-1)?.[k]:d[k]?.at(-1);
@@ -56,7 +58,7 @@ function mountFrame(){
  root.classList.toggle('noMotion',!prefs.motion);
  document.querySelector('[name=theme-color]').content=prefs.mode==='dark'?'#090a0c':'#f4f4f5';
  document.title='IVM | '+names()[route];
- by('bar').innerHTML=`<div class="topwrap"><button data-act="home" aria-label="IVM home">${brand}</button><nav aria-label="Main">${['home','server','panels','subs','alerts','settings'].map(k=>nav(k)).join('')}</nav><div class="flex tools"><button id="mode" data-act="details">${pill(state())}</button>${tool('bot',botLogo,'IVM Bot')}${tool('theme',ico(prefs.mode==='dark'?'sun':'moon'),'Switch theme')}<a class="icon" href="manage" title="Manage checks" aria-label="Manage checks">${ico('settings')}</a>${tool('logout',ico('close'),'Sign out')}${tool('more',ico('menu'),'Menu')}</div></div><div id="drop" hidden><nav aria-label="Main menu">${['home','server','panels','subs','alerts','settings'].map(k=>nav(k)).join('')}<a class="tab" href="manage">${ico('settings')}Manage checks</a><button class="tab" data-act="logout">${ico('close')}Sign out</button></nav></div>`;
+ by('bar').innerHTML=`<div class="topwrap"><button data-act="home" aria-label="IVM home">${brand}</button><nav aria-label="Main">${ROUTES.map(k=>nav(k)).join('')}</nav><div class="flex tools"><button id="mode" data-act="details">${pill(state())}</button>${tool('bot',botLogo,'Telegram Bot')}${tool('theme',ico(prefs.mode==='dark'?'sun':'moon'),'Switch theme')}${tool('more',ico('menu'),'Menu')}</div></div><div id="drop" hidden><nav aria-label="Main menu">${ROUTES.slice(0,6).map(k=>nav(k)).join('')}<button class="tab" data-act="bot">${ico('telegram')}Telegram Bot</button>${nav('settings')}<button class="tab" data-act="logout">${ico('exit')}Sign out</button></nav></div>`;
  by('bar').querySelector('[data-act=more]').setAttribute('aria-expanded','false');
  by('foot').innerHTML=`<button class="update" data-act="details">${ico('clock')}${'Last sample'} <bdi id="timeStamp"></bdi></button><button data-act="pause">${ico(paused?'play':'pause')}${paused?'Resume display':'Pause display'}</button>`;
  last='';
@@ -85,12 +87,13 @@ function render(animate=false){
  const scenario='';
  let out='';
  if(route==='home')out=hero()+stats()+chart()+services+'<section class="card full ivmx" id="sponsorSlot" hidden></section>';
- if(route==='server')out=stats()+chart()+card('Host','resources','four')+probeCard()+botCard();
- if(route==='panels')out=card(n.panels,'panelList','half')+recent+'<section class="card full ivmx" id="panelConn" aria-live="polite"></section><section class="card half ivmx" id="panelAdmin"></section><section class="card half ivmx" id="panelCatalog"></section>';
- if(route==='subs')out=card(n.subs,'feedList','half')+'<section class="card half ivmx" id="subsDest"></section><section class="card full ivmx" id="subsList" aria-live="polite"></section><section class="card half ivmx" id="subsAdmin"></section>'+botCard();
+ if(route==='server')out=stats()+'<section class="card full ivmx" id="serverRes"></section>'+chart()+card('Host','resources','four');
+ if(route==='network')out=stats()+'<section class="card full ivmx" id="netMonitors" aria-live="polite"></section>'+chart()+recent+probeCard();
+ if(route==='panels')out='<div class="full" id="panelsView"></div>';
+ if(route==='subs')out='<div class="full" id="subsView"></div>';
  if(route==='alerts')out='<section class="card full ivmx" id="incList" aria-live="polite"></section>'+recent+'<section class="card half ivmx" id="deliv"></section><section class="card half ivmx" id="maint"></section>';
  if(route==='settings')out=config()+'<section class="card half ivmx" id="tgSetup"></section><section class="card half ivmx" id="thresholds"></section><section class="card half ivmx" id="sponsor"></section><section class="card half ivmx" id="sysinfo"></section>'+botCard();
- by('view').dataset.page=route;by('view').innerHTML=(route==='home'?'':'<h1>'+n[route]+'</h1>')+out;
+ by('view').dataset.page=route;by('view').innerHTML=(['home','panels','subs'].includes(route)?'':'<h1>'+n[route]+'</h1>')+out;
  if(animate&&motion())by('view').animate([{opacity:.4,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:270,easing:'ease-out'});
  painted={};originData=null;animationEnd=0;update();wireGraph();draw(1);drawGlobe();start();
  document.dispatchEvent(new CustomEvent('ivm-render',{detail:route}));
@@ -223,7 +226,7 @@ document.addEventListener('click',ev=>{
  if(k==='cmd'){cmd=v;botText(true);return}
  if(by('sheet').open)by('sheet').close();
  if(k==='close')return;
- if(['home','server','panels','subs','alerts','settings'].includes(k)){route=k;hover=null;render(true);window.scrollTo(0,0);return}
+ if(ROUTES.includes(k)){route=k;hover=null;const h='#'+k;if(!location.hash.startsWith(h)||k==='panels'&&location.hash!==h)history.pushState(null,'',h);render(true);window.scrollTo(0,0);return}
  if(['details','panel','event','bot','feed',...metricKey].includes(k)){show(k,Number(v)||0);return}
  if(k==='capacity'){cmd='capacity';show('bot');return}
  if(k==='theme'||k==='motion'){
@@ -256,6 +259,8 @@ document.addEventListener('visibilitychange',()=>{cancelAnimationFrame(frame);fr
 window.addEventListener('resize',()=>{draw(1);drawGlobe()});
 document.fonts.ready.then(()=>{draw(1);drawGlobe()});
 if(preview){d=preview.snapshot(range);connected=true}
+{const h=location.hash.slice(1).split('/')[0];if(ROUTES.includes(h))route=h}
+window.addEventListener('popstate',()=>{const h=location.hash.slice(1).split('/')[0]||'home';if(ROUTES.includes(h)&&h!==route){route=h;render()}});
 render();start();
 if(preview)setInterval(()=>{if(!document.hidden&&!paused){refresh();start()}},2000);
 else window.IVMFeed?.init(x=>{receive(x);start()},s=>{

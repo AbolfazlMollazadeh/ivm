@@ -13,6 +13,7 @@ use super::api::{AppState, err};
 use crate::domain::UnixMillis;
 use crate::subs::{self, DestinationSetting};
 
+
 const DAY: i64 = 86_400_000;
 
 pub(crate) fn summaries(c: &rusqlite::Connection, now: i64) -> rusqlite::Result<serde_json::Value> {
@@ -40,8 +41,7 @@ pub async fn list(State(st): State<AppState>, headers: HeaderMap) -> Response {
     let r = st
         .with_db(move |db| {
             let c = db.connection();
-            let dest: Option<DestinationSetting> =
-                crate::settings::get(c, subs::SETTING_DESTINATION)?;
+            let dest = subs::effective_destination(c)?;
             Ok::<_, rusqlite::Error>((summaries(c, now)?, dest))
         })
         .await;
@@ -50,9 +50,11 @@ pub async fn list(State(st): State<AppState>, headers: HeaderMap) -> Response {
         .map(|f| json!({ "id": f.id(), "label": f.label(), "engine": crate::proxytest::engine_name(*f) }))
         .collect();
     match r {
-        Some(Ok((list, dest))) => Json(json!({
+        Some(Ok((list, (dest, mode)))) => Json(json!({
             "subscriptions": list,
             "destination": dest,
+            "destination_mode": mode,
+            "destination_presets": subs::PRESETS.iter().map(|p| json!({"id": p.0, "label": p.1, "url": p.2})).collect::<Vec<_>>(),
             "engine": { "name": crate::proxytest::shoes::ENGINE, "installed": subs::engine_path().is_some() },
             "families": families,
         }))
@@ -276,7 +278,11 @@ pub async fn test_config(
 
 #[derive(Deserialize)]
 pub struct DestIn {
+    #[serde(default)]
     url: String,
+    /// A built-in preset id instead of a custom URL.
+    #[serde(default)]
+    preset: Option<String>,
     #[serde(default = "ok200")]
     expect_status: u16,
     #[serde(default)]
@@ -305,6 +311,18 @@ pub async fn set_destination(
     };
     if !d.approve {
         return err(StatusCode::BAD_REQUEST, "approval_required");
+    }
+    if let Some(p) = d.preset.as_deref() {
+        let Some(s) = subs::preset(p) else {
+            return bad(StatusCode::BAD_REQUEST, "invalid_destination", "unknown preset");
+        };
+        return match st
+            .with_db(move |db| crate::settings::put(db.connection(), subs::SETTING_DESTINATION, &s))
+            .await
+        {
+            Some(Ok(())) => Json(json!({ "ok": true })).into_response(),
+            _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+        };
     }
     let s = DestinationSetting {
         url: d.url.trim().to_string(),

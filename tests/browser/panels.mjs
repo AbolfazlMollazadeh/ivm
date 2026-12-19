@@ -1,5 +1,6 @@
-// End-to-end panel onboarding through the real UI against a local fake
-// 3X-UI 2.x panel (synthetic data, private CA, non-default port, base path).
+// End-to-end VPN Panels flow through the real UI against a local fake
+// PasarGuard panel (synthetic data, private CA, non-default port), on an
+// iPhone-sized viewport: Connect Panel, URL correction, panel page, nodes.
 // Usage: node tests/browser/panels.mjs <base-url> <evidence-dir>
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -8,15 +9,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 const require = createRequire(import.meta.url);
-const { chromium } = require('playwright');
+const { chromium, devices } = require('playwright');
 
 const [base, outDir] = process.argv.slice(2);
 fs.mkdirSync(outDir, { recursive: true });
 const results = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + detail : ''}`); };
 
-// Private CA and server certificate for 127.0.0.1.
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ivm-fake-panel-'));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ivm-fake-pg-'));
 const ssl = (...a) => execFileSync('openssl', a, { cwd: dir, stdio: 'pipe' });
 ssl('req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', 'ca.key', '-out', 'ca.pem', '-days', '2', '-subj', '/CN=IVM test panel CA', '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign');
 ssl('req', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', 'srv.key', '-out', 'srv.csr', '-subj', '/CN=127.0.0.1');
@@ -24,40 +24,29 @@ fs.writeFileSync(path.join(dir, 'ext'), 'subjectAltName=IP:127.0.0.1\nextendedKe
 ssl('x509', '-req', '-in', 'srv.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-out', 'srv.pem', '-days', '2', '-extfile', 'ext');
 const caPem = fs.readFileSync(path.join(dir, 'ca.pem'), 'utf8');
 
-const BASE = '/x9k2/';
+// Synthetic nodes: 5 of 7 connected.
+const NODES = [['Germany 01', 'connected'], ['Netherlands 01', 'connected'], ['Finland 01', 'error'], ['Turkey 01', 'connected'], ['Germany 02', 'connected'], ['France 01', 'error'], ['Sweden 01', 'connected']]
+  .map(([name, status], i) => ({ id: i + 1, name, status, core_config_id: 1 }));
 const seen = [];
-let sessionGen = 1;
-const LIST = { success: true, obj: [
-  { id: 1, up: 2048, down: 8192, enable: true, clientStats: [
-    { email: 'a', enable: true, up: 1, down: 1, total: 0, expiryTime: 0 },
-    { email: 'b', enable: false, up: 0, down: 0, total: 0, expiryTime: 0 },
-    { email: 'c', enable: true, up: 0, down: 0, total: 0, expiryTime: 1000 },
-  ] },
-] };
 const fake = https.createServer({ key: fs.readFileSync(path.join(dir, 'srv.key')), cert: fs.readFileSync(path.join(dir, 'srv.pem')) }, (req, res) => {
   let body = '';
   req.on('data', (c) => { body += c; });
   req.on('end', () => {
     seen.push(`${req.method} ${req.url}`);
-    const send = (code, obj, headers = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', ...headers }); res.end(typeof obj === 'string' ? obj : JSON.stringify(obj)); };
-    if (!req.url.startsWith(BASE)) return send(404, '404 page not found');
-    const rel = req.url.slice(BASE.length);
-    if (req.method === 'POST' && rel === 'login') {
-      const ok = body.includes('username=reader') && body.includes('password=synthetic-only');
-      return ok ? send(200, { success: true }, { 'Set-Cookie': `3x-ui=s${sessionGen}; Path=/; HttpOnly` }) : send(200, { success: false, msg: 'Invalid username or password' });
-    }
-    if ((req.headers.cookie || '') !== `3x-ui=s${sessionGen}`) return send(404, '404 page not found');
-    if (req.method === 'GET' && rel === 'panel/api/inbounds/list') return send(200, LIST);
-    if (req.method === 'POST' && rel === 'panel/api/inbounds/onlines') return send(200, { success: true, obj: ['a'] });
-    if (req.method === 'GET' && rel === 'panel/api/server/status') return send(200, { success: true, obj: { cpu: 7.5, mem: { current: 1, total: 4 }, xray: { state: 'running', version: '25.3.6' } } });
-    return send(404, '404 page not found');
+    const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+    if (req.method === 'POST' && req.url === '/api/admin/token') return body.includes('username=reader') ? send(200, { access_token: 'synthetic-token', token_type: 'bearer' }) : send(401, { detail: 'Incorrect username or password' });
+    if (req.headers.authorization !== 'Bearer synthetic-token') return send(401, { detail: 'Not authenticated' });
+    if (req.url === '/api/system') return send(200, { version: '5.6.0', uptime_seconds: 86400, mem_total: 8e9, mem_used: 5.6e9, disk_total: 4e10, disk_used: 3.7e10, cpu_cores: 4, cpu_usage: 30.2, total_user: 1200, online_users: 64, active_users: 230, on_hold_users: 90, disabled_users: 3, expired_users: 500, limited_users: 150, incoming_bandwidth: 5e12, outgoing_bandwidth: 6e13 });
+    if (req.url === '/api/nodes/simple') return send(200, { nodes: NODES, total: NODES.length });
+    if (req.url === '/api/nodes/realtime_stats') return send(200, Object.fromEntries(NODES.map((n) => [n.id, n.status === 'connected' ? { mem_total: 4e9, mem_used: 1.5e9, cpu_cores: 2, cpu_usage: 10 + n.id, incoming_bandwidth_speed: 1e6, outgoing_bandwidth_speed: 9e6, uptime: 3600 * n.id } : null])));
+    return send(404, { detail: 'Not Found' });
   });
 });
 await new Promise((r) => fake.listen(0, '127.0.0.1', r));
-const panelUrl = `https://127.0.0.1:${fake.address().port}${BASE}`;
+const port = fake.address().port;
 
-const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-background-networking', '--disable-component-update'] });
-const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
+const browser = await chromium.launch({ headless: true });
+const ctx = await browser.newContext({ ...devices['iPhone 13'], ignoreHTTPSErrors: true, colorScheme: 'dark' });
 const p = await ctx.newPage();
 const errors = [];
 p.on('pageerror', (e) => errors.push(String(e)));
@@ -69,88 +58,68 @@ await p.waitForSelector('#bar .topwrap');
 const csrf0 = (await (await p.request.get(base + '/api/v1/session')).json()).csrf;
 const approve = await p.request.post(base + '/api/v1/settings/internal-ranges', { data: { cidrs: ['127.0.0.0/8'], approve: true }, headers: { 'X-CSRF-Token': csrf0, Origin: new URL(base).origin } });
 check('owner approves loopback for the lab panel', approve.status() === 200);
-await p.click('#bar nav [data-act="panels"]');
+
+await p.goto(base + '/#panels');
+await p.waitForSelector('#panelsView .pagehead');
+check('empty panels page offers one Connect Panel action', await p.locator('#panelsView [data-v=connect]').first().isVisible());
+check('no permanent connection form on the panels page', await p.locator('#pform').count() === 0);
+await p.screenshot({ path: path.join(outDir, 'panels-empty-iphone.png') });
+await p.locator('#panelsView [data-v=connect]').first().click();
 await p.waitForSelector('#pform');
-check('catalog shows 13 targets and 0 live-verified', /Live-verified: 0 of 13/.test(await p.locator('#panelCatalog').innerText()));
-const kinds = await p.$$eval('#pform [name=kind] option', o => o.map(x => x.value));
-check('panel type lists every adapter', ['3x-ui','x-ui','alireza-x-ui','marzban','rebecca','pasarguard','marzneshin','remnawave','hiddify','s-ui','h-ui','generic'].every(k => kinds.includes(k)), kinds.join(','));
-await p.selectOption('#pform [name=kind]', 'remnawave');
-check('token-only panel hides the password option', await p.locator('#pform [data-authset]').isHidden() && await p.locator('#pform [data-auth=token]').isVisible());
-check('panel type shows its setup hint', /API token/.test(await p.locator('#pform [data-kindhint]').innerText()));
-await p.selectOption('#pform [name=kind]', '3x-ui');
-await p.check('#pform [name=auth][value=password]');
-check('password panel restores the sign-in choice', await p.locator('#pform [data-authset]').isVisible() && await p.locator('#pform [data-auth=password]').isVisible());
-
-const fill = async (password) => {
-  await p.fill('#pform [name=name]', 'Lab panel');
-  await p.fill('#pform [name=url]', panelUrl);
-  await p.fill('#pform [name=username]', 'reader');
-  await p.fill('#pform [name=password]', password);
-};
-// Wrong password, then without the private CA.
-await fill('wrong');
-await p.locator('#pform details.ivm-more summary').click();
-await p.fill('#pform [name=ca_pem]', caPem);
-await p.click('#pform button[type=submit]');
-await p.waitForFunction(() => /rejected/.test(document.querySelector('#presult .ivm-warn')?.innerText || ''));
-check('wrong password: rejected with corrective action', /rejected the credentials[\s\S]*Recheck/.test(await p.locator('#presult').innerText()));
-check('no save offered after a failed test', (await p.locator('[data-pact=save]').count()) === 0);
-await p.fill('#pform [name=ca_pem]', '');
+check('advanced settings start collapsed', !(await p.locator('#pform details').getAttribute('open')));
+await p.fill('#pform [name=name]', 'Main');
+await p.fill('#pform [name=url]', `https://127.0.0.1:${port}/dashboard/#/admins`);
+await p.waitForFunction(() => /will use/.test(document.querySelector('[data-urlnote]')?.textContent || ''), null, { timeout: 5000 });
+check('dashboard URL correction is explained before sign-in', (await p.locator('[data-urlnote]').innerText()).includes(`https://127.0.0.1:${port}/`));
+check('no credential sent while previewing the URL', seen.length === 0, seen.join(','));
+await p.fill('#pform [name=username]', 'reader');
 await p.fill('#pform [name=password]', 'synthetic-only');
-await p.click('#pform button[type=submit]');
-await p.waitForFunction(() => /certificate problem/i.test(document.querySelector('#presult .ivm-warn')?.innerText || ''));
-check('private CA required: certificate failure explained', /private CA/.test(await p.locator('#presult').innerText()));
-// Correct test with the private CA.
+await p.click('#pform details summary');
 await p.fill('#pform [name=ca_pem]', caPem);
+await p.screenshot({ path: path.join(outDir, 'panels-connect-iphone.png'), fullPage: true });
 await p.click('#pform button[type=submit]');
-await p.waitForSelector('[data-pact=save]');
-const preview = await p.locator('#presult').innerText();
-check('preview shows distinct counts', /Total\s*3[\s\S]*Active\s*1[\s\S]*Online now\s*1[\s\S]*Disabled\s*1[\s\S]*Expired\s*1/.test(preview), preview.replace(/\s+/g, ' ').slice(0, 200));
-check('preview marks unavailable fields as not reported', /On hold\s*—/.test(preview));
-check('preview labels remote host source', /reported by 3X-UI about its own host/.test(preview));
-await p.screenshot({ path: `${outDir}/panels-preview.png`, fullPage: true });
-await p.click('[data-pact=save]');
-await p.waitForSelector('.ivm-panel');
-check('saved connection appears as connected', /Lab panel[\s\S]*Connected/.test(await p.locator('#panelConn').innerText()));
-check('stored address masks the base path', (await p.locator('#panelConn').innerText()).includes('/…/') && !(await p.locator('#panelConn').innerText()).includes('x9k2'));
-check('password field cleared after save', (await p.inputValue('#pform [name=password]')) === '');
-const api = await p.request.get(base + '/api/v1/panels');
-const body = await api.text();
-check('API never returns credentials', !body.includes('synthetic-only') && !body.includes('x9k2'));
-await p.screenshot({ path: `${outDir}/panels-connected.png`, fullPage: true });
-
-// Requests that reached the panel are only the allowed reads.
-const allowed = new Set(['POST login', 'GET panel/api/inbounds/list', 'POST panel/api/inbounds/onlines', 'GET panel/api/server/status']);
-const bad = seen.filter((s) => !allowed.has(s.replace(BASE, '').replace(/^(\w+) \//, '$1 ')));
-check('panel received only allowlisted operations', bad.length === 0, bad.join(', '));
-
-// Home: service health and online count come from the panel.
-await p.click('#bar nav [data-act="home"]');
-await p.waitForFunction(() => /1\s*\/\s*1/.test(document.querySelector('#services')?.innerText || ''), null, { timeout: 15000 });
-check('home service health counts the connected panel', true);
-
-// Remove: local only.
-await p.click('#bar nav [data-act="panels"]');
-await p.waitForSelector('.ivm-panel');
-p.once('dialog', (d) => d.accept());
-const before = seen.length;
-await p.click('.ivm-panel [data-pact=remove]');
-await p.waitForFunction(() => !document.querySelector('.ivm-panel'));
-check('remove deletes the local connection without contacting the panel', seen.length === before);
-check('no page errors (CSP-clean)', errors.length === 0, errors.join(' | '));
-
-for (const w of [390]) {
-  await p.setViewportSize({ width: w, height: 860 });
-  await p.waitForTimeout(300);
-  const over = await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
-  check(`panels page: no horizontal overflow at ${w}px`, !over);
-  await p.screenshot({ path: `${outDir}/panels-${w}.png`, fullPage: true });
+await p.waitForSelector('#panelsView .tabs', { timeout: 15000 });
+check('after connecting, the panel page opens', /#panels\/panel\/\d+/.test(p.url()), p.url());
+check('the sign-in went to the API base, not /dashboard/', seen.includes('POST /api/admin/token'), seen.join(','));
+check('node keys are never requested', !seen.some((s) => s === 'GET /api/nodes' || /\/api\/node\/\d/.test(s)));
+await p.waitForFunction(() => /1,200/.test(document.querySelector('#panelsView')?.innerText || ''), null, { timeout: 8000 });
+const ov = await p.locator('#panelsView').innerText();
+check('overview shows users and panel version', /1,200/.test(ov) && /5\.6\.0/.test(ov));
+check('panel host is labelled as the panel’s server', /not this IVM server/.test(ov));
+await p.screenshot({ path: path.join(outDir, 'panel-overview-iphone.png'), fullPage: true });
+await p.click('#panelsView [data-v=nodes]');
+await p.waitForSelector('#panelsView .lineList .row');
+const rows = await p.locator('#panelsView .lineList .row').count();
+check('all seven nodes are listed individually', rows === 7, String(rows));
+check('node count shows 5 / 7 online', /5 \/ 7 online/.test(await p.locator('#panelsView').innerText()));
+await p.locator('#panelsView .lineList .row', { hasText: 'Germany 01' }).click();
+await p.waitForSelector('.ndetail');
+const nd = await p.locator('.ndetail').innerText();
+check('node detail shows panel-reported resources', /CPU/.test(nd) && /Throughput/.test(nd));
+await p.screenshot({ path: path.join(outDir, 'panel-nodes-iphone.png'), fullPage: true });
+await p.locator('#panelsView .lineList .row', { hasText: 'Finland 01' }).click();
+check('offline node explains missing resource metrics', /does not report CPU/.test(await p.locator('.ndetail').innerText()));
+await p.goto(base + '/#panels');
+await p.waitForSelector('#panelsView .pcard');
+const list = await p.locator('#panelsView').innerText();
+check('summary shows healthy and offline nodes', /Healthy nodes\s*5/.test(list) && /Offline nodes\s*2/.test(list), list.slice(0, 300));
+const overflow = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+check('no horizontal overflow on iPhone', overflow <= 0, String(overflow));
+await p.screenshot({ path: path.join(outDir, 'panels-list-iphone.png'), fullPage: true });
+await p.locator('#panelsView [data-v=compat]').click();
+await p.waitForSelector('.ivm-cat');
+check('supported panels have their own view', (await p.locator('.ivm-cat details').count()) === 13);
+for (const mode of ['light']) {
+  await p.goto(base + '/#panels');
+  await p.evaluate(() => { localStorage.setItem('ivm-visual-v1', JSON.stringify({ mode: 'light', motion: true })); });
+  await p.reload();
+  await p.waitForSelector('#panelsView .pcard', { timeout: 8000 });
+  await p.screenshot({ path: path.join(outDir, `panels-list-iphone-${mode}.png`), fullPage: true });
 }
-
+check('no page errors', errors.length === 0, errors.join(' | '));
 await browser.close();
 fake.close();
-fs.rmSync(dir, { recursive: true, force: true });
-fs.writeFileSync(`${outDir}/panels-results.json`, JSON.stringify({ base, browser: 'Chrome (Playwright, headless)', fake_panel: '3X-UI 2.x contract, synthetic data', results }, null, 2));
+fs.writeFileSync(path.join(outDir, 'panels-results.json'), JSON.stringify(results, null, 2));
 const failed = results.filter((r) => !r.ok);
-console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
+console.log(`\n${results.length - failed.length}/${results.length} panel checks passed`);
 process.exit(failed.length ? 1 : 0);

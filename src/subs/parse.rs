@@ -164,6 +164,9 @@ pub struct ParseIssue {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Parsed {
     pub configs: Vec<ProxyConfig>,
+    /// Display name of each configuration (its share-link remark), in the
+    /// same order as `configs`. Not part of the identity.
+    pub names: Vec<Option<String>>,
     pub issues: Vec<ParseIssue>,
     pub duplicates: usize,
     pub format: &'static str,
@@ -246,10 +249,12 @@ fn finish(
         if n >= MAX_RECORDS {
             return Err(FeedError::TooManyRecords);
         }
+        let name = rec.as_ref().ok().and_then(|u| share_name(u));
         match rec.and_then(|u| parse_uri(&u)) {
             Ok(c) => {
                 if seen.insert(c.identity()) {
                     out.configs.push(c);
+                    out.names.push(name);
                 } else {
                     out.duplicates += 1;
                 }
@@ -454,6 +459,47 @@ fn is_uuid(s: &str) -> bool {
                 c.is_ascii_hexdigit()
             }
         })
+}
+
+/// The remark of a share link (`#name`, or VMess `ps`), cleaned for
+/// display: printable, single line, at most 60 characters.
+pub fn share_name(uri: &str) -> Option<String> {
+    let raw = if uri.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("vmess://")) {
+        let body = uri[8..].split('#').next().unwrap_or("");
+        let v: serde_json::Value = serde_json::from_slice(&b64(body)?).ok()?;
+        v.get("ps")?.as_str()?.to_string()
+    } else {
+        let frag = uri.split_once('#')?.1;
+        pct(frag).unwrap_or_else(|_| frag.to_string())
+    };
+    let clean: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .filter(|c| !matches!(c, '<' | '>' | '`'))
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let clean: String = clean.chars().take(60).collect();
+    (!clean.is_empty()).then_some(clean)
+}
+
+/// ISO country code from the first flag emoji in a name, if any.
+pub fn flag_country(name: &str) -> Option<String> {
+    let ri: Vec<char> = name
+        .chars()
+        .skip_while(|c| !('\u{1F1E6}'..='\u{1F1FF}').contains(c))
+        .take(2)
+        .collect();
+    if ri.len() == 2 && ri.iter().all(|c| ('\u{1F1E6}'..='\u{1F1FF}').contains(c)) {
+        Some(
+            ri.iter()
+                .map(|c| char::from(b'A' + (*c as u32 - 0x1F1E6) as u8))
+                .collect(),
+        )
+    } else {
+        None
+    }
 }
 
 /// Parse one share URI.
@@ -700,6 +746,25 @@ mod tests {
             (ss.method.as_deref(), ss.secret.as_str(), ss.server.as_str()),
             (Some("aes-256-gcm"), "pw1", "2001:db8::1")
         );
+    }
+
+    #[test]
+    fn share_names_and_flags() {
+        assert_eq!(
+            share_name(&format!("vless://{U}@1.2.3.4:443?security=tls#%F0%9F%87%A9%F0%9F%87%AA%20Germany%2001")).as_deref(),
+            Some("🇩🇪 Germany 01")
+        );
+        assert_eq!(flag_country("🇩🇪 Germany 01").as_deref(), Some("DE"));
+        assert_eq!(flag_country("Germany"), None);
+        assert_eq!(share_name("trojan://p@h.example.com:443"), None);
+        let vm = format!(
+            "vmess://{}",
+            base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                serde_json::json!({"ps":"NL 1\n","add":"a"}).to_string()
+            )
+        );
+        assert_eq!(share_name(&vm).as_deref(), Some("NL 1"));
     }
 
     #[test]

@@ -34,6 +34,7 @@ asset!(app, "app.js", "text/javascript; charset=utf-8");
 asset!(session_js, "session.js", "text/javascript; charset=utf-8");
 asset!(panels_js, "panels.js", "text/javascript; charset=utf-8");
 asset!(subs_js, "subs.js", "text/javascript; charset=utf-8");
+asset!(network_js, "network.js", "text/javascript; charset=utf-8");
 asset!(alerts_js, "alerts.js", "text/javascript; charset=utf-8");
 asset!(font, "en.woff", "font/woff");
 asset!(font_bold, "en-bold.woff", "font/woff");

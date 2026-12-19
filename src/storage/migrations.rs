@@ -351,4 +351,12 @@ CREATE INDEX outbox_pending ON outbox(state, next_ms);
 ALTER TABLE panels ADD COLUMN spec TEXT;
 "#,
     },
+    Migration {
+        version: 8,
+        name: "config_names",
+        sql: r#"
+-- rc.3: the configuration's display name (its share-link remark).
+ALTER TABLE sub_configs ADD COLUMN name TEXT;
+"#,
+    },
 ];
