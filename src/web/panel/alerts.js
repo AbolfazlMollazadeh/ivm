@@ -70,9 +70,46 @@ async function renderMaint(){
   ${w.length?'<ul>'+w.map(x=>`<li data-wid="${x.id}">${new Date(x.start_ms).toLocaleString('en-US')} – ${new Date(x.end_ms).toLocaleString('en-US')}${x.note?' · '+esc(x.note):''}${x.start_ms<=now&&x.end_ms>now?' · <b>active</b>':''} <button data-aact="wdel">Remove</button></li>`).join('')+'</ul>':''}
   <form id="mform" class="ivm-form" novalidate><label>Starts<input type="datetime-local" name="start" value="${localInput(now+5*60000)}"></label><label>Ends<input type="datetime-local" name="end" value="${localInput(now+65*60000)}"></label><label>Note (optional)<input name="note" maxlength="120"></label><div class="controls"><button class="primary" type="submit">Plan window</button></div></form><div id="mres" role="status"></div>`;
 }
-function renderSponsor(){
+const REL='noopener noreferrer nofollow sponsored';
+function sponsorCard(s,bust){
+  const logo=s.has_logo?`<img class="sp-logo" alt="" width="48" height="48" src="/api/v1/sponsor/logo?v=${bust||0}">`:'';
+  const name=s.url?`<a href="${esc(s.url)}" rel="${REL}" target="_blank">${esc(s.name)}</a>`:esc(s.name);
+  return `<div class="sp-card">${logo}<div><small>Sponsored</small><b>${name}</b>${s.description?`<p class="note">${esc(s.description)}</p>`:''}</div></div>`;
+}
+let spBust=0;
+async function renderSponsorSlot(){
+  const el=by('sponsorSlot');if(!el)return;
+  const r=await api('GET','/api/v1/sponsor');if(r.status!==200||!r.body.enabled){el.hidden=true;return}
+  el.innerHTML=sponsorCard(r.body,spBust);el.hidden=false;
+}
+async function renderSponsor(){
   const el=by('sponsor');if(!el)return;
-  el.innerHTML='<h2>Sponsorship</h2><p class="note">IVM has no sponsor at the moment. Sponsorship contact: <a href="https://t.me/aqabolbol" rel="noopener noreferrer nofollow" target="_blank">@aqabolbol</a>. Nothing is loaded from or sent to sponsors.</p>';
+  const r=await api('GET','/api/v1/sponsor');if(r.status!==200)return;const s=r.body;
+  el.innerHTML=`<h2>Sponsorship</h2>
+  <p class="note">Optional card on the Overview page. Nothing is loaded from or sent to sponsors: the logo is stored on this server, there is no script and no tracking. Sponsorship contact: <a href="https://t.me/aqabolbol" rel="noopener noreferrer nofollow" target="_blank">@aqabolbol</a>.</p>
+  <form id="spform" class="ivm-form" autocomplete="off" novalidate>
+    <label class="inline"><input type="checkbox" name="enabled" ${s.enabled?'checked':''}> Show the sponsor card</label>
+    <label>Name<input name="name" maxlength="48" value="${esc(s.name)}"></label>
+    <label>Description<input name="description" maxlength="160" value="${esc(s.description)}"></label>
+    <label>Link (https only, optional)<input name="url" inputmode="url" spellcheck="false" value="${esc(s.url)}" placeholder="https://example.com"></label>
+    <label>Logo (PNG, JPEG or WebP, up to 64 KiB)<input name="logo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+    ${s.has_logo?'<label class="inline"><input type="checkbox" name="droplogo"> Remove the current logo</label>':''}
+    <div class="controls"><button class="primary" type="submit">Save</button></div>
+  </form><div id="spres" role="status" aria-live="polite"></div>
+  <h3>Preview</h3><div id="sppreview">${s.name?sponsorCard(s,spBust):'<p class="note">No sponsor configured.</p>'}</div>`;
+}
+async function renderSysinfo(){
+  const el=by('sysinfo');if(!el)return;
+  const r=await api('GET','/api/v1/settings');if(r.status!==200)return;const s=r.body,c=s.web?.certificate;
+  el.innerHTML=`<h2>System</h2><dl class="ivm-kv">
+  <dt>Version</dt><dd>IVM ${esc(s.version)}</dd>
+  <dt>Dashboard</dt><dd><bdi>${esc(s.web?.origin||'')}</bdi> · TLS ${esc(s.web?.tls_mode||'')}</dd>
+  ${c?`<dt>Certificate</dt><dd>${esc((c.subject_alt_names||[]).join(', '))} · issuer ${esc(c.issuer)} · expires ${esc(c.not_after)}</dd>`:''}
+  <dt>Session</dt><dd>idle expiry ${esc(s.session?.idle_expires_at||'')}</dd>
+  <dt>Server sampling</dt><dd>every ${esc(String(s.monitoring?.host_interval_secs??'—'))} s (change with <code>sudo ivm</code> › 10)</dd>
+  <dt>Retention</dt><dd>${(s.retention||[]).map(x=>esc(x.what)+': '+esc(x.keep)).join(' · ')}</dd>
+  <dt>Access recovery</dt><dd><code>${esc(s.recovery||'')}</code></dd>
+  <dt>Diagnostics</dt><dd><code>sudo ivm diagnose</code></dd></dl>`;
 }
 
 document.addEventListener('submit',async e=>{
@@ -83,6 +120,15 @@ document.addEventListener('submit',async e=>{
       if(r.status===200)setTimeout(renderTelegram,600)}finally{b.disabled=false}}
   if(f.id==='mform'){e.preventDefault();const r=await api('POST','/api/v1/maintenance',{start_ms:new Date(f.start.value).getTime(),end_ms:new Date(f.end.value).getTime(),note:f.note.value.trim()});
     if(r.status===201)renderMaint();else by('mres').innerHTML=`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`}
+  if(f.id==='spform'){e.preventDefault();const b=f.querySelector('button[type=submit]');b.disabled=true;
+    try{let logo=null;const file=f.logo.files[0];
+      if(file){if(file.size>65536){by('spres').innerHTML='<p class="note ivm-warn">The logo is larger than 64 KiB.</p>';return}
+        logo=await new Promise((ok,no)=>{const fr=new FileReader();fr.onload=()=>ok(String(fr.result).split(',')[1]||'');fr.onerror=no;fr.readAsDataURL(file)})}
+      else if(f.droplogo?.checked)logo='';
+      const r=await api('POST','/api/v1/sponsor',{enabled:f.enabled.checked,name:f.name.value,description:f.description.value,url:f.url.value,logo});
+      if(r.status===200){spBust=Date.now();await renderSponsor();by('spres').innerHTML='<p class="note">Saved.</p>'}
+      else by('spres').innerHTML=`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`}
+    finally{b.disabled=false}}
   if(f.id==='thform'){e.preventDefault();const p={...by('thresholds')._profile};for(const[k]of PF)p[k]=Number(f[k].value);
     const r=await api('POST','/api/v1/settings/alerts',p);by('thres').innerHTML=r.status===200?'<p class="note">Saved. New thresholds apply from the next evaluation.</p>':`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`}
 });
@@ -100,6 +146,7 @@ document.addEventListener('click',async e=>{
 document.addEventListener('ivm-render',e=>{
   clearTimeout(timer);
   if(e.detail==='alerts'){renderMaint().catch(()=>{});const loop=()=>{renderIncidents().catch(()=>{});timer=setTimeout(loop,15000)};loop()}
-  if(e.detail==='settings'){renderTelegram().catch(()=>{});renderThresholds().catch(()=>{});renderSponsor()}
+  if(e.detail==='settings'){renderTelegram().catch(()=>{});renderThresholds().catch(()=>{});renderSponsor().catch(()=>{});renderSysinfo().catch(()=>{})}
+  if(e.detail==='home')renderSponsorSlot().catch(()=>{});
 });
 })();

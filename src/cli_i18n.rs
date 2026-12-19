@@ -16,7 +16,16 @@ pub fn tr(lang: Lang, key: &str) -> &'static str {
         "menu.5" => "Run diagnostics",
         "menu.6" => "Update / rollback",
         "menu.7" => "Backup / restore",
-        "menu.8" => "Uninstall",
+        "menu.8" => "Uninstall (optional data purge with confirmation)",
+        "menu.9" => "Health, status and version",
+        "menu.10" => "Monitoring interval (server sampling)",
+        "mon.intro" => {
+            "Server resources are sampled every {cur} s. Targets, panels and subscriptions have their own intervals in the dashboard."
+        }
+        "mon.ask" => "New interval in seconds (2-3600)",
+        "mon.invalid" => "Enter a whole number of seconds between 2 and 3600.",
+        "mon.saved" => "Saved. The new interval applies after a service restart.",
+        "mon.restart" => "Restart the service now?",
         "menu.0" => "Exit",
         "menu.choose" => "Choose an option",
         "menu.invalid" => "Unknown option. Enter a number from the list.",
@@ -86,7 +95,7 @@ pub fn tr(lang: Lang, key: &str) -> &'static str {
             "1 = show certificate, 2 = re-issue lab certificate, 3 = import replacement, 0 = back"
         }
         "svc.menu" => {
-            "1 = status, 2 = start, 3 = stop, 4 = restart, 5 = last 50 log lines, 0 = back"
+            "1 = status, 2 = start, 3 = stop, 4 = restart, 5 = last 50 log lines, 6 = start at boot, 7 = do not start at boot, 0 = back"
         }
         "diag.title" => "Diagnostics",
         "uninstall.keep" => {
@@ -109,7 +118,16 @@ pub fn tr(lang: Lang, key: &str) -> &'static str {
         "menu.5" => "اجرای عیب‌یابی",
         "menu.6" => "به‌روزرسانی / بازگشت به نسخه قبل",
         "menu.7" => "پشتیبان‌گیری / بازیابی",
-        "menu.8" => "حذف نصب",
+        "menu.8" => "حذف نصب (پاک‌کردن داده‌ها فقط با تأیید)",
+        "menu.9" => "سلامت، وضعیت و نسخه",
+        "menu.10" => "بازه پایش (نمونه‌برداری از سرور)",
+        "mon.intro" => {
+            "منابع سرور هر {cur} ثانیه نمونه‌برداری می‌شوند. اهداف، پنل‌ها و اشتراک‌ها بازه خود را در داشبورد دارند."
+        }
+        "mon.ask" => "بازه جدید به ثانیه (۲ تا ۳۶۰۰)",
+        "mon.invalid" => "یک عدد صحیح بین ۲ و ۳۶۰۰ ثانیه وارد کنید.",
+        "mon.saved" => "ذخیره شد. بازه جدید پس از راه‌اندازی دوباره سرویس اعمال می‌شود.",
+        "mon.restart" => "سرویس اکنون دوباره راه‌اندازی شود؟",
         "menu.0" => "خروج",
         "menu.choose" => "یک گزینه را انتخاب کنید",
         "menu.invalid" => "گزینه نامعتبر است. شماره‌ای از فهرست وارد کنید.",
@@ -179,7 +197,7 @@ pub fn tr(lang: Lang, key: &str) -> &'static str {
             "۱ = نمایش گواهی، ۲ = صدور دوباره گواهی آزمایشگاهی، ۳ = وارد کردن گواهی جایگزین، ۰ = بازگشت"
         }
         "svc.menu" => {
-            "۱ = وضعیت، ۲ = شروع، ۳ = توقف، ۴ = راه‌اندازی دوباره، ۵ = ۵۰ خط آخر گزارش، ۰ = بازگشت"
+            "۱ = وضعیت، ۲ = شروع، ۳ = توقف، ۴ = راه‌اندازی دوباره، ۵ = ۵۰ خط آخر گزارش، ۶ = شروع خودکار هنگام بوت، ۷ = بدون شروع خودکار، ۰ = بازگشت"
         }
         "diag.title" => "عیب‌یابی",
         "uninstall.keep" => {
@@ -217,6 +235,13 @@ mod tests {
             "menu.6",
             "menu.7",
             "menu.8",
+            "menu.9",
+            "menu.10",
+            "mon.intro",
+            "mon.ask",
+            "mon.invalid",
+            "mon.saved",
+            "mon.restart",
             "menu.0",
             "menu.choose",
             "menu.invalid",

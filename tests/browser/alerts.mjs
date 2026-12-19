@@ -46,7 +46,29 @@ const tg = await p.locator('#tgres').innerText();
 check('Telegram setup reports the real failure (no network to Telegram here)', /unreachable|refused|rejected/i.test(tg), tg);
 check('token never echoed', !tg.includes('SYNTHETIC') && !(await (await p.request.get(base + '/api/v1/telegram')).text()).includes('SYNTHETIC'));
 check('nothing stored after a failed setup', (await (await p.request.get(base + '/api/v1/telegram')).json()).settings === null);
-check('sponsor slot shows only the approved contact', /no sponsor[\s\S]*@aqabolbol/i.test(await p.locator('#sponsor').innerText()));
+await p.waitForSelector('#spform');
+check('sponsor slot starts empty with the approved contact', /@aqabolbol[\s\S]*No sponsor configured/i.test(await p.locator('#sponsor').innerText()));
+await p.waitForSelector('#sysinfo dl');
+const sys = await p.locator('#sysinfo').innerText();
+check('system card shows version, sampling interval and retention', /IVM \d+\.\d+\.\d+[\s\S]*every \d+ s[\s\S]*raw samples: 7 days/.test(sys), sys.replace(/\s+/g, ' ').slice(0, 160));
+// Refused: a script link.
+await p.check('#spform [name=enabled]');
+await p.fill('#spform [name=name]', 'Example Hosting');
+await p.fill('#spform [name=url]', 'javascript:alert(1)');
+await p.click('#spform button[type=submit]');
+await p.waitForFunction(() => /https/.test(document.querySelector('#spres')?.innerText || ''));
+check('sponsor link must be https', /only https/.test(await p.locator('#spres').innerText()));
+const png1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+fs.writeFileSync(`${outDir}/sp.png`, png1);
+await p.fill('#spform [name=url]', 'https://example.com/ivm');
+await p.fill('#spform [name=description]', 'Synthetic sponsor for the test');
+await p.setInputFiles('#spform [name=logo]', `${outDir}/sp.png`);
+await p.click('#spform button[type=submit]');
+await p.waitForFunction(() => /Saved/.test(document.querySelector('#spres')?.innerText || ''));
+const prev = p.locator('#sppreview a');
+check('sponsor preview links safely', (await prev.getAttribute('rel')) === 'noopener noreferrer nofollow sponsored' && (await prev.getAttribute('target')) === '_blank');
+check('sponsor logo served from this origin', (await p.locator('#sppreview img').getAttribute('src')).startsWith('/api/v1/sponsor/logo') && (await (await p.request.get(base + '/api/v1/sponsor/logo')).headers())['content-type'] === 'image/png');
+fs.unlinkSync(`${outDir}/sp.png`);
 await p.screenshot({ path: `${outDir}/settings-1280.png`, fullPage: true });
 
 // Alerts: wait for the real incident.
@@ -79,6 +101,7 @@ await p.screenshot({ path: `${outDir}/alerts-1280.png`, fullPage: true });
 await p.click('#bar nav [data-act="home"]');
 await p.waitForFunction(() => /Open alerts\s*1/.test(document.querySelector('#services')?.innerText || ''), null, { timeout: 20000 });
 check('home shows the open alert count from real incidents', true);
+check('home shows the enabled sponsor card', await p.waitForFunction(() => /Sponsored[\s\S]*Example Hosting/i.test(document.querySelector('#sponsorSlot')?.innerText || ''), null, { timeout: 10000 }).then(() => true, () => false), await p.evaluate(() => (document.querySelector('#sponsorSlot')?.outerHTML || 'missing').slice(0, 300)));
 check('no page errors (CSP-clean)', errors.length === 0, errors.join(' | '));
 await p.setViewportSize({ width: 390, height: 860 });
 await p.click('#bar nav [data-act="alerts"], #drop [data-act="alerts"]').catch(() => {});

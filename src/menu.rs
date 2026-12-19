@@ -66,7 +66,7 @@ pub fn run(config_path: &Path, lang: Option<Lang>) -> u8 {
     }
     loop {
         out(&format!("\n{}\n", tr(lang, "menu.title")));
-        for k in ["1", "2", "3", "4", "5", "6", "7", "8", "0"] {
+        for k in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "0"] {
             out(&format!("  {k}  {}\n", tr(lang, &format!("menu.{k}"))));
         }
         let Some(choice) = ask(tr(lang, "menu.choose"), Some("0")) else {
@@ -115,6 +115,8 @@ pub fn run(config_path: &Path, lang: Option<Lang>) -> u8 {
                 _ => exit::OK,
             },
             "8" => uninstall(lang),
+            "9" => health_and_version(config_path),
+            "10" => monitoring_menu(config_path, lang),
             _ => {
                 out(&format!("{}\n", tr(lang, "menu.invalid")));
                 continue;
@@ -685,6 +687,86 @@ pub fn web_disable(config_path: &Path) -> u8 {
     exit::OK
 }
 
+// ---------------------------------------------------------- health, version
+
+fn health_and_version(config_path: &Path) -> u8 {
+    out(&format!(
+        "IVM {} (AGPL-3.0) · {}\n",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::ARCH
+    ));
+    let cfg = match crate::config::Config::load(config_path) {
+        Ok(c) => c,
+        Err(e) => {
+            err(&crate::redact::redact(&e.to_string()));
+            return exit::CONFIG;
+        }
+    };
+    match crate::app::status(&cfg) {
+        Ok(s) => {
+            out(&crate::app::render_status_text(&s));
+            exit::OK
+        }
+        Err(e) => {
+            err(&crate::redact::redact(&e.to_string()));
+            e.exit_code()
+        }
+    }
+}
+
+// --------------------------------------------------------------- monitoring
+
+fn monitoring_menu(config_path: &Path, lang: Lang) -> u8 {
+    let mut cfg = match crate::config::Config::load(config_path) {
+        Ok(c) => c,
+        Err(e) => {
+            err(&crate::redact::redact(&e.to_string()));
+            return exit::CONFIG;
+        }
+    };
+    let cur = cfg.collection.host_interval_secs;
+    out(&format!(
+        "{}\n",
+        tr(lang, "mon.intro").replace("{cur}", &cur.to_string())
+    ));
+    let Some(v) = ask(tr(lang, "mon.ask"), Some(&cur.to_string())) else {
+        return exit::OK;
+    };
+    let Ok(secs) = v.trim().parse::<u64>() else {
+        err(tr(lang, "mon.invalid"));
+        return exit::CONFIG;
+    };
+    if !(2..=3600).contains(&secs) {
+        err(tr(lang, "mon.invalid"));
+        return exit::CONFIG;
+    }
+    if secs == cur {
+        return exit::OK;
+    }
+    cfg.collection.host_interval_secs = secs;
+    // Keep the deadline valid: at most half the interval, at least 10 ms.
+    let max_deadline = (secs * 1000 / 2).max(10);
+    if cfg.collection.host_deadline_ms >= secs * 1000 {
+        cfg.collection.host_deadline_ms = max_deadline.min(2_000);
+    }
+    match ops::write_config(config_path, &cfg) {
+        Ok(()) => {
+            out(&format!("{}\n", tr(lang, "mon.saved")));
+            if confirm(lang, tr(lang, "mon.restart")) {
+                return match ops::systemctl(&["restart", "ivm.service"]) {
+                    Ok(_) => exit::OK,
+                    Err(e) => {
+                        err(&e);
+                        exit::INTERNAL
+                    }
+                };
+            }
+            exit::OK
+        }
+        Err(e) => fail(&e),
+    }
+}
+
 // ----------------------------------------------------------------- service
 
 fn service_menu(lang: Lang) -> u8 {
@@ -699,6 +781,13 @@ fn service_menu(lang: Lang) -> u8 {
         }
         Some("4") => ops::systemctl(&["restart", "ivm.service"]),
         Some("5") => ops::journal(50),
+        Some("6") => ops::systemctl(&["enable", "ivm.service"]),
+        Some("7") => {
+            if !confirm(lang, "Disable automatic start at boot?") {
+                return exit::OK;
+            }
+            ops::systemctl(&["disable", "ivm.service"])
+        }
         _ => return exit::OK,
     };
     match r {

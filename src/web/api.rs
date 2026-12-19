@@ -250,6 +250,11 @@ pub fn router(state: AppState) -> Router {
             axum::routing::delete(super::alerts_api::windows_delete),
         )
         .route(
+            "/api/v1/sponsor",
+            get(super::sponsor_api::get).post(super::sponsor_api::set),
+        )
+        .route("/api/v1/sponsor/logo", get(super::sponsor_api::logo))
+        .route(
             "/api/v1/settings/alerts",
             get(super::alerts_api::profile_get).post(super::alerts_api::profile_set),
         )
@@ -532,6 +537,15 @@ async fn settings(State(st): State<AppState>, headers: HeaderMap) -> Response {
             "absolute_expires_at": info.absolute_end.to_rfc3339(),
         },
         "recovery": "sudo ivm auth reset",
+        "monitoring": {
+            "host_interval_secs": st.inner.cfg.collection.host_interval_secs,
+        },
+        "retention": [
+            { "what": "raw samples", "keep": "7 days" },
+            { "what": "5-minute rollups", "keep": "30 days" },
+            { "what": "hourly rollups", "keep": "365 days" },
+            { "what": "check, panel and configuration results", "keep": "30 days" },
+        ],
     }))
     .into_response()
 }
