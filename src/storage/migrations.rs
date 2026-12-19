@@ -359,4 +359,48 @@ ALTER TABLE panels ADD COLUMN spec TEXT;
 ALTER TABLE sub_configs ADD COLUMN name TEXT;
 "#,
     },
+    Migration {
+        version: 9,
+        name: "node_samples_and_feed_history",
+        sql: r#"
+-- rc.3: one row per node per successful panel read, for node history and
+-- incident inspection. Rates are bytes per second as the panel reports
+-- them; NULL means not reported (never zero). Node ids are the panel's own,
+-- scoped to the panel.
+CREATE TABLE node_samples (
+    panel_id INTEGER NOT NULL REFERENCES panels(id) ON DELETE CASCADE,
+    node_id TEXT NOT NULL,
+    ts_ms INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    down_bps REAL,
+    up_bps REAL,
+    cpu_pct REAL,
+    mem_used REAL,
+    mem_total REAL,
+    PRIMARY KEY (panel_id, node_id, ts_ms)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX node_samples_time ON node_samples(ts_ms);
+-- Existing history: every stored snapshot already lists its nodes.
+INSERT OR IGNORE INTO node_samples(panel_id, node_id, ts_ms, state, down_bps, up_bps, cpu_pct, mem_used, mem_total)
+SELECT r.panel_id, CAST(json_extract(n.value, '$.id') AS TEXT), r.ts_ms,
+       COALESCE(json_extract(n.value, '$.state'), 'unknown'),
+       json_extract(n.value, '$.down_bps'), json_extract(n.value, '$.up_bps'),
+       json_extract(n.value, '$.cpu_pct'), json_extract(n.value, '$.mem_used'),
+       json_extract(n.value, '$.mem_total')
+FROM panel_reads r, json_each(r.snapshot, '$.node_list') n
+WHERE r.ok = 1 AND r.snapshot IS NOT NULL AND json_valid(r.snapshot)
+  AND json_extract(n.value, '$.id') IS NOT NULL;
+
+-- Every subscription refresh attempt, for feed health over time.
+CREATE TABLE sub_fetches (
+    sub_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+    ts_ms INTEGER NOT NULL,
+    ok INTEGER NOT NULL CHECK (ok IN (0, 1)),
+    configs INTEGER,
+    parse_issues INTEGER,
+    error TEXT,
+    PRIMARY KEY (sub_id, ts_ms)
+) STRICT, WITHOUT ROWID;
+"#,
+    },
 ];

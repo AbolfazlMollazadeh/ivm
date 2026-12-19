@@ -466,3 +466,153 @@ pub async fn history(
     }))
     .into_response()
 }
+
+// ------------------------------------------------------------ node history
+
+/// The panel's nodes now (from the newest successful read) with a 24-hour
+/// download trend and availability from stored node samples.
+pub async fn nodes(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
+    use crate::panels::nodehist;
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    let now = UnixMillis::now().0;
+    let from = now - 86_400_000;
+    let r = st
+        .with_db(move |db| {
+            let c = db.connection();
+            let Some(p) = panels::list(c)?.into_iter().find(|p| p.id == id) else {
+                return Ok(None);
+            };
+            let last = panels::last_good(c, id)?;
+            let reads = nodehist::panel_failures(c, id, now - 3_600_000, now + 1)?;
+            let mut rows = Vec::new();
+            if let Some((ts, snap)) = &last {
+                for n in &snap.node_list {
+                    let s = nodehist::samples(c, id, &n.id, from - 8 * 86_400_000, now + 1)?;
+                    let ev = nodehist::events(&s, &[], from, now + 1);
+                    let stats = nodehist::stats(&s, from, now + 1, &ev);
+                    let open = ev.iter().rev().find(|e| e.end_ms.is_none()).map(|e| e.kind);
+                    let latest = ev
+                        .iter()
+                        .rev()
+                        .find(|e| e.kind != "panel_unreachable")
+                        .cloned();
+                    rows.push(json!({
+                        "id": n.id,
+                        "name": n.name,
+                        "state": n.state,
+                        "message": n.message,
+                        "down_bps": n.down_bps,
+                        "up_bps": n.up_bps,
+                        "cpu_pct": n.cpu_pct,
+                        "observed_ms": ts,
+                        "trend": nodehist::trend(&s, from, now + 1, 48),
+                        "availability_24h": stats.availability_pct,
+                        "coverage_24h": stats.coverage_pct,
+                        "samples_24h": stats.samples,
+                        "last_online_ms": stats.last_online_ms,
+                        "open_event": open,
+                        "latest_event": latest,
+                    }));
+                }
+            }
+            let panel_ok = reads.last().map(|r| r.1);
+            Ok::<_, rusqlite::Error>(Some((p, last.map(|l| l.0), rows, panel_ok)))
+        })
+        .await;
+    match r {
+        Some(Ok(Some((p, observed, rows, panel_ok)))) => Json(json!({
+            "panel": { "id": p.id, "name": p.name, "kind": p.kind, "kind_label": p.kind.label(), "enabled": p.enabled },
+            "panel_ok": panel_ok,
+            "observed_ms": observed,
+            "nodes": rows,
+        }))
+        .into_response(),
+        Some(Ok(None)) => err(StatusCode::NOT_FOUND, "not_found"),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct WindowQ {
+    from: Option<i64>,
+    to: Option<i64>,
+}
+
+/// One node over a window: chart buckets (gaps kept), events with their
+/// raw observation times, and summary statistics.
+pub async fn node_history(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path((id, node)): Path<(i64, String)>,
+    Query(q): Query<WindowQ>,
+) -> Response {
+    use crate::panels::nodehist;
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    if node.len() > 128 {
+        return err(StatusCode::BAD_REQUEST, "invalid_node");
+    }
+    let now = UnixMillis::now().0;
+    let to = q.to.unwrap_or(now).min(now + 60_000);
+    let from = q.from.unwrap_or(to - 86_400_000);
+    if to - from < 3_600_000 || to - from > 31 * 86_400_000 {
+        return err(StatusCode::BAD_REQUEST, "invalid_window");
+    }
+    let r = st
+        .with_db(move |db| {
+            let c = db.connection();
+            let Some(p) = panels::list(c)?.into_iter().find(|p| p.id == id) else {
+                return Ok(None);
+            };
+            let s = nodehist::samples(c, id, &node, from - 8 * 86_400_000, to)?;
+            let reads = nodehist::panel_failures(c, id, from, to)?;
+            let info = panels::last_good(c, id)?
+                .and_then(|(_, snap)| snap.node_list.into_iter().find(|n| n.id == node));
+            Ok::<_, rusqlite::Error>(Some((p, s, reads, info, node)))
+        })
+        .await;
+    let (p, s, reads, info, node) = match r {
+        Some(Ok(Some(x))) => x,
+        Some(Ok(None)) => return err(StatusCode::NOT_FOUND, "not_found"),
+        _ => return err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    };
+    if info.is_none() && !s.iter().any(|x| x.ts >= from) {
+        return err(StatusCode::NOT_FOUND, "not_found");
+    }
+    let ev = nodehist::events(&s, &reads, from, to);
+    let stats = nodehist::stats(&s, from, to, &ev);
+    let width = nodehist::bucket_ms(to - from, stats.precision_ms.unwrap_or(60_000));
+    let buckets = nodehist::buckets(&s, from, to, width, true);
+    // The latest observation overall (even before the window) for "now".
+    let last = s
+        .last()
+        .map(|x| json!({ "ts": x.ts, "state": x.state, "down_bps": x.down, "up_bps": x.up }));
+    Json(json!({
+        "panel": { "id": p.id, "name": p.name, "kind_label": p.kind.label() },
+        "node": info.map(|n| json!({ "id": n.id, "name": n.name, "state": n.state, "message": n.message,
+            "core_version": n.core_version, "node_version": n.node_version, "cpu_pct": n.cpu_pct,
+            "mem_used": n.mem_used, "mem_total": n.mem_total, "uptime_s": n.uptime_s }))
+            .unwrap_or_else(|| json!({ "id": node, "name": node, "state": "unknown" })),
+        "from": from,
+        "to": to,
+        "now": now,
+        "bucket_ms": width,
+        "buckets": buckets,
+        "events": ev,
+        "stats": stats,
+        "last": last,
+        "thresholds": {
+            "drop_ratio": nodehist::DROP_RATIO, "recover_ratio": nodehist::RECOVER_RATIO,
+            "min_drop_mbps": nodehist::MIN_DROP_BPS / nodehist::MBPS,
+            "persist_samples": nodehist::PERSIST_SAMPLES, "persist_ms": nodehist::PERSIST_MS,
+        },
+    }))
+    .into_response()
+}

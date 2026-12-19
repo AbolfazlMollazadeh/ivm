@@ -23,7 +23,7 @@ use crate::secrets::{MasterKey, SecretStore};
 use crate::storage::Db;
 use parse::ProxyConfig;
 
-pub const RETENTION_MS: i64 = 30 * 86_400_000;
+pub const RETENTION_MS: i64 = 31 * 86_400_000;
 pub const SETTING_DESTINATION: &str = "test_destination";
 pub const SETTING_ALLOW_PRIVATE: &str = "allow_private";
 
@@ -390,6 +390,10 @@ pub fn reconcile(
         "UPDATE subscriptions SET last_fetch_ms = ?2, last_ok_ms = ?2, last_error = NULL, last_format = ?3, parse_issues = ?4, duplicates = ?5 WHERE id = ?1",
         params![sub, now.0, parsed.format, parsed.issues.len() as i64, parsed.duplicates as i64],
     )?;
+    tx.execute(
+        "INSERT OR REPLACE INTO sub_fetches(sub_id, ts_ms, ok, configs, parse_issues, error) VALUES (?1, ?2, 1, ?3, ?4, NULL)",
+        params![sub, now.0, present.len() as i64, parsed.issues.len() as i64],
+    )?;
     tx.commit()?;
     Ok(rec)
 }
@@ -402,6 +406,10 @@ pub fn record_fetch_error(
 ) -> rusqlite::Result<()> {
     c.execute(
         "UPDATE subscriptions SET last_fetch_ms = ?2, last_error = ?3 WHERE id = ?1",
+        params![sub, now.0, crate::redact::redact(err).into_owned()],
+    )?;
+    c.execute(
+        "INSERT OR REPLACE INTO sub_fetches(sub_id, ts_ms, ok, configs, parse_issues, error) VALUES (?1, ?2, 0, NULL, NULL, ?3)",
         params![sub, now.0, crate::redact::redact(err).into_owned()],
     )?;
     Ok(())
@@ -640,6 +648,10 @@ pub fn health(c: &Connection, config: &str, now: i64, window_ms: i64) -> rusqlit
 pub fn prune(c: &Connection, now: UnixMillis) -> rusqlite::Result<()> {
     c.execute(
         "DELETE FROM config_tests WHERE ts_ms < ?1",
+        [now.0 - RETENTION_MS],
+    )?;
+    c.execute(
+        "DELETE FROM sub_fetches WHERE ts_ms < ?1",
         [now.0 - RETENTION_MS],
     )?;
     let gone: Vec<String> = {

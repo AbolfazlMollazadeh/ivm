@@ -10,6 +10,7 @@ pub mod fastapi;
 pub mod generic;
 pub mod http;
 pub mod marzban;
+pub mod nodehist;
 pub mod tokenapi;
 pub mod xui;
 
@@ -910,6 +911,23 @@ pub fn record(
             "UPDATE panels SET verified_version = COALESCE(?2, verified_version) WHERE id = ?1",
             params![panel, s.version],
         )?;
+        let mut st = conn.prepare_cached(
+            "INSERT OR REPLACE INTO node_samples(panel_id, node_id, ts_ms, state, down_bps, up_bps, cpu_pct, mem_used, mem_total)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        )?;
+        for n in &s.node_list {
+            st.execute(params![
+                panel,
+                n.id,
+                ts.0,
+                n.state,
+                n.down_bps.map(|v| v as f64),
+                n.up_bps.map(|v| v as f64),
+                n.cpu_pct,
+                n.mem_used.map(|v| v as f64),
+                n.mem_total.map(|v| v as f64)
+            ])?;
+        }
     }
     Ok(())
 }
@@ -1142,12 +1160,15 @@ pub fn node_history(points: &[HistoryPoint]) -> Vec<NodeHistory> {
     map
 }
 
-/// Keep 30 days of read records.
+/// Keep 31 days of read records and node samples (30 full days to inspect).
 pub fn prune(conn: &Connection, now: UnixMillis) -> Result<usize, rusqlite::Error> {
-    conn.execute(
+    Ok(conn.execute(
         "DELETE FROM panel_reads WHERE ts_ms < ?1",
-        [now.0 - 30 * 86_400_000],
-    )
+        [now.0 - 31 * 86_400_000],
+    )? + conn.execute(
+        "DELETE FROM node_samples WHERE ts_ms < ?1",
+        [now.0 - 31 * 86_400_000],
+    )?)
 }
 
 // ------------------------------------------------------------------ runner

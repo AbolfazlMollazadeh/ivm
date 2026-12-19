@@ -85,6 +85,8 @@ fn rule_name(rule: &str, lang: Lang) -> &'static str {
         ("packet_loss", Lang::En) => "Packet loss",
         ("packet_loss", Lang::Fa) => "گم شدن بسته‌ها",
         ("node_down", Lang::En) => "Node disconnected",
+        ("node_traffic", Lang::En) => "Node traffic drop",
+        ("node_traffic", Lang::Fa) => "افت ترافیک نود",
         ("node_down", Lang::Fa) => "قطع ارتباط نود",
         ("nodes_multi", Lang::En) => "Several nodes down",
         ("nodes_multi", Lang::Fa) => "قطعی هم‌زمان نودها",
@@ -118,6 +120,10 @@ fn headline(rule: &str, kind: &str, lang: Lang) -> String {
     if kind == "recover" {
         return match rule {
             "node_down" => t("🟢 Node is back online", "🟢 نود دوباره متصل شد"),
+            "node_traffic" => t(
+                "🟢 Node traffic is back to normal",
+                "🟢 ترافیک نود به حالت عادی برگشت",
+            ),
             "nodes_multi" => t("🟢 Nodes are back online", "🟢 نودها دوباره متصل شدند"),
             "panel_read" => t("🟢 Panel connection restored", "🟢 ارتباط با پنل برقرار شد"),
             "check_failure" => t(
@@ -148,6 +154,7 @@ fn headline(rule: &str, kind: &str, lang: Lang) -> String {
         "packet_loss" => t("🟠 Packet loss detected", "🟠 بسته‌ها در مسیر گم می‌شوند"),
         "panel_read" => t("🔴 Panel connection lost", "🔴 ارتباط با پنل قطع شد"),
         "node_down" => t("🔴 Node disconnected", "🔴 ارتباط نود قطع شد"),
+        "node_traffic" => t("📉 Node traffic dropped", "📉 ترافیک نود افت کرد"),
         "nodes_multi" => t("🚨 Several nodes are down", "🚨 چند نود هم‌زمان قطع شده‌اند"),
         "subscription_refresh" => t(
             "🟠 Subscription refresh failing",
@@ -179,6 +186,12 @@ fn advice(rule: &str, lang: Lang) -> Option<&'static str> {
         "check_failure" | "packet_loss" => "Check the network path and the destination.",
         "panel_read" if fa => "در صفحه پنل‌ها، علت و راه‌حل را ببینید.",
         "panel_read" => "Open the VPN Panels page to see the cause.",
+        "node_traffic" if fa => {
+            "تعداد کاربران آنلاین و بررسی‌های خود نود را مقایسه کنید. افت ترافیک به‌تنهایی نشانه محدودسازی نیست."
+        }
+        "node_traffic" => {
+            "Compare online users and the node's own checks. A traffic drop alone does not show throttling."
+        }
         "node_down" if fa => "سرور نود و اتصال آن به پنل را بررسی کنید.",
         "node_down" => "Check the node server and its link to the panel.",
         "nodes_multi" if fa => "قطعی هم‌زمان معمولاً به سرور پنل یا مسیر مشترک شبکه برمی‌گردد.",

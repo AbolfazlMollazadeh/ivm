@@ -458,6 +458,51 @@ pub fn evaluate(
                 verdict,
             });
         }
+        // Sustained download drops per node (same detector as the node
+        // page). Only while the panel answers; a drop alone never claims
+        // throttling.
+        for n in &newest.node_list {
+            use crate::panels::nodehist;
+            let s = nodehist::samples(c, pn.id, &n.id, now - 8 * 86_400_000, now + 1)?;
+            let ev = nodehist::traffic_events(&s, now - 6 * 3_600_000);
+            let verdict = match ev.last() {
+                Some(e) if e.end_ms.is_none() => {
+                    let b = e.baseline.map(|b| b.bps).unwrap_or(0.0) / nodehist::MBPS;
+                    let v = e.value_bps.unwrap_or(0.0) / nodehist::MBPS;
+                    Verdict::Bad(Evidence {
+                        value: Some(v),
+                        unit: "Mbps".into(),
+                        threshold: format!("usual {b:.0} Mbps"),
+                        window_s: nodehist::PERSIST_MS / 1000,
+                        observations: s.len(),
+                        coverage_pct: None,
+                        detail: format!(
+                            "download fell from a usual {b:.0} Mbps to {v:.0} Mbps ({:.0}%)",
+                            e.change_pct.unwrap_or(0.0)
+                        ),
+                        next_check: "Compare with online users and the node's own checks. Low demand, missing telemetry or a connectivity problem can all lower traffic.".into(),
+                    })
+                }
+                Some(_) => Verdict::Good(simple(
+                    "download is back to its usual rate".into(),
+                    "",
+                    s.len(),
+                )),
+                None if nodehist::baseline(&s, now).is_some() => Verdict::Good(simple(
+                    "download within its usual range".into(),
+                    "",
+                    s.len(),
+                )),
+                None => Verdict::Unknown,
+            };
+            out.push(Signal {
+                key: format!("nodetraffic:{observer}:{}:{}", pn.id, n.id),
+                rule: "node_traffic",
+                resource: format!("Node {} · {}", n.name, pn.name),
+                severity: "warning",
+                verdict,
+            });
+        }
         let verdict = if down.len() >= 2 {
             Verdict::Bad(simple(
                 format!("{} nodes offline: {}", down.len(), down.join(", ")),
