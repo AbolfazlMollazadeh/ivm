@@ -58,14 +58,13 @@ resetPin('01258947');
   const cookies = await ctx.cookies();
   const c = cookies.find((x) => x.name === '__Host-ivm_session');
   check('session cookie is HttpOnly, Secure, SameSite=Strict', c && c.httpOnly && c.secure && c.sameSite === 'Strict');
-  // Management console keeps the existing settings and recovery text.
-  await p.goto(base + '/manage');
-  await p.waitForSelector('#app-view:not([hidden])', { timeout: 8000 });
-  await p.click('#nav a[data-page="settings"]');
-  await p.waitForSelector('text=sudo ivm auth reset');
-  await shot(p, 'manage-settings-desktop');
+  // Settings keep the access-recovery text.
+  await p.click('#bar nav [data-act="settings"]');
+  await p.waitForSelector('#sysinfo dl');
+  check('settings show the access-recovery command', /ivm auth reset/.test(await p.locator('#sysinfo').innerText()));
+  await shot(p, 'settings-desktop');
   check('no page errors (CSP-clean)', errors.length === 0, errors.join(' | '));
-  await p.click('#logout');
+  await p.click('#bar .tools [data-act=logout]');
   await p.waitForURL(base + '/login');
   check('logout returns to the sign-in page', true);
   await ctx.close();

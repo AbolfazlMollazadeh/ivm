@@ -215,6 +215,7 @@ dialog{border-radius:16px;padding:26px}
 #drop .tab.sel{background:var(--soft);border-radius:7px}
 #drop .tab.unread:before{top:14px;left:28px}
 .topwrap [data-act=more]{display:flex}
+.topwrap .tools [data-act=logout]{display:none}
 .topwrap{height:68px}
 .heroContent{padding-inline:30px}
 .stats .stat{padding-inline:22px}
@@ -361,7 +362,8 @@ main{padding-inline:max(env(safe-area-inset-left),0px) max(env(safe-area-inset-r
 #panelsView .grid,#panelsView{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:var(--gap)}
 #panelsView>*,#panelsView .grid>*{grid-column:span 12;min-width:0}
 #panelsView .grid>.half{grid-column:span 6}
-#subsView{display:grid;gap:var(--gap)}
+#subsView{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--gap)}
+#subsView>*,#subsView>.full{grid-column:1/-1;min-width:0}
 .pagehead{display:grid;gap:6px;margin:4px 0 2px}
 .pagehead.between,.pagehead .between{display:flex;flex-wrap:wrap;gap:10px}
 .pagehead h1{margin:0}

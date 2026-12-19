@@ -58,7 +58,7 @@ function mountFrame(){
  root.classList.toggle('noMotion',!prefs.motion);
  document.querySelector('[name=theme-color]').content=prefs.mode==='dark'?'#090a0c':'#f4f4f5';
  document.title='IVM | '+names()[route];
- by('bar').innerHTML=`<div class="topwrap"><button data-act="home" aria-label="IVM home">${brand}</button><nav aria-label="Main">${ROUTES.map(k=>nav(k)).join('')}</nav><div class="flex tools"><button id="mode" data-act="details">${pill(state())}</button>${tool('bot',botLogo,'Telegram Bot')}${tool('theme',ico(prefs.mode==='dark'?'sun':'moon'),'Switch theme')}${tool('more',ico('menu'),'Menu')}</div></div><div id="drop" hidden><nav aria-label="Main menu">${ROUTES.slice(0,6).map(k=>nav(k)).join('')}<button class="tab" data-act="bot">${ico('telegram')}Telegram Bot</button>${nav('settings')}<button class="tab" data-act="logout">${ico('exit')}Sign out</button></nav></div>`;
+ by('bar').innerHTML=`<div class="topwrap"><button data-act="home" aria-label="IVM home">${brand}</button><nav aria-label="Main">${ROUTES.map(k=>nav(k)).join('')}</nav><div class="flex tools"><button id="mode" data-act="details">${pill(state())}</button>${tool('bot',botLogo,'Telegram Bot')}${tool('theme',ico(prefs.mode==='dark'?'sun':'moon'),'Switch theme')}${tool('logout',ico('exit'),'Sign out')}${tool('more',ico('menu'),'Menu')}</div></div><div id="drop" hidden><nav aria-label="Main menu">${ROUTES.slice(0,6).map(k=>nav(k)).join('')}<button class="tab" data-act="bot">${ico('telegram')}Telegram Bot</button>${nav('settings')}<button class="tab" data-act="logout">${ico('exit')}Sign out</button></nav></div>`;
  by('bar').querySelector('[data-act=more]').setAttribute('aria-expanded','false');
  by('foot').innerHTML=`<button class="update" data-act="details">${ico('clock')}${'Last sample'} <bdi id="timeStamp"></bdi></button><button data-act="pause">${ico(paused?'play':'pause')}${paused?'Resume display':'Pause display'}</button>`;
  last='';
@@ -79,7 +79,6 @@ const noData=()=>`<p class="note">${'No data received'}</p>`;
 function serviceRate(arr){if(!arr?.length||!fresh())return '—';let n=arr.filter(x=>x.status==='ok').length;return `<bdi class="rate ${n===arr.length?'mint':'gold'}">${n} <span class="dim">/ ${arr.length}</span></bdi>`}
 const toggled=val=>`<span class="sw ${val?'on':''}" aria-hidden="true"></span>`;
 function config(){return `<section class="card half"><h2>${names().settings}</h2>${row('theme','sun','Dark mode','',toggled(prefs.mode==='dark'))}${row('motion','ping','Motion',media.matches?'System reduced motion enabled':'',toggled(motion()))}${row('details','info','Connection details','')}</section>`}
-function botCard(){return `<section class="card half"><div class="flex gold">${botLogo}<h2>${names().bot}</h2></div><p class="panelText note">${'Inspect the server, network and alerts with bot commands.'}</p><button class="primary" data-act="bot">${'Open bot'}</button></section>`}
 function probeCard(){return `<section class="card half"><h2>${'Browser connection test'}</h2><p class="note">${'HTTP round trip from this browser to this page’s host. Separate from server probes.'}</p><div class="controls"><button class="primary" data-act="probe">${'Test connection'}</button><bdi id="result" role="status">—</bdi></div></section>`}
 function render(animate=false){
  mountFrame();const n=names();const recent=card('Events','eventList','half'),services=card('Service health','services','four services');
@@ -92,7 +91,7 @@ function render(animate=false){
  if(route==='panels')out='<div class="full" id="panelsView"></div>';
  if(route==='subs')out='<div class="full" id="subsView"></div>';
  if(route==='alerts')out='<section class="card full ivmx" id="incList" aria-live="polite"></section>'+recent+'<section class="card half ivmx" id="deliv"></section><section class="card half ivmx" id="maint"></section>';
- if(route==='settings')out=config()+'<section class="card half ivmx" id="tgSetup"></section><section class="card half ivmx" id="thresholds"></section><section class="card half ivmx" id="sponsor"></section><section class="card half ivmx" id="sysinfo"></section>'+botCard();
+ if(route==='settings')out=config()+'<section class="card half ivmx" id="tgSetup"></section><section class="card half ivmx" id="thresholds"></section><section class="card half ivmx" id="sponsor"></section><section class="card half ivmx" id="sysinfo"></section>';
  by('view').dataset.page=route;by('view').innerHTML=(['home','panels','subs'].includes(route)?'':'<h1>'+n[route]+'</h1>')+out;
  if(animate&&motion())by('view').animate([{opacity:.4,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:270,easing:'ease-out'});
  painted={};originData=null;animationEnd=0;update();wireGraph();draw(1);drawGlobe();start();

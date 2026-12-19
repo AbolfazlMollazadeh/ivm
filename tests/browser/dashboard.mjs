@@ -56,7 +56,7 @@ async function signedIn(viewport) {
   await p.screenshot({ path: `${outDir}/dashboard-bot-1440.png` });
   await p.keyboard.press('Escape');
   // Sign out from the header menu.
-  check('manage checks link in the header', (await p.locator('#bar .tools a[href="manage"]').count()) === 1);
+  check('header navigation lists every page', (await p.locator('#bar .topwrap nav [data-act]').count()) === 7);
   await p.click('#bar .tools [data-act="logout"]');
   await p.waitForURL(base + '/login', { timeout: 8000 });
   check('sign out from the header menu returns to sign-in', true);

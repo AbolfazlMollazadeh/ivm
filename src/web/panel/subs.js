@@ -24,7 +24,7 @@ function status(h,paused,testing){
   return ['unknown','Inconclusive','degraded'];
 }
 const pill=([c,l])=>`<span class="pill ${c}"><i class="dot ${c==='isok'?'go':''}"></i>${esc(l)}</span>`;
-let csrf='',data=null,timer=0,busy=false,adding=false,destOpen=false,open=null;
+let notice='',csrf='',data=null,timer=0,busy=false,adding=false,destOpen=false,open=null;
 const testing=new Set();
 const filt={q:'',sub:'',proto:'',cc:'',st:'',sort:'default'};
 async function token(){if(csrf)return csrf;const r=await fetch('api/v1/session',{credentials:'same-origin',cache:'no-store'});if(r.status===401){document.dispatchEvent(new CustomEvent('ivm-session-expired'));throw new Error('signed out')}csrf=(await r.json()).csrf||'';return csrf}
@@ -95,12 +95,16 @@ function addForm(){
   </form><div id="sresult" role="status" aria-live="polite"></div></section>`;
 }
 function opts(list,cur){return list.map(([v,l])=>`<option value="${esc(v)}" ${String(cur)===String(v)?'selected':''}>${esc(l)}</option>`).join('')}
-function draw(){
+let pending=false;
+// A redraw while the operator types in a form would discard the input.
+function draw(force){
   const el=by('subsView');if(!el)return;
+  if(!force&&document.activeElement?.closest('#subsView form')){pending=true;return}
+  pending=false;
   if(!data){el.innerHTML='<h1>Subscriptions</h1><section class="card full"><p class="note">Loading…</p></section>';return}
   const all=rows(),list=shown();
   const head=`<div class="between pagehead"><h1>Subscriptions</h1><div class="controls"><button class="primary" data-sact="add">+ Add Subscription</button>${all.length?'<button class="secondary" data-sact="testall">Test All</button>':''}</div></div>`;
-  if(!data.subscriptions.length){el.innerHTML=head+(adding?addForm():'')+`<section class="card full empty"><h2>No subscription yet</h2><p class="note">Add a subscription URL or paste configurations. IVM tests each one automatically through the connection and shows which work.</p></section>`;return}
+  if(!data.subscriptions.length){el.innerHTML=head+(adding?addForm():notice)+`<section class="card full empty"><h2>No subscription yet</h2><p class="note">Add a subscription URL or paste configurations. IVM tests each one automatically through the connection and shows which work.</p>${destLine()}</section>`;return}
   const protos=[...new Set(all.map(r=>r.cfg.family))].map(f=>[f,protoOf({cfg:{family:f}})]),ccs=[...new Set(all.map(r=>r.cfg.country).filter(Boolean))];
   const filters=`<div class="filters"><input type="search" name="q" placeholder="Search" value="${esc(filt.q)}" aria-label="Search configurations">
     <select name="sub" aria-label="Subscription"><option value="">All subscriptions</option>${opts(data.subscriptions.map(x=>[x.subscription.id,x.subscription.name]),filt.sub)}</select>
@@ -109,7 +113,7 @@ function draw(){
     <select name="st" aria-label="Status"><option value="">All states</option>${opts([['working','Working'],['failed','Failed'],['degraded','Degraded'],['waiting','Waiting'],['unsupported','Unsupported'],['paused','Paused']],filt.st)}</select>
     <select name="sort" aria-label="Sort">${opts([['default','Default order'],['fast','Fastest first'],['slow','Slowest first'],['failed','Failed first']],filt.sort)}</select></div>`;
   const y=window.scrollY;
-  el.innerHTML=head+(adding?addForm():'')+`<section class="card full">${kpis(all)}${destLine()}</section>
+  el.innerHTML=head+(adding?addForm():notice)+`<section class="card full">${kpis(all)}${destLine()}</section>
   <section class="card full"><div class="between cardHead"><h2>Configurations</h2><span class="dim">${list.length} of ${all.length}</span></div>${filters}<div class="clist">${list.map(cfgCard).join('')||'<p class="note">No configuration matches.</p>'}</div>
   ${!data.engine.installed?'<p class="note ivm-warn">The test engine is not installed, so VLESS, VMess, Trojan, Shadowsocks, SOCKS5 and HTTP configurations cannot be tested.</p>':''}</section>
   <section class="card full"><h2>Sources</h2><div class="mlist">${sources()}</div></section>`;
@@ -117,7 +121,7 @@ function draw(){
 }
 async function refresh(){
   clearTimeout(timer);if(!by('subsView'))return;
-  try{const r=await api('GET','api/v1/subscriptions');if(r.status===200){data=r.body;if(!document.activeElement?.closest('#subsView form,#subsView .filters'))draw()}}catch{}
+  try{const r=await api('GET','api/v1/subscriptions');if(r.status===200){data=r.body;if(!document.activeElement?.closest('#subsView .filters'))draw()}}catch{}
   timer=setTimeout(refresh,20000);
 }
 async function testOne(id){testing.add(id);draw();try{await api('POST',`api/v1/configs/${encodeURIComponent(id)}/test`)}finally{testing.delete(id)}}
@@ -139,7 +143,7 @@ document.addEventListener('submit',async e=>{
     try{
       const paste=f.src.value==='paste';
       const r=await api('POST','api/v1/subscriptions',{url:paste?'':f.url.value.trim(),content:paste?f.content.value:null,name:f.name.value.trim()||null,interval_s:+f.interval_s.value,test_interval_s:+f.test_interval_s.value,approve:true});
-      if(r.status===201){adding=false;busy=false;await refresh();testAll();return}
+      if(r.status===201){const x=r.body;notice=`<p class="note" id="sresult" role="status"><span class="pill isok"><i class="dot go"></i>Added</span> ${x.configs} configuration(s) (${esc(x.format)})${x.duplicates?`, ${x.duplicates} duplicate(s) merged`:''}${x.issues?.length?`, ${x.issues.length} line(s) could not be parsed`:''}. Testing now…</p>`;adding=false;busy=false;document.activeElement?.blur();await refresh();draw(true);testAll();return}
       by('sresult').innerHTML=`<p class="note ivm-warn">${esc(r.body.message||r.body.error||'Not added.')}</p>`;
     }catch(err){by('sresult').innerHTML=`<p class="note ivm-warn">${esc(err.message)}</p>`}finally{busy=false;b.disabled=false}
   }else if(e.target.id==='dform'){
@@ -148,18 +152,18 @@ document.addEventListener('submit',async e=>{
     else if(m==='custom')r=await api('POST','api/v1/settings/test-destination',{url:f.url.value.trim(),expect_status:+f.status.value||200,marker:f.marker.value.trim()||null,echo_nonce:f.echo.checked,approve:true});
     else r=await api('POST','api/v1/settings/test-destination',{preset:m,approve:true});
     if(r.status!==200){f.insertAdjacentHTML('beforeend',`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`);return}
-    destOpen=false;refresh();
+    destOpen=false;document.activeElement?.blur();refresh();
   }
 });
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-sact]');if(!b||!b.closest('#subsView'))return;const act=b.dataset.sact;
-  if(act==='add'){adding=true;draw();by('sform')?.url?.focus();return}
-  if(act==='cancel'){adding=false;draw();return}
-  if(act==='dest'){destOpen=!destOpen;draw();return}
+  if(act==='add'){adding=true;notice='';draw(true);by('sform')?.url?.focus();return}
+  if(act==='cancel'){adding=false;draw(true);return}
+  if(act==='dest'){destOpen=!destOpen;draw(true);return}
   if(act==='testall')return testAll();
-  if(act==='cleardest'){await api('DELETE','api/v1/settings/test-destination');destOpen=false;return refresh()}
+  if(act==='cleardest'){await api('DELETE','api/v1/settings/test-destination');destOpen=false;b.blur();return refresh()}
   const cid=b.closest('[data-cid]')?.dataset.cid;
-  if(act==='open'){open=open===cid?null:cid;draw();return}
+  if(act==='open'){open=open===cid?null:cid;draw(true);return}
   if(act==='test'&&cid){await testOne(cid);return refresh()}
   const id=b.closest('[data-sid]')?.dataset.sid;if(!id)return;
   if(act==='remove'){if(!confirm('Remove this subscription and its test history from IVM?'))return;await api('DELETE','api/v1/subscriptions/'+encodeURIComponent(id))}
@@ -167,6 +171,7 @@ document.addEventListener('click',async e=>{
   else await api('POST',`api/v1/subscriptions/${encodeURIComponent(id)}/${act}`);
   refresh();
 });
+document.addEventListener('focusout',()=>setTimeout(()=>{if(pending&&!document.activeElement?.closest('#subsView form'))draw()},0));
 document.addEventListener('ivm-render',e=>{if(e.detail!=='subs'){clearTimeout(timer);return}adding=false;destOpen=false;draw();refresh()});
 // The dashboard may render this page before this script loads.
 if(by('subsView')){draw();refresh()}

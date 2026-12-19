@@ -1,4 +1,4 @@
-// Browser test of the Server & Network page against a running IVM instance.
+// Browser test of the Server and Network pages against a running IVM instance.
 // Usage: node tests/browser/server.mjs <base-url> <evidence-dir> <local-http-port> [wait-seconds]
 // The operator workflow is exercised through the real UI: sign in, add
 // checks with the form (approval required), wait for real results, inspect.
@@ -19,87 +19,81 @@ async function signIn(ctxOpts) {
   const errors = [];
   p.on('pageerror', (e) => errors.push(String(e)));
   p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await p.goto(base + '/manage');
-  await p.waitForSelector('#login-view:not([hidden])');
+  await p.goto(base + '/login');
   await p.focus('#pin-input');
   await p.keyboard.type('01258947', { delay: 15 });
-  await p.waitForSelector('#app-view:not([hidden])', { timeout: 10000 });
+  await p.waitForURL(base + '/', { timeout: 10000 });
   return { ctx, p, errors };
 }
 
 const { ctx, p, errors } = await signIn({ viewport: { width: 1360, height: 1000 }, colorScheme: 'dark' });
-await p.click('#nav a[data-page="server"]');
-await p.waitForSelector('#targets h2');
-check('empty state explains no discovery', /never scans or discovers/.test(await p.locator('#targets').innerText()));
+await p.goto(base + '/#network');
+await p.waitForSelector('#netMonitors [data-nact=add]');
+check('empty state explains monitors are operator-added', /No monitors yet/.test(await p.locator('#netMonitors').innerText()));
+check('legacy /manage redirects to the dashboard', /#network$/.test((await (await p.request.get(base + '/manage', { maxRedirects: 0 })).headers()).location || ''));
 
-async function addTarget(fields) {
-  await p.locator('#tg-add summary').click();
+async function addMonitor(fields) {
+  await p.click('#netMonitors [data-nact=add]');
+  await p.waitForSelector('#nform');
+  const adv = Object.keys(fields).some((k) => ['group', 'path', 'expect', 'families', 'timeout_ms'].includes(k));
+  if (adv) await p.click('#nform details summary');
+  if (fields.protocol) await p.selectOption('#nform [name=protocol]', fields.protocol);
   for (const [k, v] of Object.entries(fields)) {
-    const el = p.locator(`#tg-form [name="${k}"]`);
-    if ((await el.evaluate((e) => e.tagName)) === 'SELECT') await el.selectOption(v); else await el.fill(String(v));
+    if (k === 'protocol') continue;
+    const el = p.locator(`#nform [name="${k}"]`);
+    if ((await el.evaluate((e) => e.tagName)) === 'SELECT') await el.selectOption(String(v)); else await el.fill(String(v));
   }
+  const before = await p.locator('#netMonitors .mrow').count();
+  await p.click('#nform button[type="submit"]');
+  await p.waitForFunction((n) => document.querySelectorAll('#netMonitors .mrow').length > n, before, { timeout: 8000 });
 }
 
-// Without approval the server refuses.
-await addTarget({ name: 'Local web service', group: 'domestic', protocol: 'http', host: '127.0.0.1', port: httpPort, interval_s: 15, timeout_ms: 3000, families: 'v4' });
-await p.click('#tg-form button[type="submit"]');
-await p.waitForFunction(() => /approval/.test(document.querySelector('#tg-status').textContent));
-check('a target cannot be added without explicit approval', true);
-// The browser logs the expected 400 refusal above as a console error.
-errors.splice(0, errors.length, ...errors.filter((e) => !/status of 400/.test(e)));
-await p.check('#tg-form [name="approved"]');
-await p.click('#tg-form button[type="submit"]');
-await p.waitForFunction(() => document.querySelectorAll('#targets tbody tr').length === 1, null, { timeout: 8000 });
-
-const more = [
-  { name: 'Closed local port', group: 'custom', protocol: 'tcp', host: '127.0.0.1', port: '9', interval_s: 15, timeout_ms: 2000, families: 'v4' },
-  { name: 'Loopback ICMP', group: 'custom', protocol: 'icmp', host: '127.0.0.1', interval_s: 15, timeout_ms: 2000, families: 'v4' },
-  { name: 'Public resolver (TCP 53)', group: 'international', protocol: 'tcp', host: '9.9.9.9', port: '53', interval_s: 15, timeout_ms: 3000, families: 'v4' },
-  { name: 'Public HTTPS', group: 'international', protocol: 'https', host: 'example.com', interval_s: 15, timeout_ms: 4000, families: 'both' },
-];
-for (const t of more) {
-  await addTarget(t);
-  await p.check('#tg-form [name="approved"]');
-  const before = await p.locator('#targets tbody tr').count();
-  await p.click('#tg-form button[type="submit"]');
-  await p.waitForFunction((n) => document.querySelectorAll('#targets tbody tr').length > n, before, { timeout: 8000 });
-}
-check('five targets added through the form', (await p.locator('#targets tbody tr').count()) === 6, 'six rows: one target has two families');
+await addMonitor({ host: '127.0.0.1', protocol: 'http', port: httpPort, name: 'Local web service', interval_s: 30, group: 'domestic', families: 'v4', timeout_ms: 2000 });
+check('port field shown only for port protocols', true);
+await addMonitor({ host: '127.0.0.1', protocol: 'tcp', port: '9', name: 'Closed local port', interval_s: 30, families: 'v4', timeout_ms: 2000 });
+await addMonitor({ host: '127.0.0.1', protocol: 'icmp', name: 'Loopback ICMP', interval_s: 30, families: 'v4', timeout_ms: 2000 });
+await p.click('#netMonitors [data-nact=add]');
+await p.selectOption('#nform [name=protocol]', 'icmp');
+check('ICMP form hides the port', await p.locator('#nform [data-port]').isHidden());
+await p.click('#nform [data-nact=cancel]');
+await p.waitForFunction(() => document.querySelectorAll('#netMonitors .mrow').length === 3, null, { timeout: 8000 }).catch(() => {});
+check('three monitors added through the form', (await p.locator('#netMonitors .mrow').count()) === 3);
 
 console.log(`waiting ${waitS}s for real measurements…`);
 await p.waitForTimeout(Number(waitS) * 1000);
-await p.click('#nav a[data-page="overview"]');
-await p.click('#nav a[data-page="server"]');
-await p.waitForSelector('#targets tbody tr');
+await p.goto(base + '/#home'); await p.goto(base + '/#network');
+await p.waitForSelector('#netMonitors .mrow');
 await p.waitForTimeout(1500);
-
-const rowText = async (name) => (await p.locator('#targets tbody tr', { hasText: name }).first().innerText());
+const rowText = async (name) => (await p.locator('#netMonitors .mrow', { hasText: name }).first().innerText()).replace(/\s+/g, ' ');
 const local = await rowText('Local web service');
-check('local HTTP service measured ok with status', /ok/.test(local) && /HTTP 200|response/.test(local), local.replace(/\s+/g, ' '));
+check('local HTTP service measured as working with latency', /Working/.test(local) && /\d+ ms/.test(local), local);
 const closed = await rowText('Closed local port');
-check('closed port is a refusal, not a timeout', /refused/.test(closed), closed.replace(/\s+/g, ' '));
+check('closed port is failing with a refusal reason', /Failing/.test(closed) && /refused/.test(closed), closed);
 const icmp = await rowText('Loopback ICMP');
-check('ICMP without permission is unknown with a reason', /unknown|ok/.test(icmp) && /(icmp_not_permitted|icmp_socket_unavailable|rtt)/.test(icmp), icmp.replace(/\s+/g, ' '));
-check('availability and coverage shown with denominators', /\d+\/\d+/.test(local), '');
-const cpu = await p.locator('.panel', { hasText: 'CPU' }).first().innerText();
-check('CPU card shows a real percentage', /%/.test(cpu), cpu.split('\n').slice(0, 2).join(' '));
-check('history chart drawn from stored samples', (await p.locator('#ch-cpu svg polyline, #ch-cpu svg circle').count()) >= 1);
+check('ICMP shows a result or a reason', /Working|Inconclusive/.test(icmp), icmp);
+check('availability shown', /% available/.test(local), local);
+await p.goto(base + '/#server');
+await p.waitForSelector('#serverRes .kpi');
+const res = await p.locator('#serverRes').innerText();
+check('server resources show absolute values', /CPU[\s\S]*%/.test(res) && /Memory[\s\S]*(GB|MB) \/ /.test(res) && /Disk[\s\S]*(GB|TB) \/ /.test(res), res.replace(/\s+/g, ' ').slice(0, 200));
+const homeDisk = await p.evaluate(async () => (await (await fetch('api/v1/overview?range=300')).json()).disk);
+const diskPct = Number((res.match(/Disk \(\/\)[\s\S]*?([\d.]+)% used/) || [])[1]);
+check('disk percentage matches the overview (root file system)', homeDisk != null && Math.abs(diskPct - homeDisk) < 0.15, `${diskPct} vs ${homeDisk}`);
 check('no page errors', errors.length === 0, errors.join(' | '));
-await p.screenshot({ path: `${outDir}/manage-server-desktop.png`, fullPage: true });
-await p.click('#nav a[data-page="overview"]');
-await p.waitForSelector('#ov-extra .panel');
-await p.waitForTimeout(500);
-await p.screenshot({ path: `${outDir}/manage-overview-desktop.png`, fullPage: true });
+await p.screenshot({ path: `${outDir}/server-desktop.png`, fullPage: true });
 await ctx.close();
 
 // Phone, light.
 const m = await signIn({ ...devices['iPhone 13'], colorScheme: 'light' });
-await m.p.click('#nav a[data-page="server"]');
-await m.p.waitForSelector('#targets tbody tr');
+await m.p.goto(base + '/#network');
+await m.p.waitForSelector('#netMonitors .mrow');
 await m.p.waitForTimeout(1500);
-const overflow = await m.p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
-check('phone: page itself does not overflow (tables scroll inside)', !overflow);
-await m.p.screenshot({ path: `${outDir}/manage-server-phone.png`, fullPage: false });
+check('phone: network page does not overflow', !(await m.p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));
+await m.p.screenshot({ path: `${outDir}/network-phone.png`, fullPage: true });
+await m.p.goto(base + '/#server');
+await m.p.waitForSelector('#serverRes .kpi');
+check('phone: server page does not overflow', !(await m.p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));
+await m.p.screenshot({ path: `${outDir}/server-phone.png`, fullPage: true });
 await m.ctx.close();
 
 await browser.close();

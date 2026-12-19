@@ -68,7 +68,8 @@ async function renderMonitors(){
   if(formOpen&&el.querySelector('#nform'))el.querySelector('.mlist')?.replaceWith(Object.assign(document.createElement('div'),{className:'mlist',innerHTML:list.map(monitorRow).join('')}));
   else{el.innerHTML=html;if(formOpen)applyProto(by('nform'))}
 }
-const latest=(rows,k)=>rows.find(x=>x.kind===k)?.value;
+// Filesystem kinds have one row per mount point: the root file system is shown.
+const latest=(rows,k)=>(k.startsWith('host.fs.')?rows.find(x=>x.kind===k&&x.subject==='/'):null)?.value??rows.find(x=>x.kind===k)?.value;
 async function renderServer(){
   const el=by('serverRes');if(!el)return;
   const r=await api('GET','api/v1/server');if(r.status!==200||!by('serverRes'))return;
@@ -82,7 +83,7 @@ async function renderServer(){
     ${box('CPU',v('host.cpu.util')!=null?v('host.cpu.util').toFixed(1)+'%':'—',v('host.cpu.count')?v('host.cpu.count')+' cores':'')}
     ${box('Memory',memT?`${bytes(memT-memA)} / ${bytes(memT)}`:'—',memT?`${pc(memT-memA,memT)} · ${bytes(memA)} available`:'')}
     ${box('Swap',swT?`${bytes(swU)} / ${bytes(swT)}`:'none',swT?pc(swU,swT):'')}
-    ${box('Disk',fsS?`${bytes(fsU)} / ${bytes(fsS)}`:'—',fsS?`${pc(fsU,fsS)} · ${bytes(fsF)} free`:'')}
+    ${box('Disk (/)',fsS?`${bytes(fsU)} / ${bytes(fsS)}`:'—',fsS?`${pc(fsU,fsU+fsF)} · ${bytes(fsF)} free`:'')}
     ${box('Disk I/O',v('host.disk.read_bps')!=null?`${bytes(v('host.disk.read_bps'))}/s read`:'—',v('host.disk.write_bps')!=null?`${bytes(v('host.disk.write_bps'))}/s write`:'')}
     ${box('Network',v('host.net.rx_bps')!=null?`↓ ${(v('host.net.rx_bps')*8/1e6).toFixed(1)} Mbps`:'—',v('host.net.tx_bps')!=null?`↑ ${(v('host.net.tx_bps')*8/1e6).toFixed(1)} Mbps`:'')}
     ${box('Load average',load.every(x=>x!=null)?load.map(x=>x.toFixed(2)).join(' · '):'—','1 · 5 · 15 min')}

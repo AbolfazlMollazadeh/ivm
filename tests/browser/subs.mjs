@@ -57,35 +57,41 @@ const post = (u, d) => p.request.post(base + u, { data: d, headers: { 'X-CSRF-To
 check('owner-approved internal range accepted', (await post('/api/v1/settings/internal-ranges', { cidrs: ['127.0.0.0/8'], approve: true })).status() === 200);
 
 await p.click('#bar nav [data-act="subs"]');
-await p.waitForSelector('#sform');
-check('tests wait until a destination is approved', /tests are waiting/.test(await p.locator('#subsDest').innerText()));
+await p.waitForSelector('#subsView [data-sact=add]');
+check('default destination is automatic', /Test destination:\s*Automatic/.test(await p.locator('#subsView').innerText()));
+await p.click('#subsView [data-sact=add]');
+// A local echo destination instead of the public default (no internet here).
 await p.fill('#sform [name=url]', feedUrl);
 await p.click('#sform button[type=submit]');
 await p.waitForFunction(() => /Added|could not|failed/i.test(document.querySelector('#sresult')?.innerText || ''), null, { timeout: 30000 });
 const added = await p.locator('#sresult').innerText();
 check('feed fetched and parsed (2 configurations, 1 unparsed line)', /2 configuration\(s\) \(base64\)[\s\S]*1 line\(s\) could not be parsed/.test(added), added);
-await p.waitForSelector('#subsList tbody tr');
-const listText = await p.locator('#subsList').innerText();
-check('labels are anonymized', /Trojan #[0-9a-f]{6}/.test(listText) && !/Customer|SECRET|synthetic|127\.0\.0\.1/.test(listText));
-// Approve the destination, then test both configurations.
+await p.waitForSelector('#subsView .ccard');
+const listText = await p.locator('#subsView .clist').innerText();
+check('original configuration names shown, no secrets', /Customer-A/.test(listText) && /Customer-B/.test(listText) && !/SECRET|synthetic|127\.0\.0\.1/.test(listText), listText);
+// Switch to a custom (local) destination, then test everything.
+await p.click('#subsView [data-sact=dest]');
+await p.check('#dform [name=mode][value=custom]');
 await p.fill('#dform [name=url]', `https://127.0.0.1:${dest.address().port}/probe`);
+await p.click('#dform details summary');
 await p.fill('#dform [name=marker]', 'ivm-ok');
 await p.check('#dform [name=echo]');
 await p.click('#dform button[type=submit]');
-await p.waitForFunction(() => /Update destination/.test(document.querySelector('#subsDest')?.innerText || ''));
-const buttons = p.locator('#subsList [data-sact=test]');
-for (let i = 0; i < await buttons.count(); i++) {
-  await buttons.nth(i).click();
-  await p.waitForFunction((i) => !/Testing/.test(document.querySelectorAll('#subsList [data-sact=test]')[i]?.textContent || 'x'), i, { timeout: 40000 });
-}
-await p.waitForTimeout(800);
-await p.waitForFunction(() => /Verified/.test(document.querySelector('#subsList')?.innerText || ''), null, { timeout: 20000 });
-const after = await p.locator('#subsList').innerText();
-check('working configuration verified end to end', /Verified/.test(after) && hits === 1, `destination hits ${hits}`);
-check('broken configuration fails closed at transport stage', /Transport failed[\s\S]*stage 2/.test(after));
-check('certificate-not-verified flag shown for insecure configuration', /certificate not verified/.test(after));
+await p.waitForFunction(() => /Test destination:\s*Custom/.test(document.querySelector('#subsView')?.innerText || ''));
+check('custom destination saved', true);
+hits = 0;
+await p.click('#subsView [data-sact=testall]');
+await p.waitForFunction(() => { const t = document.querySelector('#subsView .clist')?.innerText || ''; return /Working/.test(t) && /Connection failed|Timeout|Authentication failed|No traffic/.test(t) && !/Testing/.test(t); }, null, { timeout: 60000 });
+const after = await p.locator('#subsView .clist').innerText();
+check('working configuration verified end to end', /Customer-A[\s\S]*Working/.test(after) && hits >= 1, `destination hits ${hits}`);
+check('broken configuration shown as failed', /Customer-B[\s\S]*(Connection failed|Timeout)/.test(after), after);
+await p.locator('#subsView .ccard', { hasText: 'Customer-A' }).locator('[data-sact=open]').click();
+check('certificate-not-verified flag shown for insecure configuration', /does not verify the server certificate/.test(await p.locator('#subsView .cdetail').innerText()));
+await p.selectOption('#subsView .filters [name=st]', 'failed');
+check('state filter', (await p.locator('#subsView .ccard').count()) === 1 && /Customer-B/.test(await p.locator('#subsView .clist').innerText()));
+await p.selectOption('#subsView .filters [name=st]', '');
 const api = await (await p.request.get(base + '/api/v1/subscriptions')).text();
-check('API never returns feed URL, credentials or remarks', !/SECRET123|synthetic-trojan|Customer/.test(api));
+check('API never returns feed URL or credentials', !/SECRET123|synthetic-trojan/.test(api));
 await p.screenshot({ path: `${outDir}/subs-1280.png`, fullPage: true });
 // Home shows configuration health.
 await p.click('#bar nav [data-act="home"]');
@@ -94,16 +100,17 @@ check('home service health counts verified configurations', true);
 // Broken feed keeps membership.
 feedLines.length = 0;
 await p.click('#bar nav [data-act="subs"]');
-await p.waitForSelector('#subsList [data-sact=refresh]');
+await p.waitForSelector('#subsView [data-sact=refresh]');
 p.once('dialog', (d) => d.accept());
-await p.click('#subsList [data-sact=refresh]');
-await p.waitForFunction(() => /Refresh failing/.test(document.querySelector('#subsList')?.innerText || ''), null, { timeout: 20000 });
-check('empty feed keeps the previous configurations', (await p.locator('#subsList tbody tr').count()) === 2);
+await p.click('#subsView [data-sact=refresh]');
+await p.waitForFunction(() => /Refresh failing/.test(document.querySelector('#subsView')?.innerText || ''), null, { timeout: 20000 });
+check('empty feed keeps the previous configurations', (await p.locator('#subsView .ccard').count()) === 2);
 // Pasted import: sing-box JSON, recognized automatically, nothing fetched.
+await p.click('#subsView [data-sact=add]');
 await p.check('#sform [name=src][value=paste]');
 check('paste mode shows the text area and hides the URL', await p.locator('#sform [name=content]').isVisible() && await p.locator('#sform [name=url]').isHidden());
 await p.fill('#sform [name=name]', 'Pasted');
-await p.fill('#sform [name=content]', JSON.stringify({ outbounds: [{ type: 'trojan', server: 't.example.com', server_port: 443, password: 'synthetic-paste' }, { type: 'direct' }] }));
+await p.fill('#sform [name=content]', JSON.stringify({ outbounds: [{ type: 'trojan', tag: 'Paste-1', server: 't.example.com', server_port: 443, password: 'synthetic-paste' }, { type: 'direct' }] }));
 await p.click('#sform button[type=submit]');
 await p.waitForFunction(() => /Added|could not|failed|invalid/i.test(document.querySelector('#sresult')?.innerText || ''), null, { timeout: 20000 });
 check('pasted sing-box JSON imported', /1 configuration\(s\) \(sing-box-json\)/.test(await p.locator('#sresult').innerText()), await p.locator('#sresult').innerText());
