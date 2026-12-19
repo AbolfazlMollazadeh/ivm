@@ -1,0 +1,30 @@
+0
+
+‎  ██╗██╗   ██╗███╗   ███╗
+‎  ██║██║   ██║████╗ ████║
+‎  ██║██║   ██║██╔████╔██║
+‎  ██║╚██╗ ██╔╝██║╚██╔╝██║
+‎  ██║ ╚████╔╝ ██║ ╚═╝ ██║
+‎  ╚═╝  ╚═══╝  ╚═╝     ╚═╝
+‎  IVM v1.0.0-rc.1
+‎  Intelligent VPN Monitor
+‎  ════════════════════════════════════════════════════
+‎  Service     —
+‎  Web Panel   Enabled
+‎  CPU / RAM   0% / 3%
+‎  Uptime      0h 35m
+‎  Monitoring  0 targets / 0 panels
+‎  ════════════════════════════════════════════════════
+
+‎   1) Web Panel         Access and settings
+‎   2) Service           Start, stop and restart
+‎   3) Monitoring        Targets and intervals
+‎   4) Telegram Bot      Alerts and reports
+‎   5) Diagnostics       Health and logs
+‎   6) Backup & Restore  Protect your data
+‎   7) Update            Upgrade and rollback
+‎   8) Settings          Language and preferences
+‎   9) Uninstall         Remove IVM
+‎   0) Exit              
+
+‎  Select an option: 

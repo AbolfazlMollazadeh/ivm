@@ -46,8 +46,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/
 ```
 
 One command on a fresh Ubuntu or Debian VPS. No Git, Rust, Docker or Node.js. The installer
-downloads a prebuilt, **signed** release, verifies it, installs the service and offers a short
-setup wizard. Then open the menu:
+downloads a prebuilt, **signed** release, verifies it, installs the service and offers to enable
+the web panel automatically. Then open the menu:
 
 ```bash
 sudo ivm
@@ -71,7 +71,7 @@ IVM runs on one Linux server — your "mother" server — and watches four thing
 3. **Your VPN panels** — users, online users, traffic and node health, read-only.
 4. **Your subscriptions** — every configuration is actually connected through and tested.
 
-Everything appears in a black-and-gold HTTPS dashboard protected by a six-digit PIN, and
+Everything appears in a black-and-gold HTTPS dashboard protected by a login code or password, and
 problems reach you through a private Telegram bot in English or Persian.
 
 ### Why use IVM?
@@ -217,42 +217,70 @@ sudo bash ivm-install.sh
 
 ## First-run configuration
 
-The installer offers `sudo ivm setup`, a five-step wizard; every step can be skipped:
+The installer asks for the language once (English or فارسی) and remembers it; `sudo ivm`
+opens the menu directly from then on (change it in **Settings**, or `--lang` for one run).
 
-1. **Web dashboard** — interface address, port, public host name or IP, allowed source
-   networks, HTTPS certificate (Let's Encrypt, your own certificate, or a restricted lab CA).
-   The dashboard is never opened to every network without your explicit choice.
-2. **Access PIN** — six digits, generated or your own.
-3. **Monitoring interval** — server sampling (default 10 s).
-4. **Telegram** — bot token and your numeric ID; a test message must arrive before anything
-   is saved.
-5. **Targets, panels and subscriptions** — added in the dashboard.
+It then asks **Enable Web Panel? [Y/n]**. Answering yes configures everything without
+network questions:
 
-Forgot the PIN or locked out? `sudo ivm auth reset`.
+* detects the server's public IP (interfaces, default route, then several HTTPS lookups
+  behind NAT; never the SSH client's address; asks once only if all of them fail),
+* picks the port (7780, or the next free one) and a random 16-character secret path,
+* generates an eight-digit login code (shown once) and a local HTTPS certificate,
+* opens the panel to all IP addresses (authentication, rate limits and CSRF protection
+  always apply), restarts the service and checks HTTPS locally.
+
+```
+IVM — Installation Complete
+  Service       Running
+  Web Panel     Enabled
+  Server IP     203.0.113.10
+  Panel Port    7780
+  Panel URL     https://203.0.113.10:7780/K9mPx7Qa2VrN8sLd/
+  Login Code    48159302
+  Access        Public — all IPs
+  HTTPS         Enabled (local certificate)
+  Management    sudo ivm
+```
+
+IVM does not change the firewall; if ufw or firewalld blocks the port, the summary shows the
+command to open it. Requests to `/` or a wrong path get a plain 404. Forgot the login code or
+locked out? `sudo ivm auth reset`, or **Web Panel › New Login Code**.
+
+Existing installations are not changed by an update: a panel limited to certain networks
+stays limited. **Web Panel › Quick Setup** switches an older panel to the detected public
+address, public access and a secret path in one step.
 
 ## Terminal management menu
 
-`sudo ivm` opens a menu with a live status header (version, service, uptime, CPU and memory,
-dashboard address, TLS, monitored targets, panels and feeds, open incidents):
+`sudo ivm` shows the IVM logo, a compact live status (service, web panel, CPU / RAM, uptime,
+monitoring) and a short menu. Screens are redrawn instead of scrolling, layouts adapt to 40-,
+60- and 80-column terminals (iPhone SSH apps included) and `NO_COLOR` is respected.
 
 | Menu | What it does |
 |------|--------------|
-| 1 Service | Status, start, stop, restart, logs, start at boot on/off |
-| 2 Setup wizard | The first-run wizard again |
-| 3 Web dashboard | Configure, reset PIN, TLS certificate (show, renew, import, roll back) |
-| 4 Monitoring | Server interval; where to manage targets, panels and feeds |
-| 5 Telegram | Set up, replace or turn off |
-| 6 Diagnostics | Health, version and diagnostics |
-| 7 Backup | Create, verify, restore |
-| 8 Update | Update, reinstall, repair, roll back |
-| 9 Language | English ⇄ فارسی |
-| 10 Uninstall | Keeps data unless you confirm deletion |
+| 1 Web Panel | URL, port, login code, custom password, panel path, certificate, IP restrictions, start / stop, advanced |
+| 2 Service | Status, start, stop, restart, logs, start at boot |
+| 3 Monitoring | Server sampling interval; targets and panels live in the dashboard |
+| 4 Telegram Bot | Set up, replace or turn off |
+| 5 Diagnostics | Health and version, full check, recent logs |
+| 6 Backup & Restore | Create, verify, restore |
+| 7 Update | Update, repair, roll back |
+| 8 Settings | Language, setup wizard |
+| 9 Uninstall | Keeps data unless you confirm deletion |
+
+**Web Panel** submenus: *Certificate* (Let's Encrypt, import, local certificate, renew,
+status) and *IP Restrictions* (public, restricted networks, localhost only).
+*Advanced* sets the bind address and the host name in the URL.
+
+Scripting: `sudo ivm web enable [--host H] [--yes]`, `ivm web url`,
+`sudo ivm web setup … --panel-path random`, `sudo ivm language en|fa`.
 
 ## Web dashboard
 
 Six pages — **Overview, Network, Panels, Subscriptions, Alerts, Settings** — on real data with
 live updates, stale and offline indicators, light and dark themes, reduced-motion support and
-a mobile layout. Sign-in uses the animated six-digit PIN.
+a mobile layout. Sign-in uses an animated keypad for the login code, or a password field after a custom password is set.
 
 ## Screenshots
 
@@ -277,7 +305,7 @@ synthetic users. No real customer data.
 <td><img src="assets/screenshots/installation.png" alt="One-line installer output: detection, signature and checksum verification"></td>
 </tr>
 <tr>
-<td><img src="assets/screenshots/login.png" alt="Sign-in page with the six-digit PIN"></td>
+<td><img src="assets/screenshots/login.png" alt="Sign-in page with the login code keypad"></td>
 <td align="center"><img src="assets/screenshots/mobile.png" alt="Overview on a phone" width="45%"></td>
 </tr>
 </table>
@@ -365,7 +393,7 @@ configurations per feed.
 ## Telegram bot
 
 Create a bot with @BotFather, then connect it in **Settings › Telegram** or with
-`sudo ivm` › 5. The bot answers only your private chat, read-only:
+`sudo ivm` › 4. The bot answers only your private chat, read-only:
 `/status` `/server` `/network` `/panels` `/subs` `/alerts` `/capacity` `/help`.
 It never runs commands on your server. Guide: [docs/TELEGRAM.md](docs/TELEGRAM.md).
 
@@ -399,7 +427,7 @@ messages after long incident-free periods.
 
 ## Security and authentication
 
-Six-digit PIN hashed with Argon2id, persistent rate limits and lockout, short sessions, CSRF
+Login code (eight digits) or password hashed with Argon2id, persistent rate limits and lockout, short sessions, CSRF
 protection, origin checks, a strict Content Security Policy, encrypted credentials
 (XChaCha20-Poly1305), redacted logs, an unprivileged hardened systemd service, and an address
 policy that refuses cloud metadata and private networks unless you approve them.
@@ -408,7 +436,7 @@ Review: [docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md).
 ## HTTPS and certificates
 
 Let's Encrypt (ACME HTTP-01, automatic renewal with rollback), your own certificate, or a
-restricted lab CA for private networks. `sudo ivm` › 3 › TLS shows expiry and renews,
+restricted lab CA for private networks. `sudo ivm` › Web Panel › Certificate shows expiry and renews,
 imports or rolls back.
 
 ## Backup and restore
@@ -424,7 +452,7 @@ key). Guide: [docs/BACKUP-RESTORE.md](docs/BACKUP-RESTORE.md).
 
 ## Updating
 
-Run the installation command again and choose **Update**, or use `sudo ivm` › 8:
+Run the installation command again and choose **Update**, or use `sudo ivm` › 7:
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh) --action update
@@ -475,7 +503,7 @@ guaranteed limits. Package binaries: `ivm` ≈ 13 MB, protocol test engine ≈ 1
 | Problem | Try |
 |---------|-----|
 | Dashboard unreachable | Your IP must be in the allowed sources; open the port in your firewall (IVM never changes it). |
-| Forgot PIN / locked out | `sudo ivm auth reset` |
+| Forgot login code / locked out | `sudo ivm auth reset` |
 | Status "degraded" | `sudo ivm diagnose`, `journalctl -u ivm -n 50` |
 | Panel "refused by policy" | The address is private; approve the range only if it is yours. |
 | Subscription tests "waiting" | Approve a test destination you control on the Subscriptions page. |

@@ -114,6 +114,10 @@ pub struct WebConfig {
     pub key_path: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acme: Option<AcmeConfig>,
+    /// Secret URL path segment the dashboard is served under, without
+    /// slashes. Empty (configurations from earlier releases) serves at `/`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub panel_path: String,
 }
 
 impl Default for WebConfig {
@@ -129,8 +133,43 @@ impl Default for WebConfig {
             cert_path: PathBuf::from("/var/lib/ivm/tls/server.pem"),
             key_path: PathBuf::from("/var/lib/ivm/tls/server.key"),
             acme: None,
+            panel_path: String::new(),
         }
     }
+}
+
+/// Route names the panel path may not take, case-insensitively.
+const RESERVED_PATHS: &[&str] = &[
+    "api",
+    "assets",
+    "login",
+    "manage",
+    "static",
+    "well-known",
+    "favicon.ico",
+];
+
+/// Normalize and validate a panel path typed by the operator: one segment
+/// of 8-64 characters from `A-Z a-z 0-9 - _`, surrounding slashes ignored.
+/// Traversal, encoded separators and reserved route names are rejected.
+pub fn normalize_panel_path(input: &str) -> Result<String, &'static str> {
+    let p = input.trim().trim_matches('/');
+    if p.contains('/') {
+        return Err("use a single path segment without '/'");
+    }
+    if p.len() < 8 || p.len() > 64 {
+        return Err("use 8 to 64 characters");
+    }
+    if !p
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("use only letters, digits, '-' and '_'");
+    }
+    if RESERVED_PATHS.iter().any(|r| r.eq_ignore_ascii_case(p)) {
+        return Err("this name is reserved");
+    }
+    Ok(p.to_string())
 }
 
 /// Validate a host name or IP literal used in the dashboard URL.
@@ -163,6 +202,18 @@ impl WebConfig {
     }
     pub fn origin(&self) -> String {
         format!("https://{}", self.authority())
+    }
+    /// `/<panel_path>` or empty when the panel is served at the root.
+    pub fn base_prefix(&self) -> String {
+        if self.panel_path.is_empty() {
+            String::new()
+        } else {
+            format!("/{}", self.panel_path)
+        }
+    }
+    /// Complete dashboard URL with the trailing slash.
+    pub fn url(&self) -> String {
+        format!("{}{}/", self.origin(), self.base_prefix())
     }
 }
 
@@ -381,6 +432,14 @@ impl Config {
                     message: "must be an IP address or a fully qualified DNS name".into(),
                 });
             }
+            if !w.panel_path.is_empty()
+                && normalize_panel_path(&w.panel_path).as_deref() != Ok(w.panel_path.as_str())
+            {
+                return Err(ConfigError::Invalid {
+                    field: "web.panel_path",
+                    message: "8-64 characters from A-Z a-z 0-9 - _, not a reserved name".into(),
+                });
+            }
             if w.allowed_sources.is_empty() {
                 return Err(ConfigError::Invalid {
                     field: "web.allowed_sources",
@@ -390,7 +449,7 @@ impl Config {
             if !w.allow_internet && w.allowed_sources.iter().any(|n| n.prefix_len() == 0) {
                 return Err(ConfigError::Invalid {
                     field: "web.allowed_sources",
-                    message: "0.0.0.0/0 or ::/0 exposes a six-digit PIN to the Internet; set web.allow_internet = true to accept that risk".into(),
+                    message: "0.0.0.0/0 or ::/0 exposes the login to the Internet; set web.allow_internet = true to accept that risk".into(),
                 });
             }
             if w.tls_mode == TlsMode::Acme {
@@ -619,6 +678,11 @@ mod tests {
         assert_eq!(c.web.origin(), "https://[2001:db8::10]:7780");
         c.web.public_host = "Monitor.Example.com".into();
         assert_eq!(c.web.authority(), "monitor.example.com:7780");
+        c.web.panel_path = "K9mPx7Qa2VrN8sLd".into();
+        assert_eq!(
+            c.web.url(),
+            "https://monitor.example.com:7780/K9mPx7Qa2VrN8sLd/"
+        );
         // TOML round trip with CIDRs.
         let back = Config::parse(p, &c.to_toml()).unwrap();
         assert_eq!(back.web, c.web);
@@ -645,5 +709,33 @@ mod tests {
         let ok =
             EnvInputs::from_values(Some("/etc/ivm/c.toml".into()), Some(" DEBUG ".into())).unwrap();
         assert_eq!(ok.log_level.as_deref(), Some("debug"));
+    }
+
+    #[test]
+    fn panel_path_rules() {
+        assert_eq!(
+            normalize_panel_path("/K9mPx7Qa2VrN8sLd/").unwrap(),
+            "K9mPx7Qa2VrN8sLd"
+        );
+        assert_eq!(normalize_panel_path("my_panel-01").unwrap(), "my_panel-01");
+        for bad in [
+            "",
+            "short",
+            "../etc/passwd",
+            "a/b/cdefgh",
+            "abc%2Fdefgh",
+            "abc..defgh",
+            "abcdefg h",
+            "Assets",
+            "well-known",
+            "pänelpath",
+            &"x".repeat(65),
+        ] {
+            assert!(normalize_panel_path(bad).is_err(), "{bad}");
+        }
+        let mut c = Config::example(Path::new("/var/lib/ivm"));
+        c.web.enabled = true;
+        c.web.panel_path = "bad/path".into();
+        assert!(c.validate().is_err());
     }
 }

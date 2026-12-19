@@ -41,24 +41,26 @@ pub fn tr(lang: Lang, key: &str) -> &'static str {
         "yes_no" => "[y/N]",
         "confirm" => "Type YES to confirm",
         "cancelled" => "Cancelled. Nothing was changed.",
-        "pin.mode" => "1 = generate a random PIN (recommended), 2 = enter a custom PIN, 0 = back",
-        "pin.new" => "New access PIN (six digits, hidden): ",
-        "pin.again" => "Repeat the PIN (hidden): ",
+        "pin.mode" => {
+            "1 = generate a random login code (recommended), 2 = enter a custom password, 0 = back"
+        }
+        "pin.new" => "New password (10+ characters or 8+ digits, hidden): ",
+        "pin.again" => "Repeat it (hidden): ",
         "pin.mismatch" => "The two entries differ. Nothing was changed.",
         "pin.policy" => {
-            "Rejected PIN. Avoid repeated, sequential or common codes. Nothing was changed."
+            "Rejected. Use 10+ characters, or 8+ digits that are not repeated, sequential or common. Nothing was changed."
         }
-        "pin.generated" => "New access PIN (shown once, it will not be displayed again):",
-        "pin.custom_set" => "The access PIN was changed.",
+        "pin.generated" => "New login code (shown once, it will not be displayed again):",
+        "pin.custom_set" => "The login password was changed.",
         "pin.effects" => "All web sessions were signed out and the login lockout was cleared.",
-        "pin.tty" => "A PIN can only be shown or entered in an interactive terminal.",
+        "pin.tty" => "A login code can only be shown or entered in an interactive terminal.",
         "web.intro" => "The web panel is optional. IVM keeps monitoring without it.",
         "web.bind" => "Interface address to listen on (an address of this server)",
         "web.port" => "Port",
         "web.host" => "Public IP address or domain name in the URL",
         "web.sources" => "Allowed source networks, comma separated CIDR (e.g. 203.0.113.0/24)",
         "web.internet_warn" => {
-            "WARNING: 0.0.0.0/0 or ::/0 lets anyone on the Internet try your six-digit PIN. Rate limits slow guessing but cannot prevent it. A private network or your own address range is strongly recommended."
+            "WARNING: 0.0.0.0/0 or ::/0 lets anyone on the Internet try to sign in. Rate limits slow guessing but cannot prevent it. A private network or your own address range is strongly recommended."
         }
         "web.internet_confirm" => "Accept Internet exposure?",
         "web.tls" => {
@@ -143,15 +145,15 @@ pub fn tr(lang: Lang, key: &str) -> &'static str {
         "yes_no" => "[y/N]",
         "confirm" => "برای تأیید YES را تایپ کنید",
         "cancelled" => "لغو شد. هیچ تغییری اعمال نشد.",
-        "pin.mode" => "۱ = ساخت کد تصادفی (پیشنهادی)، ۲ = وارد کردن کد دلخواه، ۰ = بازگشت",
-        "pin.new" => "کد دسترسی جدید (شش رقم، پنهان): ",
+        "pin.mode" => "۱ = ساخت کد ورود تصادفی (پیشنهادی)، ۲ = وارد کردن رمز دلخواه، ۰ = بازگشت",
+        "pin.new" => "رمز جدید (دست‌کم ۱۰ نویسه یا ۸ رقم، پنهان): ",
         "pin.again" => "تکرار کد (پنهان): ",
         "pin.mismatch" => "دو ورودی یکسان نیستند. هیچ تغییری اعمال نشد.",
         "pin.policy" => {
-            "کد پذیرفته نشد. از کدهای تکراری، پشت‌سرهم یا رایج پرهیز کنید. هیچ تغییری اعمال نشد."
+            "پذیرفته نشد. دست‌کم ۱۰ نویسه، یا ۸ رقم غیرتکراری و غیرپشت‌سرهم به کار ببرید. هیچ تغییری اعمال نشد."
         }
-        "pin.generated" => "کد دسترسی جدید (فقط یک بار نمایش داده می‌شود):",
-        "pin.custom_set" => "کد دسترسی تغییر کرد.",
+        "pin.generated" => "کد ورود جدید (فقط یک بار نمایش داده می‌شود):",
+        "pin.custom_set" => "رمز ورود تغییر کرد.",
         "pin.effects" => "همه نشست‌های وب خارج شدند و قفل ورود برداشته شد.",
         "pin.tty" => "کد فقط در ترمینال تعاملی نمایش داده یا وارد می‌شود.",
         "web.intro" => "پنل وب اختیاری است. IVM بدون آن هم به پایش ادامه می‌دهد.",
@@ -160,7 +162,7 @@ pub fn tr(lang: Lang, key: &str) -> &'static str {
         "web.host" => "نشانی IP عمومی یا نام دامنه در URL",
         "web.sources" => "شبکه‌های مبدأ مجاز، با ویرگول جدا شده به صورت CIDR (مثلاً 203.0.113.0/24)",
         "web.internet_warn" => {
-            "هشدار: 0.0.0.0/0 یا ::/0 به هر کسی در اینترنت اجازه می‌دهد کد شش‌رقمی شما را امتحان کند. محدودیت تلاش، حدس‌زدن را کند می‌کند اما جلوی آن را نمی‌گیرد. استفاده از شبکه خصوصی یا محدوده نشانی خودتان به‌شدت توصیه می‌شود."
+            "هشدار: 0.0.0.0/0 یا ::/0 به هر کسی در اینترنت اجازه می‌دهد برای ورود تلاش کند. محدودیت تلاش، حدس‌زدن را کند می‌کند اما جلوی آن را نمی‌گیرد. استفاده از شبکه خصوصی یا محدوده نشانی خودتان به‌شدت توصیه می‌شود."
         }
         "web.internet_confirm" => "دسترسی از اینترنت را می‌پذیرید؟",
         "web.tls" => {

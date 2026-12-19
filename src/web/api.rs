@@ -145,6 +145,26 @@ pub(super) fn err(status: StatusCode, code: &str) -> Response {
     (status, Json(json!({ "error": code }))).into_response()
 }
 
+/// The generic 404 used for unknown routes and wrong panel paths, with the
+/// same security headers as every other response.
+pub fn not_found() -> Response {
+    let mut r = err(StatusCode::NOT_FOUND, "not_found");
+    for (k, v) in [
+        ("cache-control", "no-store"),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+        ("strict-transport-security", "max-age=31536000"),
+        (
+            "content-security-policy",
+            "default-src 'none'; frame-ancestors 'none'",
+        ),
+    ] {
+        r.headers_mut()
+            .insert(HeaderName::from_static(k), HeaderValue::from_static(v));
+    }
+    r
+}
+
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(super::panel::dashboard))
@@ -510,7 +530,16 @@ async fn session(State(st): State<AppState>, headers: HeaderMap) -> Response {
             "absolute_expires_at": info.absolute_end.to_rfc3339(),
         }))
         .into_response(),
-        None => Json(json!({ "authenticated": false })).into_response(),
+        None => {
+            let kind = st
+                .with_db(|db| {
+                    crate::settings::get::<pin::CredentialKind>(db.connection(), pin::KIND_SETTING)
+                })
+                .await
+                .and_then(|r| r.ok().flatten())
+                .unwrap_or_default();
+            Json(json!({ "authenticated": false, "credential": kind })).into_response()
+        }
     }
 }
 

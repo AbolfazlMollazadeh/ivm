@@ -17,6 +17,7 @@ dashboard.
 | logging | `level`, `format` | `info`, `text` | `IVM_LOG` overrides the level |
 | web | `enabled`, `bind`, `port`, `public_host` | off | dashboard listener; Host/Origin must match `public_host` |
 | web | `allowed_sources`, `allow_internet` | localhost | source CIDRs; `0.0.0.0/0` needs `allow_internet = true` |
+| web | `panel_path` | empty (served at `/`) | secret URL segment (8-64 of `A-Z a-z 0-9 - _`); only `/<panel_path>/…` is served, everything else is 404. `sudo ivm web enable` generates one |
 | web | `tls_mode`, `cert_path`, `key_path` | `lab` | `acme`, `import` or `lab` |
 
 Use `sudo ivm web setup …` or the menu rather than editing `[web]` by hand.

@@ -22,7 +22,7 @@ async function signIn(ctxOpts) {
   await p.goto(base + '/manage');
   await p.waitForSelector('#login-view:not([hidden])');
   await p.focus('#pin-input');
-  await p.keyboard.type('012589', { delay: 15 });
+  await p.keyboard.type('01258947', { delay: 15 });
   await p.waitForSelector('#app-view:not([hidden])', { timeout: 10000 });
   return { ctx, p, errors };
 }

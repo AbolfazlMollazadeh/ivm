@@ -24,7 +24,7 @@ async function signedIn(viewport) {
   await p.goto(base + '/');
   await p.waitForURL(base + '/login');
   await p.focus('#pin-input');
-  await p.keyboard.type('012589', { delay: 15 });
+  await p.keyboard.type('01258947', { delay: 15 });
   await p.waitForURL(base + '/', { timeout: 10000 });
   await p.waitForSelector('#bar .topwrap');
   await p.waitForFunction(() => /Live|Healthy|Degraded/.test(document.querySelector('#mode')?.textContent || ''), null, { timeout: 15000 });
@@ -56,7 +56,7 @@ async function signedIn(viewport) {
   await p.screenshot({ path: `${outDir}/dashboard-bot-1440.png` });
   await p.keyboard.press('Escape');
   // Sign out from the header menu.
-  check('manage checks link in the header', (await p.locator('#bar .tools a[href="/manage"]').count()) === 1);
+  check('manage checks link in the header', (await p.locator('#bar .tools a[href="manage"]').count()) === 1);
   await p.click('#bar .tools [data-act="logout"]');
   await p.waitForURL(base + '/login', { timeout: 8000 });
   check('sign out from the header menu returns to sign-in', true);

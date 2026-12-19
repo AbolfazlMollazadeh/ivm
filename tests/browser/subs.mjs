@@ -49,11 +49,11 @@ const errors = [];
 p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(base + '/login');
 await p.focus('#pin-input');
-await p.keyboard.type('012589', { delay: 15 });
+await p.keyboard.type('01258947', { delay: 15 });
 await p.waitForURL(base + '/', { timeout: 10000 });
 // Owner approves loopback as an internal range (API, same session).
 const csrf = (await (await p.request.get(base + '/api/v1/session')).json()).csrf;
-const post = (u, d) => p.request.post(base + u, { data: d, headers: { 'X-CSRF-Token': csrf, Origin: base } });
+const post = (u, d) => p.request.post(base + u, { data: d, headers: { 'X-CSRF-Token': csrf, Origin: new URL(base).origin } });
 check('owner-approved internal range accepted', (await post('/api/v1/settings/internal-ranges', { cidrs: ['127.0.0.0/8'], approve: true })).status() === 200);
 
 await p.click('#bar nav [data-act="subs"]');

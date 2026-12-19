@@ -32,26 +32,26 @@ async function page(opts = {}) {
 const shot = (p, name) => p.screenshot({ path: `${outDir}/${name}.png`, fullPage: false });
 
 // 1. Keypad entry: curved flights, one request, navigation to Overview.
-resetPin('012589');
+resetPin('01258947');
 {
   const { ctx, p, logins, errors } = await page({ viewport: { width: 1280, height: 860 }, colorScheme: 'dark' });
-  check('label "Access PIN" bound to the logical input', await p.getByLabel('Access PIN').count() === 1);
-  check('six cells', await p.locator('.cell').count() === 6);
+  check('label "Login code" bound to the logical input', await p.getByLabel('Login code').count() === 1);
+  check('eight cells for an eight-digit code', await p.locator('.cell').count() === 8);
   await shot(p, 'login-desktop-dark-en');
   let maxDots = 0;
-  for (const d of '01258') {
+  for (const d of '0125894') {
     await p.click(`#keypad button[data-k="${d}"]`);
     maxDots = Math.max(maxDots, await p.locator('.dot').count());
   }
   await p.waitForTimeout(140);
   await shot(p, 'login-desktop-entering');
-  await p.click('#keypad button[data-k="9"]');
+  await p.click('#keypad button[data-k="7"]');
   check('masked dot flies from key to cell', maxDots >= 1, `max concurrent dots ${maxDots}`);
   const cellText = await p.locator('#cells').innerText();
   check('cells show no digits while masked', !/\d/.test(cellText));
   await p.waitForURL(base + '/', { timeout: 8000 });
   await p.waitForSelector('#bar .topwrap');
-  check('exactly one login request on digit six', logins.length === 1, `requests ${logins.length}`);
+  check('exactly one login request on the last digit', logins.length === 1, `requests ${logins.length}`);
   check('sign-in lands on the black-and-gold dashboard', (await p.title()).startsWith('IVM'));
   const ls = await p.evaluate(() => JSON.stringify(Object.assign({}, localStorage)));
   check('no token in localStorage', !/session|csrf|token/i.test(ls), ls);
@@ -75,13 +75,13 @@ resetPin('012589');
 {
   const { ctx, p, logins } = await page();
   await p.focus('#pin-input');
-  await p.keyboard.type('73041', { delay: 40 });
-  await p.keyboard.type('6');
+  await p.keyboard.type('7304168', { delay: 40 });
+  await p.keyboard.type('3');
   await p.waitForSelector('#pin-wrap.wrong', { timeout: 8000 });
   const glyphs = await p.locator('.glyph').count();
   await p.waitForTimeout(120);
   await shot(p, 'login-wrong-scatter');
-  check('wrong PIN scatters six masked glyphs', glyphs === 6, `glyphs ${glyphs}`);
+  check('wrong code scatters all masked glyphs', glyphs === 8, `glyphs ${glyphs}`);
   await p.waitForFunction(() => !document.querySelector('#pin-wrap.wrong'), null, { timeout: 3000 });
   await p.waitForTimeout(50);
   const focused = await p.evaluate(() => document.activeElement && document.activeElement.id);
@@ -91,16 +91,16 @@ resetPin('012589');
   await ctx.close();
 }
 
-// 3. Paste, Persian digits, 7-digit paste refusal, key repeat.
+// 3. Paste, Persian digits, too-long paste refusal, key repeat.
 {
   const { ctx, p, logins } = await page();
   await p.focus('#pin-input');
-  await p.evaluate(() => { const i = document.querySelector('#pin-input'); i.value = '0125890'; i.dispatchEvent(new Event('input', { bubbles: true })); });
+  await p.evaluate(() => { const i = document.querySelector('#pin-input'); i.value = '012589470'; i.dispatchEvent(new Event('input', { bubbles: true })); });
   await p.waitForTimeout(200);
-  check('7-digit paste refused without truncation', logins.length === 0 && (await p.inputValue('#pin-input')) === '' && /six digits/.test(await p.locator('#pin-status').innerText()));
-  await p.keyboard.insertText('۰۱۲۵۸۹');
+  check('9-digit paste refused without truncation', logins.length === 0 && (await p.inputValue('#pin-input')) === '' && /exactly 8 digits/.test(await p.locator('#pin-status').innerText()));
+  await p.keyboard.insertText('۰۱۲۵۸۹۴۷');
   await p.waitForURL(base + '/', { timeout: 8000 });
-  check('Persian digits paste fills all six and signs in once', logins.length === 1);
+  check('Persian digits paste fills all cells and signs in once', logins.length === 1);
   await ctx.close();
 }
 
@@ -108,13 +108,13 @@ resetPin('012589');
 {
   const iphone = devices['iPhone 13'];
   const { ctx, p } = await page({ ...iphone, colorScheme: 'light', reducedMotion: 'reduce' });
-  check('sign-in is English and LTR', (await p.evaluate(() => document.documentElement.dir)) === 'ltr' && (await p.locator('.pin-label').innerText()) === 'Access PIN');
+  check('sign-in is English and LTR', (await p.evaluate(() => document.documentElement.dir)) === 'ltr' && (await p.locator('.pin-label').innerText()) === 'Login code');
   check('no language toggle and no Arabic-script text', (await p.locator('[data-action="lang"]').count()) === 0 && !/[\u0600-\u06FF]/.test(await p.evaluate(() => document.body.innerText)));
   check('phone: native keyboard suppressed when on-screen keypad is used', (await p.getAttribute('#pin-input', 'inputmode')) === 'none');
   await shot(p, 'login-phone');
-  for (const d of '01258') await p.tap(`#keypad button[data-k="${d}"]`);
+  for (const d of '0125894') await p.tap(`#keypad button[data-k="${d}"]`);
   check('reduced motion: no flying dots', (await p.locator('.dot').count()) === 0);
-  await p.tap('#keypad button[data-k="9"]');
+  await p.tap('#keypad button[data-k="7"]');
   await p.waitForURL(base + '/', { timeout: 8000 });
   await ctx.close();
 }
@@ -124,7 +124,7 @@ resetPin('012589');
   const { ctx, p } = await page();
   // Keep entering wrong PINs until the server applies the limit (earlier
   // scenarios may already have used part of the 5-per-15-minutes budget).
-  const wrongs = ['730416', '481593', '730417', '481594', '730418', '481595'];
+  const wrongs = ['73041682', '48159302', '73041683', '48159303', '73041684', '48159304'];
   let limitedAfter = -1;
   for (let i = 0; i < wrongs.length; i++) {
     await p.focus('#pin-input');
@@ -141,7 +141,7 @@ resetPin('012589');
   check('inputs disabled while limited', await p.locator('#keypad button[data-k="1"]').isDisabled());
   await shot(p, 'login-rate-limited');
   await ctx.close();
-  resetPin('012589');
+  resetPin('01258947');
 }
 
 // 6. Offline: server unreachable gives a distinct message and no animation.
@@ -149,15 +149,32 @@ resetPin('012589');
   const { ctx, p } = await page();
   await ctx.route('**/api/v1/auth/login', (r) => r.abort('connectionrefused'));
   await p.focus('#pin-input');
-  await p.keyboard.type('012589', { delay: 10 });
+  await p.keyboard.type('01258947', { delay: 10 });
   await p.waitForFunction(() => /Cannot reach IVM/.test(document.querySelector('#pin-status').textContent), null, { timeout: 8000 });
   check('offline: distinct message, no wrong animation, cleared', (await p.locator('#pin-wrap.wrong').count()) === 0 && (await p.inputValue('#pin-input')) === '');
   await ctx.route('**/api/v1/auth/login', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"internal"}' }));
   await p.focus('#pin-input');
-  await p.keyboard.type('012589', { delay: 10 });
+  await p.keyboard.type('01258947', { delay: 10 });
   await p.waitForFunction(() => /had a problem/.test(document.querySelector('#pin-status').textContent), null, { timeout: 8000 });
   check('server error: distinct message', true);
   await ctx.close();
+}
+
+// 7. Custom password: password field instead of the keypad, Enter signs in.
+{
+  resetPin('Gold-Panel-2026');
+  const { ctx, p, logins } = await page();
+  await p.waitForSelector('#pw-submit:not([hidden])', { timeout: 8000 });
+  check('password mode hides the keypad and cells', !(await p.locator('#keypad').isVisible()) && !(await p.locator('#cells').isVisible()));
+  check('password field is masked', (await p.getAttribute('#pin-input', 'type')) === 'password' && (await p.locator('.pin-label').innerText()) === 'Password');
+  await p.focus('#pin-input');
+  await p.keyboard.type('Gold-Panel-2026', { delay: 5 });
+  await shot(p, 'login-password');
+  await p.keyboard.press('Enter');
+  await p.waitForURL(base + '/', { timeout: 8000 });
+  check('password sign-in: one request', logins.length === 1);
+  await ctx.close();
+  resetPin('01258947');
 }
 
 await browser.close();
