@@ -211,6 +211,7 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/targets/{id}/disable",
             post(super::monitor::disable_target),
         )
+        .route("/api/v1/targets/{id}/run", post(super::monitor::run_target))
         .route(
             "/api/v1/targets/{id}",
             axum::routing::delete(super::monitor::delete_target),

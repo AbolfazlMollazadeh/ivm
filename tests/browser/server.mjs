@@ -59,6 +59,13 @@ await p.click('#nform [data-nact=cancel]');
 await p.waitForFunction(() => document.querySelectorAll('#netMonitors .mrow').length === 3, null, { timeout: 8000 }).catch(() => {});
 check('three monitors added through the form', (await p.locator('#netMonitors .mrow').count()) === 3);
 
+// Run Test measures at once instead of waiting for the interval.
+await p.click('#netMonitors [data-nact=runall]');
+await p.waitForFunction(() => /Run Test/.test(document.querySelector('#netMonitors [data-nact=runall]')?.textContent || ''), null, { timeout: 30000 });
+await p.waitForFunction(() => /Working[\s\S]*\d+ ms/.test([...document.querySelectorAll('#netMonitors .mrow')].find((r) => /Local web service/.test(r.innerText))?.innerText || ''), null, { timeout: 10000 }).catch(() => {});
+check('Run Test measures immediately', /Working/.test((await p.locator('#netMonitors .mrow', { hasText: 'Local web service' }).innerText())));
+const again = await p.request.post(base + '/api/v1/targets/1/run', { data: {}, headers: { 'X-CSRF-Token': (await (await p.request.get(base + '/api/v1/session')).json()).csrf, Origin: new URL(base).origin } });
+check('Run Test is rate limited per monitor', again.status() === 429, String(again.status()));
 console.log(`waiting ${waitS}s for real measurements…`);
 await p.waitForTimeout(Number(waitS) * 1000);
 await p.goto(base + '/#home'); await p.goto(base + '/#network');

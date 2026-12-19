@@ -28,7 +28,8 @@ All notable changes to IVM (Intelligent VPN Monitor). Versions follow
   flags; filters, sorting, Test All (three at a time) and per-configuration
   details.
 - Network page with ICMP, TCP, DNS, HTTP and HTTPS monitors (+ Add Monitor,
-  advanced options collapsed); Server page with absolute values next to
+  advanced options collapsed, Run Test for an immediate check of existing
+  monitors, rate limited per monitor); Server page with absolute values next to
   percentages.
 - Telegram: readable English and Persian messages with recovery messages,
   a time zone (Asia/Tehran by default for Persian) and technical details

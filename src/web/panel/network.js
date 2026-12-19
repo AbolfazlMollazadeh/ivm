@@ -10,7 +10,7 @@ const ago=ms=>{if(!ms)return 'never';const s=Math.max(0,Math.round((Date.now()-m
 const OUT={ok:['isok','Working'],failed:['isbad','Failing'],unknown:['unknown','Inconclusive']};
 const PROTO={icmp:['ICMP ping',false],tcp:['TCP connect',true],dns:['DNS',false],http:['HTTP',true],https:['HTTPS',true]};
 const DEFPORT={tcp:443,http:80,https:443};
-let csrf='',timer=0,formOpen=false;
+let csrf='',timer=0,formOpen=false,running=false,lastList=[];
 async function token(){if(csrf)return csrf;const r=await fetch('api/v1/session',{credentials:'same-origin',cache:'no-store'});if(r.status===401){document.dispatchEvent(new CustomEvent('ivm-session-expired'));throw new Error('signed out')}csrf=(await r.json()).csrf||'';return csrf}
 async function api(method,path,body){
   const h={'Accept':'application/json'};
@@ -32,7 +32,7 @@ function monitorRow(x){
   if(r.reason&&r.outcome!=='ok')extra.push(esc(r.reason.replace(/_/g,' ')));
   const cov=f.coverage?.availability_pct;
   return `<div class="mrow" data-tid="${t.id}"><div class="grow"><b class="ell">${esc(t.name)}</b><small>${esc(PROTO[t.protocol]?.[0]||t.protocol)} · ${esc(t.host)}${t.port?':'+t.port:''} · ${esc(t.group)} · every ${t.interval_s<60?t.interval_s+' s':Math.round(t.interval_s/60)+' min'}</small><small>${extra.join(' · ')}${f.last_success_ms?' · last success '+ago(f.last_success_ms):''}${cov!=null?' · '+cov.toFixed(1)+'% available':''}</small></div>
-  <div class="mright">${t.enabled?pill(r.outcome):'<span class="pill unknown">Paused</span>'}<b>${lat!=null?Math.round(lat)+' ms':'—'}</b><span class="controls"><button class="secondary" data-nact="${t.enabled?'disable':'enable'}">${t.enabled?'Pause':'Resume'}</button><button class="secondary" data-nact="remove">Remove</button></span></div></div>`;
+  <div class="mright">${t.enabled?pill(r.outcome):'<span class="pill unknown">Paused</span>'}<b>${lat!=null?Math.round(lat)+' ms':'—'}</b><span class="controls">${t.enabled?'<button class="secondary" data-nact="run">Test</button>':''}<button class="secondary" data-nact="${t.enabled?'disable':'enable'}">${t.enabled?'Pause':'Resume'}</button><button class="secondary" data-nact="remove">Remove</button></span></div></div>`;
 }
 function groups(list){
   const g={};for(const x of list){(g[x.target.group]??=[]).push(x)}
@@ -62,9 +62,9 @@ function applyProto(f){const p=f.protocol.value;f.querySelector('[data-port]').h
 async function renderMonitors(){
   const el=by('netMonitors');if(!el)return;
   const r=await api('GET','api/v1/targets?range=1d');if(r.status!==200||!by('netMonitors'))return;
-  const list=r.body.targets||[];
+  const list=r.body.targets||[];lastList=list;
   const body=list.length?`<div class="kpis">${groups(list)}</div><div class="mlist">${list.map(monitorRow).join('')}</div>`:'<p class="note">No monitors yet. Add a destination to measure latency, packet loss and availability over time.</p>';
-  const html=`<div class="between cardHead"><h2>Monitors</h2><button class="primary" data-nact="add">+ Add Monitor</button></div>${formOpen?form():''}${body}`;
+  const html=`<div class="between cardHead"><h2>Monitors</h2><span class="controls">${list.some(x=>x.target.enabled)?`<button class="secondary" data-nact="runall"${running?' disabled':''}>${running?'Testing…':'Run Test'}</button>`:''}<button class="primary" data-nact="add">+ Add Monitor</button></span></div>${formOpen?form():''}${body}`;
   if(formOpen&&el.querySelector('#nform'))el.querySelector('.mlist')?.replaceWith(Object.assign(document.createElement('div'),{className:'mlist',innerHTML:list.map(monitorRow).join('')}));
   else{el.innerHTML=html;if(formOpen)applyProto(by('nform'))}
 }
@@ -110,7 +110,10 @@ document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-nact]');if(!b)return;const a=b.dataset.nact;
   if(a==='add'){formOpen=true;by('netMonitors').innerHTML='';return renderMonitors()}
   if(a==='cancel'){formOpen=false;by('netMonitors').innerHTML='';return renderMonitors()}
+  if(a==='runall'){if(running)return;running=true;renderMonitors();
+    try{for(const x of lastList.filter(x=>x.target.enabled))await api('POST',`api/v1/targets/${x.target.id}/run`)}finally{running=false;renderMonitors()}return}
   const id=b.closest('[data-tid]')?.dataset.tid;if(!id)return;
+  if(a==='run'){b.disabled=true;b.textContent='Testing…';const r=await api('POST',`api/v1/targets/${id}/run`);if(r.status===429)alert('This monitor was tested a moment ago. Try again in a few seconds.');return renderMonitors()}
   if(a==='remove'){if(!confirm('Remove this monitor and its history?'))return;await api('DELETE','api/v1/targets/'+id)}
   else await api('POST',`api/v1/targets/${id}/${a}`);
   renderMonitors();

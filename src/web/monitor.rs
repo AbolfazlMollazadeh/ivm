@@ -240,6 +240,60 @@ pub async fn disable_target(
     toggle(st, headers, id, false).await
 }
 
+/// Runs an operator-added target once, now, for each of its address
+/// families, and stores the result in the current slot. Only targets that
+/// already exist can be run (never an address from the request), at most
+/// once per target every 10 seconds.
+pub async fn run_target(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
+    use std::sync::{Mutex, OnceLock};
+    static LAST: OnceLock<Mutex<std::collections::HashMap<i64, std::time::Instant>>> =
+        OnceLock::new();
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    {
+        let mut m = LAST
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = std::time::Instant::now();
+        if m.get(&id)
+            .is_some_and(|t| now.duration_since(*t) < std::time::Duration::from_secs(10))
+        {
+            return err(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+        }
+        m.retain(|_, t| now.duration_since(*t) < std::time::Duration::from_secs(60));
+        m.insert(id, now);
+    }
+    let Some(Ok(list)) = st.with_db(|db| targets::list(db.connection())).await else {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+    };
+    let Some(t) = list.into_iter().find(|t| t.id == id) else {
+        return err(StatusCode::NOT_FOUND, "not_found");
+    };
+    let spec = t.spec();
+    let slot = targets::slot_start(UnixMillis::now(), t.interval_s);
+    let mut out = Vec::new();
+    for &fam in t.families.list() {
+        let hard = spec.timeout + std::time::Duration::from_secs(2);
+        let r = tokio::time::timeout(hard, crate::probes::check(&spec, fam))
+            .await
+            .unwrap_or_else(|_| crate::probes::CheckResult::fail(fam, "check", "timeout"));
+        let stored = r.clone();
+        let _ = st
+            .with_db(move |db| {
+                targets::record(db.connection(), id, slot, &stored, UnixMillis::now())
+            })
+            .await;
+        out.push(r);
+    }
+    Json(json!({ "results": out })).into_response()
+}
+
 /// Removes the local target and its history only.
 pub async fn delete_target(
     State(st): State<AppState>,
