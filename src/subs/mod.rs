@@ -7,6 +7,7 @@
 
 pub mod fetch;
 pub mod formats;
+pub mod hist;
 pub mod parse;
 
 use std::collections::{HashMap, HashSet};
@@ -805,7 +806,9 @@ impl SubRunner {
         let r = match cfg {
             Some(c) => tokio::select! {
                 () = self.shutdown.cancelled() => return None,
-                r = crate::proxytest::run(&c, dest, &env) => r,
+                r = crate::proxytest::run(&c, dest, &env) => {
+                    crate::proxytest::guard_shared_destination(r, dest, &env).await
+                }
             },
             None => TestResult {
                 outcome: Outcome::Inconclusive,
@@ -839,7 +842,10 @@ pub async fn test_now(
         (row, dest, cfg, env_from(g.connection()))
     };
     let r = match (dest.and_then(|d| d.destination().ok()), cfg) {
-        (Some(d), Some(c)) => crate::proxytest::run(&c, &d, &env).await,
+        (Some(d), Some(c)) => {
+            let r = crate::proxytest::run(&c, &d, &env).await;
+            crate::proxytest::guard_shared_destination(r, &d, &env).await
+        }
         (None, _) => TestResult {
             outcome: Outcome::Waiting,
             stage: 1,

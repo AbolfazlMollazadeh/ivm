@@ -386,6 +386,57 @@ where
     ))
 }
 
+/// Whether the destination answers IVM directly, without any tunnel. Cached
+/// for a minute so a batch of tests checks it once.
+pub async fn destination_reachable(dest: &Destination, env: &Env) -> bool {
+    static LAST: std::sync::Mutex<Option<(Instant, String, bool)>> = std::sync::Mutex::new(None);
+    let key = format!("{}:{}{}", dest.host, dest.port, dest.path);
+    if let Ok(g) = LAST.lock()
+        && let Some((t, k, ok)) = g.as_ref()
+        && *k == key
+        && t.elapsed() < Duration::from_secs(60)
+    {
+        return *ok;
+    }
+    let ok = async {
+        let addrs = resolve(&dest.host, dest.port, env).await.ok()?;
+        let tcp = tokio::time::timeout(
+            Duration::from_secs(6),
+            tokio::net::TcpStream::connect(addrs.first()?),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        tokio::time::timeout(Duration::from_secs(8), https_request(tcp, dest, env))
+            .await
+            .ok()?
+            .ok()
+    }
+    .await
+    .is_some();
+    if let Ok(mut g) = LAST.lock() {
+        *g = Some((Instant::now(), key, ok));
+    }
+    ok
+}
+
+/// A failure at the destination stage says nothing about the configuration
+/// when the destination does not answer IVM directly either: one shared
+/// endpoint must not mark every configuration offline.
+pub async fn guard_shared_destination(r: TestResult, dest: &Destination, env: &Env) -> TestResult {
+    if r.outcome != Outcome::TrafficFailed || destination_reachable(dest, env).await {
+        return r;
+    }
+    TestResult {
+        outcome: Outcome::Inconclusive,
+        reason: format!(
+            "the test destination does not answer IVM directly either, so this says nothing about the configuration ({})",
+            r.reason
+        ),
+        ..r
+    }
+}
+
 /// Run stages 2-5 for one configuration with an overall deadline.
 pub async fn run(cfg: &ProxyConfig, dest: &Destination, env: &Env) -> TestResult {
     let t0 = Instant::now();

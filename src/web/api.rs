@@ -264,6 +264,14 @@ pub fn router(state: AppState) -> Router {
             axum::routing::delete(super::subs_api::delete),
         )
         .route(
+            "/api/v1/configs/{id}/history",
+            get(super::subs_api::config_history),
+        )
+        .route(
+            "/api/v1/subscriptions/{id}/history",
+            get(super::subs_api::feed_history),
+        )
+        .route(
             "/api/v1/configs/{id}/test",
             post(super::subs_api::test_config),
         )

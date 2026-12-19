@@ -58,18 +58,9 @@ check('owner-approved internal range accepted', (await post('/api/v1/settings/in
 
 await p.click('#bar nav [data-act="subs"]');
 await p.waitForSelector('#subsView [data-sact=add]');
-check('default destination is automatic', /Test destination:\s*Automatic/.test(await p.locator('#subsView').innerText()));
-await p.click('#subsView [data-sact=add]');
+const txt = () => p.locator('#subsView').innerText();
+check('default destination is automatic', /Test destination\s*Automatic/.test(await txt()));
 // A local echo destination instead of the public default (no internet here).
-await p.fill('#sform [name=url]', feedUrl);
-await p.click('#sform button[type=submit]');
-await p.waitForFunction(() => /Added|could not|failed/i.test(document.querySelector('#sresult')?.innerText || ''), null, { timeout: 30000 });
-const added = await p.locator('#sresult').innerText();
-check('feed fetched and parsed (2 configurations, 1 unparsed line)', /2 configuration\(s\) \(base64\)[\s\S]*1 line\(s\) could not be parsed/.test(added), added);
-await p.waitForSelector('#subsView .ccard');
-const listText = await p.locator('#subsView .clist').innerText();
-check('original configuration names shown, no secrets', /Customer-A/.test(listText) && /Customer-B/.test(listText) && !/SECRET|synthetic|127\.0\.0\.1/.test(listText), listText);
-// Switch to a custom (local) destination, then test everything.
 await p.click('#subsView [data-sact=dest]');
 await p.check('#dform [name=mode][value=custom]');
 await p.fill('#dform [name=url]', `https://127.0.0.1:${dest.address().port}/probe`);
@@ -77,19 +68,55 @@ await p.click('#dform details summary');
 await p.fill('#dform [name=marker]', 'ivm-ok');
 await p.check('#dform [name=echo]');
 await p.click('#dform button[type=submit]');
-await p.waitForFunction(() => /Test destination:\s*Custom/.test(document.querySelector('#subsView')?.innerText || ''));
+await p.waitForFunction(() => /Test destination\s*Custom/.test(document.querySelector('#subsView')?.innerText || ''));
 check('custom destination saved', true);
+await p.click('#subsView [data-sact=add]');
+check('add page has its own address', (await p.evaluate(() => location.hash)) === '#subs/add');
+check('subscription link field is not a password field and shows an example', await p.evaluate(() => { const i = document.querySelector('#sform [name=url]'); return i.type !== 'password' && i.dataset.examples === 'https://sub.example.com/sub/your-token'; }));
 hits = 0;
-await p.click('#subsView [data-sact=testall]');
-await p.waitForFunction(() => { const t = document.querySelector('#subsView .clist')?.innerText || ''; return /Working/.test(t) && /Connection failed|Timeout|Authentication failed|No traffic/.test(t) && !/Testing/.test(t); }, null, { timeout: 60000 });
-const after = await p.locator('#subsView .clist').innerText();
-check('working configuration verified end to end', /Customer-A[\s\S]*Working/.test(after) && hits >= 1, `destination hits ${hits}`);
-check('broken configuration shown as failed', /Customer-B[\s\S]*(Connection failed|Timeout)/.test(after), after);
-await p.locator('#subsView .ccard', { hasText: 'Customer-A' }).locator('[data-sact=open]').click();
-check('certificate-not-verified flag shown for insecure configuration', /does not verify the server certificate/.test(await p.locator('#subsView .cdetail').innerText()));
+await p.fill('#sform [name=url]', feedUrl);
+await p.click('#sform button[type=submit]');
+// Import → automatic test → result, each stated separately.
+await p.waitForFunction(() => /Subscription imported/.test(document.querySelector('#subsView')?.innerText || ''), null, { timeout: 30000 });
+const imp = await txt();
+check('"Subscription imported" with count and unreadable lines', /Subscription imported\s*2 configurations · 1 line\(s\) unreadable/.test(imp), imp.slice(0, 300));
+check('automatic test starts after import', /Testing configurations · \d of 2/.test(imp) || /working/.test(imp));
+await p.waitForFunction(() => { const t = document.querySelector('#subsView')?.innerText || ''; return /configurations? working/.test(t) && !/Testing configurations/.test(t); }, null, { timeout: 60000 });
+const done = await txt();
+check('result banner: 1 working · 1 failed with a next action', /1 configuration working\s*· 1 failed/.test(done) && /Show failed/.test(done), done.slice(0, 400));
+const cards = p.locator('#subsView .cgrid .ccard2');
+check('two cards on the board', (await cards.count()) === 2);
+const listText = await p.locator('#subsView .cgrid').innerText();
+check('original configuration names shown, no secrets', /Customer-A/.test(listText) && /Customer-B/.test(listText) && !/SECRET|synthetic|127\.0\.0\.1/.test(listText), listText);
+const a = await cards.filter({ hasText: 'Customer-A' }).innerText(), b = await cards.filter({ hasText: 'Customer-B' }).innerText();
+check('working configuration verified end to end (latency in ms)', /Working/.test(a) && /\d+\s*ms/.test(a) && hits >= 1, `destination hits ${hits}; ${a.replace(/\n/g, ' ')}`);
+check('broken configuration shown as failed', /Offline/.test(b) && /(No connection|Timeout|Failed)/.test(b), b.replace(/\n/g, ' '));
+check('uptime label never claims 100% after one test', /Uptime 24h\s*—/.test(a), a.replace(/\n/g, ' '));
+// Config page.
+await cards.filter({ hasText: 'Customer-A' }).click();
+await p.waitForSelector('#cChart svg', { timeout: 10000 });
+check('config page has a deep link', /^#subs\/config\/[0-9a-f]{16}$/.test(await p.evaluate(() => location.hash)));
+const cp = await txt();
+check('config page: latency, P95, availability, last success, longest outage', /Latency/.test(cp) && /P95/.test(cp) && /Availability/.test(cp) && /Last success/.test(cp) && /Longest outage/.test(cp));
+check('change test destination sits below the summary', await p.evaluate(() => { const h = document.querySelector('#cfgPage .headline'), d = document.querySelector('#cfgPage .destline'); return !!(h && d && (h.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING)); }));
+await p.click('#subsView details.ivm-more summary');
+check('certificate-not-verified flag shown for insecure configuration', /does not verify the server certificate/.test(await txt()));
+await p.click('#subsView [data-sact=range][data-v="7d"]');
+check('range kept in the address', /r=7d/.test(await p.evaluate(() => location.hash)));
+await p.reload();
+await p.waitForSelector('#cChart svg', { timeout: 10000 });
+check('config page restored after reload', /\[?7D/.test(await p.locator('#subsView [data-sact=range][aria-pressed=true]').innerText()));
+await p.goBack();
+await p.waitForSelector('#subsView .cgrid', { timeout: 10000 });
+check('Back returns to the board', (await p.evaluate(() => location.hash)) === '#subs');
+// Filters persist, collapsed by default.
+check('filters collapsed by default', (await p.locator('#subsView .filters').count()) === 0);
+await p.click('#subsView [data-sact=filters]');
 await p.selectOption('#subsView .filters [name=st]', 'failed');
-check('state filter', (await p.locator('#subsView .ccard').count()) === 1 && /Customer-B/.test(await p.locator('#subsView .clist').innerText()));
-await p.selectOption('#subsView .filters [name=st]', '');
+check('state filter', (await cards.count()) === 1 && /Customer-B/.test(await p.locator('#subsView .cgrid').innerText()));
+await p.reload(); await p.waitForSelector('#subsView .cgrid .ccard2');
+check('filter kept after reload', (await cards.count()) === 1);
+await p.click('#subsView [data-sact=clearf]');
 const api = await (await p.request.get(base + '/api/v1/subscriptions')).text();
 check('API never returns feed URL or credentials', !/SECRET123|synthetic-trojan/.test(api));
 await p.screenshot({ path: `${outDir}/subs-1280.png`, fullPage: true });
@@ -97,28 +124,36 @@ await p.screenshot({ path: `${outDir}/subs-1280.png`, fullPage: true });
 await p.click('#bar nav [data-act="home"]');
 await p.waitForFunction(() => /1\s*\/\s*2/.test(document.querySelector('#services')?.innerText || ''), null, { timeout: 20000 });
 check('home service health counts verified configurations', true);
-// Broken feed keeps membership.
+// Broken feed keeps membership; feed health is separate.
 feedLines.length = 0;
 await p.click('#bar nav [data-act="subs"]');
+await p.waitForSelector('#subsView [data-sact=sources]');
+await p.click('#subsView [data-sact=sources]');
+await p.click('#subsView [data-sact=feed]');
 await p.waitForSelector('#subsView [data-sact=refresh]');
-p.once('dialog', (d) => d.accept());
 await p.click('#subsView [data-sact=refresh]');
 await p.waitForFunction(() => /Refresh failing/.test(document.querySelector('#subsView')?.innerText || ''), null, { timeout: 20000 });
-check('empty feed keeps the previous configurations', (await p.locator('#subsView .ccard').count()) === 2);
+check('feed page: failure explained, last valid list kept', /Showing the last valid list/.test(await txt()) && /Failed refreshes/.test(await txt()));
+await p.click('#subsView [data-sact=go][data-v=board]');
+await p.waitForSelector('#subsView .cgrid .ccard2');
+check('empty feed keeps the previous configurations, not marked offline', (await cards.count()) === 2 && /Working/.test(await cards.filter({ hasText: 'Customer-A' }).innerText()));
 // Pasted import: sing-box JSON, recognized automatically, nothing fetched.
 await p.click('#subsView [data-sact=add]');
-await p.check('#sform [name=src][value=paste]');
+await p.click('#sform label:has(input[value=paste])');
 check('paste mode shows the text area and hides the URL', await p.locator('#sform [name=content]').isVisible() && await p.locator('#sform [name=url]').isHidden());
 await p.fill('#sform [name=name]', 'Pasted');
 await p.fill('#sform [name=content]', JSON.stringify({ outbounds: [{ type: 'trojan', tag: 'Paste-1', server: 't.example.com', server_port: 443, password: 'synthetic-paste' }, { type: 'direct' }] }));
 await p.click('#sform button[type=submit]');
-await p.waitForFunction(() => /Added|could not|failed|invalid/i.test(document.querySelector('#sresult')?.innerText || ''), null, { timeout: 20000 });
-check('pasted sing-box JSON imported', /1 configuration\(s\) \(sing-box-json\)/.test(await p.locator('#sresult').innerText()), await p.locator('#sresult').innerText());
+await p.waitForFunction(() => /Subscription imported/.test(document.querySelector('#subsView')?.innerText || ''), null, { timeout: 20000 });
+check('pasted sing-box JSON imported', /Subscription imported\s*1 configuration\b/.test(await txt()));
 check('pasted credentials never returned', !(await (await p.request.get(base + '/api/v1/subscriptions')).text()).includes('synthetic-paste'));
 check('no page errors (CSP-clean)', errors.length === 0, errors.join(' | '));
-await p.setViewportSize({ width: 390, height: 860 });
-await p.waitForTimeout(300);
-check('subscriptions page: no horizontal page overflow at 390px', !(await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));
+for (const w of [390, 375, 430]) {
+  await p.setViewportSize({ width: w, height: 860 });
+  await p.waitForTimeout(300);
+  check(`${w}px: no horizontal overflow`, !(await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));
+  check(`${w}px: two equal cards per row, odd card left`, await p.evaluate(() => { const c = [...document.querySelectorAll('#subsView .cgrid .ccard2')].map((e) => e.getBoundingClientRect()); return c.length === 3 && Math.abs(c[0].top - c[1].top) < 1 && Math.abs(c[0].width - c[1].width) < 1 && c[2].top > c[0].top && Math.abs(c[2].left - c[0].left) < 1; }));
+}
 await p.screenshot({ path: `${outDir}/subs-390.png`, fullPage: true });
 
 await browser.close();

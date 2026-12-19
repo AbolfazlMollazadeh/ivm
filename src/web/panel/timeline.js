@@ -86,7 +86,7 @@ function render(el,cfg){
   for(const b of buckets){for(const s of cfg.series){const v=s.get(b);if(v!=null&&v>max)max=v}
     if(cfg.band){const v=cfg.band.hi(b);if(v!=null&&v>max)max=v}if(cfg.base){const v=cfg.base(b);if(v!=null&&v>max)max=v}}
   if(cfg.ymax)max=Math.max(max,cfg.ymax);
-  const top=nice(max*1.08||1),y=v=>TOP+PH-(v/top)*PH;
+  const top=cfg.ycap&&max<=cfg.ycap?cfg.ycap:nice(max*1.08||1),y=v=>TOP+PH-(v/top)*PH;
   const fmt=cfg.fmt||(v=>String(Math.round(v)));
   const path=get=>{let d='',prev=null;for(const b of buckets){const v=get(b);if(v==null){prev=null;continue}
     const px=x(b.t+bw/2).toFixed(1),py=y(v).toFixed(1);d+=(prev!=null&&b.t-prev<=bw*1.01?'L':'M')+px+' '+py;prev=b.t}return d};
