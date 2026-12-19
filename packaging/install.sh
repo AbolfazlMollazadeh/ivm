@@ -124,12 +124,25 @@ rm -rf "$REL.new"
 install -d -m 0755 "$REL.new"
 install -m 0755 "$PKG/ivm" "$REL.new/ivm"
 install -m 0644 "$PKG/manifest.json" "$REL.new/manifest.json"
+# Protocol test engine (shoes, MIT) for subscription tests, per release.
+if [ -f "$PKG/engine/shoes" ]; then
+  install -d -m 0755 "$REL.new/engine"
+  install -m 0755 "$PKG/engine/shoes" "$REL.new/engine/shoes"
+  install -m 0644 "$PKG/engine/LICENSE-shoes" "$REL.new/engine/LICENSE-shoes"
+else
+  say "WARNING: this package has no protocol test engine; VLESS, VMess, Trojan, Shadowsocks, SOCKS5 and HTTP subscription tests will report 'engine not installed'."
+fi
 rm -rf "$REL"
 mv "$REL.new" "$REL"
 # Atomic switch of the current release; the previous one stays for rollback.
+PREV=$(readlink "$PREFIX/current" 2>/dev/null || true)
 ln -sfn "releases/$VERSION" "$PREFIX/current.new"
 mv -T "$PREFIX/current.new" "$PREFIX/current"
 ln -sfn "$PREFIX/current/ivm" "$BIN_LINK"
+# The engine looks for the test engine at /usr/lib/ivm/shoes.
+install -d -m 0755 /usr/lib/ivm
+if [ -f "$PREFIX/current/engine/shoes" ]; then ln -sfn "$PREFIX/current/engine/shoes" /usr/lib/ivm/shoes; fi
+[ -f "$PKG/ivm-install.sh" ] && install -m 0755 "$PKG/ivm-install.sh" "$PREFIX/ivm-install.sh"
 install -m 0755 "$PKG/uninstall.sh" "$PREFIX/uninstall.sh"
 install -d -m 0755 /usr/local/share/doc/ivm
 install -m 0644 "$PKG/README.md" /usr/local/share/doc/ivm/README.md
@@ -151,8 +164,21 @@ if [ "$SKIP_SYSTEMD" -eq 0 ]; then
   # Hourly check; a no-op unless ACME is configured and renewal is due.
   systemctl enable --now ivm-renew.timer >/dev/null
   systemctl restart ivm.service
-  sleep 2
-  systemctl is-active --quiet ivm.service || { systemctl status ivm.service --no-pager || true; die "ivm.service did not start"; }
+  started=0
+  for _ in 1 2 3 4 5 6; do sleep 1; systemctl is-active --quiet ivm.service && started=1 && break; done
+  if [ "$started" -eq 0 ]; then
+    systemctl status ivm.service --no-pager || true
+    if [ -n "$PREV" ] && [ "$PREV" != "releases/$VERSION" ] && [ -x "$PREFIX/$PREV/ivm" ]; then
+      say "The new release did not start; switching back to $PREV."
+      ln -sfn "$PREV" "$PREFIX/current.new" && mv -T "$PREFIX/current.new" "$PREFIX/current"
+      systemctl restart ivm.service || true
+      sleep 2
+      if systemctl is-active --quiet ivm.service; then
+        die "ivm.service did not start with $VERSION; the previous release ${PREV#releases/} is running again. If the database was migrated, restore the pre-upgrade backup (see 'ivm backup')."
+      fi
+    fi
+    die "ivm.service did not start"
+  fi
   say "ivm.service is running."
 else
   say "Skipped systemd. Start the engine as the ivm user: runuser -u ivm -- ivm --config $ETC/config.toml run"

@@ -74,6 +74,8 @@ pub enum Command {
     },
     /// Open the interactive root menu.
     Menu,
+    /// First-run setup wizard: dashboard, PIN, interval, Telegram (all optional).
+    Setup,
     /// Back up, verify or restore the database, configuration, keys and
     /// web certificate (the backup contains the master key: keep it safe).
     Backup {
@@ -274,6 +276,7 @@ pub fn main_with(cli: Cli) -> u8 {
     };
     match command {
         Command::Menu => crate::menu::run(&config_path, cli.lang),
+        Command::Setup => crate::console::setup(&config_path, cli.lang),
         Command::Backup { action } => crate::menu::backup_command(&config_path, action),
         Command::Release { action } => crate::menu::release_command(action),
         Command::Auth {

@@ -13,6 +13,11 @@
 #   SBOM.json                            CycloneDX SBOM (cargo-cyclonedx)
 #   THIRD-PARTY-LICENSES.html            license texts (cargo-about)
 #
+# Binaries are linked against GLIBC 2.31 (cargo-zigbuild) so one build runs
+# on Ubuntu 22.04/24.04 and Debian 12/13. The protocol test engine `shoes`
+# 0.3.2 (MIT) is built from its crates.io source, checked against the
+# pinned crate checksum below, and shipped in engine/ with its license.
+#
 # Signing: the release key is an Ed25519 private key kept OUTSIDE this
 # repository (an offline file or a CI secret). Without --sign-key nothing is
 # signed and the artifacts are marked unsigned; the installer refuses to
@@ -43,10 +48,30 @@ export SOURCE_DATE_EPOCH
 export RUSTFLAGS="${RUSTFLAGS:-} --cfg curve25519_dalek_backend=\"serial\" --remap-path-prefix=$ROOT=. --remap-path-prefix=$HOME/.cargo=cargo"
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 mkdir -p "$OUT"
-
 TOOLS=${IVM_TOOLS:-}
 cyclonedx() { if [ -n "$TOOLS" ]; then "$TOOLS/cargo-cyclonedx" cyclonedx "$@"; else cargo cyclonedx "$@"; fi; }
 about() { if [ -n "$TOOLS" ]; then "$TOOLS/cargo-about" "$@"; else cargo about "$@"; fi; }
+GLIBC_FLOOR=${IVM_GLIBC_FLOOR:-2.31}
+SHOES_VERSION=0.3.2
+SHOES_CRATE_SHA256=6347e7681d9dd3b3b432f750a5742ecf97bb7e09dac81940443b81f19fb20b31
+if cargo zigbuild --version >/dev/null 2>&1; then ZIG=1; else
+  ZIG=0; echo "WARNING: cargo-zigbuild not found; binaries will need this host's GLIBC" >&2; fi
+build() { # build DIR TRIPLE
+  if [ "$ZIG" -eq 1 ]; then (cd "$1" && cargo zigbuild --release --locked --target "$2.$GLIBC_FLOOR")
+  else (cd "$1" && cargo build --release --locked --target "$2"); fi
+}
+SHOES_DIR="$OUT/.shoes-src/shoes-$SHOES_VERSION"
+if [ ! -d "$SHOES_DIR" ]; then
+  mkdir -p "$OUT/.shoes-src"
+  curl -fsSL --proto '=https' -o "$OUT/.shoes-src/shoes.crate" "https://static.crates.io/crates/shoes/shoes-$SHOES_VERSION.crate"
+  echo "$SHOES_CRATE_SHA256  $OUT/.shoes-src/shoes.crate" | sha256sum -c - >/dev/null \
+    || { echo "shoes crate checksum mismatch" >&2; exit 1; }
+  tar -xzf "$OUT/.shoes-src/shoes.crate" -C "$OUT/.shoes-src"
+fi
+cp about.toml "$SHOES_DIR/about.toml"
+( cd "$SHOES_DIR" && about generate --fail "$ROOT/packaging/about.hbs" ) > "$OUT/THIRD-PARTY-LICENSES-shoes.html"
+( cd "$SHOES_DIR" && cyclonedx --format json --spec-version 1.5 --override-filename shoes-sbom >/dev/null && mv shoes-sbom.json "$OUT/SBOM-shoes.json" )
+
 
 # SBOM and license notices describe the locked dependency graph.
 cyclonedx --format json --spec-version 1.5 --override-filename ivm-sbom >/dev/null
@@ -61,7 +86,8 @@ for T in $TARGETS; do
            export CC_aarch64_unknown_linux_gnu=${CC_aarch64_unknown_linux_gnu:-aarch64-linux-gnu-gcc} ;;
     *) echo "unknown target $T (amd64 or arm64)" >&2; exit 2 ;;
   esac
-  cargo build --release --locked --target "$TRIPLE"
+  build "$ROOT" "$TRIPLE"
+  build "$SHOES_DIR" "$TRIPLE"
   NAME="ivm-v$VERSION-linux-$T"
   STAGE="$OUT/$NAME"
   rm -rf "$STAGE"; mkdir -p "$STAGE"
@@ -70,8 +96,13 @@ for T in $TARGETS; do
   for f in ivm.service ivm-renew.service ivm-renew.timer; do install -m 0644 "packaging/systemd/$f" "$STAGE/$f"; done
   install -m 0755 packaging/install.sh "$STAGE/install.sh"
   install -m 0755 packaging/uninstall.sh "$STAGE/uninstall.sh"
+  install -m 0755 install.sh "$STAGE/ivm-install.sh"
+  install -d -m 0755 "$STAGE/engine"
+  install -m 0755 "$SHOES_DIR/target/$TRIPLE/release/shoes" "$STAGE/engine/shoes"
+  install -m 0644 "$SHOES_DIR/LICENSE" "$STAGE/engine/LICENSE-shoes"
+  install -m 0644 "$OUT/THIRD-PARTY-LICENSES-shoes.html" "$OUT/SBOM-shoes.json" "$STAGE/engine/"
   install -m 0644 config/ivm.example.toml "$STAGE/ivm.example.toml"
-  install -m 0644 README.md LICENSE CHANGELOG.md "$STAGE/"
+  install -m 0644 README.md README_FA.md LICENSE CHANGELOG.md "$STAGE/"
   install -m 0644 "$OUT/SBOM.json" "$OUT/THIRD-PARTY-LICENSES.html" "$STAGE/"
   GLIBC=$(objdump -T "$STAGE/ivm" 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
   cat > "$STAGE/manifest.json" <<JSON
@@ -83,11 +114,14 @@ for T in $TARGETS; do
   "channel": "release",
   "built_at": "$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y-%m-%dT%H:%M:%SZ)",
   "git_revision": "$REV",
-  "rustc": "$(rustc --version)"
+  "rustc": "$(rustc --version)",
+  "engine": "shoes $SHOES_VERSION"
 }
 JSON
   ( cd "$STAGE" && sha256sum ivm ivm.service ivm-renew.service ivm-renew.timer install.sh uninstall.sh \
-      ivm.example.toml manifest.json LICENSE README.md CHANGELOG.md SBOM.json THIRD-PARTY-LICENSES.html > SHA256SUMS )
+      ivm-install.sh engine/shoes engine/LICENSE-shoes engine/THIRD-PARTY-LICENSES-shoes.html \
+      engine/SBOM-shoes.json ivm.example.toml manifest.json LICENSE \
+      README.md README_FA.md CHANGELOG.md SBOM.json THIRD-PARTY-LICENSES.html > SHA256SUMS )
   if [ -n "$KEY" ]; then
     openssl pkeyutl -sign -rawin -inkey "$KEY" -in "$STAGE/SHA256SUMS" -out "$STAGE/SHA256SUMS.sig"
   fi

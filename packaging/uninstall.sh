@@ -14,6 +14,8 @@ if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
 fi
 rm -f /usr/local/bin/ivm
 rm -rf /usr/local/lib/ivm /usr/local/share/doc/ivm
+rm -f /usr/lib/ivm/shoes
+rmdir /usr/lib/ivm 2>/dev/null || true
 echo "Removed IVM service and binaries."
 
 if [ "$PURGE" -eq 1 ]; then
