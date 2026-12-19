@@ -1,0 +1,20 @@
+y
+‎  ! The panel will open to all IP addresses over HTTPS, protected by a login code and rate limits.
+
+‎  Enable Web Panel? ⁦[Y/n]⁩: ‎  • Setting up the web panel…
+
+‎  IVM — Installation Complete
+‎  ════════════════════════════════════════════
+‎  Service     Stopped
+‎  Web Panel   Enabled
+‎  Server IP   ⁦203.0.114.10⁩
+‎  Panel Port  ⁦7780⁩
+‎  Panel URL
+‎    ⁦https://203.0.114.10:7780/XYWMm6ycr977zniD/⁩
+‎  Login Code  ⁦39512433⁩
+‎  Access      Public — all IPs
+‎  HTTPS       Enabled (local certificate)
+‎  Management  ⁦sudo ivm⁩
+‎  ════════════════════════════════════════════
+‎  ! Save your login code securely. It is shown only once.
+‎  • The certificate is issued by this server, not a public CA: the browser shows a warning once. For a trusted certificate: Web Panel > Certificate.

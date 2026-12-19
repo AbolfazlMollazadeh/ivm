@@ -101,7 +101,7 @@ fi
 # `ivm backup restore <file>`; roll back the binary with `ivm release rollback`.
 if [ -x "$BIN_LINK" ] && [ -f "$ETC/config.toml" ] && [ -d "$STATE" ]; then
   install -d -m 0700 "$STATE/backups"
-  BK="$STATE/backups/pre-upgrade-$(date -u +%Y%m%dT%H%M%SZ).ivmbak"
+  BK="$STATE/backups/pre-upgrade-$(date -u +%Y%m%dT%H%M%SZ)-$$.ivmbak"
   if "$BIN_LINK" --config "$ETC/config.toml" backup create --out "$BK" >/dev/null 2>&1 \
      && "$BIN_LINK" --config "$ETC/config.toml" backup verify "$BK" >/dev/null 2>&1; then
     say "Pre-upgrade backup: $BK"

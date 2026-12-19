@@ -1,0 +1,25 @@
+‎  Select an option: 
+‎  Web Panel
+‎  ════════════════════════════════════════
+‎  Status      ● Stopped
+‎  Panel URL
+  https://203.0.114.10:7780/XYWMm6ycr977zniD/
+‎  Port        7780
+‎  Panel Path  /XYWMm6ycr977zniD/
+‎  Access      Public — all IPs
+‎  TLS         Enabled (local certificate)
+‎  Login       8-digit code configured
+‎  ════════════════════════════════════════
+
+‎   1) Panel Port
+‎   2) New Login Code
+‎   3) Custom Password
+‎   4) Panel Path
+‎   5) Certificate
+‎   6) IP Restrictions
+‎   7) Restart Panel
+‎   8) Stop Panel
+‎   9) Advanced
+‎   0) Back
+
+‎  Select an option: 

@@ -74,7 +74,9 @@ pub enum Command {
     },
     /// Open the interactive root menu.
     Menu,
-    /// First-run setup wizard: dashboard, PIN, interval, Telegram (all optional).
+    /// Show or set the saved menu language (en or fa).
+    Language { value: Option<String> },
+    /// First-run setup wizard: web panel, interval, Telegram (all optional).
     Setup,
     /// Back up, verify or restore the database, configuration, keys and
     /// web certificate (the backup contains the master key: keep it safe).
@@ -181,7 +183,21 @@ pub enum TlsAction {
 
 #[derive(Debug, Subcommand)]
 pub enum WebAction {
-    /// Configure and enable the web panel (non-interactive form of menu 1).
+    /// Enable the web panel automatically: public address, port, secret
+    /// path, login code and HTTPS. Asks for confirmation unless --yes.
+    Enable {
+        /// Public IP or domain for the URL (skips automatic detection).
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long)]
+        yes: bool,
+        /// Show the installation summary (used by the installer).
+        #[arg(long, hide = true)]
+        install: bool,
+    },
+    /// Print the panel URL.
+    Url,
+    /// Configure and enable the web panel with explicit settings (scripting).
     Setup(Box<WebSetupArgs>),
     /// Disable the web panel. Monitoring continues.
     Disable,
@@ -200,9 +216,13 @@ pub struct WebSetupArgs {
     /// Allowed source network (CIDR). Repeat for several.
     #[arg(long = "allow", required = true)]
     pub allow: Vec<ipnet::IpNet>,
-    /// Accept exposing the six-digit PIN login to the whole Internet.
+    /// Accept exposing the login to the whole Internet.
     #[arg(long)]
     pub allow_internet: bool,
+    /// Secret URL path for the panel (8-64 of A-Z a-z 0-9 - _);
+    /// `random` generates one. Omit to keep the current path.
+    #[arg(long)]
+    pub panel_path: Option<String>,
     /// `lab`, `import` or `acme`.
     #[arg(long, value_parser = ["lab", "import", "acme"])]
     pub tls: String,
@@ -289,6 +309,56 @@ pub fn main_with(cli: Cli) -> u8 {
         Command::Web {
             action: WebAction::Disable,
         } => crate::menu::web_disable(&config_path),
+        Command::Web {
+            action: WebAction::Enable { host, yes, install },
+        } => crate::webpanel::enable(
+            &config_path,
+            crate::tui::resolve_lang(&config_path, cli.lang),
+            crate::webpanel::EnableOpts {
+                host,
+                assume_yes: yes,
+                install,
+            },
+        ),
+        Command::Web {
+            action: WebAction::Url,
+        } => match crate::config::Config::load(&config_path) {
+            Ok(c) if c.web.enabled => {
+                out(&format!("{}\n", c.web.url()));
+                app::exit::OK
+            }
+            Ok(_) => {
+                err("the web panel is not enabled");
+                app::exit::DEGRADED
+            }
+            Err(e) => fail(&e.into()),
+        },
+        Command::Language { value } => match value {
+            None => {
+                out(&format!(
+                    "{}\n",
+                    match crate::tui::saved_lang(&config_path) {
+                        Some(Lang::Fa) => "fa",
+                        Some(Lang::En) => "en",
+                        None => "unset",
+                    }
+                ));
+                app::exit::OK
+            }
+            Some(v) => match crate::tui::parse_lang(&v) {
+                Some(l) => match crate::tui::save_lang(&config_path, l) {
+                    Ok(()) => app::exit::OK,
+                    Err(e) => {
+                        err(&format!("cannot save the language: {e}"));
+                        app::exit::CONFIG
+                    }
+                },
+                None => {
+                    err("use en or fa");
+                    app::exit::CONFIG
+                }
+            },
+        },
         Command::Diagnose { json } => crate::menu::diagnose(&config_path, json),
         Command::Init { state_dir } => match app::init(&config_path, state_dir.as_deref()) {
             Ok(r) => {

@@ -19,6 +19,7 @@ pub mod jobs;
 pub mod linux;
 pub mod logging;
 pub mod menu;
+pub mod netdetect;
 pub mod ops;
 pub mod panels;
 pub mod pem;
@@ -33,7 +34,9 @@ pub mod subs;
 pub mod targets;
 pub mod telegram;
 pub mod tls;
+pub mod tui;
 pub mod web;
+pub mod webpanel;
 
 #[cfg(feature = "test-hooks")]
 pub mod test_hooks;

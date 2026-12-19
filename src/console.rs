@@ -167,7 +167,7 @@ fn dash<T: ToString>(v: Option<T>) -> String {
     v.map_or_else(|| "—".to_string(), |x| x.to_string())
 }
 
-fn human_uptime(s: u64) -> String {
+pub fn human_uptime(s: u64) -> String {
     let (d, h, m) = (s / 86_400, s % 86_400 / 3600, s % 3600 / 60);
     if d > 0 {
         format!("{d}d {h}h")
@@ -430,18 +430,12 @@ pub fn setup(config_path: &Path, lang: Option<Lang>) -> u8 {
         eprintln!("run: sudo ivm setup");
         return exit::CONFIG;
     }
-    let lang = lang.unwrap_or_else(|| {
-        if ask("Language / زبان: 1 English, 2 فارسی", "1") == "2" {
-            Lang::Fa
-        } else {
-            Lang::En
-        }
-    });
+    let lang = crate::tui::resolve_lang(config_path, lang);
     let fa = lang == Lang::Fa;
     let p = palette();
     let title = |n: u8, en: &str, f: &str| {
         out(&format!(
-            "\n{}{}{n}/5{} {}{}{}\n",
+            "\n{}{}{n}/4{} {}{}{}\n",
             p.gold,
             p.bold,
             p.reset,
@@ -452,33 +446,18 @@ pub fn setup(config_path: &Path, lang: Option<Lang>) -> u8 {
     };
     out(&header(Config::load(config_path).ok().as_ref(), lang));
 
-    title(1, "Web dashboard", "داشبورد وب");
-    if yes(
-        if fa {
-            "داشبورد وب اکنون پیکربندی شود؟"
-        } else {
-            "Configure the web dashboard now?"
-        },
-        true,
+    title(1, "Web panel", "پنل وب");
+    let _ = crate::webpanel::enable(
+        config_path,
         lang,
-    ) {
-        let _ = crate::menu::web_setup_wizard(config_path, lang);
-    }
-
-    title(2, "Access PIN", "کد دسترسی");
-    if yes(
-        if fa {
-            "یک کد دسترسی شش‌رقمی جدید تنظیم شود؟"
-        } else {
-            "Set a new six-digit access PIN?"
+        crate::webpanel::EnableOpts {
+            host: None,
+            assume_yes: false,
+            install: false,
         },
-        Config::load(config_path).is_ok_and(|c| c.web.enabled),
-        lang,
-    ) {
-        let _ = crate::menu::pin_reset(config_path, lang);
-    }
+    );
 
-    title(3, "Monitoring interval", "بازه پایش");
+    title(2, "Monitoring interval", "بازه پایش");
     if yes(
         if fa {
             "بازه نمونه‌برداری سرور تغییر کند؟ (پیش‌فرض ۱۰ ثانیه)"
@@ -492,7 +471,7 @@ pub fn setup(config_path: &Path, lang: Option<Lang>) -> u8 {
     }
 
     title(
-        4,
+        3,
         "Telegram notifications (optional)",
         "اعلان‌های تلگرام (اختیاری)",
     );
@@ -534,21 +513,20 @@ pub fn setup(config_path: &Path, lang: Option<Lang>) -> u8 {
     }
 
     title(
-        5,
+        4,
         "Targets, panels and subscriptions",
         "اهداف، پنل‌ها و اشتراک‌ها",
     );
     let cfg = Config::load(config_path).ok();
     match cfg.as_ref().filter(|c| c.web.enabled) {
         Some(c) => out(&format!(
-            "{}\n  https://{}:{}\n",
+            "{}\n  {}\n",
             if fa {
                 "این موارد در داشبورد اضافه می‌شوند (همه اختیاری‌اند):"
             } else {
                 "Add them in the dashboard (all optional): Network › Manage checks, Panels › Connect a panel, Subscriptions › Add."
             },
-            c.web.public_host,
-            c.web.port
+            c.web.url()
         )),
         None => out(if fa {
             "داشبورد فعال نیست؛ برای افزودن پنل و اشتراک ابتدا آن را با sudo ivm فعال کنید.\n"
@@ -571,9 +549,9 @@ pub fn setup(config_path: &Path, lang: Option<Lang>) -> u8 {
             "Menu: sudo ivm"
         },
         if fa {
-            "فراموشی کد دسترسی: sudo ivm auth reset"
+            "فراموشی کد ورود: sudo ivm auth reset"
         } else {
-            "Forgot the PIN: sudo ivm auth reset"
+            "Forgot the login code: sudo ivm auth reset"
         }
     ));
     exit::OK

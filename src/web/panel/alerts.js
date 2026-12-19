@@ -9,14 +9,14 @@ const dur=ms=>{const m=Math.max(1,Math.round(ms/60000));return m<60?m+' min':m<2
 const RULE={host_cpu:'CPU pressure',host_memory:'Low memory',host_disk:'Disk almost full',host_io:'Disk I/O pressure',check_failure:'Target unreachable',packet_loss:'Packet loss',panel_read:'Panel read failing',subscription_refresh:'Subscription refresh failing',config_failure:'Configuration failing',certificate:'Certificate renewal due',notification_queue:'Notification queue stuck'};
 const DSTATE={pending:'Pending',delivered:'Delivered',expired:'Expired',uncertain:'Uncertain (may have been delivered)',failed:'Failed',dropped:'Dropped (queue full)',grouped:'Delivered in a summary'};
 let csrf='',timer=0;
-async function token(){if(csrf)return csrf;const r=await fetch('/api/v1/session',{credentials:'same-origin',cache:'no-store'});if(r.status===401){document.dispatchEvent(new CustomEvent('ivm-session-expired'));throw new Error('signed out')}csrf=(await r.json()).csrf||'';return csrf}
+async function token(){if(csrf)return csrf;const r=await fetch('api/v1/session',{credentials:'same-origin',cache:'no-store'});if(r.status===401){document.dispatchEvent(new CustomEvent('ivm-session-expired'));throw new Error('signed out')}csrf=(await r.json()).csrf||'';return csrf}
 async function api(method,path,body){const h={'Accept':'application/json'};if(method!=='GET'){h['X-CSRF-Token']=await token();h['Content-Type']='application/json'}const r=await fetch(path,{method,headers:h,credentials:'same-origin',cache:'no-store',body:body?JSON.stringify(body):undefined});if(r.status===401){document.dispatchEvent(new CustomEvent('ivm-session-expired'));throw new Error('signed out')}let j={};try{j=await r.json()}catch{}return {status:r.status,body:j}}
 
 function ev(e){if(!e)return '';const p=[];if(e.detail)p.push(esc(e.detail));if(e.value!=null)p.push(`${esc(e.value)} ${esc(e.unit)} (threshold ${esc(e.threshold)})`);if(e.coverage_pct!=null)p.push(`coverage ${esc(e.coverage_pct)}%, ${e.observations} observations`);return p.join(' · ')}
 
 async function renderIncidents(){
   const el=by('incList'),dv=by('deliv');if(!el)return;
-  const r=await api('GET','/api/v1/incidents');if(r.status!==200)return;
+  const r=await api('GET','api/v1/incidents');if(r.status!==200)return;
   const list=r.body.incidents;
   const open=list.filter(x=>x.incident.state==='open');
   el.innerHTML=`<h2>Incidents</h2><p class="note">${open.length?open.length+' open':'No open incidents'}. Opening requires sustained evidence with enough coverage; missing data never closes an incident.</p>`+
@@ -34,7 +34,7 @@ async function renderIncidents(){
 
 async function renderTelegram(){
   const el=by('tgSetup');if(!el)return;
-  const r=await api('GET','/api/v1/telegram');if(r.status!==200)return;
+  const r=await api('GET','api/v1/telegram');if(r.status!==200)return;
   const s=r.body.settings,st=r.body.status;
   el.innerHTML=`<h2>Telegram notifications</h2>
   ${s?`<p class="note"><span class="pill ${st?.state==='ok'?'isok':st?.state?'isbad':'unknown'}"><i class="dot ${st?.state==='ok'?'go':''}"></i>${st?.state==='ok'?'Connected':st?.state==='conflict'?'Conflict':st?.state==='error'?'Delivery problem':'Waiting'}</span> @${esc(s.bot_username)} · chat ${esc(s.chat_id)}${st?.detail&&st.state!=='ok'?'<br>'+esc(st.detail):''}${st?.last_delivery_ms?'<br>Last delivery '+ago(st.last_delivery_ms):''}</p>`:'<p class="note">Two fields: the bot token from @BotFather and your numeric Telegram ID (send any message to @MyIDBot or a similar bot to see it). Then open your bot and send /start once.</p>'}
@@ -54,7 +54,7 @@ async function renderTelegram(){
 const PF=[['cpu_open_pct','CPU opens at (%)'],['cpu_recover_pct','CPU recovers below (%)'],['mem_open_available_pct','Memory opens at available (%)'],['mem_recover_available_pct','Memory recovers above available (%)'],['disk_open_pct','Disk opens at used (%)'],['disk_recover_pct','Disk recovers below (%)'],['loss_open_pct','Packet loss opens at (%)'],['loss_recover_pct','Packet loss recovers below (%)'],['check_failures_to_open','Failed checks to open'],['config_failures_to_open','Failed configuration tests to open'],['panel_failures_to_open','Failed panel reads to open']];
 async function renderThresholds(){
   const el=by('thresholds');if(!el)return;
-  const r=await api('GET','/api/v1/settings/alerts');if(r.status!==200)return;const p=r.body.profile;
+  const r=await api('GET','api/v1/settings/alerts');if(r.status!==200)return;const p=r.body.profile;
   el.innerHTML=`<h2>Alert thresholds</h2><p class="note">Sustained windows need at least 80% coverage and 3 observations. Recovery uses its own lower threshold to avoid flapping. Policy version ${esc(r.body.policy_version)}.</p>
   <form id="thform" class="ivm-form" novalidate>${PF.map(([k,l])=>`<label>${l}<input name="${k}" inputmode="decimal" value="${esc(p[k])}"></label>`).join('')}
   <div class="controls"><button class="primary" type="submit">Save thresholds</button><button type="button" data-aact="thdefault">Restore defaults</button></div></form><div id="thres" role="status"></div>`;
@@ -64,7 +64,7 @@ const pad=n=>String(n).padStart(2,'0');
 const localInput=ms=>{const d=new Date(ms);return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`};
 async function renderMaint(){
   const el=by('maint');if(!el)return;
-  const r=await api('GET','/api/v1/maintenance');if(r.status!==200)return;
+  const r=await api('GET','api/v1/maintenance');if(r.status!==200)return;
   const now=Date.now(),w=r.body.windows;
   el.innerHTML=`<h2>Maintenance windows</h2><p class="note">${r.body.active?'<b>Maintenance is active.</b> ':''}During a window, collection continues, new incidents are not opened and incident messages are not sent. Times use your local time zone.</p>
   ${w.length?'<ul>'+w.map(x=>`<li data-wid="${x.id}">${new Date(x.start_ms).toLocaleString('en-US')} – ${new Date(x.end_ms).toLocaleString('en-US')}${x.note?' · '+esc(x.note):''}${x.start_ms<=now&&x.end_ms>now?' · <b>active</b>':''} <button data-aact="wdel">Remove</button></li>`).join('')+'</ul>':''}
@@ -72,19 +72,19 @@ async function renderMaint(){
 }
 const REL='noopener noreferrer nofollow sponsored';
 function sponsorCard(s,bust){
-  const logo=s.has_logo?`<img class="sp-logo" alt="" width="48" height="48" src="/api/v1/sponsor/logo?v=${bust||0}">`:'';
+  const logo=s.has_logo?`<img class="sp-logo" alt="" width="48" height="48" src="api/v1/sponsor/logo?v=${bust||0}">`:'';
   const name=s.url?`<a href="${esc(s.url)}" rel="${REL}" target="_blank">${esc(s.name)}</a>`:esc(s.name);
   return `<div class="sp-card">${logo}<div><small>Sponsored</small><b>${name}</b>${s.description?`<p class="note">${esc(s.description)}</p>`:''}</div></div>`;
 }
 let spBust=0;
 async function renderSponsorSlot(){
   const el=by('sponsorSlot');if(!el)return;
-  const r=await api('GET','/api/v1/sponsor');if(r.status!==200||!r.body.enabled){el.hidden=true;return}
+  const r=await api('GET','api/v1/sponsor');if(r.status!==200||!r.body.enabled){el.hidden=true;return}
   el.innerHTML=sponsorCard(r.body,spBust);el.hidden=false;
 }
 async function renderSponsor(){
   const el=by('sponsor');if(!el)return;
-  const r=await api('GET','/api/v1/sponsor');if(r.status!==200)return;const s=r.body;
+  const r=await api('GET','api/v1/sponsor');if(r.status!==200)return;const s=r.body;
   el.innerHTML=`<h2>Sponsorship</h2>
   <p class="note">Optional card on the Overview page. Nothing is loaded from or sent to sponsors: the logo is stored on this server, there is no script and no tracking. Sponsorship contact: <a href="https://t.me/aqabolbol" rel="noopener noreferrer nofollow" target="_blank">@aqabolbol</a>.</p>
   <form id="spform" class="ivm-form" autocomplete="off" novalidate>
@@ -100,7 +100,7 @@ async function renderSponsor(){
 }
 async function renderSysinfo(){
   const el=by('sysinfo');if(!el)return;
-  const r=await api('GET','/api/v1/settings');if(r.status!==200)return;const s=r.body,c=s.web?.certificate;
+  const r=await api('GET','api/v1/settings');if(r.status!==200)return;const s=r.body,c=s.web?.certificate;
   el.innerHTML=`<h2>System</h2><dl class="ivm-kv">
   <dt>Version</dt><dd>IVM ${esc(s.version)}</dd>
   <dt>Dashboard</dt><dd><bdi>${esc(s.web?.origin||'')}</bdi> · TLS ${esc(s.web?.tls_mode||'')}</dd>
@@ -115,32 +115,32 @@ async function renderSysinfo(){
 document.addEventListener('submit',async e=>{
   const f=e.target;
   if(f.id==='tgform'){e.preventDefault();const b=f.querySelector('button[type=submit]');b.disabled=true;by('tgres').innerHTML='<p class="note">Verifying the bot and sending a test message…</p>';
-    try{const r=await api('POST','/api/v1/telegram',{token:f.token.value.trim()||null,chat_id:Number(f.chat_id.value),language:f.language.value,humor:f.humor.checked,milestones:f.milestones.checked,daily_digest:f.digest.checked,digest_hour_utc:+f.digest_hour.value,approve:true});
+    try{const r=await api('POST','api/v1/telegram',{token:f.token.value.trim()||null,chat_id:Number(f.chat_id.value),language:f.language.value,humor:f.humor.checked,milestones:f.milestones.checked,daily_digest:f.digest.checked,digest_hour_utc:+f.digest_hour.value,approve:true});
       by('tgres').innerHTML=r.status===200?`<p class="note"><span class="pill isok"><i class="dot go"></i>Delivered</span> Test message ${esc(r.body.test_message_id)} sent by @${esc(r.body.bot)}.</p>`:`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`;
       if(r.status===200)setTimeout(renderTelegram,600)}finally{b.disabled=false}}
-  if(f.id==='mform'){e.preventDefault();const r=await api('POST','/api/v1/maintenance',{start_ms:new Date(f.start.value).getTime(),end_ms:new Date(f.end.value).getTime(),note:f.note.value.trim()});
+  if(f.id==='mform'){e.preventDefault();const r=await api('POST','api/v1/maintenance',{start_ms:new Date(f.start.value).getTime(),end_ms:new Date(f.end.value).getTime(),note:f.note.value.trim()});
     if(r.status===201)renderMaint();else by('mres').innerHTML=`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`}
   if(f.id==='spform'){e.preventDefault();const b=f.querySelector('button[type=submit]');b.disabled=true;
     try{let logo=null;const file=f.logo.files[0];
       if(file){if(file.size>65536){by('spres').innerHTML='<p class="note ivm-warn">The logo is larger than 64 KiB.</p>';return}
         logo=await new Promise((ok,no)=>{const fr=new FileReader();fr.onload=()=>ok(String(fr.result).split(',')[1]||'');fr.onerror=no;fr.readAsDataURL(file)})}
       else if(f.droplogo?.checked)logo='';
-      const r=await api('POST','/api/v1/sponsor',{enabled:f.enabled.checked,name:f.name.value,description:f.description.value,url:f.url.value,logo});
+      const r=await api('POST','api/v1/sponsor',{enabled:f.enabled.checked,name:f.name.value,description:f.description.value,url:f.url.value,logo});
       if(r.status===200){spBust=Date.now();await renderSponsor();by('spres').innerHTML='<p class="note">Saved.</p>'}
       else by('spres').innerHTML=`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`}
     finally{b.disabled=false}}
   if(f.id==='thform'){e.preventDefault();const p={...by('thresholds')._profile};for(const[k]of PF)p[k]=Number(f[k].value);
-    const r=await api('POST','/api/v1/settings/alerts',p);by('thres').innerHTML=r.status===200?'<p class="note">Saved. New thresholds apply from the next evaluation.</p>':`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`}
+    const r=await api('POST','api/v1/settings/alerts',p);by('thres').innerHTML=r.status===200?'<p class="note">Saved. New thresholds apply from the next evaluation.</p>':`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`}
 });
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-aact]');if(!b)return;const a=b.dataset.aact;
-  if(a==='tgtest'){await api('POST','/api/v1/telegram/test');by('tgres').innerHTML='<p class="note">Queued. See Alerts › Notification delivery for the result.</p>';return}
-  if(a==='tgoff'){if(!confirm('Turn off Telegram notifications and delete the stored token?'))return;await api('DELETE','/api/v1/telegram');return renderTelegram()}
-  if(a==='thdefault'){const d=by('thresholds')._defaults;const r=await api('POST','/api/v1/settings/alerts',d);if(r.status===200)renderThresholds();return}
-  if(a==='wdel'){const w=b.closest('[data-wid]')?.dataset.wid;if(w){await api('DELETE','/api/v1/maintenance/'+encodeURIComponent(w));renderMaint()}return}
+  if(a==='tgtest'){await api('POST','api/v1/telegram/test');by('tgres').innerHTML='<p class="note">Queued. See Alerts › Notification delivery for the result.</p>';return}
+  if(a==='tgoff'){if(!confirm('Turn off Telegram notifications and delete the stored token?'))return;await api('DELETE','api/v1/telegram');return renderTelegram()}
+  if(a==='thdefault'){const d=by('thresholds')._defaults;const r=await api('POST','api/v1/settings/alerts',d);if(r.status===200)renderThresholds();return}
+  if(a==='wdel'){const w=b.closest('[data-wid]')?.dataset.wid;if(w){await api('DELETE','api/v1/maintenance/'+encodeURIComponent(w));renderMaint()}return}
   const id=b.closest('[data-iid]')?.dataset.iid;if(!id)return;
-  if(a==='ack')await api('POST',`/api/v1/incidents/${encodeURIComponent(id)}/ack`);
-  if(a==='silence')await api('POST',`/api/v1/incidents/${encodeURIComponent(id)}/silence`,{minutes:60});
+  if(a==='ack')await api('POST',`api/v1/incidents/${encodeURIComponent(id)}/ack`);
+  if(a==='silence')await api('POST',`api/v1/incidents/${encodeURIComponent(id)}/silence`,{minutes:60});
   renderIncidents();
 });
 document.addEventListener('ivm-render',e=>{

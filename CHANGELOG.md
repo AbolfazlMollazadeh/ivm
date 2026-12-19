@@ -5,6 +5,22 @@ All notable changes to IVM (Intelligent VPN Monitor). Versions follow
 
 ## [Unreleased]
 
+## [1.0.0-rc.2] - 2026-12-19
+
+### Changed
+- Redesigned terminal UI (`sudo ivm`): IVM logo, compact status, short
+  menus, mobile-width layouts, language asked once and saved.
+- One-step web panel setup (`ivm web enable`, offered by the installer):
+  detected public IP, secret panel path, 8-digit login code, HTTPS,
+  public access. New Web Panel menu; custom passwords.
+- Dashboard served only under its panel path; root returns 404.
+- Release checksums also cover the shoes SBOM and license file.
+
+### Fixed
+- Local HTTPS check failing with source restrictions; pre-upgrade backup
+  name collision.
+
+
 ### Added
 - One-line bootstrap installer (`install.sh`): signed-release discovery,
   pinned-key verification, safe extraction, update/reinstall/repair/

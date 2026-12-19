@@ -9,7 +9,7 @@
     if (leaving) return;
     leaving = true;
     try { sessionStorage.clear(); } catch { /* storage unavailable */ }
-    location.replace('/login');
+    location.replace('login');
   };
   // live.js signals on window; the page scripts signal on document.
   window.addEventListener('ivm-session-expired', toLogin);
@@ -21,9 +21,9 @@
     if (leaving || b.disabled) return;
     b.disabled = true;
     try {
-      const s = await fetch('/api/v1/session', { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json());
+      const s = await fetch('api/v1/session', { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json());
       if (s && s.csrf) {
-        await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': s.csrf }, body: '{}' });
+        await fetch('api/v1/auth/logout', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': s.csrf }, body: '{}' });
       }
     } catch { /* the session is cleared server-side on expiry anyway */ }
     toLogin();

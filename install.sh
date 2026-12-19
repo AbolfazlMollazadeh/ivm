@@ -108,7 +108,7 @@ t() { # t KEY -> message in the selected language
       root) echo "این نصب به دسترسی root نیاز دارد." ;;
       installed) echo "IVM از قبل نصب است" ;; choose) echo "یک گزینه را انتخاب کنید" ;;
       menu) echo "۱ به‌روزرسانی  ۲ نصب دوباره  ۳ تعمیر  ۴ بازگشت به نسخه قبل  ۵ حذف نصب  ۰ لغو" ;;
-      setup) echo "راه‌انداز اولیه (داشبورد، کد دسترسی، تلگرام) اکنون اجرا شود؟" ;;
+      setup) echo "راه‌انداز اولیه اکنون اجرا شود؟" ;;
       cancel) echo "لغو شد. چیزی تغییر نکرد." ;;
       nostable) echo "هنوز هیچ نسخه پایدار منتشر نشده است." ;;
       usepre) echo "نسخه پیش‌انتشار (نامزد انتشار) نصب شود؟ این نسخه پایدار نیست." ;;
@@ -126,7 +126,7 @@ t() { # t KEY -> message in the selected language
       root) echo "Installing IVM needs root." ;;
       installed) echo "IVM is already installed" ;; choose) echo "Choose an option" ;;
       menu) echo "1 Update  2 Reinstall  3 Repair  4 Roll back  5 Uninstall  0 Cancel" ;;
-      setup) echo "Run the setup wizard now (dashboard, PIN, Telegram)?" ;;
+      setup) echo "Run the setup wizard now?" ;;
       cancel) echo "Cancelled. Nothing was changed." ;;
       nostable) echo "No stable release has been published yet." ;;
       usepre) echo "Install the newest pre-release (release candidate)? It is not a stable release." ;;
@@ -192,7 +192,10 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 # ------------------------------------------------------------------ language
+# Asked once: an existing installation keeps the language saved by `ivm`.
+SAVED_LANG=$(sed -n '1s/^\(en\|fa\)$/\1/p' /etc/ivm/language 2>/dev/null || true)
 if [ -n "$LANG_SEL" ]; then L="$LANG_SEL"
+elif [ -n "$SAVED_LANG" ]; then L="$SAVED_LANG"
 elif [ -n "$TTY" ]; then
   printf '%s1%s English   %s2%s فارسی\n' "$BRIGHT" "$NC" "$BRIGHT" "$NC" >"$TTY"
   case "$(ask "Language / زبان" 1)" in 2|۲|fa) L=fa ;; *) L=en ;; esac
@@ -442,19 +445,23 @@ if [ "$SKIP_SYSTEMD" -eq 0 ]; then
   ok "ivm.service active"
 fi
 
-printf '\n%s%s %s — IVM %s%s\n' "$GREEN$BOLD" "$OK" "$(t finished)" "$VER" "$NC"
-printf '%s  %s%s\n' "$GOLD" "$LINE" "$NC"
-info "Menu:           sudo ivm"
-info "Status:         sudo ivm status"
-info "Configuration:  /etc/ivm/config.toml"
-info "Data:           /var/lib/ivm"
-info "Logs:           journalctl -u ivm -f"
-info "Update:         bash <(curl -fsSL $RAW_INSTALLER)"
-url=$(sed -n 's/^public_host = "\(.*\)".*/\1/p' /etc/ivm/config.toml 2>/dev/null | head -1)
-port=$(sed -n 's/^port = \([0-9]*\).*/\1/p' /etc/ivm/config.toml 2>/dev/null | head -1)
-if grep -q '^enabled = true' /etc/ivm/config.toml 2>/dev/null; then info "Dashboard:      https://$url:$port"; else info "Dashboard:      not enabled yet (sudo ivm setup)"; fi
-printf '\n'
+# Remember the language for `sudo ivm` (never asked again).
+"$BIN" language "$L" >/dev/null 2>&1 || true
 
-if [ "$NO_SETUP" -eq 0 ] && [ -n "$TTY" ] && [ "$ACTION" = install ]; then
-  if confirm "$(t setup)"; then "$BIN" --lang "$L" setup <"$TTY" >"$TTY" 2>&1 || warn "setup ended with an error; run 'sudo ivm setup' again"; fi
+printf '\n%s%s %s — IVM %s%s\n' "$GREEN$BOLD" "$OK" "$(t finished)" "$VER" "$NC"
+
+# Fresh installations offer the web panel (public address, secret path,
+# login code and HTTPS are configured automatically). Updates keep the
+# existing panel settings untouched.
+if [ "$NO_SETUP" -eq 0 ] && [ -n "$TTY" ] && [ "$ACTION" = install ] && [ "$SKIP_SYSTEMD" -eq 0 ]; then
+  eargs=(--lang "$L" web enable --install)
+  [ "$YES" -eq 1 ] && eargs+=(--yes)
+  "$BIN" "${eargs[@]}" <"$TTY" >"$TTY" 2>&1 || warn "the web panel was not enabled; open sudo ivm > Web Panel to retry"
+else
+  PANEL_URL=$("$BIN" web url 2>/dev/null || true)
+  printf '%s  %s%s\n' "$GOLD" "$LINE" "$NC"
+  info "Management:     sudo ivm"
+  if [ -n "$PANEL_URL" ]; then info "Web panel:      $PANEL_URL"; else info "Web panel:      sudo ivm > Web Panel"; fi
+  info "Logs:           journalctl -u ivm -f"
 fi
+printf '\n'

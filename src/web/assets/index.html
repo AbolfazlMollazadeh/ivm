@@ -6,11 +6,11 @@
 <meta name="color-scheme" content="dark light">
 <meta name="referrer" content="no-referrer">
 <title>IVM</title>
-<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-<link rel="preload" href="/en-bold.woff" as="font" type="font/woff" crossorigin>
-<link rel="stylesheet" href="/assets/app.css">
-<script src="/assets/app.js" defer></script>
-<script src="/assets/monitor.js" defer></script>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="preload" href="en-bold.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="assets/app.css">
+<script src="assets/app.js" defer></script>
+<script src="assets/monitor.js" defer></script>
 </head>
 <body>
 <noscript><p class="noscript">IVM needs JavaScript enabled in this browser.</p></noscript>
@@ -19,7 +19,7 @@
   <section class="card" aria-labelledby="login-title">
     <div class="wordmark" aria-hidden="true">IVM</div>
     <h1 id="login-title" class="visually-hidden" data-i18n="login.title">Sign in to IVM</h1>
-    <label for="pin-input" class="pin-label" data-i18n="login.label">Access PIN</label>
+    <label for="pin-input" class="pin-label" data-i18n="login.label">Login code</label>
     <div class="pin-wrap" id="pin-wrap">
       <input id="pin-input" class="pin-input" type="text" inputmode="numeric" autocomplete="off"
              autocapitalize="off" spellcheck="false" aria-describedby="pin-hint pin-status" dir="ltr">
@@ -29,8 +29,9 @@
       </div>
       <div class="check" id="check" aria-hidden="true"></div>
     </div>
-    <p id="pin-hint" class="hint" data-i18n="login.hint">Enter your six-digit access code</p>
+    <p id="pin-hint" class="hint" data-i18n="login.hint">Enter your login code</p>
     <p id="pin-status" class="status" role="status" aria-live="polite"></p>
+    <button type="button" id="pw-submit" class="pw-submit" data-i18n="login.submit" hidden>Sign in</button>
     <div class="row">
       <button type="button" id="reveal" class="link-btn" aria-pressed="false" data-i18n="login.show">Show</button>
     </div>
@@ -50,7 +51,7 @@
 
 <div id="app-view" class="app-view" hidden>
   <header class="topbar">
-    <a class="wordmark small" href="/" aria-label="IVM dashboard">IVM</a>
+    <a class="wordmark small" href="./" aria-label="IVM dashboard">IVM</a>
     <nav aria-label="Primary" id="nav">
       <a href="#overview" data-page="overview" data-i18n="nav.overview">Overview</a>
       <a href="#server" data-page="server" data-i18n="nav.server">Server &amp; Network</a>

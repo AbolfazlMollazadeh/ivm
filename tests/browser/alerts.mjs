@@ -20,10 +20,10 @@ const errors = [];
 p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(base + '/login');
 await p.focus('#pin-input');
-await p.keyboard.type('012589', { delay: 15 });
+await p.keyboard.type('01258947', { delay: 15 });
 await p.waitForURL(base + '/', { timeout: 10000 });
 const csrf = (await (await p.request.get(base + '/api/v1/session')).json()).csrf;
-const post = (u, d) => p.request.post(base + u, { data: d, headers: { 'X-CSRF-Token': csrf, Origin: base } });
+const post = (u, d) => p.request.post(base + u, { data: d, headers: { 'X-CSRF-Token': csrf, Origin: new URL(base).origin } });
 const t = await post('/api/v1/targets', { name: 'Closed local port', group: 'custom', protocol: 'tcp', host: '127.0.0.1', port: 9, interval_s: 10, timeout_ms: 2000, families: 'v4', approved: true });
 check('failing target added', t.status() === 201, String(t.status()));
 
@@ -67,7 +67,7 @@ await p.click('#spform button[type=submit]');
 await p.waitForFunction(() => /Saved/.test(document.querySelector('#spres')?.innerText || ''));
 const prev = p.locator('#sppreview a');
 check('sponsor preview links safely', (await prev.getAttribute('rel')) === 'noopener noreferrer nofollow sponsored' && (await prev.getAttribute('target')) === '_blank');
-check('sponsor logo served from this origin', (await p.locator('#sppreview img').getAttribute('src')).startsWith('/api/v1/sponsor/logo') && (await (await p.request.get(base + '/api/v1/sponsor/logo')).headers())['content-type'] === 'image/png');
+check('sponsor logo served from this origin', (await p.locator('#sppreview img').getAttribute('src')).startsWith('api/v1/sponsor/logo') && (await (await p.request.get(base + '/api/v1/sponsor/logo')).headers())['content-type'] === 'image/png');
 fs.unlinkSync(`${outDir}/sp.png`);
 await p.screenshot({ path: `${outDir}/settings-1280.png`, fullPage: true });
 
