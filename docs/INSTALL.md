@@ -64,14 +64,14 @@ packaging/build-release.sh --target amd64 --sign-key /secure/ivm-release.key
 * The installer asks for the language once and saves it (`/etc/ivm/language`).
 * **Enable Web Panel? [Y/n]** configures the dashboard automatically: detected
   public IP, port 7780 (or the next free port), a random secret path, an
-  eight-digit login code shown once, a local HTTPS certificate and access from
-  all IP addresses. Later: `sudo ivm` › **Web Panel**, or
+  ten-digit login code shown once, a local HTTPS certificate and access from
+  all IP addresses. Later: `sudo ivm` › **Web Panel** › **Install Web Panel**, or
   `sudo ivm web enable`. IVM never changes your firewall; it tells you when
   ufw or firewalld blocks the port.
-* `sudo ivm` › Web Panel › **IP Restrictions** limits access to your networks
+* `sudo ivm` › Settings › Advanced Web Settings › **IP Restrictions** limits access to your networks
   or to localhost; **Certificate** switches to Let's Encrypt or an imported
   certificate.
-* `sudo ivm auth reset` prints a new eight-digit login code once
+* `sudo ivm auth reset` prints a new ten-digit login code once
   (`--custom` sets a password).
 * Add checks, panels and subscriptions in the dashboard; set up Telegram in
   Settings.
@@ -83,6 +83,6 @@ Files: configuration `/etc/ivm/config.toml` (root:ivm 0640), data and keys
 ## Upgrade, rollback, uninstall
 * Upgrade: run the newer package's `install.sh`. It first writes and
   verifies a backup in `/var/lib/ivm/backups/` and stops if that fails.
-* Rollback: `sudo ivm release rollback <version>` (or menu 7 › Roll Back).
+* Rollback: `sudo ivm release rollback <version>` (or menu 5 › Roll Back).
 * Uninstall: `sudo /usr/local/lib/ivm/uninstall.sh` keeps data;
   `--purge` also deletes `/var/lib/ivm` and `/etc/ivm` (the `sudo ivm` menu asks for confirmation first).

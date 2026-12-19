@@ -5,6 +5,60 @@ All notable changes to IVM (Intelligent VPN Monitor). Versions follow
 
 ## [Unreleased]
 
+## [1.0.0-rc.3] - not yet released
+
+### Added
+- VPN Panels page: a summary, a card per panel and a detail page with tabs
+  (overview, nodes, traffic, users, history, settings) over 1 h to 30 d.
+  Panel-host figures are labelled separately from this server's, and traffic rates skip
+  counter resets.
+- Automatic node discovery for PasarGuard (`api/nodes/simple`, plus
+  `api/nodes/realtime_stats` when permitted) and Marzban. Each node has a
+  state, availability, downtime and change history. Node keys and
+  certificates are never requested, and node addresses are never probed.
+- Node alerts: a node goes down, recovers, or several nodes are down at once. No
+  node alerts are raised while the panel itself is unreachable.
+- Connect Panel screen: pasted dashboard addresses such as
+  `https://example.com/dashboard/#/admins` are corrected to the API root
+  and the correction is shown before credentials are sent. HTTP 404/405
+  at sign-in explains the likely wrong address.
+- Subscriptions: an automatic built-in test destination
+  (`https://www.gstatic.com/generate_204`, strict TLS) with presets, custom
+  URL and restore default; original configuration names and country
+  flags; filters, sorting, Test All (three at a time) and per-configuration
+  details.
+- Network page with ICMP, TCP, DNS, HTTP and HTTPS monitors (+ Add Monitor,
+  advanced options collapsed); Server page with absolute values next to
+  percentages.
+- Telegram: readable English and Persian messages with recovery messages,
+  a time zone (Asia/Tehran by default for Persian) and technical details
+  collapsed; an inline menu (`/menu`, `/panels`, `/nodes`, `/today`) that
+  edits the same message and accepts buttons only from the owner's chat.
+
+### Changed
+- One dashboard navigation: Overview, Server, Network, VPN Panels,
+  Subscriptions, Alerts, Telegram Bot, Settings. The legacy management
+  page is gone (`/manage` redirects to Network). Mobile-first layout.
+- Terminal: main menu 1 Web Panel, 2 Service, 3 Telegram Bot, 4 Backup &
+  Restore, 5 Update, 6 Settings, 7 Uninstall; one-line header. The Web Panel menu has
+  Install, Remove, Change Port, Change Panel Path and Change Access Code.
+  Certificate, IP restrictions and bind address moved to Settings ›
+  Advanced Web Settings; the sampling interval is Settings › Server
+  Refresh Interval.
+- Install Web Panel wizard: IP or domain, then address, port, path and
+  access code with defaults, a summary confirmed before changes, and an
+  optional Let's Encrypt certificate (IP certificates use the short-lived
+  profile). Declining or failing keeps the local certificate and says so.
+- Generated login codes have ten digits. Existing codes and passwords
+  keep working.
+- Remove Web Panel only turns the dashboard off, after confirmation.
+
+### Fixed
+- Pages opened directly by address (or reloaded) were blank.
+- Desktop dashboard had no sign-out button after the menu change.
+- Disk figures on the Server page now use the root file system, matching
+  the overview.
+
 ## [1.0.0-rc.2] - 2026-12-19
 
 ### Changed

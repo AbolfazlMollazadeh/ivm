@@ -435,11 +435,7 @@ fn render_parts(p: &Payload, st: &Style, combined: bool) -> (String, Option<Stri
             } else {
                 format!("🏆 {d} without an incident")
             });
-            lines.push(if fa {
-                format!("🖥 {}", sanitize(&p.observer))
-            } else {
-                format!("🖥 {}", sanitize(&p.observer))
-            });
+            lines.push(format!("🖥 {}", sanitize(&p.observer)));
             tech = Some(if fa {
                 format!("پوشش داده {cov}٪. این اثبات بی‌وقفه بودن سرویس نیست.")
             } else {

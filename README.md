@@ -226,7 +226,7 @@ network questions:
 * detects the server's public IP (interfaces, default route, then several HTTPS lookups
   behind NAT; never the SSH client's address; asks once only if all of them fail),
 * picks the port (7780, or the next free one) and a random 16-character secret path,
-* generates an eight-digit login code (shown once) and a local HTTPS certificate,
+* generates a ten-digit login code (shown once) and a local HTTPS certificate,
 * opens the panel to all IP addresses (authentication, rate limits and CSRF protection
   always apply), restarts the service and checks HTTPS locally.
 
@@ -237,7 +237,7 @@ IVM — Installation Complete
   Server IP     203.0.113.10
   Panel Port    7780
   Panel URL     https://203.0.113.10:7780/K9mPx7Qa2VrN8sLd/
-  Login Code    48159302
+  Login Code    4815930267
   Access        Public — all IPs
   HTTPS         Enabled (local certificate)
   Management    sudo ivm
@@ -245,42 +245,63 @@ IVM — Installation Complete
 
 IVM does not change the firewall; if ufw or firewalld blocks the port, the summary shows the
 command to open it. Requests to `/` or a wrong path get a plain 404. Forgot the login code or
-locked out? `sudo ivm auth reset`, or **Web Panel › New Login Code**.
+locked out? `sudo ivm auth reset`, or **Web Panel › Change Access Code**.
 
 Existing installations are not changed by an update: a panel limited to certain networks
-stays limited. **Web Panel › Quick Setup** switches an older panel to the detected public
+stays limited. **Settings › Advanced Web Settings › Quick Setup** switches an older panel to the detected public
 address, public access and a secret path in one step.
 
 ## Terminal management menu
 
-`sudo ivm` shows the IVM logo, a compact live status (service, web panel, CPU / RAM, uptime,
-monitoring) and a short menu. Screens are redrawn instead of scrolling, layouts adapt to 40-,
+`sudo ivm` shows a one-line header, a compact live status (service, web panel, CPU, RAM and
+uptime, monitoring) and a short menu. Screens are redrawn instead of scrolling, layouts adapt to 40-,
 60- and 80-column terminals (iPhone SSH apps included) and `NO_COLOR` is respected.
 
 | Menu | What it does |
 |------|--------------|
-| 1 Web Panel | URL, port, login code, custom password, panel path, certificate, IP restrictions, start / stop, advanced |
-| 2 Service | Status, start, stop, restart, logs, start at boot |
-| 3 Monitoring | Server sampling interval; targets and panels live in the dashboard |
-| 4 Telegram Bot | Set up, replace or turn off |
-| 5 Diagnostics | Health and version, full check, recent logs |
-| 6 Backup & Restore | Create, verify, restore |
-| 7 Update | Update, repair, roll back |
-| 8 Settings | Language, setup wizard |
-| 9 Uninstall | Keeps data unless you confirm deletion |
+| 1 Web Panel | Install, remove, change port, change panel path, change access code |
+| 2 Service | Status, start, stop, restart, logs, start at boot, health and version, full check |
+| 3 Telegram Bot | Set up, replace or turn off |
+| 4 Backup & Restore | Create, verify, restore |
+| 5 Update | Update, repair, roll back |
+| 6 Settings | Language, server refresh interval, advanced web settings, setup wizard |
+| 7 Uninstall | Keeps data unless you confirm deletion |
 
-**Web Panel** submenus: *Certificate* (Let's Encrypt, import, local certificate, renew,
-status) and *IP Restrictions* (public, restricted networks, localhost only).
-*Advanced* sets the bind address and the host name in the URL.
+**Install Web Panel** asks *1. IP / 2. Domain / 0. Back*, then the address, port, panel path
+and whether to keep the access code. Every question has a default (detected IP, a free port, a
+random 16-character path, a new random ten-digit code). A summary is confirmed before anything
+changes. Afterwards it offers a Let's Encrypt certificate, for a domain or for the IP address
+(short-lived, about six days, renewed automatically). If you decline or the request fails, the panel
+keeps the server's own certificate and says it is not publicly trusted. IVM never stops another
+service to free port 80.
+**Remove Web Panel** turns the dashboard off after confirmation. Monitoring, alerts and the bot keep
+running, and the settings stay for a later installation.
+
+**Settings › Advanced Web Settings**: *Certificate* (Let's Encrypt, import, local certificate,
+renew, status), *IP Restrictions* (public, restricted networks, localhost only), *Bind Address &
+Hostname*, *Restart Web Panel*.
 
 Scripting: `sudo ivm web enable [--host H] [--yes]`, `ivm web url`,
 `sudo ivm web setup … --panel-path random`, `sudo ivm language en|fa`.
 
 ## Web dashboard
 
-Six pages — **Overview, Network, Panels, Subscriptions, Alerts, Settings** — on real data with
-live updates, stale and offline indicators, light and dark themes, reduced-motion support and
-a mobile layout. Sign-in uses an animated keypad for the login code, or a password field after a custom password is set.
+One navigation — **Overview, Server, Network, VPN Panels, Subscriptions, Alerts, Telegram Bot,
+Settings** — on real data with live updates, stale and offline indicators, light and dark themes,
+reduced-motion support and a mobile-first layout (iPhone Safari, 320–430 px, safe areas, 44 px
+touch targets, cards instead of tables).
+
+* **VPN Panels**: a card per panel and a detail page with tabs (overview, nodes, traffic, users,
+  history, settings) over 1 h, 6 h, 24 h, 7 d and 30 d. Panel-host figures are labelled as such,
+  separate from this server. PasarGuard and Marzban nodes are discovered automatically, and each node has a
+  status, history and alerts. Nodes are never alerted while the panel itself is unreachable, node
+  keys are never requested and addresses returned by a panel are never probed.
+  **+ Connect Panel** corrects pasted dashboard addresses (for example `…/dashboard/#/admins` →
+  the panel root) and shows the correction before any credential is sent.
+* **Subscriptions**: original configuration names, flags, protocol and transport, filters and
+  sorting, Test All, and an automatic HTTPS test destination you can change.
+* **Network**: ICMP, TCP, DNS, HTTP and HTTPS monitors with latency, loss, jitter and
+  availability. **Server**: absolute values next to percentages. Sign-in uses an animated keypad for the login code, or a password field after a custom password is set.
 
 ## Screenshots
 
@@ -393,8 +414,9 @@ configurations per feed.
 ## Telegram bot
 
 Create a bot with @BotFather, then connect it in **Settings › Telegram** or with
-`sudo ivm` › 4. The bot answers only your private chat, read-only:
-`/status` `/server` `/network` `/panels` `/subs` `/alerts` `/capacity` `/help`.
+`sudo ivm` › 3. The bot answers only your private chat, read-only, with buttons
+(English or Persian) that update the same message: `/menu` `/status` `/server` `/network`
+`/panels` `/nodes` `/subs` `/alerts` `/today` `/help`.
 It never runs commands on your server. Guide: [docs/TELEGRAM.md](docs/TELEGRAM.md).
 
 ## Alert and recovery system
@@ -436,7 +458,7 @@ Review: [docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md).
 ## HTTPS and certificates
 
 Let's Encrypt (ACME HTTP-01, automatic renewal with rollback), your own certificate, or a
-restricted lab CA for private networks. `sudo ivm` › Web Panel › Certificate shows expiry and renews,
+restricted lab CA for private networks. `sudo ivm` › Settings › Advanced Web Settings › Certificate shows expiry and renews,
 imports or rolls back.
 
 ## Backup and restore
@@ -452,7 +474,7 @@ key). Guide: [docs/BACKUP-RESTORE.md](docs/BACKUP-RESTORE.md).
 
 ## Updating
 
-Run the installation command again and choose **Update**, or use `sudo ivm` › 7:
+Run the installation command again and choose **Update**, or use `sudo ivm` › 5:
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh) --action update
