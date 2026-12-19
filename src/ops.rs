@@ -103,6 +103,8 @@ pub fn reset_pin(cfg: &Config, choice: Option<pin::Pin>) -> Result<NewPin, AppEr
     let mut db = Db::open(&cfg.database_path(), OpenMode::ReadWriteMigrate)?;
     auth::set_pin(db.connection_mut(), &phc, "root-cli", UnixMillis::now())
         .map_err(|e| AppError::Internal(e.to_string()))?;
+    crate::settings::put(db.connection(), pin::KIND_SETTING, &pin.kind())
+        .map_err(|e| AppError::Internal(e.to_string()))?;
     drop(db);
     restore_ownership(cfg);
     Ok(if generated {
@@ -110,6 +112,18 @@ pub fn reset_pin(cfg: &Config, choice: Option<pin::Pin>) -> Result<NewPin, AppEr
     } else {
         NewPin::Custom
     })
+}
+
+/// Kind of the stored credential (a six-digit code when never recorded).
+pub fn credential_kind(cfg: &Config) -> Option<pin::CredentialKind> {
+    let db = Db::open(&cfg.database_path(), OpenMode::ReadOnly).ok()?;
+    auth::load_verifier(db.connection()).ok()??;
+    Some(
+        crate::settings::get(db.connection(), pin::KIND_SETTING)
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
+    )
 }
 
 pub fn pin_is_set(cfg: &Config) -> Result<bool, AppError> {
@@ -216,6 +230,11 @@ pub fn systemd_available() -> bool {
 /// True when systemd runs here AND the ivm.service unit is installed. A
 /// host with systemd but without the unit (development, CI, a container
 /// supervising `ivm run` itself) must not get a restart attempt.
+/// `ivm.service` is active under systemd.
+pub fn service_active() -> bool {
+    systemctl(&["is-active", "ivm.service"]).is_ok_and(|s| s.trim() == "active")
+}
+
 pub fn ivm_unit_installed() -> bool {
     systemd_available()
         && std::process::Command::new("systemctl")
@@ -319,7 +338,8 @@ pub fn local_https_check(cfg: &Config) -> Result<String, String> {
     let conn = rustls::ClientConnection::new(Arc::new(client), name).map_err(|e| e.to_string())?;
     let mut s = rustls::StreamOwned::new(conn, tcp);
     let req = format!(
-        "GET /api/v1/session HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
+        "GET {}/api/v1/session HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
+        cfg.web.base_prefix(),
         cfg.web.authority()
     );
     s.write_all(req.as_bytes())

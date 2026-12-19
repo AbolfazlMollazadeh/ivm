@@ -3,21 +3,23 @@
  * stored in localStorage (only language and theme preferences). */
 'use strict';
 (() => {
-  const PIN_LEN = 6;
+  // Login credential: a numeric code of PIN_LEN digits, or a password.
+  let PIN_LEN = 6;
+  let PASSWORD = false;
 
   // ------------------------------------------------------------ i18n
   const T = {
     en: {
-      'login.title': 'Sign in to IVM', 'login.label': 'Access PIN', 'login.hint': 'Enter your six-digit access code',
+      'login.title': 'Sign in to IVM', 'login.label': 'Login code', 'login.hint': 'Enter your {n}-digit login code', 'login.labelPw': 'Password', 'login.hintPw': 'Enter your panel password', 'login.submit': 'Sign in',
       'login.show': 'Show', 'login.hide': 'Hide', 'login.delete': 'Delete', 'login.verifying': 'Verifying…',
-      'login.wrong': 'That PIN was not accepted. Try again.', 'login.accepted': 'Signed in.',
+      'login.wrong': 'That login was not accepted. Try again.', 'login.accepted': 'Signed in.',
       'login.limited': 'Too many attempts. Try again in {t}. To recover now, run sudo ivm auth reset over SSH.',
       'login.timeout': 'The server did not answer in time. Check the connection and try again.',
       'login.network': 'Cannot reach IVM. Check your network or VPN, then try again.',
       'login.server': 'IVM had a problem ({code}). Try again, or check sudo ivm status over SSH.',
-      'login.unprovisioned': 'No access PIN is set. Run sudo ivm auth reset over SSH.',
+      'login.unprovisioned': 'No login is set. Run sudo ivm auth reset over SSH.',
       'login.busy': 'IVM is busy verifying another attempt. Try again shortly.',
-      'login.tooLong': 'The access PIN has exactly six digits.',
+      'login.tooLong': 'The login code has exactly {n} digits.',
       'nav.overview': 'Overview', 'nav.server': 'Server & Network', 'nav.panels': 'VPN Panels', 'nav.subs': 'Subscriptions',
       'nav.alerts': 'Alerts & Telegram', 'nav.settings': 'Settings', 'nav.logout': 'Sign out',
       'theme.system': 'Theme: system', 'theme.dark': 'Theme: dark', 'theme.light': 'Theme: light',
@@ -62,7 +64,7 @@
     const html = document.documentElement;
     html.lang = lang;
     html.dir = 'ltr';
-    $$('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
+    $$('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n, { n: PIN_LEN }); });
     $$('[data-i18n-label]').forEach((el) => el.setAttribute('aria-label', t(el.dataset.i18nLabel)));
     document.title = 'IVM';
     applyTheme();
@@ -104,6 +106,30 @@
 
   // ------------------------------------------------------------ login
   let login = null;
+  // Shape the sign-in form for the stored credential (from /api/v1/session).
+  function configureCredential(c) {
+    if (!c) return;
+    const wrap = $('#pin-wrap');
+    if (c.kind === 'password') {
+      PASSWORD = true;
+      wrap.classList.add('password');
+      $('#cells').hidden = true;
+      $('#keypad').hidden = true;
+      $('#pw-submit').hidden = false;
+      const input = $('#pin-input');
+      input.type = 'password';
+      input.autocomplete = 'current-password';
+      $('[data-i18n="login.label"]').dataset.i18n = 'login.labelPw';
+      $('#pin-hint').dataset.i18n = 'login.hintPw';
+      return;
+    }
+    const n = Math.max(6, Math.min(32, Number(c.length) || 6));
+    PIN_LEN = n;
+    const cells = $('#cells');
+    cells.innerHTML = '<span class="cell"></span>'.repeat(n);
+    cells.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
+    cells.classList.toggle('many', n > 6);
+  }
   function createLogin() {
     const input = $('#pin-input');
     const wrap = $('#pin-wrap');
@@ -124,7 +150,7 @@
     const later = (fn, ms) => { const id = setTimeout(() => { timers.delete(id); fn(); }, ms); timers.add(id); return id; };
     const coarse = window.matchMedia('(pointer: coarse)').matches;
     // One keypad on phones: suppress the native keyboard when ours is used.
-    input.inputMode = coarse ? 'none' : 'numeric';
+    input.inputMode = PASSWORD ? 'text' : (coarse ? 'none' : 'numeric');
 
     function setStatus(msg, cls) { statusEl.textContent = msg || ''; statusEl.className = 'status' + (cls ? ' ' + cls : ''); }
     function locked() { return phase === 'verifying' || phase === 'limited' || phase === 'accepted' || phase === 'wrong'; }
@@ -214,12 +240,13 @@
     function onInput() {
       if (locked()) { input.value = digits; return; }
       const raw = input.value;
+      if (PASSWORD) { digits = raw; setStatus(''); return; }
       const out = [];
       for (const ch of raw) { const d = normDigit(ch); if (d !== null) out.push(d); }
       if (out.length > PIN_LEN) {
         // No truncation: refuse input longer than six digits.
         input.value = digits;
-        setStatus(t('login.tooLong'), 'warn');
+        setStatus(t('login.tooLong', { n: PIN_LEN }), 'warn');
         return;
       }
       setStatus('');
@@ -245,7 +272,7 @@
       setStatus(t('login.verifying'));
       render();
       reqCtrl = new AbortController();
-      const r = await api('/api/v1/auth/login', { method: 'POST', body: { pin: digits }, signal: reqCtrl.signal, timeout: 15000 });
+      const r = await api('api/v1/auth/login', { method: 'POST', body: { pin: digits }, signal: reqCtrl.signal, timeout: 15000 });
       reqCtrl = null;
       wrap.classList.remove('verifying');
       if (phase !== 'verifying') return; // hidden/unmounted meanwhile
@@ -305,7 +332,7 @@
       wrap.classList.add('accepted');
       $('#check').classList.add('on');
       setStatus(t('login.accepted'), 'ok');
-      const go = () => { if (location.pathname === '/login') { location.replace('/'); return; } clearEntry(); $('#check').classList.remove('on'); wrap.classList.remove('accepted'); phase = 'ready'; setLocked(false); showApp(data && data.csrf); };
+      const go = () => { if (/\/login$/.test(location.pathname)) { location.replace('./'); return; } clearEntry(); $('#check').classList.remove('on'); wrap.classList.remove('accepted'); phase = 'ready'; setLocked(false); showApp(data && data.csrf); };
       later(go, reduceMotion() ? 150 : 650);
     }
     function fmtWait(s) {
@@ -333,7 +360,7 @@
     input.addEventListener('blur', () => wrap.classList.remove('focused'));
     input.addEventListener('keydown', (e) => {
       if (e.repeat && e.key !== 'Backspace') { e.preventDefault(); return; } // key repeat cannot add digits
-      if (e.key === 'Enter') e.preventDefault(); // auto-submit only
+      if (e.key === 'Enter') { e.preventDefault(); if (PASSWORD && digits.length && phase === 'ready') submit(); } // codes auto-submit
     });
     keypad.addEventListener('pointerdown', (e) => {
       const b = e.target.closest('button[data-k]');
@@ -347,8 +374,11 @@
       const b = e.target.closest('button[data-k]');
       if (b && e.detail === 0) press(b.dataset.k, b);
     });
+    const pwSubmit = $('#pw-submit');
+    pwSubmit.addEventListener('click', () => { if (PASSWORD && digits.length && phase === 'ready') submit(); });
     reveal.addEventListener('click', () => {
       revealed = !revealed;
+      if (PASSWORD) input.type = revealed ? 'text' : 'password';
       reveal.setAttribute('aria-pressed', String(revealed));
       reveal.textContent = t(revealed ? 'login.hide' : 'login.show');
       render();
@@ -430,7 +460,7 @@
   async function renderOverview() {
     const page = $('#page');
     if (!page.dataset.loaded) page.innerHTML = `<h1>${esc(t('ov.title'))}</h1><p class="empty">${esc(t('ov.loading'))}</p>`;
-    const r = await api('/api/v1/status');
+    const r = await api('api/v1/status');
     if (currentPage !== 'overview') return;
     if (await handle401(r)) return;
     if (r.status !== 200 || !r.data) { page.innerHTML = `<h1>${esc(t('ov.title'))}</h1><p class="status bad">${esc(t('ov.error'))}</p>`; return; }
@@ -466,7 +496,7 @@
 
   async function renderSettings() {
     const page = $('#page');
-    const r = await api('/api/v1/settings');
+    const r = await api('api/v1/settings');
     if (currentPage !== 'settings') return;
     if (await handle401(r)) return;
     const d = r.data || {};
@@ -518,9 +548,9 @@
   function wire() {
     $$('#nav a').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); history.replaceState(null, '', '#' + a.dataset.page); navigate(a.dataset.page); }));
     $('#logout').addEventListener('click', async () => {
-      await api('/api/v1/auth/logout', { method: 'POST', body: {}, csrf });
+      await api('api/v1/auth/logout', { method: 'POST', body: {}, csrf });
       csrf = null;
-      location.replace('/login');
+      location.replace('login');
     });
     $('[data-action="theme"]').addEventListener('click', () => {
       themePref = { system: 'dark', dark: 'light', light: 'system' }[themePref];
@@ -532,8 +562,9 @@
   async function boot() {
     applyLang();
     wire();
-    const r = await api('/api/v1/session');
-    if (r.status === 200 && r.data && r.data.authenticated) { if (location.pathname === '/login') { location.replace('/'); return; } showApp(r.data.csrf); } else { showLogin(); }
+    const r = await api('api/v1/session');
+    if (r.status === 200 && r.data && !r.data.authenticated) configureCredential(r.data.credential);
+    if (r.status === 200 && r.data && r.data.authenticated) { if (/\/login$/.test(location.pathname)) { location.replace('./'); return; } showApp(r.data.csrf); } else { showLogin(); }
     applyLang();
   }
   // Deferred scripts (monitor.js) register first; boot after all have run.

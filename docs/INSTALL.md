@@ -48,7 +48,8 @@ another machine, copy them into one directory and run
    binary under `/usr/local/lib/ivm/releases/<version>` (linked from
    `/usr/local/bin/ivm`), `ivm.service` and the `ivm-renew.timer`, and
    starts the engine. No inbound port is opened until you enable the web
-   dashboard.
+   panel. Updates keep the existing panel settings; an older panel can be
+   moved to the automatic public setup with Web Panel › Quick Setup.
 
 ## Building a package yourself
 On a build machine with Rust 1.89 or newer (build on the oldest OS you
@@ -60,10 +61,18 @@ packaging/build-release.sh --target amd64 --sign-key /secure/ivm-release.key
 ```
 
 ## After installing
-* `sudo ivm` → **1** web dashboard: interface address, port, public host,
-  allowed source networks, TLS (Let's Encrypt via ACME, imported
-  certificate or a restricted lab CA). IVM never changes your firewall.
-* `sudo ivm auth reset` prints the six-digit PIN once.
+* The installer asks for the language once and saves it (`/etc/ivm/language`).
+* **Enable Web Panel? [Y/n]** configures the dashboard automatically: detected
+  public IP, port 7780 (or the next free port), a random secret path, an
+  eight-digit login code shown once, a local HTTPS certificate and access from
+  all IP addresses. Later: `sudo ivm` › **Web Panel**, or
+  `sudo ivm web enable`. IVM never changes your firewall; it tells you when
+  ufw or firewalld blocks the port.
+* `sudo ivm` › Web Panel › **IP Restrictions** limits access to your networks
+  or to localhost; **Certificate** switches to Let's Encrypt or an imported
+  certificate.
+* `sudo ivm auth reset` prints a new eight-digit login code once
+  (`--custom` sets a password).
 * Add checks, panels and subscriptions in the dashboard; set up Telegram in
   Settings.
 
@@ -74,6 +83,6 @@ Files: configuration `/etc/ivm/config.toml` (root:ivm 0640), data and keys
 ## Upgrade, rollback, uninstall
 * Upgrade: run the newer package's `install.sh`. It first writes and
   verifies a backup in `/var/lib/ivm/backups/` and stops if that fails.
-* Rollback: `sudo ivm release rollback <version>` (or menu 6).
+* Rollback: `sudo ivm release rollback <version>` (or menu 7 › Roll Back).
 * Uninstall: `sudo /usr/local/lib/ivm/uninstall.sh` keeps data;
   `--purge` also deletes `/var/lib/ivm` and `/etc/ivm` (the `sudo ivm` menu asks for confirmation first).

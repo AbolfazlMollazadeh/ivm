@@ -266,10 +266,10 @@ fn login_session_csrf_and_logout() {
     // Unauthenticated "/" redirects to the sign-in page.
     let root = w.req("GET", "/", &[], None);
     assert_eq!(root.status, 303);
-    assert_eq!(root.header("location"), Some("/login"));
+    assert_eq!(root.header("location"), Some("login"));
     let page = w.req("GET", "/login", &[], None);
     assert_eq!(page.status, 200);
-    assert!(page.body.contains("Access PIN"));
+    assert!(page.body.contains("Login code"));
     let csp = page.header("content-security-policy").unwrap();
     assert!(csp.contains("default-src 'none'") && csp.contains("frame-ancestors 'none'"));
     assert_eq!(page.header("cache-control"), Some("no-store"));
@@ -353,7 +353,7 @@ fn pin_formats_digits_and_lengths() {
     // Persian and Arabic-Indic digits are normalized on the server.
     assert_eq!(w.login("۰۱۲۵۸۹").status, 200);
     assert_eq!(w.login("٠١٢٥٨٩").status, 200);
-    // Five, seven and eight digits fail (no truncation): counted as malformed.
+    // Wrong lengths fail (no truncation).
     for p in ["01258", "0125890", "01258900"] {
         assert_eq!(w.login(p).status, 401, "{p}");
     }
@@ -489,24 +489,142 @@ fn concurrent_attempts_respect_the_global_budget() {
 }
 
 #[test]
-fn disallowed_source_gets_no_tls() {
+fn local_check_works_with_source_restrictions() {
+    // Only 10.0.0.0/8 may connect from outside; this host's own health
+    // check over loopback is still served (and still needs to sign in).
     let mut w = Web::new("10.0.0.0/8");
     w.start();
-    let tcp = TcpStream::connect(("127.0.0.1", w.port)).unwrap();
-    tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    let name = rustls::pki_types::ServerName::try_from("127.0.0.1").unwrap();
-    let conn = rustls::ClientConnection::new(w.tls_client(), name).unwrap();
-    let mut s = rustls::StreamOwned::new(conn, tcp);
-    let r = s
-        .write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
-        .and_then(|()| {
-            let mut b = [0u8; 16];
-            s.read(&mut b)
-        });
-    assert!(
-        matches!(r, Err(_) | Ok(0)),
-        "disallowed source must not be served: {r:?}"
+    let r = ivm::ops::local_https_check(&w.cfg);
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(w.req("GET", "/api/v1/status", &[], None).status, 401);
+    w.stop();
+    // The decision for other sources: denied before TLS.
+    assert!(!ivm::web::source_allowed(
+        &w.cfg.web,
+        "198.51.100.7".parse().unwrap()
+    ));
+    assert!(!ivm::web::from_this_host(
+        "198.51.100.7".parse().unwrap(),
+        Some("127.0.0.1".parse().unwrap())
+    ));
+}
+
+#[test]
+fn panel_path_serves_everything_under_the_secret_path_only() {
+    let mut w = Web::new("127.0.0.1/32");
+    let p = "K9mPx7Qa2VrN8sLd";
+    w.cfg.web.panel_path = p.into();
+    ivm::ops::write_config(&w.env.config, &w.cfg).unwrap();
+    w.start();
+    // Nothing at the root or under a wrong path; the same generic 404.
+    for bad in [
+        "/",
+        "/login",
+        "/api/v1/session",
+        "/assets/app.js",
+        "/K9mPx7Qa2VrN8sLX/",
+        "/k9mpx7qa2vrn8sld/login",
+    ] {
+        let r = w.req("GET", bad, &[], None);
+        assert_eq!(r.status, 404, "{bad}");
+        assert!(!r.body.contains(p), "{bad}");
+        assert!(r.header("location").is_none(), "{bad}");
+    }
+    let r = w.req("GET", &format!("/{p}"), &[], None);
+    assert_eq!(r.status, 308);
+    assert_eq!(r.header("location"), Some(format!("/{p}/").as_str()));
+    let r = w.req("GET", &format!("/{p}/"), &[], None);
+    assert_eq!(r.status, 303);
+    assert_eq!(r.header("location"), Some("login"));
+    let page = w.req("GET", &format!("/{p}/login"), &[], None);
+    assert_eq!(page.status, 200);
+    // Assets are referenced relatively, so they resolve under the path.
+    assert!(page.body.contains("href=\"assets/app.css\""));
+    assert!(!page.body.contains("\"/assets/"));
+    for a in [
+        "assets/app.js",
+        "assets/app.css",
+        "assets/monitor.js",
+        "en.woff",
+        "style.css",
+        "app.js",
+    ] {
+        assert_eq!(
+            w.req("GET", &format!("/{p}/{a}"), &[], None).status,
+            200,
+            "{a}"
+        );
+    }
+    let s = w
+        .req("GET", &format!("/{p}/api/v1/session"), &[], None)
+        .json();
+    assert_eq!(s["authenticated"], false);
+    assert_eq!(s["credential"]["kind"], "code");
+    assert_eq!(s["credential"]["length"], 6);
+    // Sign in, use the API and sign out under the path.
+    let login = w.req(
+        "POST",
+        &format!("/{p}/api/v1/auth/login"),
+        &[],
+        Some(&format!("{{\"pin\":\"{PIN}\"}}")),
     );
+    assert_eq!(login.status, 200);
+    let cookie = login.cookie();
+    let csrf = login.json()["csrf"].as_str().unwrap().to_string();
+    let st = w.req(
+        "GET",
+        &format!("/{p}/api/v1/status"),
+        &[("Cookie", &cookie)],
+        None,
+    );
+    assert_eq!(st.status, 200);
+    let dash = w.req("GET", &format!("/{p}/"), &[("Cookie", &cookie)], None);
+    assert_eq!(dash.status, 200);
+    let out = w.req(
+        "POST",
+        &format!("/{p}/api/v1/auth/logout"),
+        &[("Cookie", &cookie), ("X-CSRF-Token", &csrf)],
+        Some("{}"),
+    );
+    assert!(out.status == 200 || out.status == 204, "{}", out.status);
+    assert_eq!(
+        w.req(
+            "GET",
+            &format!("/{p}/api/v1/status"),
+            &[("Cookie", &cookie)],
+            None
+        )
+        .status,
+        401
+    );
+    // The local health check uses the path.
+    assert!(ivm::ops::local_https_check(&w.cfg).is_ok());
+    let log = w.stop();
+    assert!(!log.contains(p), "panel path leaked into the log");
+}
+
+#[test]
+fn eight_digit_codes_and_passwords_sign_in() {
+    let mut w = Web::new("127.0.0.1/32");
+    let code = "73041682";
+    ivm::ops::reset_pin(&w.cfg, Some(ivm::auth::pin::parse(code).unwrap())).unwrap();
+    w.start();
+    let s = w.req("GET", "/api/v1/session", &[], None).json();
+    assert_eq!(s["credential"]["length"], 8);
+    assert_eq!(w.login("73041681").status, 401);
+    assert_eq!(w.login("۷۳۰۴۱۶۸۲").status, 200);
+    w.stop();
+    ivm::ops::reset_pin(
+        &w.cfg,
+        Some(ivm::auth::pin::parse("Gold-Panel-2026").unwrap()),
+    )
+    .unwrap();
+    w.start();
+    let s = w.req("GET", "/api/v1/session", &[], None).json();
+    assert_eq!(s["credential"]["kind"], "password");
+    assert!(s["credential"].get("length").is_none());
+    assert_eq!(w.login("Gold-Panel-2025").status, 401);
+    assert_eq!(w.login("Gold-Panel-2026").status, 200);
     w.stop();
 }
 

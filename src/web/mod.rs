@@ -30,7 +30,6 @@ use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
-use tower::ServiceExt;
 
 pub const MAX_CONNECTIONS: usize = 64;
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -61,6 +60,74 @@ pub fn normalize(ip: IpAddr) -> IpAddr {
 pub fn source_allowed(w: &WebConfig, ip: IpAddr) -> bool {
     let ip = normalize(ip);
     w.allowed_sources.iter().any(|n| n.contains(&ip))
+}
+
+/// Connections from this host itself (loopback, or the listener's own
+/// address as source) are always let through to the login, so the local
+/// health check works with any source restriction. Authentication still
+/// applies to them.
+pub fn from_this_host(peer: IpAddr, local: Option<IpAddr>) -> bool {
+    let peer = normalize(peer);
+    peer.is_loopback() || local.map(normalize) == Some(peer)
+}
+
+/// Map a request path onto the router's root-relative routes. With a panel
+/// path configured only `/<path>/...` is served; `/<path>` redirects to the
+/// canonical URL with a slash; everything else gets the same generic 404
+/// as an unknown route, so the path is not revealed.
+pub enum Routed {
+    Inner(axum::http::Uri),
+    Redirect(String),
+    NotFound,
+}
+
+pub fn route_base(prefix: &str, uri: &axum::http::Uri) -> Routed {
+    if prefix.is_empty() {
+        return Routed::Inner(uri.clone());
+    }
+    let path = uri.path();
+    let Some(rest) = path.strip_prefix(prefix) else {
+        return Routed::NotFound;
+    };
+    if rest.is_empty() {
+        return Routed::Redirect(format!("{prefix}/"));
+    }
+    if !rest.starts_with('/') {
+        return Routed::NotFound;
+    }
+    let pq = match uri.query() {
+        Some(q) => format!("{rest}?{q}"),
+        None => rest.to_string(),
+    };
+    pq.parse().map_or(Routed::NotFound, Routed::Inner)
+}
+
+/// Serve one request under the configured panel path.
+pub async fn dispatch(
+    app: axum::Router,
+    prefix: &str,
+    mut req: axum::extract::Request,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    use tower::ServiceExt;
+    match route_base(prefix, req.uri()) {
+        Routed::Inner(u) => {
+            *req.uri_mut() = u;
+            match app.oneshot(req).await {
+                Ok(r) => r,
+                Err(e) => match e {},
+            }
+        }
+        Routed::Redirect(to) => (
+            axum::http::StatusCode::PERMANENT_REDIRECT,
+            [
+                (axum::http::header::LOCATION, to),
+                (axum::http::header::CACHE_CONTROL, "no-store".to_string()),
+            ],
+        )
+            .into_response(),
+        Routed::NotFound => api::not_found(),
+    }
 }
 
 /// A bound, ready-to-serve web listener. Binding is separated from serving
@@ -102,6 +169,7 @@ impl WebServer {
         let tls_cfg = tls::server_config(self.cert.clone())?;
         let acceptor = tokio_rustls::TlsAcceptor::from(tls_cfg);
         let app = router(self.state.clone());
+        let prefix: Arc<str> = self.cfg.web.base_prefix().into();
         let conns = Arc::new(Semaphore::new(MAX_CONNECTIONS));
         let mut set = JoinSet::new();
         let reload = tokio::spawn(reload_loop(
@@ -112,6 +180,7 @@ impl WebServer {
         tracing::info!(
             addr = %self.listener.local_addr().map(|a| a.to_string()).unwrap_or_default(),
             origin = %self.cfg.web.origin(),
+            panel_path = !self.cfg.web.panel_path.is_empty(),
             "web listener started"
         );
         loop {
@@ -127,7 +196,8 @@ impl WebServer {
                     }
                 },
             };
-            if !source_allowed(&self.cfg.web, peer.ip()) {
+            let local = stream.local_addr().ok().map(|a| a.ip());
+            if !source_allowed(&self.cfg.web, peer.ip()) && !from_this_host(peer.ip(), local) {
                 tracing::debug!(peer = %normalize(peer.ip()), "connection from disallowed source dropped");
                 drop(stream);
                 continue;
@@ -138,6 +208,7 @@ impl WebServer {
             };
             let acceptor = acceptor.clone();
             let app = app.clone();
+            let prefix = prefix.clone();
             let stop = shutdown.clone();
             set.spawn(async move {
                 let _permit = permit;
@@ -149,7 +220,13 @@ impl WebServer {
                 let svc = hyper::service::service_fn(
                     move |mut req: hyper::Request<hyper::body::Incoming>| {
                         req.extensions_mut().insert(Peer(peer));
-                        app.clone().oneshot(req.map(axum::body::Body::new))
+                        let app = app.clone();
+                        let prefix = prefix.clone();
+                        async move {
+                            Ok::<_, std::convert::Infallible>(
+                                dispatch(app, &prefix, req.map(axum::body::Body::new)).await,
+                            )
+                        }
                     },
                 );
                 let conn = hyper::server::conn::http1::Builder::new()
@@ -196,5 +273,51 @@ async fn reload_loop(cert: Arc<ReloadableCert>, w: WebConfig, stop: Cancellation
                 last_err = Some(msg);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod base_tests {
+    use super::*;
+
+    fn r(prefix: &str, u: &str) -> String {
+        match route_base(prefix, &u.parse().unwrap()) {
+            Routed::Inner(u) => format!("inner {u}"),
+            Routed::Redirect(t) => format!("redirect {t}"),
+            Routed::NotFound => "404".into(),
+        }
+    }
+
+    #[test]
+    fn base_path_routing() {
+        let p = "/K9mPx7Qa2VrN8sLd";
+        assert_eq!(r(p, "/K9mPx7Qa2VrN8sLd/"), "inner /");
+        assert_eq!(
+            r(p, "/K9mPx7Qa2VrN8sLd/api/v1/session?x=1"),
+            "inner /api/v1/session?x=1"
+        );
+        assert_eq!(r(p, "/K9mPx7Qa2VrN8sLd"), "redirect /K9mPx7Qa2VrN8sLd/");
+        for bad in [
+            "/",
+            "/login",
+            "/api/v1/session",
+            "/K9mPx7Qa2VrN8sLdX/",
+            "/k9mpx7qa2vrn8sld/",
+            "/assets/app.js",
+        ] {
+            assert_eq!(r(p, bad), "404", "{bad}");
+        }
+        assert_eq!(r("", "/login"), "inner /login");
+    }
+
+    #[test]
+    fn this_host_is_recognized() {
+        let me: IpAddr = "203.0.113.10".parse().unwrap();
+        assert!(from_this_host("127.0.0.1".parse().unwrap(), Some(me)));
+        assert!(from_this_host(
+            "::ffff:203.0.113.10".parse().unwrap(),
+            Some(me)
+        ));
+        assert!(!from_this_host("198.51.100.7".parse().unwrap(), Some(me)));
     }
 }

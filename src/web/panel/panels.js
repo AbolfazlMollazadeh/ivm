@@ -14,7 +14,7 @@ let csrf='',data=null,tested=null,busy=false,timer=0;
 
 async function token(){
   if(csrf)return csrf;
-  const r=await fetch('/api/v1/session',{credentials:'same-origin',cache:'no-store'});
+  const r=await fetch('api/v1/session',{credentials:'same-origin',cache:'no-store'});
   if(r.status===401){document.dispatchEvent(new CustomEvent('ivm-session-expired'));throw new Error('signed out')}
   const j=await r.json();csrf=j.csrf||'';return csrf;
 }
@@ -124,7 +124,7 @@ function renderForm(){
     by('presult').innerHTML='<p class="note">Checking the address, certificate and sign-in…</p>';
     const body=formBody(f);
     try{
-      const r=await api('POST','/api/v1/panels/test',body);
+      const r=await api('POST','api/v1/panels/test',body);
       if(r.body.ok){
         tested=body;
         by('presult').innerHTML=`<p class="note"><span class="pill isok"><i class="dot go"></i>Connected</span> ${esc(r.body.kind_label)} at ${esc(r.body.address)} answered in ${Math.round(r.body.latency_ms)} ms.</p>${snapshotHtml(r.body.preview,false)}${opsHtml(r.body.operations)}<div class="controls"><button class="primary" data-pact="save">Save connection</button></div>`;
@@ -149,7 +149,7 @@ function formBody(f){
 async function refresh(){
   clearTimeout(timer);
   if(!by('panelConn'))return;
-  try{const r=await api('GET','/api/v1/panels');if(r.status===200){data=r.body;renderConnections();renderCatalog()}}catch{}
+  try{const r=await api('GET','api/v1/panels');if(r.status===200){data=r.body;renderConnections();renderCatalog()}}catch{}
   timer=setTimeout(refresh,15000);
 }
 
@@ -159,7 +159,7 @@ document.addEventListener('click',async e=>{
   if(act==='save'){
     if(!tested||busy)return;busy=true;b.disabled=true;
     try{
-      const r=await api('POST','/api/v1/panels',{...tested,approve:true});
+      const r=await api('POST','api/v1/panels',{...tested,approve:true});
       if(r.status===201){
         const f=by('pform');f.reset();for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!=='password';
         tested=null;by('presult').innerHTML='<p class="note"><span class="pill isok"><i class="dot go"></i>Saved</span> The connection was verified again and stored. Credentials are sealed on this server.</p>';
@@ -173,9 +173,9 @@ document.addEventListener('click',async e=>{
   const id=b.closest('[data-id]')?.dataset.id;if(!id)return;
   if(act==='remove'){
     if(!confirm('Remove this panel connection from IVM? The panel itself is not changed.'))return;
-    await api('DELETE','/api/v1/panels/'+encodeURIComponent(id));
+    await api('DELETE','api/v1/panels/'+encodeURIComponent(id));
   }else if(act==='enable'||act==='disable'){
-    await api('POST',`/api/v1/panels/${encodeURIComponent(id)}/${act}`);
+    await api('POST',`api/v1/panels/${encodeURIComponent(id)}/${act}`);
   }
   refresh();
 });

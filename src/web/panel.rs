@@ -43,7 +43,7 @@ asset!(license, "Manrope-OFL.txt", "text/plain; charset=utf-8");
 /// `/`: the dashboard for a signed-in operator, otherwise the sign-in page.
 pub async fn dashboard(State(st): State<AppState>, headers: HeaderMap) -> Response {
     if st.require(&headers, false).await.is_err() {
-        return Redirect::to("/login").into_response();
+        return Redirect::to("login").into_response();
     }
     (
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],

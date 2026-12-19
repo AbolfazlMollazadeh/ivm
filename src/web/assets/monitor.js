@@ -150,9 +150,9 @@
     if (I.current() !== 'server') return;
     if (isRefresh && formOpen) return; // never wipe a half-filled form
     const [srv, tg, dx] = await Promise.all([
-      I.api('/api/v1/server').then(handle),
-      I.api('/api/v1/targets?range=' + (range === '1h' ? '1d' : range)).then(handle),
-      I.api('/api/v1/diagnosis').then(handle),
+      I.api('api/v1/server').then(handle),
+      I.api('api/v1/targets?range=' + (range === '1h' ? '1d' : range)).then(handle),
+      I.api('api/v1/diagnosis').then(handle),
     ]);
     if (I.current() !== 'server') return;
     if (!srv) { page.innerHTML = `<h1>${esc(t('srv.title'))}</h1><p class="status bad">${esc(t('ov.error'))}</p>`; return; }
@@ -231,7 +231,7 @@
     ];
     if (phys) series.push(['#ch-rx', 'host.net.rx_bps', phys, `${t('srv.chart.rx')} · ${phys.split('|')[0]}`, 'bytes_per_second']);
     await Promise.all(series.map(async ([sel, kind, subject, title, unit]) => {
-      const r = await I.api(`/api/v1/metrics?kind=${encodeURIComponent(kind)}&subject=${encodeURIComponent(subject)}&range=${range}`);
+      const r = await I.api(`api/v1/metrics?kind=${encodeURIComponent(kind)}&subject=${encodeURIComponent(subject)}&range=${range}`);
       const el = $(sel, page);
       if (el) chart(el, r.status === 200 ? r.data : null, { title, unit });
     }));
@@ -298,7 +298,7 @@
         port: n('port'), path: s('path'), expect: s('expect'), families: fd.get('families'),
         interval_s: n('interval_s') || 0, timeout_ms: n('timeout_ms') || 0, approved: fd.get('approved') === 'on',
       };
-      const r = await I.api('/api/v1/targets', { method: 'POST', body, csrf: I.csrf() });
+      const r = await I.api('api/v1/targets', { method: 'POST', body, csrf: I.csrf() });
       busy = false;
       if (r.status === 401) return I.onUnauthorized();
       if (r.status === 201) { formOpen = false; renderServer(); return; }
@@ -309,7 +309,7 @@
     $$('[data-act]', el).forEach((b) => b.addEventListener('click', async () => {
       const id = b.dataset.id;
       if (b.dataset.act === 'remove' && !window.confirm(t('tg.confirmRemove'))) return;
-      const path = b.dataset.act === 'remove' ? `/api/v1/targets/${id}` : `/api/v1/targets/${id}/${b.dataset.act}`;
+      const path = b.dataset.act === 'remove' ? `api/v1/targets/${id}` : `api/v1/targets/${id}/${b.dataset.act}`;
       const r = await I.api(path, { method: b.dataset.act === 'remove' ? 'DELETE' : 'POST', body: {}, csrf: I.csrf() });
       if (r.status === 401) return I.onUnauthorized();
       renderServer();
@@ -330,7 +330,7 @@
 
   // ------------------------------------------------------------ overview
   I.registerOverview(async (host) => {
-    const [srv, tg] = await Promise.all([I.api('/api/v1/server').then(handle), I.api('/api/v1/targets?range=1d').then(handle)]);
+    const [srv, tg] = await Promise.all([I.api('api/v1/server').then(handle), I.api('api/v1/targets?range=1d').then(handle)]);
     if (!host || I.current() !== 'overview') return;
     const L = (srv && srv.latest) || [];
     const worstFs = L.filter((l) => l.kind === 'host.fs.used_pct' && l.value != null).sort((a, b) => b.value - a.value)[0];

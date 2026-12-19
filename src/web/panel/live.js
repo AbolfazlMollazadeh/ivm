@@ -27,7 +27,7 @@ window.IVMFeed=(()=>{
    if(document.hidden)return;
    const ac=ctrl=new AbortController();const timeout=setTimeout(()=>ac.abort(),7000);
    try{
-     const res=await fetch('/api/v1/overview?range='+range,{method:'GET',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',signal:ac.signal,headers:{Accept:'application/json'}});
+     const res=await fetch('api/v1/overview?range='+range,{method:'GET',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',signal:ac.signal,headers:{Accept:'application/json'}});
      if(id!==seq)return;
      if([401,403].includes(res.status)){stopped=true;state('unauth');window.dispatchEvent(new Event('ivm-session-expired'));return}
      if(res.status===429)errors=4;

@@ -8,7 +8,7 @@ const ago=ms=>{if(!ms)return 'never';const s=Math.max(0,Math.round((Date.now()-m
 const pct=v=>v==null?'—':v.toFixed(v>=99.95||v<10?1:0)+'%';
 const OUT={verified:['isok','Verified'],handshake_failed:['isbad','Handshake failed'],traffic_failed:['isbad','Traffic failed'],transport_failed:['isbad','Transport failed'],resolve_failed:['isbad','Resolve failed'],unsupported:['unknown','Unsupported'],inconclusive:['unknown','Inconclusive'],waiting:['unknown','Waiting']};
 let csrf='',data=null,timer=0,busy=false;
-async function token(){if(csrf)return csrf;const r=await fetch('/api/v1/session',{credentials:'same-origin',cache:'no-store'});if(r.status===401){document.dispatchEvent(new CustomEvent('ivm-session-expired'));throw new Error('signed out')}csrf=(await r.json()).csrf||'';return csrf}
+async function token(){if(csrf)return csrf;const r=await fetch('api/v1/session',{credentials:'same-origin',cache:'no-store'});if(r.status===401){document.dispatchEvent(new CustomEvent('ivm-session-expired'));throw new Error('signed out')}csrf=(await r.json()).csrf||'';return csrf}
 async function api(method,path,body){
   const h={'Accept':'application/json'};
   if(method!=='GET'){h['X-CSRF-Token']=await token();h['Content-Type']='application/json'}
@@ -73,7 +73,7 @@ document.addEventListener('change',e=>{if(e.target.name==='src'&&e.target.form?.
 
 async function refresh(){
   clearTimeout(timer);if(!by('subsList'))return;
-  try{const r=await api('GET','/api/v1/subscriptions');if(r.status===200){data=r.body;renderDest();renderList()}}catch{}
+  try{const r=await api('GET','api/v1/subscriptions');if(r.status===200){data=r.body;renderDest();renderList()}}catch{}
   timer=setTimeout(refresh,20000);
 }
 
@@ -83,24 +83,24 @@ document.addEventListener('submit',async e=>{
     by('sresult').innerHTML='<p class="note">Fetching and checking the feed…</p>';
     try{
       const paste=f.src.value==='paste';
-      const r=await api('POST','/api/v1/subscriptions',{url:paste?'':f.url.value.trim(),content:paste?f.content.value:null,name:f.name.value.trim()||null,interval_s:+f.interval_s.value,test_interval_s:+f.test_interval_s.value,approve:true});
+      const r=await api('POST','api/v1/subscriptions',{url:paste?'':f.url.value.trim(),content:paste?f.content.value:null,name:f.name.value.trim()||null,interval_s:+f.interval_s.value,test_interval_s:+f.test_interval_s.value,approve:true});
       if(r.status===201){f.reset();showSrc(f);by('sresult').innerHTML=`<p class="note"><span class="pill isok"><i class="dot go"></i>Added</span> ${r.body.configs} configuration(s) (${esc(r.body.format)})${r.body.duplicates?`, ${r.body.duplicates} duplicate(s) merged`:''}${r.body.issues?.length?`, ${r.body.issues.length} line(s) could not be parsed`:''}.</p>`;refresh()}
       else by('sresult').innerHTML=`<p class="note ivm-warn">${esc(r.body.message||r.body.error||'Not added.')}</p>`;
     }catch(err){by('sresult').innerHTML=`<p class="note ivm-warn">${esc(err.message)}</p>`}finally{busy=false;b.disabled=false}
   }else if(e.target.id==='dform'){
     e.preventDefault();const f=e.target;
-    const r=await api('POST','/api/v1/settings/test-destination',{url:f.url.value.trim(),expect_status:+f.status.value||200,marker:f.marker.value.trim()||null,echo_nonce:f.echo.checked,approve:true});
+    const r=await api('POST','api/v1/settings/test-destination',{url:f.url.value.trim(),expect_status:+f.status.value||200,marker:f.marker.value.trim()||null,echo_nonce:f.echo.checked,approve:true});
     if(r.status!==200)f.insertAdjacentHTML('beforeend',`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`);else refresh();
   }
 });
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-sact]');if(!b)return;const act=b.dataset.sact;
-  if(act==='cleardest'){await api('DELETE','/api/v1/settings/test-destination');return refresh()}
-  if(act==='test'){b.disabled=true;b.textContent='Testing…';const r=await api('POST',`/api/v1/configs/${encodeURIComponent(b.dataset.cid)}/test`);b.textContent=r.body.result?(OUT[r.body.result.outcome]||['','Done'])[1]:'Failed';setTimeout(refresh,400);return}
+  if(act==='cleardest'){await api('DELETE','api/v1/settings/test-destination');return refresh()}
+  if(act==='test'){b.disabled=true;b.textContent='Testing…';const r=await api('POST',`api/v1/configs/${encodeURIComponent(b.dataset.cid)}/test`);b.textContent=r.body.result?(OUT[r.body.result.outcome]||['','Done'])[1]:'Failed';setTimeout(refresh,400);return}
   const id=b.closest('[data-sid]')?.dataset.sid;if(!id)return;
-  if(act==='remove'){if(!confirm('Remove this subscription and its test history from IVM?'))return;await api('DELETE','/api/v1/subscriptions/'+encodeURIComponent(id))}
-  else if(act==='refresh'){b.disabled=true;const r=await api('POST',`/api/v1/subscriptions/${encodeURIComponent(id)}/refresh`);if(r.status!==200)alert(r.body.message||'Refresh failed.')}
-  else await api('POST',`/api/v1/subscriptions/${encodeURIComponent(id)}/${act}`);
+  if(act==='remove'){if(!confirm('Remove this subscription and its test history from IVM?'))return;await api('DELETE','api/v1/subscriptions/'+encodeURIComponent(id))}
+  else if(act==='refresh'){b.disabled=true;const r=await api('POST',`api/v1/subscriptions/${encodeURIComponent(id)}/refresh`);if(r.status!==200)alert(r.body.message||'Refresh failed.')}
+  else await api('POST',`api/v1/subscriptions/${encodeURIComponent(id)}/${act}`);
   refresh();
 });
 document.addEventListener('ivm-render',e=>{if(e.detail!=='subs'){clearTimeout(timer);return}renderAdmin();renderDest();renderList();refresh()});
