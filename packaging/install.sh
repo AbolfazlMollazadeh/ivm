@@ -47,8 +47,8 @@ done
 
 . /etc/os-release 2>/dev/null || die "cannot read /etc/os-release"
 case "${ID:-}:${VERSION_ID:-}" in
-  ubuntu:22.04|ubuntu:24.04|debian:12|debian:13) say "OS: $PRETTY_NAME (planned target)" ;;
-  *) say "WARNING: $PRETTY_NAME is not a planned target (Ubuntu 22.04/24.04, Debian 12/13). Continuing." ;;
+  ubuntu:22.04|ubuntu:24.04|debian:12|debian:13) say "OS: $PRETTY_NAME (supported target)" ;;
+  *) say "WARNING: $PRETTY_NAME is not a supported target (Ubuntu 22.04/24.04, Debian 12/13). Continuing." ;;
 esac
 
 VERSION=$(sed -n 's/.*"version": "\(.*\)".*/\1/p' "$PKG/manifest.json")

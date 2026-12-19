@@ -146,6 +146,10 @@ ask() { # ask PROMPT DEFAULT -> answer (default when no terminal)
   if [ -n "$TTY" ]; then printf '%s%s%s [%s]: ' "$BRIGHT" "$1" "$NC" "$2" >"$TTY"; IFS= read -r a <"$TTY" || a=""; fi
   printf '%s' "${a:-$2}"
 }
+confirm_explicit() { # like confirm, but --yes does not answer it (unstable releases)
+  [ -z "$TTY" ] && return 1
+  case "$(ask "$1 (y/n)" n)" in y|Y|yes|YES|بله|آره) return 0 ;; *) return 1 ;; esac
+}
 confirm() { # confirm PROMPT -> 0 when yes
   [ "$YES" -eq 1 ] && return 0
   [ -z "$TTY" ] && return 1
@@ -197,9 +201,10 @@ printf '%s%s%s\n\n' "$BOLD" "$(t title)" "$NC"
 # ------------------------------------------------------------------ system
 step "$(t os)"
 [ "$(uname -s)" = Linux ] || die "IVM runs on Linux only."
-[ -r /etc/os-release ] || die "cannot read /etc/os-release"
-# shellcheck disable=SC1091
-. /etc/os-release
+OS_RELEASE="${IVM_INSTALL_TEST_OS_RELEASE:-/etc/os-release}"   # test hook
+[ -r "$OS_RELEASE" ] || die "cannot read /etc/os-release"
+# shellcheck disable=SC1090
+. "$OS_RELEASE"
 OS_ID="${ID:-unknown}" OS_VER="${VERSION_ID:-unknown}"
 case "$OS_ID:$OS_VER" in
   ubuntu:22.04|ubuntu:24.04|debian:12) ok "${PRETTY_NAME:-$OS_ID $OS_VER}" ;;
@@ -210,10 +215,10 @@ case "$OS_ID:$OS_VER" in
 esac
 
 step "$(t arch)"
-case "$(uname -m)" in
+case "${IVM_INSTALL_TEST_MACHINE:-$(uname -m)}" in
   x86_64|amd64) ARCH=amd64 ;;
   aarch64|arm64) ARCH=arm64 ;;
-  *) die "unsupported architecture $(uname -m); IVM builds exist for amd64 and arm64" ;;
+  *) die "unsupported architecture ${IVM_INSTALL_TEST_MACHINE:-$(uname -m)}; IVM builds exist for amd64 and arm64" ;;
 esac
 ok "$ARCH"
 
@@ -330,12 +335,12 @@ else
     fetch "$API/releases?per_page=20" "$WORK/all.json" || die "could not read the release list ($(tail -1 "$WORK/curl.err"))"
     PRE=$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$WORK/all.json" | head -1)
     [ -n "$PRE" ] || die "no IVM release has been published yet. See https://github.com/$REPO/releases"
-    if [ "$ALLOW_PRE" -eq 1 ] || confirm "$(t usepre) ($PRE)"; then TAG="$PRE"; else die "$(t cancel) To choose explicitly: --prerelease or --version $PRE"; fi
+    if [ "$ALLOW_PRE" -eq 1 ] || confirm_explicit "$(t usepre) ($PRE)"; then TAG="$PRE"; else die "$(t cancel) To choose explicitly: --prerelease or --version $PRE"; fi
   fi
   ok "$TAG"
 fi
 VER="${TAG#v}"
-case "$VER" in *-*) [ "$ALLOW_PRE" -eq 1 ] || [ -n "$VERSION_REQ" ] || [ -n "$OFFLINE" ] || [ "$YES" -eq 1 ] || confirm "$(t usepre)" || die "$(t cancel)" ;; esac
+case "$VER" in *-*) [ "$ALLOW_PRE" -eq 1 ] || [ -n "$VERSION_REQ" ] || [ -n "$OFFLINE" ] || confirm_explicit "$(t usepre)" || die "$(t cancel)" ;; esac
 
 if [ -n "$CUR" ]; then
   c=$(vercmp "$VER" "$CUR")
