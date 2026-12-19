@@ -466,7 +466,7 @@ Measured on a 2-vCPU Xeon (2.3 GHz) container with the 1.0.0-rc.1 release build 
 
 Importing 2,000 configurations is not the same as testing them: each test runs one short-lived
 engine worker at a time per configuration interval. These are short measurements, not
-guaranteed limits. Binary ≈ 15 MB; protocol test engine ≈ 14 MB.
+guaranteed limits. Package binaries: `ivm` ≈ 13 MB, protocol test engine ≈ 15 MB.
 
 ## Troubleshooting
 
