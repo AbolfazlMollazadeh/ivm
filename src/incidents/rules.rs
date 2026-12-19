@@ -396,6 +396,90 @@ pub fn evaluate(
         });
     }
 
+    // Nodes, from the panel's own reports. A panel whose newest read
+    // failed says nothing about its nodes: their state stays unknown, so a
+    // panel outage never turns into one alert per node.
+    for pn in crate::panels::list(c)?.into_iter().filter(|x| x.enabled) {
+        let pts = crate::panels::history(c, pn.id, now - 6 * 3_600_000)?;
+        if pts.last().is_none_or(|h| !h.ok) {
+            continue;
+        }
+        let good: Vec<&crate::panels::Snapshot> = pts
+            .iter()
+            .rev()
+            .filter(|h| h.ok)
+            .filter_map(|h| h.snapshot.as_ref())
+            .take(6)
+            .collect();
+        let Some(newest) = good.first() else { continue };
+        let need = p.panel_failures_to_open.clamp(1, 2);
+        let mut down = Vec::new();
+        for n in &newest.node_list {
+            let seq: Vec<Option<bool>> =
+                good.iter()
+                    .map(|s| {
+                        s.node_list.iter().find(|x| x.id == n.id).and_then(|x| {
+                            match x.state.as_str() {
+                                "online" => Some(true),
+                                "offline" | "connecting" | "limited" => Some(false),
+                                _ => None,
+                            }
+                        })
+                    })
+                    .collect();
+            let verdict = match run_verdict(&seq, need, 1) {
+                Some(false) => {
+                    down.push(n.name.clone());
+                    Verdict::Bad(simple(
+                        format!(
+                            "the panel reports the node {}{}",
+                            n.state,
+                            n.message
+                                .as_deref()
+                                .map(|m| format!(": {m}"))
+                                .unwrap_or_default()
+                        ),
+                        "Check the node server and its connection to the panel.",
+                        seq.len(),
+                    ))
+                }
+                Some(true) => Verdict::Good(simple(
+                    "the panel reports the node online".into(),
+                    "",
+                    seq.len(),
+                )),
+                None => Verdict::Unknown,
+            };
+            out.push(Signal {
+                key: format!("node:{observer}:{}:{}", pn.id, n.id),
+                rule: "node_down",
+                resource: format!("Node {} · {}", n.name, pn.name),
+                severity: "warning",
+                verdict,
+            });
+        }
+        let verdict = if down.len() >= 2 {
+            Verdict::Bad(simple(
+                format!("{} nodes offline: {}", down.len(), down.join(", ")),
+                "Several nodes failing together usually points at the panel host or a shared network path.",
+                down.len(),
+            ))
+        } else {
+            Verdict::Good(simple(
+                "fewer than two nodes offline".into(),
+                "",
+                down.len(),
+            ))
+        };
+        out.push(Signal {
+            key: format!("nodes:{observer}:{}", pn.id),
+            rule: "nodes_multi",
+            resource: format!("Panel {}", pn.name),
+            severity: "critical",
+            verdict,
+        });
+    }
+
     // Subscriptions and configurations.
     for s in crate::subs::list(c)?.into_iter().filter(|s| s.enabled) {
         let failing = s.last_error.is_some()

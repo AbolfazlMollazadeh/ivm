@@ -146,6 +146,7 @@ pub async fn collect_remnawave(c: &mut Client) -> Result<Snapshot, PanelError> {
         cpu_pct: None,
         mem_pct: pct(m.used, m.total),
         source: "reported by Remnawave about its own host (/api/system/stats)".into(),
+        ..RemoteHost::default()
     });
     let r = c.send("GET", "api/nodes", Body::Empty).await?;
     match r.status.as_u16() {
@@ -234,6 +235,7 @@ pub async fn collect_hiddify(c: &mut Client) -> Result<Snapshot, PanelError> {
                 cpu_pct: h.cpu_percent.filter(|v| v.is_finite()),
                 mem_pct: pct(h.ram_used, h.ram_total),
                 source: "reported by Hiddify about its own host (server_status)".into(),
+                ..RemoteHost::default()
             })
         }
         None => snap
@@ -297,6 +299,7 @@ pub async fn collect_sui(c: &mut Client) -> Result<Snapshot, PanelError> {
             cpu_pct: st.cpu.filter(|v| v.is_finite()),
             mem_pct: st.mem.as_ref().and_then(|m| pct(m.current, m.total)),
             source: "reported by S-UI about its own host (apiv2/status)".into(),
+            ..RemoteHost::default()
         }),
         core_running: st.sbd.and_then(|s| s.running),
         ..Snapshot::default()
@@ -445,6 +448,7 @@ pub async fn collect_hui(c: &mut Client) -> Result<Snapshot, PanelError> {
             cpu_pct: sys.cpu.filter(|v| v.is_finite()),
             mem_pct: sys.mem.filter(|v| v.is_finite()),
             source: "reported by H-UI about its own host (monitorSystem)".into(),
+            ..RemoteHost::default()
         }),
         ..Snapshot::default()
     };

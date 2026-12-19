@@ -145,6 +145,9 @@ pub struct TgIn {
     daily_digest: bool,
     #[serde(default)]
     digest_hour_utc: Option<u8>,
+    /// Fixed-offset time zone for message times (empty: language default).
+    #[serde(default)]
+    timezone: Option<String>,
     #[serde(default)]
     approve: bool,
 }
@@ -235,6 +238,13 @@ pub async fn telegram_set(
         bot_username: res.bot_username.clone(),
         daily_digest: t.daily_digest,
         digest_hour_utc: t.digest_hour_utc.unwrap_or(5).min(23),
+        timezone: t
+            .timezone
+            .as_deref()
+            .map(str::trim)
+            .filter(|z| crate::incidents::messages::tz_offset(z).is_some())
+            .unwrap_or("")
+            .to_string(),
     };
     let stored = st
         .with_db(move |db| {

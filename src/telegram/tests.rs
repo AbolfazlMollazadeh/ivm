@@ -145,6 +145,7 @@ fn bot() -> (tempfile::TempDir, Arc<Bot>, Settings) {
         bot_username: "ivm_test_bot".into(),
         daily_digest: true,
         digest_hour_utc: 5,
+        timezone: String::new(),
     };
     (
         d,
@@ -313,7 +314,12 @@ async fn bot_commands_delivery_and_failures() {
         .map(|m| m["text"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(new.len(), 2, "{new:?}");
-    assert!(new[0].starts_with("WARNING  |  CPU pressure") && new[1].starts_with("RECOVERED"));
+    assert!(
+        new[0].starts_with("🔥 CPU under sustained load")
+            && new[0].contains("<blockquote expandable>")
+            && new[1].starts_with("✅ Resolved: CPU pressure"),
+        "{new:?}"
+    );
     let ob = crate::incidents::outbox(lock(&b.db).connection(), 10).unwrap();
     assert!(ob.iter().all(|o| o.state == "delivered"));
 
@@ -351,4 +357,31 @@ async fn bot_commands_delivery_and_failures() {
     let status: Option<Status> =
         crate::settings::get(lock(&b.db).connection(), SETTING_STATUS).unwrap();
     assert!(!dump.contains("SYNTHETIC") && !format!("{status:?}").contains("SYNTHETIC"));
+}
+
+#[test]
+fn callbacks_only_from_the_owner_chat() {
+    let cb = |from: i64, chat: i64, data: &str| {
+        json!({"update_id": 1, "callback_query": {"id": "q1", "from": {"id": from}, "data": data,
+            "message": {"message_id": 7, "chat": {"id": chat, "type": "private"}}}})
+    };
+    assert_eq!(
+        authorized_callback(&cb(CHAT, CHAT, "m:panels"), CHAT),
+        Some(("q1".into(), "m:panels".into(), 7))
+    );
+    assert!(authorized_callback(&cb(CHAT + 1, CHAT, "m:panels"), CHAT).is_none());
+    assert!(authorized_callback(&cb(CHAT, CHAT + 1, "m:panels"), CHAT).is_none());
+    assert!(authorized_callback(&cb(CHAT, CHAT, "m:<script>"), CHAT).is_none());
+    let d = tempfile::tempdir().unwrap();
+    let db = Db::open(&d.path().join("ivm.db"), OpenMode::ReadWriteMigrate).unwrap();
+    let (text, kb) = screen(db.connection(), "m:home", "obs", 10, Lang::Fa);
+    assert!(text.contains("IVM") && kb["inline_keyboard"].as_array().unwrap().len() == 5);
+    let (text, _) = screen(db.connection(), "m:panels", "obs", 10, Lang::En);
+    assert!(text.contains("No panel connected"));
+    assert_eq!(
+        crate::incidents::messages::tz_offset("Asia/Tehran"),
+        Some(210)
+    );
+    assert_eq!(crate::incidents::messages::tz_offset("+05:30"), Some(330));
+    assert_eq!(crate::incidents::messages::tz_offset("Europe/Berlin"), None);
 }

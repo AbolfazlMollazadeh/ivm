@@ -218,6 +218,14 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/v1/panels/test", post(super::panels_api::test))
         .route(
+            "/api/v1/panels/normalize",
+            post(super::panels_api::normalize),
+        )
+        .route(
+            "/api/v1/panels/{id}/history",
+            get(super::panels_api::history),
+        )
+        .route(
             "/api/v1/subscriptions",
             get(super::subs_api::list)
                 .post(super::subs_api::create)

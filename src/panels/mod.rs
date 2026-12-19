@@ -399,11 +399,76 @@ pub struct Nodes {
 
 /// Resource figures the panel reports about ITS OWN host. Never derived from
 /// IVM's latency to the panel.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct RemoteHost {
     pub cpu_pct: Option<f64>,
     pub mem_pct: Option<f64>,
     pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mem_used: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mem_total: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_used: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_total: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uptime_s: Option<u64>,
+}
+
+/// One node as the panel itself reports it. Only fields the panel's
+/// read-only API returns are filled; node keys and certificates are never
+/// requested. `state` is panel-reported connectivity, not a direct probe.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct NodeInfo {
+    /// The panel's stable identifier (survives renames).
+    pub id: String,
+    pub name: String,
+    /// online | connecting | offline | disabled | limited | unknown
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub core_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_pct: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mem_used: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mem_total: Option<u64>,
+    /// Current throughput in bytes per second, as the node reports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up_bps: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub down_bps: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uptime_s: Option<u64>,
+}
+
+/// Map an upstream node status word to IVM's states.
+pub fn node_state(raw: &str) -> &'static str {
+    match raw.to_ascii_lowercase().as_str() {
+        "connected" | "healthy" | "online" | "active" => "online",
+        "connecting" => "connecting",
+        "error" | "unhealthy" | "disconnected" | "offline" => "offline",
+        "disabled" => "disabled",
+        "limited" => "limited",
+        _ => "unknown",
+    }
+}
+
+/// Short, single-line, redacted node message.
+pub(crate) fn node_message(m: Option<String>) -> Option<String> {
+    let m = m?;
+    let t: String = m.split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.is_empty() {
+        return None;
+    }
+    Some(crate::redact::redact(&t).chars().take(200).collect())
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -416,6 +481,9 @@ pub struct Snapshot {
     pub traffic: Option<Traffic>,
     pub nodes: Option<Nodes>,
     pub remote_host: Option<RemoteHost>,
+    /// Individual nodes, when the panel lists them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub node_list: Vec<NodeInfo>,
     /// Fields the panel did not provide in this read, with the reason.
     pub unavailable: Vec<String>,
 }
@@ -882,6 +950,196 @@ pub fn recent_reads(
         .collect::<Result<_, _>>()?;
     v.reverse();
     Ok(v)
+}
+
+/// Correct an address copied from the browser into the API base the
+/// adapter expects. Only the fragment, query and a trailing web-interface
+/// route are removed: the scheme, host, port and any proxy prefix stay, so
+/// credentials can never be sent to a different origin. Returns the address
+/// to use and the corrections made, for the operator to see.
+pub fn normalize_url(kind: PanelKind, url: &str) -> (String, Vec<&'static str>) {
+    let mut out = url.trim().to_string();
+    let mut notes = Vec::new();
+    if let Some(i) = out.find('#') {
+        out.truncate(i);
+        notes.push("removed the browser route after #");
+    }
+    if let Some(i) = out.find('?') {
+        out.truncate(i);
+        notes.push("removed the query string");
+    }
+    let Some(rest) = out.strip_prefix("https://") else {
+        return (out, notes);
+    };
+    let Some(slash) = rest.find('/') else {
+        return (out, notes);
+    };
+    let (authority, path) = (rest[..slash].to_string(), rest[slash..].to_string());
+    let trimmed = path.trim_end_matches('/');
+    let ui_routes: &[&str] = match kind {
+        PanelKind::Pasarguard | PanelKind::Marzban | PanelKind::Marzneshin | PanelKind::Rebecca => {
+            &["/dashboard"]
+        }
+        PanelKind::ThreeXui | PanelKind::AlirezaXui | PanelKind::XuiLegacy => &["/panel", "/xui"],
+        _ => &[],
+    };
+    let mut new_path = path.clone();
+    for r in ui_routes {
+        // The route segment and anything below it (e.g. /panel/inbounds).
+        if let Some(i) = find_segment(trimmed, r) {
+            new_path = format!("{}/", &trimmed[..i]);
+            notes.push(if *r == "/dashboard" {
+                "removed /dashboard/ (the web interface, not the API)"
+            } else {
+                "removed the web-interface page from the address"
+            });
+            break;
+        }
+    }
+    (format!("https://{authority}{new_path}"), notes)
+}
+
+/// Byte index of the last occurrence of the whole path segment `seg`.
+fn find_segment(path: &str, seg: &str) -> Option<usize> {
+    let mut found = None;
+    let mut from = 0;
+    while let Some(i) = path[from..].find(seg) {
+        let at = from + i;
+        let end = at + seg.len();
+        if end == path.len() || path.as_bytes()[end] == b'/' {
+            found = Some(at);
+        }
+        from = at + 1;
+    }
+    found
+}
+
+/// One stored read with its snapshot, for history views.
+pub struct HistoryPoint {
+    pub ts_ms: i64,
+    pub ok: bool,
+    pub latency_ms: Option<f64>,
+    pub error_kind: Option<String>,
+    pub snapshot: Option<Snapshot>,
+}
+
+pub fn history(
+    conn: &Connection,
+    panel: i64,
+    from_ms: i64,
+) -> Result<Vec<HistoryPoint>, rusqlite::Error> {
+    let mut st = conn.prepare(
+        "SELECT ts_ms, ok, latency_ms, error_kind, snapshot FROM panel_reads
+         WHERE panel_id = ?1 AND ts_ms >= ?2 ORDER BY ts_ms",
+    )?;
+    st.query_map(params![panel, from_ms], |r| {
+        let snap: Option<String> = r.get(4)?;
+        Ok(HistoryPoint {
+            ts_ms: r.get(0)?,
+            ok: r.get::<_, i64>(1)? == 1,
+            latency_ms: r.get(2)?,
+            error_kind: r.get(3)?,
+            snapshot: snap.and_then(|s| serde_json::from_str(&s).ok()),
+        })
+    })?
+    .collect()
+}
+
+/// A node state change seen between two successful panel reads.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct NodeChange {
+    pub ts_ms: i64,
+    pub from: String,
+    pub to: String,
+}
+
+/// Per-node history derived from successful reads only: a failed panel read
+/// says nothing about its nodes, so it neither counts as downtime nor
+/// breaks a node's state run.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct NodeHistory {
+    pub id: String,
+    pub name: String,
+    pub state: String,
+    /// Share of observations with the node online, 0-100.
+    pub availability: Option<f64>,
+    pub observations: usize,
+    pub last_online_ms: Option<i64>,
+    pub changed_ms: Option<i64>,
+    /// Start of the current non-online run, if the node is not online.
+    pub down_since_ms: Option<i64>,
+    /// Observed offline time in the window (between observations).
+    pub downtime_ms: i64,
+    pub changes: Vec<NodeChange>,
+    /// Present in the newest read.
+    pub present: bool,
+}
+
+pub fn node_history(points: &[HistoryPoint]) -> Vec<NodeHistory> {
+    let mut map: Vec<NodeHistory> = Vec::new();
+    let mut prev_ts: HashMap<String, i64> = HashMap::new();
+    let mut newest_ids: Vec<String> = Vec::new();
+    for p in points.iter().filter(|p| p.ok) {
+        let Some(s) = &p.snapshot else { continue };
+        newest_ids = s.node_list.iter().map(|n| n.id.clone()).collect();
+        for n in &s.node_list {
+            let i = match map.iter().position(|h| h.id == n.id) {
+                Some(i) => i,
+                None => {
+                    map.push(NodeHistory {
+                        id: n.id.clone(),
+                        name: n.name.clone(),
+                        state: n.state.clone(),
+                        availability: None,
+                        observations: 0,
+                        last_online_ms: None,
+                        changed_ms: None,
+                        down_since_ms: None,
+                        downtime_ms: 0,
+                        changes: Vec::new(),
+                        present: false,
+                    });
+                    map.len() - 1
+                }
+            };
+            let h = &mut map[i];
+            h.name.clone_from(&n.name);
+            let online = n.state == "online";
+            if h.observations > 0 && h.state != n.state {
+                h.changes.push(NodeChange {
+                    ts_ms: p.ts_ms,
+                    from: h.state.clone(),
+                    to: n.state.clone(),
+                });
+                h.changed_ms = Some(p.ts_ms);
+            }
+            if let Some(t) = prev_ts.get(&n.id)
+                && h.state != "online"
+                && h.state != "disabled"
+            {
+                h.downtime_ms += p.ts_ms - t;
+            }
+            if online {
+                h.last_online_ms = Some(p.ts_ms);
+                h.down_since_ms = None;
+            } else if h.down_since_ms.is_none() && n.state != "disabled" {
+                h.down_since_ms = Some(p.ts_ms);
+            }
+            h.state.clone_from(&n.state);
+            let up = h.availability.unwrap_or(0.0) * h.observations as f64 / 100.0
+                + f64::from(u8::from(online));
+            h.observations += 1;
+            h.availability = Some(up / h.observations as f64 * 100.0);
+            prev_ts.insert(n.id.clone(), p.ts_ms);
+        }
+    }
+    for h in &mut map {
+        h.present = newest_ids.contains(&h.id);
+        if h.changes.len() > 50 {
+            h.changes.drain(..h.changes.len() - 50);
+        }
+    }
+    map
 }
 
 /// Keep 30 days of read records.

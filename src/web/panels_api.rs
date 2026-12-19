@@ -2,7 +2,7 @@
 //! enable/disable and local removal.
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
@@ -41,6 +41,7 @@ impl Proposal {
     fn into_new(self) -> Result<(NewPanel, bool), PanelError> {
         let kind = PanelKind::parse(&self.kind)
             .ok_or_else(|| PanelError::InvalidUrl("choose a supported panel type".into()))?;
+        let (url, _) = panels::normalize_url(kind, &self.url);
         let creds = match self.auth.as_str() {
             "password" => Credentials::Password {
                 username: self.username.unwrap_or_default().trim().to_string(),
@@ -53,7 +54,7 @@ impl Proposal {
             NewPanel {
                 kind,
                 name: self.name,
-                url: self.url,
+                url,
                 ca_pem: self.ca_pem.filter(|p| !p.trim().is_empty()),
                 interval_s: self.interval_s.unwrap_or(300),
                 creds,
@@ -253,7 +254,13 @@ pub(crate) fn summaries(
             };
             json!({ "kind": r.error_kind, "message": r.detail, "action": action, "at": r.ts_ms })
         });
+        let avail: Option<f64> = conn.query_row(
+            "SELECT AVG(ok) * 100.0 FROM panel_reads WHERE panel_id = ?1 AND ts_ms >= ?2",
+            rusqlite::params![p.id, now - 86_400_000],
+            |r| r.get(0),
+        )?;
         out.push(json!({
+            "availability_24h": avail,
             "panel": p,
             "kind_label": p.kind.label(),
             "state": state,
@@ -343,4 +350,119 @@ pub async fn delete(
         Some(Ok(false)) => err(StatusCode::NOT_FOUND, "not_found"),
         _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
+}
+
+#[derive(Deserialize)]
+pub struct NormalizeReq {
+    kind: String,
+    url: String,
+}
+
+/// Preview the address correction before any credential is sent.
+pub async fn normalize(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(q): Json<NormalizeReq>,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    let Some(kind) = PanelKind::parse(&q.kind) else {
+        return err(StatusCode::BAD_REQUEST, "invalid_kind");
+    };
+    let (url, notes) = panels::normalize_url(kind, &q.url);
+    let valid = panels::http::Origin::parse(&url)
+        .err()
+        .map(|e| e.to_string());
+    Json(json!({ "url": url, "changed": !notes.is_empty(), "notes": notes, "error": valid }))
+        .into_response()
+}
+
+#[derive(Deserialize)]
+pub struct HistoryQ {
+    #[serde(default)]
+    range: Option<i64>,
+}
+
+/// Downsample to at most `n` points, keeping the last.
+fn thin<T: Clone>(v: &[T], n: usize) -> Vec<T> {
+    if v.len() <= n {
+        return v.to_vec();
+    }
+    let step = v.len() as f64 / n as f64;
+    let mut out: Vec<T> = (0..n)
+        .map(|i| v[(i as f64 * step) as usize].clone())
+        .collect();
+    if let Some(l) = v.last() {
+        *out.last_mut().expect("n > 0") = l.clone();
+    }
+    out
+}
+
+/// Panel detail: series from stored reads and per-node history.
+pub async fn history(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Query(q): Query<HistoryQ>,
+) -> Response {
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    let range_s = q.range.unwrap_or(86_400).clamp(3600, 30 * 86_400);
+    let now = UnixMillis::now().0;
+    let r = st
+        .with_db(move |db| {
+            let c = db.connection();
+            let p = panels::list(c)?.into_iter().find(|p| p.id == id);
+            let pts = panels::history(c, id, now - range_s * 1000)?;
+            let day = panels::history(c, id, now - 86_400_000)?;
+            Ok::<_, rusqlite::Error>((p, pts, day))
+        })
+        .await;
+    let Some(Ok((Some(p), pts, day))) = r else {
+        return err(StatusCode::NOT_FOUND, "not_found");
+    };
+    let series: Vec<serde_json::Value> = pts
+        .iter()
+        .map(|h| {
+            let s = h.snapshot.as_ref();
+            json!({
+                "t": h.ts_ms,
+                "ok": h.ok,
+                "lat": h.latency_ms,
+                "err": h.error_kind,
+                "online": s.and_then(|s| s.users.online),
+                "active": s.and_then(|s| s.users.active),
+                "up": s.and_then(|s| s.traffic.as_ref().map(|t| t.up_bytes)),
+                "down": s.and_then(|s| s.traffic.as_ref().map(|t| t.down_bytes)),
+                "nodes_on": s.and_then(|s| s.nodes.as_ref().map(|n| n.connected)),
+                "nodes": s.and_then(|s| s.nodes.as_ref().map(|n| n.total)),
+                "cpu": s.and_then(|s| s.remote_host.as_ref().and_then(|h| h.cpu_pct)),
+                "mem": s.and_then(|s| s.remote_host.as_ref().and_then(|h| h.mem_pct)),
+            })
+        })
+        .collect();
+    let avail_24h = if day.is_empty() {
+        None
+    } else {
+        Some(day.iter().filter(|h| h.ok).count() as f64 / day.len() as f64 * 100.0)
+    };
+    let nodes = panels::node_history(&pts);
+    let latest = pts
+        .iter()
+        .rev()
+        .find(|h| h.ok)
+        .and_then(|h| h.snapshot.clone());
+    Json(json!({
+        "panel": p,
+        "kind_label": p.kind.label(),
+        "range": range_s,
+        "series": thin(&series, 360),
+        "reads": pts.len(),
+        "availability_24h": avail_24h,
+        "latest": latest,
+        "nodes": nodes,
+    }))
+    .into_response()
 }
