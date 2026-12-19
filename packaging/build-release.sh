@@ -54,7 +54,7 @@ about() { if [ -n "$TOOLS" ]; then "$TOOLS/cargo-about" "$@"; else cargo about "
 GLIBC_FLOOR=${IVM_GLIBC_FLOOR:-2.31}
 SHOES_VERSION=0.3.2
 SHOES_CRATE_SHA256=6347e7681d9dd3b3b432f750a5742ecf97bb7e09dac81940443b81f19fb20b31
-if cargo zigbuild --version >/dev/null 2>&1; then ZIG=1; else
+if command -v cargo-zigbuild >/dev/null 2>&1; then ZIG=1; else
   ZIG=0; echo "WARNING: cargo-zigbuild not found; binaries will need this host's GLIBC" >&2; fi
 build() { # build DIR TRIPLE
   if [ "$ZIG" -eq 1 ]; then (cd "$1" && cargo zigbuild --release --locked --target "$2.$GLIBC_FLOOR")
@@ -68,7 +68,7 @@ if [ ! -d "$SHOES_DIR" ]; then
     || { echo "shoes crate checksum mismatch" >&2; exit 1; }
   tar -xzf "$OUT/.shoes-src/shoes.crate" -C "$OUT/.shoes-src"
 fi
-cp about.toml "$SHOES_DIR/about.toml"
+cp packaging/about-shoes.toml "$SHOES_DIR/about.toml"
 ( cd "$SHOES_DIR" && about generate --fail "$ROOT/packaging/about.hbs" ) > "$OUT/THIRD-PARTY-LICENSES-shoes.html"
 ( cd "$SHOES_DIR" && cyclonedx --format json --spec-version 1.5 --override-filename shoes-sbom >/dev/null && mv shoes-sbom.json "$OUT/SBOM-shoes.json" )
 
