@@ -179,6 +179,11 @@ pub async fn create(
         Err(e) => return failure(StatusCode::UNPROCESSABLE_ENTITY, &e, &out.ops),
     };
     let version = snap.version.clone();
+    let summary = json!({
+        "nodes_total": snap.nodes.as_ref().map(|n| n.total).or(Some(snap.node_list.len() as u64).filter(|n| *n > 0)),
+        "nodes_online": snap.nodes.as_ref().map(|n| n.connected),
+    });
+    let name = np.name.clone();
     let ops = out.ops.clone();
     let latency = out.latency_ms;
     let r = st
@@ -201,7 +206,11 @@ pub async fn create(
         })
         .await;
     match r {
-        Some(Ok(id)) => (StatusCode::CREATED, Json(json!({ "id": id }))).into_response(),
+        Some(Ok(id)) => (
+            StatusCode::CREATED,
+            Json(json!({ "id": id, "name": name, "nodes": summary })),
+        )
+            .into_response(),
         Some(Err(panels::StoreError::Duplicate(n))) => (
             StatusCode::CONFLICT,
             Json(json!({ "error": "duplicate", "message": format!("a panel named {n:?} already exists") })),

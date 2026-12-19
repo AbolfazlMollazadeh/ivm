@@ -31,6 +31,7 @@ until (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; do
 done
 node tests/browser/dashboard.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 node tests/browser/panels.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
+node tests/browser/monitoring.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" "$WORK/state/ivm.db"
 node tests/browser/alerts.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 # Subscriptions end to end (needs the pinned test engine: IVM_SHOES).
 if [ -n "${IVM_SHOES:-}" ] && [ -x "$IVM_SHOES" ]; then

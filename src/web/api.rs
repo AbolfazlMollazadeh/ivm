@@ -182,6 +182,8 @@ pub fn router(state: AppState) -> Router {
         .route("/subs.js", get(super::panel::subs_js))
         .route("/network.js", get(super::panel::network_js))
         .route("/alerts.js", get(super::panel::alerts_js))
+        .route("/timeline.js", get(super::panel::timeline_js))
+        .route("/motion.js", get(super::panel::motion_js))
         .route("/en.woff", get(super::panel::font))
         .route("/en-bold.woff", get(super::panel::font_bold))
         .route("/probe.txt", get(super::panel::probe))
