@@ -201,60 +201,89 @@ commands were tested against a local fake Bot API only. Evidence:
 | N05 | Professional English and Persian with severity, resource, observer, time, value, coverage, next check, incident ID; labels sanitized; opt-in Persian Humor Mode on its own line; the combined CPU+RAM joke only with both sustained incidents, labelled a joke | FIXTURE-TESTED | `messages_facts_languages_and_humor_rules` | Native-speaker review of the Persian copy |
 | U-Alerts | Alerts page: incidents with evidence, next check, ack, silence, delivery states; Settings: Telegram, thresholds, sponsor slot (approved contact only, no tracking) | INTEGRATION-TESTED (Chrome) | `alerts.mjs` | - |
 
-## Final audit (2026-12-19, branch `phase-8/completion`)
+## Release-candidate audit (2026-12-19, `phase-8/completion`, 1.0.0-rc.1)
 
-Sandbox gate: fmt and clippy clean; 167 Rust tests (unit, CLI, panic,
-web) pass with the protocol engine present; browser suites in Chrome:
-dashboard 14/14, panels 17/17, alerts 16/16, login 25/25, subscriptions
-12/12, management 11/11. Previously intermittent tests repeated: panic
-safety 12/12 + 10/10 under full CPU load; interop 12/12 + 20/20 under load;
-dashboard 10/10.
+Machine-readable form: [`acceptance.json`](acceptance.json). Status words:
+IMPLEMENTED, LOCALLY VERIFIED (tests in this sandbox), INTEGRATION VERIFIED
+(against independent software, e.g. `shoes`, Pebble, kernel peers in CI),
+LIVE VERIFIED (real external systems), PARTIALLY IMPLEMENTED, BLOCKED,
+NOT IMPLEMENTED, UNSUPPORTED WITH EXPLANATION.
+
+Environment: Ubuntu 24.04 container, 2 vCPU Xeon 2.3 GHz, rustc 1.97.0
+(MSRV 1.89 declared; the exact 1.89.0 toolchain cannot be downloaded here),
+Chrome via Playwright. GitHub Actions: every job blocked by account billing
+since 2026-12-19 ("recent account payments have failed"); this is an
+infrastructure state, not a test result. No job was re-triggered.
+
+Local gate: `cargo fmt --check`; `cargo clippy --all-targets -D warnings`
+(default and `test-hooks`); `cargo test` **179 passed, 0 failed, 1 ignored**
+(the ignored test needs a kernel WireGuard peer, CI job
+`wireguard-kernel`); with `test-hooks` **182 passed**; `cargo deny check`
+clean (one documented, non-applicable ignore). Browser (Chrome, real
+binary): dashboard 14/14, panels 21/21, alerts and settings 21/21,
+subscriptions 15/15, login 25/25, server and network 11/11 = **107/107**.
+Repeats: interop 10/10, WireGuard 10/10, panic safety 10/10 and 10/10
+under full CPU load, dashboard (incl. logout navigation) 10/10.
 
 ### Phase status
 | Phase | Status | Remaining |
 |-------|--------|-----------|
-| 1 Core engine | VERIFIED (tests, CI) | Long soak beyond 5 minutes |
-| 2 Install and access | VERIFIED (systemd install/reinstall/uninstall in CI, ACME via Pebble) | Live Let's Encrypt; external HTTPS test from a public host |
-| 3 Server and network | VERIFIED (tests, browser) | Comparison over long windows; IPv6 paths |
-| 4 Panels | PARTIALLY IMPLEMENTED: 3X-UI, Sanaei (alias), Marzban, Alireza X-UI, Generic adapter; 0 of 13 live-verified | T01, T04, T05, T06, T08, T09, T11, T12 need upstream contracts; authorized live reads |
-| 5 Subscriptions | PARTIALLY IMPLEMENTED: 8 of 9 families verified end to end against an independent engine | WireGuard (needs userspace tunnel engine); live feeds |
-| 6 Alerts and Telegram | IMPLEMENTED, VERIFIED against a fake Bot API | Real Telegram delivery (api.telegram.org unreachable here) |
-| 7 Web dashboard | IMPLEMENTED: six destinations on real data, English-only, design preserved | Monitoring intervals are edited in the config file, not the UI |
-| 8 Hardening | PARTIALLY IMPLEMENTED: dependency review, security review, backup/restore/rollback, arm64 + Debian CI, docs | MSRV decision for two advisories; signed release artifacts and SBOM publication; long-run stability |
+| 1 Core engine | LOCALLY VERIFIED | Multi-day soak |
+| 2 Install and access | LOCALLY VERIFIED (installer verification, tamper and wrong-key refusal, dry run); systemd install/upgrade/rollback INTEGRATION VERIFIED in CI before the billing block | Live Let's Encrypt; current CI run |
+| 3 Server and network | LOCALLY VERIFIED | IPv6 paths on a dual-stack host; long windows |
+| 4 Panels | IMPLEMENTED for 13/13 targets, LOCALLY VERIFIED against fixtures in upstream response shapes | Live reads (0/13) need authorized panels |
+| 5 Subscriptions | 9/9 families implemented; 8 INTEGRATION VERIFIED vs `shoes`; WireGuard LOCALLY VERIFIED vs a same-library responder; JSON/YAML/WireGuard/pasted imports LOCALLY VERIFIED | Kernel WireGuard peer (CI job ready); live feeds |
+| 6 Alerts and Telegram | LOCALLY VERIFIED against a Bot API simulation | Live Telegram delivery (api.telegram.org unreachable here) |
+| 7 Web dashboard | LOCALLY VERIFIED (107 browser checks, screenshots) | - |
+| 8 Hardening and release | IMPLEMENTED: security review, cargo-deny, reproducible amd64 build (identical binary hash from a clean rebuild), SBOM, license notices, signed-package path, draft-release workflow | arm64 artifact (no cross toolchain here), owner release key, CI run |
 
-### Panels (13)
+### Panels (13) — live-verified 0 of 13
 | ID | Target | Status |
 |----|--------|--------|
-| T01 | X-UI | NOT IMPLEMENTED (identity unresolved) |
-| T02 | 3X-UI | IMPLEMENTED (2.x session, v3 token), controlled tests |
-| T03 | MHSanaei/Sanaei | IMPLEMENTED as alias of T02 |
-| T04 | Rebecca | NOT IMPLEMENTED (identity unresolved) |
-| T05 | Pasarguard | NOT IMPLEMENTED (contract not found; Marzban adapter not certified) |
-| T06 | Marzneshin | NOT IMPLEMENTED |
-| T07 | Marzban | IMPLEMENTED, controlled tests |
-| T08 | Hiddify Manager | NOT IMPLEMENTED |
-| T09 | Remnawave | NOT IMPLEMENTED |
-| T10 | Alireza X-UI | IMPLEMENTED from documented routes, controlled tests |
-| T11 | S-UI | NOT IMPLEMENTED |
-| T12 | H-UI | NOT IMPLEMENTED |
-| T13 | Generic API Adapter | IMPLEMENTED, controlled tests (usable for unsupported panels with a reviewed mapping) |
-Live-verified: 0 of 13.
+| T01 | X-UI 0.3.x (vaxilu) | IMPLEMENTED, LOCALLY VERIFIED (tag 0.3.2 contract); 1.x UNSUPPORTED WITH EXPLANATION |
+| T02 | 3X-UI | IMPLEMENTED, LOCALLY VERIFIED (2.x session, v3 token) |
+| T03 | MHSanaei / Sanaei | alias of T02 |
+| T04 | Rebecca | IMPLEMENTED (Marzban-compatible path), LOCALLY VERIFIED |
+| T05 | PasarGuard | IMPLEMENTED, LOCALLY VERIFIED |
+| T06 | Marzneshin | IMPLEMENTED, LOCALLY VERIFIED |
+| T07 | Marzban | IMPLEMENTED, LOCALLY VERIFIED |
+| T08 | Hiddify Manager | IMPLEMENTED, LOCALLY VERIFIED |
+| T09 | Remnawave | IMPLEMENTED, LOCALLY VERIFIED |
+| T10 | Alireza X-UI | IMPLEMENTED, LOCALLY VERIFIED |
+| T11 | S-UI | IMPLEMENTED, LOCALLY VERIFIED (online count, host, core; user totals not read: they require credential-bearing data) |
+| T12 | H-UI | IMPLEMENTED, LOCALLY VERIFIED |
+| T13 | Generic REST | IMPLEMENTED, LOCALLY VERIFIED |
+Additional families investigated (V2Board, XBoard, SSPanel-UIM): no node
+monitoring contract; use T13. See docs/PANEL-COMPATIBILITY.md.
 
 ### Protocols (9)
 | ID | Family | Status |
 |----|--------|--------|
-| F01 | VLESS (TLS) | VERIFIED controlled (shoes worker vs shoes server) |
-| F02 | VMess (TCP, WS) | VERIFIED controlled |
-| F03 | Trojan | VERIFIED controlled |
-| F04 | Shadowsocks | VERIFIED controlled |
-| F05 | Hysteria2 | VERIFIED controlled (IVM client vs shoes server) |
-| F06 | TUIC v5 | VERIFIED controlled (IVM client vs shoes server) |
-| F07 | WireGuard | NOT IMPLEMENTED (explicit "unsupported" result) |
-| F08 | SOCKS5 | VERIFIED controlled |
-| F09 | HTTP(S) proxy | VERIFIED controlled |
+| F01 | VLESS | INTEGRATION VERIFIED (TCP+TLS); REALITY/Vision not in the controlled set |
+| F02 | VMess | INTEGRATION VERIFIED (TCP, WebSocket) |
+| F03 | Trojan | INTEGRATION VERIFIED |
+| F04 | Shadowsocks | INTEGRATION VERIFIED (aes-256-gcm); 2022 parsed only |
+| F05 | Hysteria2 | INTEGRATION VERIFIED (IVM client vs shoes) |
+| F06 | TUIC v5 | INTEGRATION VERIFIED (IVM client vs shoes) |
+| F07 | WireGuard | LOCALLY VERIFIED (boringtun + smoltcp vs same-library responder: verified, wrong key, wrong PSK, closed port, reserved bytes); kernel-peer test written, BLOCKED (needs root netns: CI) |
+| F08 | SOCKS5 | INTEGRATION VERIFIED (user/password) |
+| F09 | HTTP(S) proxy | INTEGRATION VERIFIED (HTTP CONNECT with auth) |
 
-### Performance (release build, sandbox container, 2 cores)
-Idle start 15.4 MB RSS, 5 threads. With 3 targets every 10 s, host
-metrics every 10 s and the dashboard polled every 10 s for 301 s: 0.15% of
-one core, peak RSS 36.7 MB, 6 threads, database 208 KB + 3 MB WAL. Binary
-14.6 MB. Not measured: multi-day soak, many panels/feeds.
+### Performance (release build, this container, 2 vCPU)
+| Scenario | Duration | Avg CPU (one core) | Peak 5 s CPU | Peak RSS | Threads | FDs | Disk |
+|----------|----------|--------------------|--------------|----------|---------|-----|------|
+| 3 targets (ICMP, TCP, HTTP) every 10 s, host every 10 s, dashboard polled every 5 s | 304 s | 0.141 % | 0.4 % | 35.8 MB | 6 | 14 | 208 KB DB + 2.9 MB WAL |
+| same + one pasted subscription with 2000 configurations | 304 s | 0.289 % | 0.99 % | 42.1 MB | 6 | 14 | 1.5 MB DB + 4.0 MB WAL |
+Binary 15.5 MB. Not measured: multi-day stability, many concurrent panels,
+concurrent configuration tests at scale. `GET /api/v1/subscriptions`
+returns every configuration (no paging): fine at 2000, a known scaling
+limit beyond that.
+
+### Release artifacts (local, amd64)
+`ivm-v1.0.0-rc.1-linux-amd64.tar.gz` built by `packaging/build-release.sh`
+from commit c83e2aa, signed with a **throwaway test key** to exercise the
+path (not published, not a release key): signature and hashes verified,
+installer dry run passed, a modified file and a wrong key were refused.
+Binary SHA-256 `21b11e3a…5215a` reproduced exactly by a clean rebuild.
+The local binary requires GLIBC 2.39 (built on Ubuntu 24.04); published
+builds must come from Ubuntu 22.04 (release workflow). arm64: BLOCKED here.
