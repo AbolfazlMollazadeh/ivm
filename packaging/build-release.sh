@@ -8,7 +8,7 @@
 #   ivm-v<VERSION>-linux-<arch>.tar.gz   package directory (binary, unit
 #                                        files, installer, manifest, its own
 #                                        SHA256SUMS[.sig], licenses, SBOM)
-#   SHA256SUMS                           checksums of the tarballs + SBOM
+#   SHA256SUMS                           checksums of the tarballs, SBOMs, licenses
 #   SHA256SUMS.sig                       Ed25519 signature (only with --sign-key)
 #   SBOM.json                            CycloneDX SBOM (cargo-cyclonedx)
 #   THIRD-PARTY-LICENSES.html            license texts (cargo-about)
@@ -130,7 +130,7 @@ JSON
       -C "$OUT" -cf - "$NAME" | gzip -n > "$OUT/$NAME.tar.gz"
 done
 
-( cd "$OUT" && sha256sum ivm-v"$VERSION"-linux-*.tar.gz SBOM.json THIRD-PARTY-LICENSES.html > SHA256SUMS )
+( cd "$OUT" && sha256sum ivm-v"$VERSION"-linux-*.tar.gz SBOM.json SBOM-shoes.json THIRD-PARTY-LICENSES.html THIRD-PARTY-LICENSES-shoes.html > SHA256SUMS )
 if [ -n "$KEY" ]; then
   openssl pkeyutl -sign -rawin -inkey "$KEY" -in "$OUT/SHA256SUMS" -out "$OUT/SHA256SUMS.sig"
   openssl pkey -in "$KEY" -pubout -out "$OUT/RELEASE-KEY.pub"
