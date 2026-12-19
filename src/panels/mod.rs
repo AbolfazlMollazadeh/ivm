@@ -6,8 +6,11 @@
 //! fields stay `None` (never zero), and a failed read keeps the last good
 //! snapshot visible as stale with its age.
 
+pub mod fastapi;
+pub mod generic;
 pub mod http;
 pub mod marzban;
+pub mod tokenapi;
 pub mod xui;
 
 use std::collections::HashMap;
@@ -112,38 +115,108 @@ pub enum PanelKind {
     #[serde(rename = "3x-ui")]
     ThreeXui,
     Marzban,
+    Generic,
+    #[serde(rename = "alireza-x-ui")]
+    AlirezaXui,
+    #[serde(rename = "x-ui")]
+    XuiLegacy,
+    Rebecca,
+    Pasarguard,
+    Marzneshin,
+    Remnawave,
+    Hiddify,
+    #[serde(rename = "s-ui")]
+    SUi,
+    #[serde(rename = "h-ui")]
+    HUi,
 }
+
+/// Every kind, in the order offered to operators.
+pub const KINDS: &[PanelKind] = &[
+    PanelKind::ThreeXui,
+    PanelKind::XuiLegacy,
+    PanelKind::AlirezaXui,
+    PanelKind::Marzban,
+    PanelKind::Rebecca,
+    PanelKind::Pasarguard,
+    PanelKind::Marzneshin,
+    PanelKind::Remnawave,
+    PanelKind::Hiddify,
+    PanelKind::SUi,
+    PanelKind::HUi,
+    PanelKind::Generic,
+];
 
 impl PanelKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ThreeXui => "3x-ui",
             Self::Marzban => "marzban",
+            Self::Generic => "generic",
+            Self::AlirezaXui => "alireza-x-ui",
+            Self::XuiLegacy => "x-ui",
+            Self::Rebecca => "rebecca",
+            Self::Pasarguard => "pasarguard",
+            Self::Marzneshin => "marzneshin",
+            Self::Remnawave => "remnawave",
+            Self::Hiddify => "hiddify",
+            Self::SUi => "s-ui",
+            Self::HUi => "h-ui",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "3x-ui" => Some(Self::ThreeXui),
-            "marzban" => Some(Self::Marzban),
-            _ => None,
-        }
+        KINDS.iter().copied().find(|k| k.as_str() == s)
     }
     pub fn label(self) -> &'static str {
         match self {
             Self::ThreeXui => "3X-UI (MHSanaei)",
             Self::Marzban => "Marzban (Gozargah)",
+            Self::Generic => "Generic API (declarative mapping)",
+            Self::AlirezaXui => "Alireza X-UI (alireza0/x-ui)",
+            Self::XuiLegacy => "X-UI 0.3.x (vaxilu/x-ui)",
+            Self::Rebecca => "Rebecca (Marzban-compatible API)",
+            Self::Pasarguard => "PasarGuard",
+            Self::Marzneshin => "Marzneshin",
+            Self::Remnawave => "Remnawave",
+            Self::Hiddify => "Hiddify Manager",
+            Self::SUi => "S-UI (alireza0/s-ui)",
+            Self::HUi => "H-UI (jonssonyan/h-ui)",
         }
     }
     pub fn allowed(self) -> &'static [http::Allowed] {
         match self {
             Self::ThreeXui => xui::ALLOWED,
             Self::Marzban => marzban::ALLOWED,
+            Self::Generic => &[],
+            Self::AlirezaXui => xui::ALLOWED_ALIREZA,
+            Self::XuiLegacy => xui::ALLOWED_LEGACY,
+            Self::Rebecca => marzban::ALLOWED,
+            Self::Pasarguard => fastapi::ALLOWED_PASARGUARD,
+            Self::Marzneshin => fastapi::ALLOWED_MARZNESHIN,
+            Self::Remnawave => tokenapi::ALLOWED_REMNAWAVE,
+            Self::Hiddify => tokenapi::ALLOWED_HIDDIFY,
+            Self::SUi => tokenapi::ALLOWED_SUI,
+            Self::HUi => tokenapi::ALLOWED_HUI,
         }
     }
     pub fn auth_modes(self) -> &'static [AuthMode] {
         match self {
             Self::ThreeXui => &[AuthMode::Password, AuthMode::Token],
             Self::Marzban => &[AuthMode::Password, AuthMode::Token],
+            Self::Generic => &[AuthMode::Token],
+            Self::AlirezaXui | Self::XuiLegacy => &[AuthMode::Password],
+            Self::Rebecca | Self::Pasarguard | Self::Marzneshin | Self::HUi => {
+                &[AuthMode::Password, AuthMode::Token]
+            }
+            Self::Remnawave | Self::Hiddify | Self::SUi => &[AuthMode::Token],
+        }
+    }
+    /// Header that carries the token when it is not `Authorization: Bearer`.
+    pub fn token_header(self) -> Option<&'static str> {
+        match self {
+            Self::Hiddify => Some("Hiddify-API-Key"),
+            Self::SUi => Some("Token"),
+            _ => None,
         }
     }
 }
@@ -152,9 +225,9 @@ pub const CATALOG: [CatalogEntry; 13] = [
     CatalogEntry {
         id: "T01",
         name: "X-UI",
-        kind: None,
-        evidence: "Unresolved: several unrelated projects use this name (vaxilu/x-ui is unmaintained). No adapter.",
-        next_action: "Owner to name the exact repository and release in use.",
+        kind: Some(PanelKind::XuiLegacy),
+        evidence: "Adapter for vaxilu/x-ui 0.3.x from the tagged 0.3.2 source: form login, POST xui/inbound/list, POST server/status. 0.3.x has no client accounts, so user counts stay unavailable. The 1.x rewrite (tags 1.0.0/1.0.1, December 2026) uses a different /api contract and is NOT covered. Controlled tests only.",
+        next_action: "Confirm the installed line; a 1.x adapter needs a stable upstream API first.",
     },
     CatalogEntry {
         id: "T02",
@@ -173,23 +246,23 @@ pub const CATALOG: [CatalogEntry; 13] = [
     CatalogEntry {
         id: "T04",
         name: "Rebecca",
-        kind: None,
-        evidence: "Unresolved: canonical project and API not identified.",
-        next_action: "Owner to name the repository; then document its API.",
+        kind: Some(PanelKind::Rebecca),
+        evidence: "rebeccapanel/Rebecca (Go reimplementation, adbb0f9, 2026-12-17) keeps the Marzban admin API: form or JSON token at api/admin/token, api/system (same user fields, memory as an object), api/core, api/nodes. Shares the Marzban code path with a Rebecca flavor; read from internal/app/api source. Controlled tests only.",
+        next_action: "Authorized live read on an owner panel.",
     },
     CatalogEntry {
         id: "T05",
         name: "Pasarguard",
-        kind: None,
-        evidence: "Reported as a Marzban-derived project; the Marzban adapter is NOT certified for it.",
-        next_action: "Document its API and run the Marzban fixtures against a controlled instance.",
+        kind: Some(PanelKind::Pasarguard),
+        evidence: "Own adapter from PasarGuard/panel source (2b75db1, 2026-11-03): OAuth2 form token at api/admin/token, GET api/system (online = last 2 minutes), GET api/nodes/simple (no node keys). Controlled tests only.",
+        next_action: "Authorized live read on an owner panel.",
     },
     CatalogEntry {
         id: "T06",
         name: "Marzneshin",
-        kind: None,
-        evidence: "Distinct API from Marzban despite shared history; no adapter.",
-        next_action: "Document its admin API and aggregate endpoints.",
+        kind: Some(PanelKind::Marzneshin),
+        evidence: "Own adapter from marzneshin/marzneshin source (d3b25e2, 2025-10-03): OAuth2 form token at api/admins/token, GET api/system/stats/users (online = last 30 s), GET api/system/stats/nodes. Controlled tests only.",
+        next_action: "Authorized live read on an owner panel.",
     },
     CatalogEntry {
         id: "T07",
@@ -201,44 +274,44 @@ pub const CATALOG: [CatalogEntry; 13] = [
     CatalogEntry {
         id: "T08",
         name: "Hiddify Manager",
-        kind: None,
-        evidence: "Not yet researched in this phase; no adapter.",
-        next_action: "Identify API versions and authentication.",
+        kind: Some(PanelKind::Hiddify),
+        evidence: "Adapter from hiddify/HiddifyPanel source (256a7aa, 2026-12-16): Hiddify-API-Key header (admin UUID), GET {proxy path}/api/v2/admin/server_status/ (total users, online in 5 min, host stats for the super admin). Controlled tests only.",
+        next_action: "Authorized live read; consider the dashboard API for per-status counts.",
     },
     CatalogEntry {
         id: "T09",
         name: "Remnawave",
-        kind: None,
-        evidence: "Not yet researched in this phase; no adapter.",
-        next_action: "Identify read scopes for traffic and users.",
+        kind: Some(PanelKind::Remnawave),
+        evidence: "Adapter from remnawave/backend contract (6853666, 2026-11-14): API token as Bearer, GET api/system/stats (status counts, onlineNow = 30 s), GET api/nodes (isConnected). Controlled tests only.",
+        next_action: "Authorized live read with a stats/nodes read-scoped token.",
     },
     CatalogEntry {
         id: "T10",
         name: "Alireza X-UI",
-        kind: None,
-        evidence: "alireza0/x-ui documents /xui/API/... routes that differ from 3X-UI; the 3X-UI adapter is NOT certified for it.",
-        next_action: "Fixtures from alireza0/x-ui releases and a controlled instance.",
+        kind: Some(PanelKind::AlirezaXui),
+        evidence: "Separate adapter from the routes alireza0/x-ui documents in its README: session login, GET /xui/API/inbounds/, POST /xui/API/inbounds/onlines, GET /xui/API/server/status (same inbound model as 3X-UI). Controlled tests only.",
+        next_action: "Authorized live read; compare with the panel's published OpenAPI for the installed release.",
     },
     CatalogEntry {
         id: "T11",
         name: "S-UI",
-        kind: None,
-        evidence: "Not yet researched in this phase; no adapter.",
-        next_action: "Identify release and session flow.",
+        kind: Some(PanelKind::SUi),
+        evidence: "Adapter from alireza0/s-ui source (83b8ee7, 2026-12-19): apiv2 Token header, GET apiv2/status?r=cpu,mem,sbd and GET apiv2/onlines (count only). User totals need client data that carries credentials and are not read. Controlled tests only.",
+        next_action: "Authorized live read with an API token.",
     },
     CatalogEntry {
         id: "T12",
         name: "H-UI",
-        kind: None,
-        evidence: "Not yet researched in this phase; no adapter.",
-        next_action: "Identify available metrics and units.",
+        kind: Some(PanelKind::HUi),
+        evidence: "Adapter from jonssonyan/h-ui source (05f51b4, 2026-11-07): JSON sign-in hui/auth/login (or a pasted token), GET hui/monitor/monitorSystem and monitorHysteria2 (online now, core state); HTTP 200 envelopes with code 20000. Controlled tests only.",
+        next_action: "Authorized live read on an owner panel.",
     },
     CatalogEntry {
         id: "T13",
         name: "Generic API Adapter",
-        kind: None,
-        evidence: "Not implemented: needs the constrained declarative mapping (P02).",
-        next_action: "Implement the reviewed schema with origin, size and type limits.",
+        kind: Some(PanelKind::Generic),
+        evidence: "Implemented: reviewed declarative mapping (GET-only paths on the configured origin, JSON Pointer fields, type and size checks, token as bearer or named header). Controlled tests only.",
+        next_action: "Write and review a mapping for the target panel, then run Test & Connect.",
     },
 ];
 
@@ -368,10 +441,27 @@ pub async fn read(
     ca_pem: Option<&str>,
     creds: &Credentials,
     session: &mut Session,
+    spec: Option<&generic::Spec>,
+    allow_private: &[ipnet::IpNet],
 ) -> ReadOutcome {
     let t0 = Instant::now();
+    if kind == PanelKind::Generic && spec.is_none() {
+        return ReadOutcome {
+            result: Err(PanelError::InvalidUrl(
+                "the generic adapter needs a mapping".into(),
+            )),
+            ops: vec![],
+            latency_ms: 0.0,
+        };
+    }
     let mut client = match http::Client::new(origin.clone(), ca_pem, kind.allowed()) {
-        Ok(c) => c,
+        Ok(mut c) => {
+            if let Some(s) = spec {
+                c.get_paths = s.reads.clone();
+            }
+            c.allow_private = allow_private.to_vec();
+            c
+        }
         Err(e) => {
             return ReadOutcome {
                 result: Err(e),
@@ -383,17 +473,33 @@ pub async fn read(
     let mut result = Err(PanelError::SessionExpired);
     for attempt in 0..2 {
         let fresh = session.cookie.is_none() && session.bearer.is_none();
-        if fresh {
-            if let Err(e) = login(kind, &mut client, creds, session).await {
-                result = Err(e);
-                break;
-            }
+        if fresh && let Err(e) = login(kind, &mut client, creds, session).await {
+            result = Err(e);
+            break;
         }
         client.cookie = session.cookie.clone();
         client.bearer = session.bearer.clone();
-        result = match kind {
-            PanelKind::ThreeXui => xui::collect(&mut client).await,
-            PanelKind::Marzban => marzban::collect(&mut client).await,
+        if let Some(generic::Auth::Header { name }) = spec.map(|s| &s.auth) {
+            client.api_header = client.bearer.take().map(|t| (name.clone(), t));
+        } else if let Some(name) = kind.token_header() {
+            client.api_header = client.bearer.take().map(|t| (name.to_string(), t));
+        }
+        result = match (kind, spec) {
+            (PanelKind::ThreeXui, _) => xui::collect(&mut client).await,
+            (PanelKind::Marzban, _) => marzban::collect(&mut client).await,
+            (PanelKind::Generic, Some(s)) => generic::collect(&mut client, s).await,
+            (PanelKind::AlirezaXui, _) => {
+                xui::collect_routes(&mut client, &xui::ROUTES_ALIREZA).await
+            }
+            (PanelKind::XuiLegacy, _) => xui::collect_legacy(&mut client).await,
+            (PanelKind::Rebecca, _) => marzban::collect_as(&mut client, "Rebecca").await,
+            (PanelKind::Pasarguard, _) => fastapi::collect_pasarguard(&mut client).await,
+            (PanelKind::Marzneshin, _) => fastapi::collect_marzneshin(&mut client).await,
+            (PanelKind::Remnawave, _) => tokenapi::collect_remnawave(&mut client).await,
+            (PanelKind::Hiddify, _) => tokenapi::collect_hiddify(&mut client).await,
+            (PanelKind::SUi, _) => tokenapi::collect_sui(&mut client).await,
+            (PanelKind::HUi, _) => tokenapi::collect_hui(&mut client).await,
+            (PanelKind::Generic, None) => Err(PanelError::InvalidUrl("missing mapping".into())),
         };
         match &result {
             Err(PanelError::SessionExpired) if attempt == 0 && !fresh => {
@@ -424,14 +530,40 @@ async fn login(
             session.bearer = Some(t.clone());
             Ok(())
         }
-        (PanelKind::ThreeXui, Credentials::Password { username, password }) => {
+        (
+            PanelKind::ThreeXui | PanelKind::AlirezaXui | PanelKind::XuiLegacy,
+            Credentials::Password { username, password },
+        ) => {
             session.cookie = Some(xui::login(client, username, password).await?);
             Ok(())
         }
-        (PanelKind::Marzban, Credentials::Password { username, password }) => {
+        (PanelKind::Marzban | PanelKind::Rebecca, Credentials::Password { username, password }) => {
             session.bearer = Some(marzban::login(client, username, password).await?);
             Ok(())
         }
+        (PanelKind::Pasarguard, Credentials::Password { username, password }) => {
+            let t = fastapi::login(client, "api/admin/token", "PasarGuard", username, password);
+            session.bearer = Some(t.await?);
+            Ok(())
+        }
+        (PanelKind::Marzneshin, Credentials::Password { username, password }) => {
+            let t = fastapi::login(client, "api/admins/token", "Marzneshin", username, password);
+            session.bearer = Some(t.await?);
+            Ok(())
+        }
+        (PanelKind::HUi, Credentials::Password { username, password }) => {
+            session.bearer = Some(tokenapi::login_hui(client, username, password).await?);
+            Ok(())
+        }
+        (
+            PanelKind::Remnawave | PanelKind::Hiddify | PanelKind::SUi,
+            Credentials::Password { .. },
+        ) => Err(PanelError::InvalidUrl(
+            "this panel is read with an API token".into(),
+        )),
+        (PanelKind::Generic, Credentials::Password { .. }) => Err(PanelError::InvalidUrl(
+            "the generic adapter uses an API token".into(),
+        )),
     }
 }
 
@@ -464,6 +596,8 @@ pub struct Panel {
     #[serde(skip)]
     pub ca_pem: Option<String>,
     pub private_ca: bool,
+    /// Generic adapter mapping (not secret).
+    pub spec: Option<String>,
     pub enabled: bool,
     pub interval_s: u32,
     pub verified_version: Option<String>,
@@ -485,10 +619,24 @@ pub struct NewPanel {
     pub ca_pem: Option<String>,
     pub interval_s: u32,
     pub creds: Credentials,
+    /// Generic adapter mapping (JSON).
+    pub spec: Option<String>,
 }
 
 impl NewPanel {
+    /// The parsed mapping for the generic adapter.
+    pub fn spec(&self) -> Result<Option<generic::Spec>, PanelError> {
+        match (self.kind, self.spec.as_deref()) {
+            (PanelKind::Generic, Some(t)) => generic::Spec::parse(t).map(Some),
+            (PanelKind::Generic, None) => Err(PanelError::InvalidUrl(
+                "the generic adapter needs a mapping".into(),
+            )),
+            _ => Ok(None),
+        }
+    }
+
     pub fn validate(&self) -> Result<http::Origin, PanelError> {
+        self.spec()?;
         let n = self.name.trim();
         if n.is_empty() || n.chars().count() > 48 || n.chars().any(char::is_control) {
             return Err(PanelError::InvalidUrl(
@@ -566,8 +714,8 @@ pub fn add(
         origin.base_path
     );
     db.connection().execute(
-        "INSERT INTO panels(kind, name, base_url, auth, secret_id, ca_pem, enabled, interval_s, created_ms, verified_version)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9)",
+        "INSERT INTO panels(kind, name, base_url, auth, secret_id, ca_pem, enabled, interval_s, created_ms, verified_version, spec)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9, ?10)",
         params![
             p.kind.as_str(),
             p.name.trim(),
@@ -577,7 +725,8 @@ pub fn add(
             p.ca_pem,
             p.interval_s,
             now.0,
-            version
+            version,
+            p.spec
         ],
     )?;
     Ok(db.connection().last_insert_rowid())
@@ -589,7 +738,7 @@ fn hex(b: &[u8]) -> String {
 
 pub fn list(conn: &Connection) -> Result<Vec<Panel>, rusqlite::Error> {
     let mut st = conn.prepare(
-        "SELECT id, kind, name, base_url, auth, secret_id, ca_pem, enabled, interval_s, verified_version FROM panels ORDER BY id",
+        "SELECT id, kind, name, base_url, auth, secret_id, ca_pem, enabled, interval_s, verified_version, spec FROM panels ORDER BY id",
     )?;
     let rows = st.query_map([], |r| {
         Ok((
@@ -603,11 +752,12 @@ pub fn list(conn: &Connection) -> Result<Vec<Panel>, rusqlite::Error> {
             r.get::<_, i64>(7)? == 1,
             r.get::<_, i64>(8)?,
             r.get::<_, Option<String>>(9)?,
+            r.get::<_, Option<String>>(10)?,
         ))
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (id, kind, name, url, auth, secret_id, ca_pem, enabled, interval, ver) = row?;
+        let (id, kind, name, url, auth, secret_id, ca_pem, enabled, interval, ver, spec) = row?;
         let (Some(kind), Ok(origin)) = (PanelKind::parse(&kind), http::Origin::parse(&url)) else {
             continue;
         };
@@ -625,6 +775,7 @@ pub fn list(conn: &Connection) -> Result<Vec<Panel>, rusqlite::Error> {
             secret_id,
             private_ca: ca_pem.is_some(),
             ca_pem,
+            spec,
             enabled,
             interval_s: u32::try_from(interval).unwrap_or(300),
             verified_version: ver,
@@ -839,10 +990,12 @@ impl PanelRunner {
                     .await
                     .ok()
                     .and_then(Result::ok);
+                let spec = p.spec.as_deref().and_then(|t| generic::Spec::parse(t).ok());
+                let approved = crate::subs::env_from(lock(&me.db).connection()).allow_private;
                 let outcome = match creds {
                     Some(c) => tokio::select! {
                         () = me.shutdown.cancelled() => None,
-                        o = read(p.kind, &p.origin, p.ca_pem.as_deref(), &c, &mut g.session) => Some(o),
+                        o = read(p.kind, &p.origin, p.ca_pem.as_deref(), &c, &mut g.session, spec.as_ref(), &approved) => Some(o),
                     },
                     None => Some(ReadOutcome {
                         result: Err(PanelError::Refused(

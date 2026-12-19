@@ -246,3 +246,37 @@ fn removal_deletes_sealed_material() {
         Err(SubError::Invalid(_))
     ));
 }
+
+#[tokio::test]
+async fn pasted_configurations_are_sealed_and_refresh_without_network() {
+    let (_d, db, key) = db();
+    let text = format!(
+        "vless://{U}@a.example.com:443?security=tls\n[not a config]\ntrojan://pw@b.example.com:443"
+    );
+    assert!(matches!(
+        add_inline(&mut lock(&db), &key, "P", "nothing usable", 600),
+        Err(SubError::Invalid(_))
+    ));
+    let id = add_inline(&mut lock(&db), &key, "P", &text, 600).unwrap();
+    // Sealed: the plaintext is not in the database file's tables.
+    let leaked: i64 = lock(&db)
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM subscriptions WHERE host_hint LIKE '%example%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(leaked, 0);
+    let sub = list(lock(&db).connection())
+        .unwrap()
+        .into_iter()
+        .find(|s| s.id == id)
+        .unwrap();
+    assert_eq!(sub.host_hint, "pasted");
+    let (parsed, rec) = refresh(&db, &key, &sub).await.unwrap();
+    assert_eq!((parsed.configs.len(), parsed.issues.len()), (2, 1));
+    assert_eq!(rec.added, 2);
+    let big = "x".repeat(MAX_INLINE_BYTES + 1);
+    assert!(add_inline(&mut lock(&db), &key, "Q", &big, 600).is_err());
+}

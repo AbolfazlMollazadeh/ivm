@@ -7,6 +7,8 @@
 //! DNS failure, refusal, timeout, routing error, TLS failure and HTTP status
 //! stay distinct.
 
+pub mod dns;
+
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
@@ -516,8 +518,6 @@ pub fn system_resolver(resolv_conf: &str) -> Option<IpAddr> {
 }
 
 async fn dns(spec: &TargetSpec, family: Family) -> CheckResult {
-    use hickory_proto::op::{Message, MessageType, OpCode, Query, ResponseCode};
-    use hickory_proto::rr::{Name, RData, RecordType};
     // Resolver: explicit IP in `port`-less host form "name@resolver" or the
     // system resolver from /etc/resolv.conf.
     let (qname, resolver) = match spec.host.split_once('@') {
@@ -533,28 +533,20 @@ async fn dns(spec: &TargetSpec, family: Family) -> CheckResult {
     let Some(resolver) = resolver else {
         return CheckResult::unknown(family, "query", "no_resolver");
     };
-    let Ok(name) = Name::from_ascii(&qname) else {
-        return CheckResult::unknown(family, "query", "invalid_name");
-    };
-    let rtype = if family == Family::V4 {
-        RecordType::A
+    let qtype = if family == Family::V4 {
+        dns::TYPE_A
     } else {
-        RecordType::AAAA
+        dns::TYPE_AAAA
     };
     let id = u16::from_le_bytes(crate::secrets::random_bytes::<2>().unwrap_or([7, 7]));
-    let mut msg = Message::new();
-    msg.set_id(id)
-        .set_message_type(MessageType::Query)
-        .set_op_code(OpCode::Query)
-        .set_recursion_desired(true);
-    msg.add_query(Query::query(name, rtype));
-    let Ok(bytes) = msg.to_vec() else {
-        return CheckResult::unknown(family, "query", "encode_failed");
+    let bytes = match dns::encode_query(id, &qname, qtype) {
+        Ok(b) => b,
+        Err(why) => return CheckResult::unknown(family, "query", why),
     };
     let bind: SocketAddr = if resolver.is_ipv4() {
-        "0.0.0.0:0".parse().unwrap_or_else(|_| unreachable!())
+        SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), 0)
     } else {
-        "[::]:0".parse().unwrap_or_else(|_| unreachable!())
+        SocketAddr::new(IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED), 0)
     };
     let Ok(sock) = tokio::net::UdpSocket::bind(bind).await else {
         return CheckResult::unknown(family, "query", "socket_failed");
@@ -578,23 +570,23 @@ async fn dns(spec: &TargetSpec, family: Family) -> CheckResult {
             Ok(Ok((n, from))) if from == server => n,
             Ok(Ok(_)) => continue, // ignore datagrams from elsewhere
         };
-        let Ok(resp) = Message::from_vec(&buf[..n]) else {
+        let Ok(resp) = dns::parse_response(&buf[..n]) else {
             return CheckResult::fail(family, "query", "malformed_response");
         };
-        if resp.id() != id {
+        if resp.id != id {
             continue;
         }
         let elapsed = ms(t0.elapsed());
         let detail = format!(
             "resolver {resolver}, rcode {}, {} answers",
-            resp.response_code(),
-            resp.answer_count()
+            dns::rcode_name(resp.rcode),
+            resp.answer_count
         );
-        if resp.response_code() != ResponseCode::NoError {
+        if resp.rcode != 0 {
             let mut r = CheckResult::fail(
                 family,
                 "query",
-                if resp.response_code() == ResponseCode::NXDomain {
+                if resp.rcode == 3 {
                     "nxdomain"
                 } else {
                     "rcode_error"
@@ -604,15 +596,7 @@ async fn dns(spec: &TargetSpec, family: Family) -> CheckResult {
             r.latency_ms = Some(elapsed);
             return r;
         }
-        let ips: Vec<IpAddr> = resp
-            .answers()
-            .iter()
-            .filter_map(|a| match a.data() {
-                Some(RData::A(v4)) => Some(IpAddr::V4(v4.0)),
-                Some(RData::AAAA(v6)) => Some(IpAddr::V6(v6.0)),
-                _ => None,
-            })
-            .collect();
+        let ips = resp.addresses;
         if ips.is_empty() {
             let mut r = CheckResult::fail(family, "query", "no_answer").with_detail(detail);
             r.latency_ms = Some(elapsed);
@@ -622,13 +606,11 @@ async fn dns(spec: &TargetSpec, family: Family) -> CheckResult {
             .expect
             .as_deref()
             .and_then(|e| e.parse::<IpAddr>().ok())
+            && !ips.contains(&want)
         {
-            if !ips.contains(&want) {
-                let mut r =
-                    CheckResult::fail(family, "query", "unexpected_answer").with_detail(detail);
-                r.latency_ms = Some(elapsed);
-                return r;
-            }
+            let mut r = CheckResult::fail(family, "query", "unexpected_answer").with_detail(detail);
+            r.latency_ms = Some(elapsed);
+            return r;
         }
         return CheckResult::ok(family, "query", elapsed).with_detail(detail);
     }

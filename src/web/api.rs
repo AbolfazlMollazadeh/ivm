@@ -22,6 +22,10 @@ use tokio::sync::Semaphore;
 pub const SESSION_COOKIE: &str = "__Host-ivm_session";
 pub const CSRF_HEADER: &str = "x-csrf-token";
 pub const MAX_BODY: usize = 8 * 1024;
+/// Pasted configuration text (512 KiB) plus JSON escaping.
+pub const MAX_SUBSCRIPTION_BODY: usize = 704 * 1024;
+/// A 64 KiB logo in base64 plus the other sponsor fields.
+pub const MAX_SPONSOR_BODY: usize = 96 * 1024;
 /// Bound on waiting for the single Argon2id hashing slot.
 pub const HASH_QUEUE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -195,7 +199,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/panels/test", post(super::panels_api::test))
         .route(
             "/api/v1/subscriptions",
-            get(super::subs_api::list).post(super::subs_api::create),
+            get(super::subs_api::list)
+                .post(super::subs_api::create)
+                .layer(DefaultBodyLimit::max(MAX_SUBSCRIPTION_BODY)),
         )
         .route(
             "/api/v1/subscriptions/{id}/refresh",
@@ -249,6 +255,13 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/maintenance/{id}",
             axum::routing::delete(super::alerts_api::windows_delete),
         )
+        .route(
+            "/api/v1/sponsor",
+            get(super::sponsor_api::get)
+                .post(super::sponsor_api::set)
+                .layer(DefaultBodyLimit::max(MAX_SPONSOR_BODY)),
+        )
+        .route("/api/v1/sponsor/logo", get(super::sponsor_api::logo))
         .route(
             "/api/v1/settings/alerts",
             get(super::alerts_api::profile_get).post(super::alerts_api::profile_set),
@@ -532,6 +545,15 @@ async fn settings(State(st): State<AppState>, headers: HeaderMap) -> Response {
             "absolute_expires_at": info.absolute_end.to_rfc3339(),
         },
         "recovery": "sudo ivm auth reset",
+        "monitoring": {
+            "host_interval_secs": st.inner.cfg.collection.host_interval_secs,
+        },
+        "retention": [
+            { "what": "raw samples", "keep": "7 days" },
+            { "what": "5-minute rollups", "keep": "30 days" },
+            { "what": "hourly rollups", "keep": "365 days" },
+            { "what": "check, panel and configuration results", "keep": "30 days" },
+        ],
     }))
     .into_response()
 }

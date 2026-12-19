@@ -66,9 +66,20 @@ await p.focus('#pin-input');
 await p.keyboard.type('012589', { delay: 15 });
 await p.waitForURL(base + '/', { timeout: 10000 });
 await p.waitForSelector('#bar .topwrap');
+const csrf0 = (await (await p.request.get(base + '/api/v1/session')).json()).csrf;
+const approve = await p.request.post(base + '/api/v1/settings/internal-ranges', { data: { cidrs: ['127.0.0.0/8'], approve: true }, headers: { 'X-CSRF-Token': csrf0, Origin: base } });
+check('owner approves loopback for the lab panel', approve.status() === 200);
 await p.click('#bar nav [data-act="panels"]');
 await p.waitForSelector('#pform');
 check('catalog shows 13 targets and 0 live-verified', /Live-verified: 0 of 13/.test(await p.locator('#panelCatalog').innerText()));
+const kinds = await p.$$eval('#pform [name=kind] option', o => o.map(x => x.value));
+check('panel type lists every adapter', ['3x-ui','x-ui','alireza-x-ui','marzban','rebecca','pasarguard','marzneshin','remnawave','hiddify','s-ui','h-ui','generic'].every(k => kinds.includes(k)), kinds.join(','));
+await p.selectOption('#pform [name=kind]', 'remnawave');
+check('token-only panel hides the password option', await p.locator('#pform [data-authset]').isHidden() && await p.locator('#pform [data-auth=token]').isVisible());
+check('panel type shows its setup hint', /API token/.test(await p.locator('#pform [data-kindhint]').innerText()));
+await p.selectOption('#pform [name=kind]', '3x-ui');
+await p.check('#pform [name=auth][value=password]');
+check('password panel restores the sign-in choice', await p.locator('#pform [data-authset]').isVisible() && await p.locator('#pform [data-auth=password]').isVisible());
 
 const fill = async (password) => {
   await p.fill('#pform [name=name]', 'Lab panel');

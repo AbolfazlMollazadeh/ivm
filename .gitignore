@@ -4,3 +4,10 @@
 *.db-shm
 /.ivm-dev/
 /dist/
+# Release builds and local secrets never belong in the repository.
+*.key
+*.pem
+!tests/**/*.pem
+*.ivmbak
+/node_modules/
+.env

@@ -1,0 +1,566 @@
+{
+ "version": "1.0.0-rc.1",
+ "date": "2026-12-19",
+ "branch": "phase-8/completion",
+ "requirements": [
+  {
+   "id": "E05",
+   "phase": "1",
+   "feature": "Fair bounded scheduler, deadlines, shutdown, panic containment",
+   "location": "src/runtime, src/logging.rs",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "runtime::*",
+    "tests/panic_safety.rs"
+   ],
+   "evidence": "179 tests; panic_safety 10/10 idle and under load",
+   "limitation": "multi-day soak not run",
+   "external_dependency": "",
+   "release_blocking": false
+  },
+  {
+   "id": "E06",
+   "phase": "1",
+   "feature": "Sealed secrets, key checks, log redaction",
+   "location": "src/secrets.rs, src/redact.rs",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "secrets::*",
+    "redact::*"
+   ],
+   "evidence": "cargo test",
+   "limitation": "",
+   "external_dependency": "",
+   "release_blocking": false
+  },
+  {
+   "id": "I01",
+   "phase": "2",
+   "feature": "Signed installer: verify before install, preflight, rerun, pre-upgrade backup",
+   "location": "packaging/install.sh",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "installer dry run",
+    "tamper",
+    "wrong key"
+   ],
+   "evidence": "rc.1 package verification 2026-12-19; CI installer job passed before billing block",
+   "limitation": "CI not re-run",
+   "external_dependency": "GitHub Actions",
+   "release_blocking": false
+  },
+  {
+   "id": "I03",
+   "phase": "2",
+   "feature": "sudo ivm bilingual menu (0-10)",
+   "location": "src/menu.rs, src/cli_i18n.rs",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "every_english_key_has_persian",
+    "menu session via script"
+   ],
+   "evidence": "manual run of 9, 10",
+   "limitation": "",
+   "external_dependency": "",
+   "release_blocking": false
+  },
+  {
+   "id": "I05-acme",
+   "phase": "2",
+   "feature": "ACME issuance/renewal/rollback",
+   "location": "src/acme.rs",
+   "status": "INTEGRATION VERIFIED",
+   "tests": [
+    "Pebble run"
+   ],
+   "evidence": "Pebble",
+   "limitation": "live Let's Encrypt not done",
+   "external_dependency": "public DNS/port 80",
+   "release_blocking": true
+  },
+  {
+   "id": "A01-A03",
+   "phase": "2",
+   "feature": "PIN, Argon2id, rate limits, sessions, CSRF, CSP, body limits",
+   "location": "src/auth, src/web/api.rs",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "tests/web.rs",
+    "login.mjs 25/25"
+   ],
+   "evidence": "browser + contract tests",
+   "limitation": "",
+   "external_dependency": "",
+   "release_blocking": false
+  },
+  {
+   "id": "M01",
+   "phase": "3",
+   "feature": "Host CPU/memory/disk/network metrics",
+   "location": "src/linux",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "linux::*"
+   ],
+   "evidence": "cargo test",
+   "limitation": "",
+   "external_dependency": "",
+   "release_blocking": false
+  },
+  {
+   "id": "M02",
+   "phase": "3",
+   "feature": "ICMP/TCP/DNS/HTTP(S) checks",
+   "location": "src/probes.rs, src/probes/dns.rs",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "probes::*",
+    "server.mjs 11/11"
+   ],
+   "evidence": "browser",
+   "limitation": "IPv6 path not exercised on a dual-stack host",
+   "external_dependency": "",
+   "release_blocking": false
+  },
+  {
+   "id": "M03",
+   "phase": "3",
+   "feature": "History, rollups, retention, availability/coverage",
+   "location": "src/history.rs",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "history::*"
+   ],
+   "evidence": "cargo test",
+   "limitation": "",
+   "external_dependency": "",
+   "release_blocking": false
+  },
+  {
+   "id": "T01",
+   "phase": "4",
+   "feature": "X-UI 0.3.x read-only adapter (x-ui)",
+   "location": "src/panels",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "panels::tests"
+   ],
+   "evidence": "fixtures in upstream response shapes",
+   "limitation": "no authorized live read",
+   "external_dependency": "authorized panel account",
+   "release_blocking": true
+  },
+  {
+   "id": "T02",
+   "phase": "4",
+   "feature": "3X-UI read-only adapter (3x-ui)",
+   "location": "src/panels",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "panels::tests"
+   ],
+   "evidence": "fixtures in upstream response shapes",
+   "limitation": "no authorized live read",
+   "external_dependency": "authorized panel account",
+   "release_blocking": true
+  },
+  {
+   "id": "T04",
+   "phase": "4",
+   "feature": "Rebecca read-only adapter (rebecca)",
+   "location": "src/panels",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "panels::tests"
+   ],
+   "evidence": "fixtures in upstream response shapes",
+   "limitation": "no authorized live read",
+   "external_dependency": "authorized panel account",
+   "release_blocking": true
+  },
+  {
+   "id": "T05",
+   "phase": "4",
+   "feature": "PasarGuard read-only adapter (pasarguard)",
+   "location": "src/panels",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "panels::tests"
+   ],
+   "evidence": "fixtures in upstream response shapes",
+   "limitation": "no authorized live read",
+   "external_dependency": "authorized panel account",
+   "release_blocking": true
+  },
+  {
+   "id": "T06",
+   "phase": "4",
+   "feature": "Marzneshin read-only adapter (marzneshin)",
+   "location": "src/panels",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "panels::tests"
+   ],
+   "evidence": "fixtures in upstream response shapes",
+   "limitation": "no authorized live read",
+   "external_dependency": "authorized panel account",
+   "release_blocking": true
+  },
+  {
+   "id": "T07",
+   "phase": "4",
+   "feature": "Marzban read-only adapter (marzban)",
+   "location": "src/panels",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "panels::tests"
+   ],
+   "evidence": "fixtures in upstream response shapes",
+   "limitation": "no authorized live read",
+   "external_dependency": "authorized panel account",
+   "release_blocking": true
+  },
+  {
+   "id": "T08",
+   "phase": "4",
+   "feature": "Hiddify Manager read-only adapter (hiddify)",
+   "location": "src/panels",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "panels::tests"
+   ],
+   "evidence": "fixtures in upstream response shapes",
+   "limitation": "no authorized live read",
+   "external_dependency": "authorized panel account",
+   "release_blocking": true
+  },
+  {
+   "id": "T09",
+   "phase": "4",
+   "feature": "Remnawave read-only adapter (remnawave)",
+   "location": "src/panels",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "panels::tests"
+   ],
+   "evidence": "fixtures in upstream response shapes",
+   "limitation": "no authorized live read",
+   "external_dependency": "authorized panel account",
+   "release_blocking": true
+  },
+  {
+   "id": "T10",
+   "phase": "4",
+   "feature": "Alireza X-UI read-only adapter (alireza-x-ui)",
+   "location": "src/panels",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "panels::tests"
+   ],
+   "evidence": "fixtures in upstream response shapes",
+   "limitation": "no authorized live read",
+   "external_dependency": "authorized panel account",
+   "release_blocking": true
+  },
+  {
+   "id": "T11",
+   "phase": "4",
+   "feature": "S-UI read-only adapter (s-ui)",
+   "location": "src/panels",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "panels::tests"
+   ],
+   "evidence": "fixtures in upstream response shapes",
+   "limitation": "no authorized live read",
+   "external_dependency": "authorized panel account",
+   "release_blocking": true
+  },
+  {
+   "id": "T12",
+   "phase": "4",
+   "feature": "H-UI read-only adapter (h-ui)",
+   "location": "src/panels",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "panels::tests"
+   ],
+   "evidence": "fixtures in upstream response shapes",
+   "limitation": "no authorized live read",
+   "external_dependency": "authorized panel account",
+   "release_blocking": true
+  },
+  {
+   "id": "T13",
+   "phase": "4",
+   "feature": "Generic REST read-only adapter (generic)",
+   "location": "src/panels",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "panels::tests"
+   ],
+   "evidence": "fixtures in upstream response shapes",
+   "limitation": "no authorized live read",
+   "external_dependency": "authorized panel account",
+   "release_blocking": true
+  },
+  {
+   "id": "T03",
+   "phase": "4",
+   "feature": "MHSanaei / Sanaei",
+   "location": "src/panels (alias of T02)",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "panels::tests"
+   ],
+   "evidence": "alias",
+   "limitation": "no live read",
+   "external_dependency": "authorized panel account",
+   "release_blocking": true
+  },
+  {
+   "id": "F01",
+   "phase": "5",
+   "feature": "VLESS end-to-end test",
+   "location": "src/proxytest",
+   "status": "INTEGRATION VERIFIED",
+   "tests": [
+    "proxytest::tests::all_supported_families_verify_end_to_end_and_fail_closed"
+   ],
+   "evidence": "vs shoes 0.3.2, 10/10 repeats",
+   "limitation": "live servers not tested",
+   "external_dependency": "customer servers",
+   "release_blocking": false
+  },
+  {
+   "id": "F02",
+   "phase": "5",
+   "feature": "VMess end-to-end test",
+   "location": "src/proxytest",
+   "status": "INTEGRATION VERIFIED",
+   "tests": [
+    "proxytest::tests::all_supported_families_verify_end_to_end_and_fail_closed"
+   ],
+   "evidence": "vs shoes 0.3.2, 10/10 repeats",
+   "limitation": "live servers not tested",
+   "external_dependency": "customer servers",
+   "release_blocking": false
+  },
+  {
+   "id": "F03",
+   "phase": "5",
+   "feature": "Trojan end-to-end test",
+   "location": "src/proxytest",
+   "status": "INTEGRATION VERIFIED",
+   "tests": [
+    "proxytest::tests::all_supported_families_verify_end_to_end_and_fail_closed"
+   ],
+   "evidence": "vs shoes 0.3.2, 10/10 repeats",
+   "limitation": "live servers not tested",
+   "external_dependency": "customer servers",
+   "release_blocking": false
+  },
+  {
+   "id": "F04",
+   "phase": "5",
+   "feature": "Shadowsocks end-to-end test",
+   "location": "src/proxytest",
+   "status": "INTEGRATION VERIFIED",
+   "tests": [
+    "proxytest::tests::all_supported_families_verify_end_to_end_and_fail_closed"
+   ],
+   "evidence": "vs shoes 0.3.2, 10/10 repeats",
+   "limitation": "live servers not tested",
+   "external_dependency": "customer servers",
+   "release_blocking": false
+  },
+  {
+   "id": "F05",
+   "phase": "5",
+   "feature": "Hysteria2 end-to-end test",
+   "location": "src/proxytest",
+   "status": "INTEGRATION VERIFIED",
+   "tests": [
+    "proxytest::tests::all_supported_families_verify_end_to_end_and_fail_closed"
+   ],
+   "evidence": "vs shoes 0.3.2, 10/10 repeats",
+   "limitation": "live servers not tested",
+   "external_dependency": "customer servers",
+   "release_blocking": false
+  },
+  {
+   "id": "F06",
+   "phase": "5",
+   "feature": "TUIC v5 end-to-end test",
+   "location": "src/proxytest",
+   "status": "INTEGRATION VERIFIED",
+   "tests": [
+    "proxytest::tests::all_supported_families_verify_end_to_end_and_fail_closed"
+   ],
+   "evidence": "vs shoes 0.3.2, 10/10 repeats",
+   "limitation": "live servers not tested",
+   "external_dependency": "customer servers",
+   "release_blocking": false
+  },
+  {
+   "id": "F08",
+   "phase": "5",
+   "feature": "SOCKS5 end-to-end test",
+   "location": "src/proxytest",
+   "status": "INTEGRATION VERIFIED",
+   "tests": [
+    "proxytest::tests::all_supported_families_verify_end_to_end_and_fail_closed"
+   ],
+   "evidence": "vs shoes 0.3.2, 10/10 repeats",
+   "limitation": "live servers not tested",
+   "external_dependency": "customer servers",
+   "release_blocking": false
+  },
+  {
+   "id": "F09",
+   "phase": "5",
+   "feature": "HTTP(S) proxy end-to-end test",
+   "location": "src/proxytest",
+   "status": "INTEGRATION VERIFIED",
+   "tests": [
+    "proxytest::tests::all_supported_families_verify_end_to_end_and_fail_closed"
+   ],
+   "evidence": "vs shoes 0.3.2, 10/10 repeats",
+   "limitation": "live servers not tested",
+   "external_dependency": "customer servers",
+   "release_blocking": false
+  },
+  {
+   "id": "F07",
+   "phase": "5",
+   "feature": "WireGuard end-to-end test",
+   "location": "src/proxytest/wg.rs",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "wireguard_verifies_through_the_tunnel_and_fails_closed",
+    "wireguard_kernel_peer (ignored)"
+   ],
+   "evidence": "same-library responder, 10/10",
+   "limitation": "kernel peer only in CI (root netns)",
+   "external_dependency": "GitHub Actions",
+   "release_blocking": false
+  },
+  {
+   "id": "V01",
+   "phase": "5",
+   "feature": "Imports: URL, pasted, base64, sing-box/Xray JSON, Clash YAML, WireGuard conf",
+   "location": "src/subs/parse.rs, src/subs/formats.rs",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "subs::formats::tests",
+    "subs.mjs 15/15",
+    "larger_bodies_only_where_needed"
+   ],
+   "evidence": "cargo test + browser",
+   "limitation": "",
+   "external_dependency": "",
+   "release_blocking": false
+  },
+  {
+   "id": "N01-N05",
+   "phase": "6",
+   "feature": "Incidents, outbox, maintenance, digest, Telegram bot",
+   "location": "src/incidents, src/telegram.rs",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "incidents::*",
+    "telegram::tests",
+    "alerts.mjs 21/21"
+   ],
+   "evidence": "Bot API simulation",
+   "limitation": "live Telegram delivery not verified",
+   "external_dependency": "api.telegram.org",
+   "release_blocking": true
+  },
+  {
+   "id": "D01-D06",
+   "phase": "7",
+   "feature": "Dashboard pages on real data, CSP, responsive",
+   "location": "src/web",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "dashboard.mjs",
+    "panels.mjs",
+    "alerts.mjs",
+    "subs.mjs"
+   ],
+   "evidence": "107/107 browser checks",
+   "limitation": "",
+   "external_dependency": "",
+   "release_blocking": false
+  },
+  {
+   "id": "S24",
+   "phase": "7",
+   "feature": "Sponsor system",
+   "location": "src/web/sponsor_api.rs",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "sponsor_api::tests",
+    "alerts.mjs"
+   ],
+   "evidence": "browser",
+   "limitation": "",
+   "external_dependency": "",
+   "release_blocking": false
+  },
+  {
+   "id": "H01",
+   "phase": "8",
+   "feature": "Dependency security (cargo-deny)",
+   "location": "deny.toml",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "cargo deny check"
+   ],
+   "evidence": "clean; RUSTSEC-2026-0620 documented as not applicable",
+   "limitation": "",
+   "external_dependency": "",
+   "release_blocking": false
+  },
+  {
+   "id": "R01",
+   "phase": "8",
+   "feature": "Reproducible amd64 release build, SBOM, licenses, signing path",
+   "location": "packaging/build-release.sh",
+   "status": "LOCALLY VERIFIED",
+   "tests": [
+    "clean rebuild hash match",
+    "signature verification"
+   ],
+   "evidence": "binary 21b11e3a\u2026 reproduced",
+   "limitation": "throwaway key only",
+   "external_dependency": "owner release key",
+   "release_blocking": true
+  },
+  {
+   "id": "R02",
+   "phase": "8",
+   "feature": "arm64 release artifact",
+   "location": "packaging/build-release.sh, .github/workflows",
+   "status": "BLOCKED",
+   "tests": [],
+   "evidence": "no aarch64 toolchain in sandbox",
+   "limitation": "CI arm64 job ready",
+   "external_dependency": "GitHub Actions or an arm64/cross host",
+   "release_blocking": true
+  },
+  {
+   "id": "R03",
+   "phase": "8",
+   "feature": "CI green on the release revision",
+   "location": ".github/workflows/ci.yml",
+   "status": "BLOCKED",
+   "tests": [],
+   "evidence": "jobs not started: account billing",
+   "limitation": "re-run when billing allows",
+   "external_dependency": "GitHub Actions",
+   "release_blocking": true
+  }
+ ]
+}

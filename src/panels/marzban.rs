@@ -60,6 +60,14 @@ struct System {
     users_on_hold: Option<u64>,
     incoming_bandwidth: Option<u64>,
     outgoing_bandwidth: Option<u64>,
+    /// Rebecca reports memory as `{current, total, percent}`.
+    memory: Option<Usage>,
+}
+
+#[derive(Deserialize)]
+struct Usage {
+    current: Option<u64>,
+    total: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -94,7 +102,7 @@ pub async fn login(
         401 | 403 | 422 => return Err(PanelError::BadCredentials),
         404 => {
             return Err(PanelError::Unsupported(
-                "no Marzban token endpoint at this address; check the base path".into(),
+                "no Marzban-compatible token endpoint at this address; check the base path".into(),
             ));
         }
         s => return Err(PanelError::Transport(format!("sign-in answered HTTP {s}"))),
@@ -107,6 +115,14 @@ pub async fn login(
 }
 
 pub async fn collect(c: &mut Client) -> Result<Snapshot, PanelError> {
+    collect_as(c, "Marzban").await
+}
+
+/// Marzban-compatible panels: Marzban itself and Rebecca (rebeccapanel/
+/// Rebecca, a Go reimplementation that keeps Marzban's admin API: form
+/// token at `api/admin/token`, `api/system` with the same user fields,
+/// `api/core`, `api/nodes`; read from its `internal/app/api` source).
+pub async fn collect_as(c: &mut Client, name: &str) -> Result<Snapshot, PanelError> {
     let r = c.send("GET", "api/system", Body::Empty).await?;
     match r.status.as_u16() {
         200 => {}
@@ -138,7 +154,7 @@ pub async fn collect(c: &mut Client) -> Result<Snapshot, PanelError> {
         },
         ..Snapshot::default()
     };
-    for (name, v) in [
+    for (field, v) in [
         ("disabled", sys.users_disabled),
         ("expired", sys.users_expired),
         ("limited", sys.users_limited),
@@ -147,27 +163,31 @@ pub async fn collect(c: &mut Client) -> Result<Snapshot, PanelError> {
     ] {
         if v.is_none() {
             snap.unavailable
-                .push(format!("{name}: not reported by this Marzban release"));
+                .push(format!("{field}: not reported by this {name} release"));
         }
     }
     if sys.online_users.is_some() {
-        snap.online_window = Some("online_users as defined by Marzban /api/system".into());
+        snap.online_window = Some(format!("online_users as defined by {name} /api/system"));
     }
     if let (Some(i), Some(o)) = (sys.incoming_bandwidth, sys.outgoing_bandwidth) {
         snap.traffic = Some(Traffic {
             up_bytes: i,
             down_bytes: o,
-            scope: "Marzban system bandwidth counters (incoming = up, outgoing = down)".into(),
+            scope: format!("{name} system bandwidth counters (incoming = up, outgoing = down)"),
         });
     }
-    let mem_pct = match (sys.mem_used, sys.mem_total) {
+    let (used, total) = match &sys.memory {
+        Some(m) if sys.mem_total.is_none() => (m.current, m.total),
+        _ => (sys.mem_used, sys.mem_total),
+    };
+    let mem_pct = match (used, total) {
         (Some(u), Some(t)) if t > 0 => Some(u as f64 / t as f64 * 100.0),
         _ => None,
     };
     snap.remote_host = Some(RemoteHost {
         cpu_pct: sys.cpu_usage.filter(|v| v.is_finite()),
         mem_pct,
-        source: "reported by Marzban about its own host (/api/system)".into(),
+        source: format!("reported by {name} about its own host (/api/system)"),
     });
 
     let r = c.send("GET", "api/core", Body::Empty).await?;

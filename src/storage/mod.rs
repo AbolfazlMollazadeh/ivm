@@ -1,7 +1,7 @@
 //! SQLite storage: connection setup (WAL, foreign keys), versioned migrations
 //! and repositories. All writes happen in transactions.
 
-mod migrations;
+pub mod migrations;
 
 pub use migrations::{MIGRATIONS, Migration};
 

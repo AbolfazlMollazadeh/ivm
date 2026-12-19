@@ -64,26 +64,138 @@ pub fn run(config_path: &Path, lang: Option<Lang>) -> u8 {
         err(tr(lang, "menu.root"));
         return exit::CONFIG;
     }
+    let mut lang = lang;
     loop {
-        out(&format!("\n{}\n", tr(lang, "menu.title")));
-        for k in ["1", "2", "3", "4", "5", "6", "7", "8", "0"] {
-            out(&format!("  {k}  {}\n", tr(lang, &format!("menu.{k}"))));
+        let cfg = load(config_path).ok();
+        out(&crate::console::header(cfg.as_ref(), lang));
+        let items: [(&str, &str, &str); 11] = [
+            (
+                "1",
+                "Service: status, start, stop, restart, logs, boot",
+                "سرویس: وضعیت، شروع، توقف، لاگ، بوت",
+            ),
+            ("2", "Setup wizard", "راه‌انداز اولیه"),
+            (
+                "3",
+                "Web dashboard, PIN and TLS",
+                "داشبورد وب، کد دسترسی و TLS",
+            ),
+            (
+                "4",
+                "Monitoring: interval, targets, panels, feeds",
+                "پایش: بازه، اهداف، پنل‌ها، اشتراک‌ها",
+            ),
+            ("5", "Telegram notifications", "اعلان‌های تلگرام"),
+            (
+                "6",
+                "Diagnostics, health and version",
+                "عیب‌یابی، سلامت و نسخه",
+            ),
+            ("7", "Backup and restore", "پشتیبان‌گیری و بازیابی"),
+            (
+                "8",
+                "Update, reinstall and roll back",
+                "به‌روزرسانی، نصب دوباره و بازگشت",
+            ),
+            ("9", "Language / زبان", "Language / زبان"),
+            ("10", "Uninstall", "حذف نصب"),
+            ("0", "Exit", "خروج"),
+        ];
+        let p = crate::console::palette();
+        for (k, en, fa) in items {
+            out(&format!(
+                "  {}{k:>2}{}  {}\n",
+                p.bright,
+                p.reset,
+                if lang == Lang::Fa { fa } else { en }
+            ));
         }
         let Some(choice) = ask(tr(lang, "menu.choose"), Some("0")) else {
             return exit::OK;
         };
         let code = match choice.as_str() {
             "0" => return exit::OK,
-            "1" => web_wizard(config_path, lang),
-            "2" => auth_reset(config_path, lang, false_or_custom(lang)),
-            "3" => tls_menu(config_path, lang),
-            "4" => service_menu(lang),
-            "5" => diagnose(config_path, false),
-            "6" | "7" => {
-                out(&format!("{}\n", tr(lang, "menu.unavailable")));
-                exit::OK
+            "1" => service_menu(lang),
+            "2" => crate::console::setup(config_path, Some(lang)),
+            "3" => match ask(
+                l(
+                    lang,
+                    "1 = configure dashboard, 2 = reset PIN, 3 = TLS certificate, 0 = back",
+                    "۱ = پیکربندی داشبورد، ۲ = بازنشانی کد، ۳ = گواهی TLS، ۰ = بازگشت",
+                ),
+                Some("0"),
+            )
+            .as_deref()
+            {
+                Some("1") => web_wizard(config_path, lang),
+                Some("2") => auth_reset(config_path, lang, false_or_custom(lang)),
+                Some("3") => tls_menu(config_path, lang),
+                _ => continue,
+            },
+            "4" => match ask(
+                l(
+                    lang,
+                    "1 = server sampling interval, 2 = targets, panels and subscriptions, 0 = back",
+                    "۱ = بازه نمونه‌برداری، ۲ = اهداف، پنل‌ها و اشتراک‌ها، ۰ = بازگشت",
+                ),
+                Some("0"),
+            )
+            .as_deref()
+            {
+                Some("1") => monitoring_menu(config_path, lang),
+                Some("2") => {
+                    managed_in_dashboard(cfg.as_ref(), lang);
+                    exit::OK
+                }
+                _ => continue,
+            },
+            "5" => telegram_menu(config_path, lang),
+            "6" => {
+                let a = health_and_version(config_path);
+                let b = diagnose(config_path, false);
+                a.max(b)
             }
-            "8" => uninstall(lang),
+            "7" => match ask(
+                l(
+                    lang,
+                    "1 = create backup, 2 = verify, 3 = restore, 0 = back",
+                    "۱ = ساخت پشتیبان، ۲ = بررسی، ۳ = بازیابی، ۰ = بازگشت",
+                ),
+                Some("0"),
+            )
+            .as_deref()
+            {
+                Some("1") => {
+                    backup_command(config_path, crate::cli::BackupAction::Create { out: None })
+                }
+                Some(c @ ("2" | "3")) => {
+                    match ask(l(lang, "Backup file path", "مسیر فایل پشتیبان"), None)
+                    {
+                        Some(p) if !p.trim().is_empty() => {
+                            let file = std::path::PathBuf::from(p.trim());
+                            if c == "2" {
+                                backup_command(
+                                    config_path,
+                                    crate::cli::BackupAction::Verify { file },
+                                )
+                            } else {
+                                backup_command(
+                                    config_path,
+                                    crate::cli::BackupAction::Restore { file, yes: false },
+                                )
+                            }
+                        }
+                        _ => exit::OK,
+                    }
+                }
+                _ => continue,
+            },
+            "8" => update_menu(lang),
+            "9" => {
+                lang = if lang == Lang::Fa { Lang::En } else { Lang::Fa };
+                continue;
+            }
+            "10" => uninstall(lang),
             _ => {
                 out(&format!("{}\n", tr(lang, "menu.invalid")));
                 continue;
@@ -94,6 +206,200 @@ pub fn run(config_path: &Path, lang: Option<Lang>) -> u8 {
         }
         pause(lang);
     }
+}
+
+fn l(lang: Lang, en: &'static str, fa: &'static str) -> &'static str {
+    if lang == Lang::Fa { fa } else { en }
+}
+
+fn managed_in_dashboard(cfg: Option<&Config>, lang: Lang) {
+    match cfg.filter(|c| c.web.enabled) {
+        Some(c) => out(&format!(
+            "{}\n  https://{}:{}\n",
+            l(
+                lang,
+                "Targets (Network › Manage checks), panels (Panels › Connect a panel) and subscriptions (Subscriptions › Add) are managed in the dashboard:",
+                "اهداف (شبکه › مدیریت بررسی‌ها)، پنل‌ها (پنل‌ها › اتصال پنل) و اشتراک‌ها (اشتراک‌ها › افزودن) در داشبورد مدیریت می‌شوند:"
+            ),
+            c.web.public_host,
+            c.web.port
+        )),
+        None => out(&format!(
+            "{}\n",
+            l(
+                lang,
+                "Targets, panels and subscriptions are managed in the web dashboard, which is not enabled yet (menu 3 › 1).",
+                "اهداف، پنل‌ها و اشتراک‌ها در داشبورد وب مدیریت می‌شوند که هنوز فعال نیست (منو ۳ › ۱)."
+            )
+        )),
+    }
+}
+
+fn telegram_menu(config_path: &Path, lang: Lang) -> u8 {
+    let cfg = match load(config_path) {
+        Ok(c) => c,
+        Err(e) => return fail(&e),
+    };
+    let current =
+        crate::storage::Db::open(&cfg.database_path(), crate::storage::OpenMode::ReadOnly)
+            .ok()
+            .and_then(|db| {
+                crate::settings::get::<crate::telegram::Settings>(
+                    db.connection(),
+                    crate::telegram::SETTING,
+                )
+                .ok()
+                .flatten()
+            });
+    match &current {
+        Some(s) => out(&format!(
+            "{} @{} · {} {}\n",
+            l(lang, "Telegram is on:", "تلگرام فعال است:"),
+            s.bot_username,
+            l(lang, "chat", "گفت‌وگو"),
+            s.chat_id
+        )),
+        None => out(&format!(
+            "{}\n",
+            l(lang, "Telegram is not set up.", "تلگرام تنظیم نشده است.")
+        )),
+    }
+    match ask(
+        l(
+            lang,
+            "1 = set up or replace, 2 = turn off and delete the token, 0 = back",
+            "۱ = تنظیم یا جایگزینی، ۲ = خاموش کردن و حذف توکن، ۰ = بازگشت",
+        ),
+        Some("0"),
+    )
+    .as_deref()
+    {
+        Some("1") => match crate::console::telegram_setup(&cfg, lang) {
+            Ok(bot) => {
+                out(&format!(
+                    "{} @{bot}\n",
+                    l(
+                        lang,
+                        "Test message delivered by",
+                        "پیام آزمایشی ارسال شد توسط"
+                    )
+                ));
+                exit::OK
+            }
+            Err(e) => {
+                err(&crate::redact::redact(&e));
+                exit::INTERNAL
+            }
+        },
+        Some("2") if current.is_some() => {
+            if !confirm(
+                lang,
+                l(
+                    lang,
+                    "Turn off Telegram and delete the stored token?",
+                    "تلگرام خاموش و توکن حذف شود؟",
+                ),
+            ) {
+                return exit::OK;
+            }
+            let r = crate::storage::Db::open(
+                &cfg.database_path(),
+                crate::storage::OpenMode::ReadWriteMigrate,
+            )
+            .map_err(|e| e.to_string())
+            .and_then(|db| {
+                let c = db.connection();
+                crate::settings::delete(c, crate::telegram::SETTING).map_err(|e| e.to_string())?;
+                crate::settings::delete(c, crate::telegram::SETTING_STATUS)
+                    .map_err(|e| e.to_string())?;
+                c.execute(
+                    "DELETE FROM secrets WHERE id = ?1",
+                    [crate::telegram::TOKEN_ID],
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(())
+            });
+            crate::ops::restore_ownership(&cfg);
+            match r {
+                Ok(()) => exit::OK,
+                Err(e) => {
+                    err(&e);
+                    exit::INTERNAL
+                }
+            }
+        }
+        _ => exit::OK,
+    }
+}
+
+fn update_menu(lang: Lang) -> u8 {
+    let installer = Path::new("/usr/local/lib/ivm/ivm-install.sh");
+    let a = ask(
+        l(
+            lang,
+            "1 = update to the latest release, 2 = reinstall or repair, 3 = roll back to an installed release, 0 = back",
+            "۱ = به‌روزرسانی به آخرین نسخه، ۲ = نصب دوباره یا تعمیر، ۳ = بازگشت به نسخه نصب‌شده، ۰ = بازگشت",
+        ),
+        Some("0"),
+    );
+    let action = match a.as_deref() {
+        Some("1") => "update",
+        Some("2") => "repair",
+        Some("3") => {
+            let _ = release_command(crate::cli::ReleaseAction::List);
+            return match ask(
+                l(
+                    lang,
+                    "Roll back to which installed release? (empty = cancel)",
+                    "بازگشت به کدام نسخه نصب‌شده؟ (خالی = لغو)",
+                ),
+                None,
+            ) {
+                Some(v) if !v.trim().is_empty() => {
+                    release_command(crate::cli::ReleaseAction::Rollback {
+                        version: v.trim().into(),
+                        yes: false,
+                    })
+                }
+                _ => exit::OK,
+            };
+        }
+        _ => return exit::OK,
+    };
+    if !installer.exists() {
+        err(l(
+            lang,
+            "The installer copy is missing; run: bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh)",
+            "نسخه نصب‌کننده موجود نیست؛ اجرا کنید: bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh)",
+        ));
+        return exit::CONFIG;
+    }
+    // The local installer fetches and verifies the release with the pinned
+    // key; it makes a verified backup before changing anything.
+    let mut c = std::process::Command::new("bash");
+    c.arg(installer)
+        .args(["--action", action, "--no-setup", "--lang"])
+        .arg(if lang == Lang::Fa { "fa" } else { "en" });
+    let _ = std::io::stdout().flush();
+    match c.status() {
+        Ok(s) if s.success() => exit::OK,
+        _ => exit::INTERNAL,
+    }
+}
+
+/// Web wizard for the first-run setup.
+pub(crate) fn web_setup_wizard(config_path: &Path, lang: Lang) -> u8 {
+    web_wizard(config_path, lang)
+}
+
+/// PIN reset for the first-run setup (generated or custom).
+pub(crate) fn pin_reset(config_path: &Path, lang: Lang) -> u8 {
+    auth_reset(config_path, lang, false_or_custom(lang))
+}
+
+/// Monitoring interval for the first-run setup.
+pub(crate) fn monitoring_interval(config_path: &Path, lang: Lang) -> u8 {
+    monitoring_menu(config_path, lang)
 }
 
 fn false_or_custom(lang: Lang) -> bool {
@@ -392,11 +698,9 @@ fn apply_web_plan(config_path: &Path, lang: Lang, plan: WebPlan, assume_yes: boo
     // current owner of that port).
     let same_listener =
         old.web.enabled && old.web.bind == cfg.web.bind && old.web.port == cfg.web.port;
-    if !same_listener {
-        if let Err(e) = ops::port_free(cfg.web.bind, cfg.web.port) {
-            err(&format!("{} ({e})", tr(lang, "web.port_busy")));
-            return exit::CONFIG;
-        }
+    if !same_listener && let Err(e) = ops::port_free(cfg.web.bind, cfg.web.port) {
+        err(&format!("{} ({e})", tr(lang, "web.port_busy")));
+        return exit::CONFIG;
     }
     out(&format!(
         "{}\n{}",
@@ -656,6 +960,86 @@ pub fn web_disable(config_path: &Path) -> u8 {
     exit::OK
 }
 
+// ---------------------------------------------------------- health, version
+
+fn health_and_version(config_path: &Path) -> u8 {
+    out(&format!(
+        "IVM {} (AGPL-3.0) · {}\n",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::ARCH
+    ));
+    let cfg = match crate::config::Config::load(config_path) {
+        Ok(c) => c,
+        Err(e) => {
+            err(&crate::redact::redact(&e.to_string()));
+            return exit::CONFIG;
+        }
+    };
+    match crate::app::status(&cfg) {
+        Ok(s) => {
+            out(&crate::app::render_status_text(&s));
+            exit::OK
+        }
+        Err(e) => {
+            err(&crate::redact::redact(&e.to_string()));
+            e.exit_code()
+        }
+    }
+}
+
+// --------------------------------------------------------------- monitoring
+
+fn monitoring_menu(config_path: &Path, lang: Lang) -> u8 {
+    let mut cfg = match crate::config::Config::load(config_path) {
+        Ok(c) => c,
+        Err(e) => {
+            err(&crate::redact::redact(&e.to_string()));
+            return exit::CONFIG;
+        }
+    };
+    let cur = cfg.collection.host_interval_secs;
+    out(&format!(
+        "{}\n",
+        tr(lang, "mon.intro").replace("{cur}", &cur.to_string())
+    ));
+    let Some(v) = ask(tr(lang, "mon.ask"), Some(&cur.to_string())) else {
+        return exit::OK;
+    };
+    let Ok(secs) = v.trim().parse::<u64>() else {
+        err(tr(lang, "mon.invalid"));
+        return exit::CONFIG;
+    };
+    if !(2..=3600).contains(&secs) {
+        err(tr(lang, "mon.invalid"));
+        return exit::CONFIG;
+    }
+    if secs == cur {
+        return exit::OK;
+    }
+    cfg.collection.host_interval_secs = secs;
+    // Keep the deadline valid: at most half the interval, at least 10 ms.
+    let max_deadline = (secs * 1000 / 2).max(10);
+    if cfg.collection.host_deadline_ms >= secs * 1000 {
+        cfg.collection.host_deadline_ms = max_deadline.min(2_000);
+    }
+    match ops::write_config(config_path, &cfg) {
+        Ok(()) => {
+            out(&format!("{}\n", tr(lang, "mon.saved")));
+            if confirm(lang, tr(lang, "mon.restart")) {
+                return match ops::systemctl(&["restart", "ivm.service"]) {
+                    Ok(_) => exit::OK,
+                    Err(e) => {
+                        err(&e);
+                        exit::INTERNAL
+                    }
+                };
+            }
+            exit::OK
+        }
+        Err(e) => fail(&e),
+    }
+}
+
 // ----------------------------------------------------------------- service
 
 fn service_menu(lang: Lang) -> u8 {
@@ -670,6 +1054,13 @@ fn service_menu(lang: Lang) -> u8 {
         }
         Some("4") => ops::systemctl(&["restart", "ivm.service"]),
         Some("5") => ops::journal(50),
+        Some("6") => ops::systemctl(&["enable", "ivm.service"]),
+        Some("7") => {
+            if !confirm(lang, "Disable automatic start at boot?") {
+                return exit::OK;
+            }
+            ops::systemctl(&["disable", "ivm.service"])
+        }
         _ => return exit::OK,
     };
     match r {
@@ -889,5 +1280,144 @@ fn uninstall(lang: Lang) -> u8 {
     match c.status() {
         Ok(s) if s.success() => exit::OK,
         _ => exit::INTERNAL,
+    }
+}
+
+fn confirm_en(question: &str) -> bool {
+    matches!(
+        ask(&format!("{question} [y/N]"), Some("n")).as_deref(),
+        Some("y" | "Y" | "yes")
+    )
+}
+
+pub fn backup_command(config_path: &std::path::Path, action: crate::cli::BackupAction) -> u8 {
+    use crate::cli::BackupAction;
+    let cfg = match crate::config::Config::load(config_path) {
+        Ok(c) => c,
+        Err(e) => {
+            err(&e.to_string());
+            return exit::CONFIG;
+        }
+    };
+    match action {
+        BackupAction::Create { out: path } => {
+            let path = path.unwrap_or_else(|| {
+                let dir = cfg.paths.state_dir.join("backups");
+                let _ = std::fs::create_dir_all(&dir);
+                let t = crate::domain::UnixMillis::now()
+                    .to_rfc3339()
+                    .replace([':', '.'], "-");
+                dir.join(format!("ivm-{t}.ivmbak"))
+            });
+            match crate::backup::create(&cfg, config_path, &path) {
+                Ok(m) => {
+                    out(&format!(
+                        "Backup written: {} (schema {}, {} entries). It contains the master key: store it securely.\n",
+                        path.display(),
+                        m.schema_version,
+                        m.entries.len()
+                    ));
+                    exit::OK
+                }
+                Err(e) => {
+                    err(&e.to_string());
+                    exit::DEGRADED
+                }
+            }
+        }
+        BackupAction::Verify { file } => match crate::backup::read_verified(&file) {
+            Ok((m, _)) => {
+                out(&format!(
+                    "OK: IVM {} backup, schema {}, observer {}, {} entries, created {}.\n",
+                    m.ivm_version,
+                    m.schema_version,
+                    m.observer,
+                    m.entries.len(),
+                    crate::domain::UnixMillis(m.created_ms).to_rfc3339()
+                ));
+                exit::OK
+            }
+            Err(e) => {
+                err(&e.to_string());
+                exit::DEGRADED
+            }
+        },
+        BackupAction::Restore { file, yes } => {
+            if !yes
+                && !confirm_en(&format!(
+                    "Restore {} over the current data?",
+                    file.display()
+                ))
+            {
+                return exit::OK;
+            }
+            match crate::backup::restore(&cfg, config_path, &file) {
+                Ok(m) => {
+                    out(&format!(
+                        "Restored backup from {} (schema {}). Previous files kept as *.pre-restore. Start the service: sudo systemctl start ivm\n",
+                        crate::domain::UnixMillis(m.created_ms).to_rfc3339(),
+                        m.schema_version
+                    ));
+                    exit::OK
+                }
+                Err(e) => {
+                    err(&e.to_string());
+                    exit::DEGRADED
+                }
+            }
+        }
+    }
+}
+
+pub fn release_command(action: crate::cli::ReleaseAction) -> u8 {
+    use crate::cli::ReleaseAction;
+    let prefix = std::path::Path::new(crate::backup::PREFIX);
+    match action {
+        ReleaseAction::List => match crate::backup::releases(prefix) {
+            Ok((all, cur)) => {
+                for r in all {
+                    out(&format!(
+                        "  {r}{}\n",
+                        if cur.as_deref() == Some(r.as_str()) {
+                            "  (current)"
+                        } else {
+                            ""
+                        }
+                    ));
+                }
+                exit::OK
+            }
+            Err(e) => {
+                err(&format!(
+                    "no installed releases under {}: {e}",
+                    prefix.display()
+                ));
+                exit::CONFIG
+            }
+        },
+        ReleaseAction::Rollback { version, yes } => {
+            if !yes
+                && !confirm_en(&format!(
+                    "Switch to release {version} and restart the service?"
+                ))
+            {
+                return exit::OK;
+            }
+            match crate::backup::rollback(prefix, &version) {
+                Ok(prev) => {
+                    let _ = std::process::Command::new("systemctl")
+                        .args(["restart", "ivm.service"])
+                        .status();
+                    out(&format!(
+                        "Switched from {prev} to {version}. If the older release cannot open the newer database, restore the pre-upgrade backup from the state directory's backups folder with `ivm backup restore`.\n"
+                    ));
+                    exit::OK
+                }
+                Err(e) => {
+                    err(&e.to_string());
+                    exit::DEGRADED
+                }
+            }
+        }
     }
 }

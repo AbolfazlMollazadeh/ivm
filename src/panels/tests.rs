@@ -14,6 +14,16 @@ enum Flavor {
     MarzbanOld,
     Hang,
     Redirect,
+    Generic,
+    Alireza,
+    XuiLegacy,
+    Rebecca,
+    Pasarguard,
+    Marzneshin,
+    Remnawave,
+    Hiddify,
+    SUi,
+    HUi,
 }
 
 struct Fake {
@@ -41,11 +51,10 @@ async fn start(flavor: Flavor, base: &'static str) -> Running {
         &dir.path().join("s.key"),
     )
     .unwrap();
-    let certs: Vec<_> =
-        rustls_pemfile::certs(&mut std::fs::read(&lab.server_cert).unwrap().as_slice())
-            .collect::<Result<_, _>>()
-            .unwrap();
-    let key = rustls_pemfile::private_key(&mut std::fs::read(&lab.server_key).unwrap().as_slice())
+    let certs: Vec<_> = crate::pem::certs(&mut std::fs::read(&lab.server_cert).unwrap().as_slice())
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let key = crate::pem::private_key(&mut std::fs::read(&lab.server_key).unwrap().as_slice())
         .unwrap()
         .unwrap();
     let cfg = rustls::ServerConfig::builder_with_provider(crate::tls::provider())
@@ -123,12 +132,22 @@ async fn start(flavor: Flavor, base: &'static str) -> Running {
                     tokio::time::sleep(Duration::from_secs(60)).await;
                     return;
                 }
+                if let Some((code, extra, out)) = f.respond_more(&method, &path, &body, &header) {
+                    let resp = format!(
+                        "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n{out}",
+                        out.len()
+                    );
+                    let _ = s.write_all(resp.as_bytes()).await;
+                    let _ = s.shutdown().await;
+                    return;
+                }
                 let (code, extra, out) = f.respond(
                     &method,
                     &path,
                     &body,
                     header("cookie"),
                     header("authorization"),
+                    header("x-api-key"),
                 );
                 let resp = format!(
                     "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n{out}",
@@ -165,6 +184,175 @@ const XUI_LIST: &str = r#"{"success":true,"msg":"","obj":[
 ]}"#;
 
 impl Fake {
+    /// Fixtures for the adapters added from upstream source contracts
+    /// (synthetic values in the upstream response shapes).
+    fn respond_more(
+        &self,
+        method: &str,
+        path: &str,
+        body: &str,
+        header: &dyn Fn(&str) -> Option<String>,
+    ) -> Option<(u16, String, String)> {
+        use Flavor::*;
+        let flavor = self.flavor;
+        if !matches!(
+            flavor,
+            XuiLegacy | Rebecca | Pasarguard | Marzneshin | Remnawave | Hiddify | SUi | HUi
+        ) {
+            return None;
+        }
+        let Some(rel) = path.strip_prefix(self.base) else {
+            return Some((404, String::new(), "404 page not found".into()));
+        };
+        let tok = self.token();
+        let pw = lock(&self.password).clone();
+        let form_ok = body.contains(&format!("password={}", super::http_form_for_tests(&pw)))
+            && body.contains("username=admin");
+        let bearer = header("authorization").as_deref() == Some(&format!("Bearer {tok}"));
+        let s = |c: u16, b: &str| Some((c, String::new(), b.to_string()));
+        match (flavor, method, rel) {
+            (XuiLegacy, "POST", "login") if form_ok => Some((
+                200,
+                format!("Set-Cookie: session={tok}; Path=/; HttpOnly\r\n"),
+                r#"{"success":true,"msg":"ok","obj":null}"#.into(),
+            )),
+            (XuiLegacy, "POST", "login") => s(200, r#"{"success":false,"msg":"wrong","obj":null}"#),
+            (XuiLegacy, _, _) if header("cookie").as_deref() != Some(&format!("session={tok}")) => {
+                s(404, "404 page not found")
+            }
+            (XuiLegacy, "POST", "xui/inbound/list") => s(
+                200,
+                r#"{"success":true,"msg":"","obj":[{"id":1,"up":100,"down":900,"total":0,"remark":"r","enable":true,"expiryTime":0,"listen":"","port":443,"protocol":"vmess","settings":"{\"clients\":[{\"id\":\"synthetic\"}]}","streamSettings":"{}","tag":"inbound-443","sniffing":"{}"},{"id":2,"up":1,"down":2,"total":0,"enable":false,"port":80,"protocol":"vless"}]}"#,
+            ),
+            (XuiLegacy, "POST", "server/status") => s(
+                200,
+                r#"{"success":true,"msg":"","obj":{"cpu":7.5,"mem":{"current":256,"total":1024},"swap":{"current":0,"total":0},"disk":{"current":1,"total":2},"xray":{"state":"running","errorMsg":"","version":"1.4.2"},"uptime":99,"loads":[0.1,0.2,0.3],"tcpCount":3,"udpCount":1,"netIO":{"up":1,"down":2},"netTraffic":{"sent":3,"recv":4}}}"#,
+            ),
+            (Rebecca, "POST", "api/admin/token") if form_ok => Some((
+                200,
+                String::new(),
+                format!(r#"{{"access_token":"{tok}","token_type":"bearer"}}"#),
+            )),
+            (Rebecca, "POST", "api/admin/token") => {
+                s(401, r#"{"detail":"Incorrect username or password"}"#)
+            }
+            (Rebecca, _, _) if !bearer => s(401, r#"{"detail":"unauthorized"}"#),
+            (Rebecca, "GET", "api/system") => s(
+                200,
+                r#"{"version":"1.2.0","channel":"stable","cpu_cores":4,"cpu_threads":8,"cpu_usage":20.5,"total_user":30,"online_users":4,"online_users_usage":0,"users_active":25,"users_on_hold":1,"users_disabled":2,"users_expired":1,"users_limited":1,"incoming_bandwidth":10,"outgoing_bandwidth":20,"memory":{"current":300,"total":1200,"percent":25.0},"swap":{"current":0,"total":0,"percent":0},"disk":{"current":1,"total":2,"percent":50},"load_avg":[0.1],"uptime_seconds":100,"panel_uptime_seconds":50}"#,
+            ),
+            (Rebecca, "GET", "api/core") => s(
+                200,
+                r#"{"version":"25.3.6","started":true,"logs_websocket":"/api/core/logs"}"#,
+            ),
+            (Rebecca, "GET", "api/nodes") => s(
+                200,
+                r#"[{"id":1,"name":"a","status":"connected"},{"id":2,"name":"b","status":"connected"},{"id":3,"name":"c","status":"disabled"}]"#,
+            ),
+            (Pasarguard, "POST", "api/admin/token")
+                if form_ok && body.contains("grant_type=password") =>
+            {
+                Some((
+                    200,
+                    String::new(),
+                    format!(r#"{{"access_token":"{tok}","token_type":"bearer"}}"#),
+                ))
+            }
+            (Pasarguard, "POST", "api/admin/token") => {
+                s(401, r#"{"detail":"Incorrect username or password"}"#)
+            }
+            (Pasarguard, _, _) if !bearer => s(401, r#"{"detail":"Not authenticated"}"#),
+            (Pasarguard, "GET", "api/system") => s(
+                200,
+                r#"{"version":"1.9.0","uptime_seconds":500,"mem_total":2000,"mem_used":500,"disk_total":null,"disk_used":null,"cpu_cores":2,"cpu_usage":12.0,"total_user":40,"online_users":6,"active_users":30,"on_hold_users":3,"disabled_users":4,"expired_users":2,"limited_users":1,"incoming_bandwidth":1000,"outgoing_bandwidth":3000}"#,
+            ),
+            (Pasarguard, "GET", "api/nodes/simple") => s(
+                200,
+                r#"{"nodes":[{"id":1,"name":"x","status":"connected","core_config_id":1},{"id":2,"name":"y","status":"error","core_config_id":null}],"total":2}"#,
+            ),
+            (Pasarguard, "GET", "api/nodes") => s(500, "full node list must never be requested"),
+            (Marzneshin, "POST", "api/admins/token") if form_ok => Some((
+                200,
+                String::new(),
+                format!(r#"{{"access_token":"{tok}","is_sudo":false,"token_type":"bearer"}}"#),
+            )),
+            (Marzneshin, "POST", "api/admins/token") => {
+                s(401, r#"{"detail":"Incorrect username or password"}"#)
+            }
+            (Marzneshin, _, _) if !bearer => s(401, r#"{"detail":"Not authenticated"}"#),
+            (Marzneshin, "GET", "api/system/stats/users") => s(
+                200,
+                r#"{"total":12,"active":9,"on_hold":1,"expired":1,"limited":1,"online":2}"#,
+            ),
+            (Marzneshin, "GET", "api/system/stats/nodes") => {
+                s(403, r#"{"detail":"Access denied"}"#)
+            }
+            (Remnawave, _, _) if header("authorization").as_deref() != Some("Bearer rw-token") => {
+                s(401, r#"{"message":"Unauthorized","statusCode":401}"#)
+            }
+            (Remnawave, "GET", "api/system/stats") => s(
+                200,
+                r#"{"response":{"cpu":{"cores":4},"memory":{"total":8000,"free":6000,"used":2000},"uptime":100,"timestamp":1,"users":{"statusCounts":{"ACTIVE":70,"DISABLED":5,"LIMITED":3,"EXPIRED":2},"totalUsers":80},"onlineStats":{"lastDay":40,"lastWeek":60,"neverOnline":5,"onlineNow":11},"nodes":{"totalOnline":2,"totalBytesLifetime":"123"}}}"#,
+            ),
+            (Remnawave, "GET", "api/nodes") => s(
+                200,
+                r#"{"response":[{"uuid":"u1","name":"a","address":"10.0.0.1","isConnected":true,"isDisabled":false},{"uuid":"u2","name":"b","address":"10.0.0.2","isConnected":false,"isDisabled":true}]}"#,
+            ),
+            (Hiddify, _, _) if header("hiddify-api-key").as_deref() != Some("hd-key") => {
+                s(401, r#"{"message":"Unauthorized"}"#)
+            }
+            (Hiddify, "GET", "api/v2/admin/server_status/") => s(
+                200,
+                r#"{"stats":{"system":{"cpu_percent":9.5,"ram_used":1.0,"ram_total":4.0,"disk_used":1,"disk_total":2},"top5":{}},"usage_history":{"today":{"usage":1,"online":3},"h24":{"usage":0,"online":5},"m5":{"usage":0,"online":2},"yesterday":{"usage":1,"online":1},"last_30_days":{"usage":9,"online":7},"total":{"usage":99,"online":8,"users":15}}}"#,
+            ),
+            (SUi, "GET", "apiv2/status?r=cpu,mem,sbd")
+                if header("token").as_deref() == Some("sui-token") =>
+            {
+                s(
+                    200,
+                    r#"{"success":true,"msg":"","obj":{"cpu":4.25,"mem":{"current":100,"total":400},"sbd":{"running":true,"stats":{"NumGoroutine":9,"Alloc":1,"Uptime":5}}}}"#,
+                )
+            }
+            (SUi, "GET", "apiv2/onlines") if header("token").as_deref() == Some("sui-token") => s(
+                200,
+                r#"{"success":true,"msg":"","obj":{"inbound":["in-1"],"user":["u1","u2","u3"],"outbound":["direct"]}}"#,
+            ),
+            (SUi, _, _) => s(200, r#"{"success":false,"msg":"invalid token","obj":null}"#),
+            (HUi, "POST", "hui/auth/login")
+                if body.contains("\"username\":\"admin\"")
+                    && body.contains(&format!(
+                        "\"pass\":{}",
+                        serde_json::Value::from(pw.as_str())
+                    )) =>
+            {
+                Some((
+                    200,
+                    String::new(),
+                    format!(
+                        r#"{{"code":20000,"type":"ok","message":"","data":{{"tokenType":"Bearer","accessToken":"{tok}"}}}}"#
+                    ),
+                ))
+            }
+            (HUi, "POST", "hui/auth/login") => s(
+                200,
+                r#"{"code":50001,"type":"no","message":"account not exist","data":null}"#,
+            ),
+            (HUi, _, _) if !bearer => s(
+                200,
+                r#"{"code":50401,"type":"no","message":"unauthorized","data":null}"#,
+            ),
+            (HUi, "GET", "hui/monitor/monitorSystem") => s(
+                200,
+                r#"{"code":20000,"type":"ok","message":"","data":{"huiVersion":"v0.0.40","cpuPercent":3.5,"memPercent":41.0,"diskPercent":20.0}}"#,
+            ),
+            (HUi, "GET", "hui/monitor/monitorHysteria2") => s(
+                200,
+                r#"{"code":20000,"type":"ok","message":"","data":{"userTotal":5,"deviceTotal":7,"version":"v2.6.1","running":true}}"#,
+            ),
+            _ => s(404, r#"{"detail":"Not Found"}"#),
+        }
+    }
+
     fn token(&self) -> String {
         format!("gen{}", self.generation.load(Ordering::SeqCst))
     }
@@ -176,7 +364,26 @@ impl Fake {
         body: &str,
         cookie: Option<String>,
         auth: Option<String>,
+        apikey: Option<String>,
     ) -> (u16, String, String) {
+        // Alireza X-UI: the same model under its own documented routes; the
+        // 3X-UI routes must NOT exist there.
+        let mut flavor = self.flavor;
+        let mapped;
+        let path = if flavor == Flavor::Alireza {
+            flavor = Flavor::Xui2;
+            let rel = path.strip_prefix(self.base).unwrap_or("");
+            mapped = match rel {
+                "xui/API/inbounds/" => format!("{}panel/api/inbounds/list", self.base),
+                "xui/API/inbounds/onlines" => format!("{}panel/api/inbounds/onlines", self.base),
+                "xui/API/server/status" => format!("{}panel/api/server/status", self.base),
+                "login" => format!("{}login", self.base),
+                _ => "/nowhere".into(),
+            };
+            mapped.as_str()
+        } else {
+            path
+        };
         let Some(rel) = path.strip_prefix(self.base) else {
             return (404, String::new(), "404 page not found".into());
         };
@@ -187,7 +394,18 @@ impl Fake {
         let authed = cookie.as_deref() == Some(&format!("3x-ui={}", self.token()))
             || auth.as_deref() == Some(&format!("Bearer {}", self.token()))
             || auth.as_deref() == Some("Bearer api-token-v3");
-        match (self.flavor, method, rel) {
+        match (flavor, method, rel) {
+            (Flavor::Generic, "GET", "api/v2/stats") if apikey.as_deref() == Some("gen-key") => (
+                200,
+                String::new(),
+                if lock(&self.password).as_str() == "drift" {
+                    r#"{"data":{"users":{"total":"ten"}}}"#.into()
+                } else {
+                    r#"{"data":{"users":{"total":10,"active":7,"online":3,"expired":null}},"traffic":{"up":5,"down":6},"version":"9.1"}"#.into()
+                },
+            ),
+            (Flavor::Generic, "GET", "api/v2/nodes") if apikey.as_deref() == Some("gen-key") => (200, String::new(), r#"{"count":4,"up":3.0}"#.into()),
+            (Flavor::Generic, _, _) => (401, String::new(), r#"{"error":"unauthorized"}"#.into()),
             (Flavor::Redirect, _, _) => (302, "Location: https://elsewhere.example/\r\n".into(), String::new()),
             (Flavor::Xui2 | Flavor::Xui3, "POST", "login") => {
                 if pw_ok {
@@ -249,7 +467,16 @@ async fn xui_2x_password_flow_reads_distinct_counts() {
     let p = start(Flavor::Xui2, "/hidden/base/").await;
     let origin = Origin::parse(&p.url).unwrap();
     let mut s = Session::default();
-    let o = read(PanelKind::ThreeXui, &origin, Some(&p.ca_pem), &pw(), &mut s).await;
+    let o = read(
+        PanelKind::ThreeXui,
+        &origin,
+        Some(&p.ca_pem),
+        &pw(),
+        &mut s,
+        None,
+        &lo(),
+    )
+    .await;
     let snap = o.result.as_ref().expect("read");
     // active1 (deduplicated across inbounds), delayed1 -> active; off1
     // disabled; old1 expired; full1 limited.
@@ -301,7 +528,16 @@ async fn xui_2x_password_flow_reads_distinct_counts() {
     );
 
     // The session is reused on the next read: no second login.
-    let o = read(PanelKind::ThreeXui, &origin, Some(&p.ca_pem), &pw(), &mut s).await;
+    let o = read(
+        PanelKind::ThreeXui,
+        &origin,
+        Some(&p.ca_pem),
+        &pw(),
+        &mut s,
+        None,
+        &lo(),
+    )
+    .await;
     assert!(o.result.is_ok());
     assert!(!ops(&o).iter().any(|x| x.starts_with("POST login")));
 }
@@ -312,13 +548,30 @@ async fn xui_session_expiry_logs_in_once_and_never_loops() {
     let origin = Origin::parse(&p.url).unwrap();
     let mut s = Session::default();
     assert!(
-        read(PanelKind::ThreeXui, &origin, Some(&p.ca_pem), &pw(), &mut s)
-            .await
-            .result
-            .is_ok()
+        read(
+            PanelKind::ThreeXui,
+            &origin,
+            Some(&p.ca_pem),
+            &pw(),
+            &mut s,
+            None,
+            &lo()
+        )
+        .await
+        .result
+        .is_ok()
     );
     p.fake.generation.fetch_add(1, Ordering::SeqCst); // panel restarted
-    let o = read(PanelKind::ThreeXui, &origin, Some(&p.ca_pem), &pw(), &mut s).await;
+    let o = read(
+        PanelKind::ThreeXui,
+        &origin,
+        Some(&p.ca_pem),
+        &pw(),
+        &mut s,
+        None,
+        &lo(),
+    )
+    .await;
     assert!(o.result.is_ok());
     assert_eq!(
         &ops(&o)[..3],
@@ -331,7 +584,16 @@ async fn xui_session_expiry_logs_in_once_and_never_loops() {
     // Password changed upstream: one failed re-login, then stop.
     p.fake.generation.fetch_add(1, Ordering::SeqCst);
     *lock(&p.fake.password) = "rotated".into();
-    let o = read(PanelKind::ThreeXui, &origin, Some(&p.ca_pem), &pw(), &mut s).await;
+    let o = read(
+        PanelKind::ThreeXui,
+        &origin,
+        Some(&p.ca_pem),
+        &pw(),
+        &mut s,
+        None,
+        &lo(),
+    )
+    .await;
     assert_eq!(o.result.as_ref().unwrap_err(), &PanelError::BadCredentials);
     assert_eq!(
         ops(&o),
@@ -351,6 +613,8 @@ async fn xui_v3_token_flow_marks_missing_fields_unavailable() {
         Some(&p.ca_pem),
         &creds,
         &mut s,
+        None,
+        &lo(),
     )
     .await;
     let snap = o.result.as_ref().expect("read");
@@ -367,6 +631,8 @@ async fn xui_v3_token_flow_marks_missing_fields_unavailable() {
         Some(&p.ca_pem),
         &bad,
         &mut Session::default(),
+        None,
+        &lo(),
     )
     .await;
     assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
@@ -387,6 +653,8 @@ async fn failures_are_classified() {
         Some(&p.ca_pem),
         &wrong,
         &mut Session::default(),
+        None,
+        &lo(),
     )
     .await;
     assert_eq!(o.result.clone().unwrap_err(), PanelError::BadCredentials);
@@ -399,6 +667,8 @@ async fn failures_are_classified() {
         Some(&p.ca_pem),
         &pw(),
         &mut Session::default(),
+        None,
+        &lo(),
     )
     .await;
     assert_eq!(o.result.unwrap_err().kind(), "unsupported_version");
@@ -409,6 +679,8 @@ async fn failures_are_classified() {
         None,
         &pw(),
         &mut Session::default(),
+        None,
+        &lo(),
     )
     .await;
     assert_eq!(
@@ -423,6 +695,8 @@ async fn failures_are_classified() {
         Some(&r.ca_pem),
         &pw(),
         &mut Session::default(),
+        None,
+        &lo(),
     )
     .await;
     assert_eq!(o.result.unwrap_err(), PanelError::Redirect);
@@ -434,6 +708,8 @@ async fn failures_are_classified() {
         Some(&p.ca_pem),
         &pw(),
         &mut Session::default(),
+        None,
+        &lo(),
     )
     .await;
     assert_eq!(o.result.unwrap_err().kind(), "unsupported_version");
@@ -449,6 +725,8 @@ async fn marzban_new_and_old_releases() {
         Some(&p.ca_pem),
         &pw(),
         &mut Session::default(),
+        None,
+        &lo(),
     )
     .await;
     let snap = o.result.as_ref().expect("read");
@@ -490,6 +768,8 @@ async fn marzban_new_and_old_releases() {
         Some(&p.ca_pem),
         &pw(),
         &mut Session::default(),
+        None,
+        &lo(),
     )
     .await;
     let snap = o.result.as_ref().expect("read");
@@ -508,6 +788,8 @@ async fn marzban_new_and_old_releases() {
         Some(&p.ca_pem),
         &Credentials::Token(SecretString::new("stale")),
         &mut Session::default(),
+        None,
+        &lo(),
     )
     .await;
     assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
@@ -566,6 +848,7 @@ async fn store_seals_credentials_and_removal_deletes_them() {
         ca_pem: None,
         interval_s: 60,
         creds: pw(),
+        spec: None,
     };
     let origin = np.validate().unwrap();
     let id = add(
@@ -635,10 +918,17 @@ async fn one_hanging_panel_does_not_delay_another() {
             ca_pem: Some(r.ca_pem.clone()),
             interval_s: 60,
             creds: pw(),
+            spec: None,
         };
         let o = np.validate().unwrap();
         add(&mut lock(&db), &key, &np, &o, None, UnixMillis(1)).unwrap();
     }
+    crate::settings::put(
+        lock(&db).connection(),
+        crate::subs::SETTING_ALLOW_PRIVATE,
+        &lo(),
+    )
+    .unwrap();
     let runner = PanelRunner::new(db.clone(), key, tokio_util::sync::CancellationToken::new());
     runner.clone().dispatch().await.unwrap();
     let t0 = Instant::now();
@@ -706,4 +996,465 @@ fn catalog_has_thirteen_rows_with_status() {
             .iter()
             .all(|c| !c.evidence.to_ascii_lowercase().contains("live-verified"))
     );
+}
+
+const SPEC: &str = r#"{
+  "auth": {"kind": "header", "name": "X-Api-Key"},
+  "reads": ["api/v2/stats", "api/v2/nodes"],
+  "fields": {
+    "total": {"read": 0, "pointer": "/data/users/total"},
+    "active": {"read": 0, "pointer": "/data/users/active"},
+    "online": {"read": 0, "pointer": "/data/users/online"},
+    "expired": {"read": 0, "pointer": "/data/users/expired"},
+    "up_bytes": {"read": 0, "pointer": "/traffic/up"},
+    "down_bytes": {"read": 0, "pointer": "/traffic/down"},
+    "version": {"read": 0, "pointer": "/version"},
+    "nodes_total": {"read": 1, "pointer": "/count"},
+    "nodes_connected": {"read": 1, "pointer": "/up"}
+  },
+  "online_window": "connections in the last 60 s"
+}"#;
+
+#[tokio::test]
+async fn generic_adapter_maps_typed_fields_read_only() {
+    let p = start(Flavor::Generic, "/x/").await;
+    let origin = Origin::parse(&p.url).unwrap();
+    let spec = generic::Spec::parse(SPEC).unwrap();
+    let key = Credentials::Token(SecretString::new("gen-key"));
+    let o = read(
+        PanelKind::Generic,
+        &origin,
+        Some(&p.ca_pem),
+        &key,
+        &mut Session::default(),
+        Some(&spec),
+        &lo(),
+    )
+    .await;
+    let s = o.result.as_ref().expect("read");
+    assert_eq!(
+        (s.users.total, s.users.active, s.users.online),
+        (Some(10), Some(7), Some(3))
+    );
+    assert_eq!(
+        s.users.expired, None,
+        "null upstream is unavailable, never zero"
+    );
+    assert_eq!(s.users.disabled, None);
+    assert!(
+        s.unavailable
+            .iter()
+            .any(|u| u == "expired: not present in the response")
+    );
+    assert!(s.unavailable.iter().any(|u| u == "disabled: not mapped"));
+    assert_eq!(
+        s.traffic.as_ref().map(|t| (t.up_bytes, t.down_bytes)),
+        Some((5, 6))
+    );
+    assert_eq!(
+        s.nodes,
+        Some(Nodes {
+            total: 4,
+            connected: 3
+        })
+    );
+    assert_eq!(s.version.as_deref(), Some("9.1"));
+    assert_eq!(
+        s.online_window.as_deref(),
+        Some("connections in the last 60 s")
+    );
+    assert_eq!(ops(&o), ["GET api/v2/stats 200", "GET api/v2/nodes 200"]);
+    // The key went only in the named header.
+    assert!(
+        lock(&p.fake.seen)
+            .iter()
+            .all(|(m, path, _)| m == "GET" && path.starts_with("/x/api/v2/"))
+    );
+    // Wrong key: bad credentials, one request.
+    let o = read(
+        PanelKind::Generic,
+        &origin,
+        Some(&p.ca_pem),
+        &Credentials::Token(SecretString::new("nope")),
+        &mut Session::default(),
+        Some(&spec),
+        &lo(),
+    )
+    .await;
+    assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
+    // A string where a number is mapped: schema drift, not zero.
+    *lock(&p.fake.password) = "drift".into();
+    let o = read(
+        PanelKind::Generic,
+        &origin,
+        Some(&p.ca_pem),
+        &key,
+        &mut Session::default(),
+        Some(&spec),
+        &lo(),
+    )
+    .await;
+    assert_eq!(o.result.unwrap_err().kind(), "schema_drift");
+    // Only mapped GET paths can be sent.
+    let mut c = http::Client::new(origin.clone(), Some(&p.ca_pem), &[]).unwrap();
+    c.get_paths = spec.reads.clone();
+    for (m, path) in [
+        ("POST", "api/v2/stats"),
+        ("GET", "api/v2/users"),
+        ("DELETE", "api/v2/nodes"),
+    ] {
+        assert_eq!(
+            c.send(m, path, http::Body::Empty)
+                .await
+                .err()
+                .unwrap()
+                .kind(),
+            "refused",
+            "{m} {path}"
+        );
+    }
+}
+
+#[test]
+fn generic_mapping_validation() {
+    let ok = generic::Spec::parse(SPEC).unwrap();
+    assert_eq!(ok.reads.len(), 2);
+    let bad = |m: &str| {
+        generic::Spec::parse(&SPEC.replace("\"api/v2/nodes\"", m))
+            .unwrap_err()
+            .to_string()
+    };
+    for p in [
+        "\"/abs\"",
+        "\"../x\"",
+        "\"https://evil.example/x\"",
+        "\"a b\"",
+        "\"a//b\"",
+    ] {
+        assert!(bad(p).contains("read path"), "{p}");
+    }
+    let hdr = |h: &str| generic::Spec::parse(&SPEC.replace("X-Api-Key", h)).is_err();
+    for h in ["Cookie", "Host", "Authorization", "X Bad", ""] {
+        assert!(hdr(h), "{h}");
+    }
+    assert!(
+        generic::Spec::parse(&SPEC.replace("\"total\": {", "\"password\": {")).is_err(),
+        "unknown field"
+    );
+    assert!(
+        generic::Spec::parse(&SPEC.replace("\"read\": 1", "\"read\": 9")).is_err(),
+        "bad read index"
+    );
+    assert!(
+        generic::Spec::parse(
+            &SPEC.replace("\"online_window\"", "\"script\": \"x\", \"online_window\"")
+        )
+        .is_err(),
+        "unknown keys refused"
+    );
+    let np = NewPanel {
+        kind: PanelKind::Generic,
+        name: "G".into(),
+        url: "https://g.example/".into(),
+        ca_pem: None,
+        interval_s: 60,
+        creds: Credentials::Token(SecretString::new("k")),
+        spec: None,
+    };
+    assert!(np.validate().is_err(), "generic needs a mapping");
+}
+
+#[tokio::test]
+async fn alireza_xui_uses_its_own_routes() {
+    let p = start(Flavor::Alireza, "/a/").await;
+    let origin = Origin::parse(&p.url).unwrap();
+    let o = read(
+        PanelKind::AlirezaXui,
+        &origin,
+        Some(&p.ca_pem),
+        &pw(),
+        &mut Session::default(),
+        None,
+        &lo(),
+    )
+    .await;
+    let s = o.result.as_ref().expect("read");
+    assert_eq!((s.users.total, s.users.online), (Some(5), Some(2)));
+    assert_eq!(
+        s.online_window.as_deref(),
+        Some("connected now (Alireza X-UI online list)")
+    );
+    assert_eq!(
+        ops(&o),
+        [
+            "POST login 200",
+            "GET xui/API/inbounds/ 200",
+            "POST xui/API/inbounds/onlines 200",
+            "GET xui/API/server/status 200"
+        ]
+    );
+    // The 3X-UI adapter is not certified for this fork: its routes do not exist.
+    let o = read(
+        PanelKind::ThreeXui,
+        &origin,
+        Some(&p.ca_pem),
+        &pw(),
+        &mut Session::default(),
+        None,
+        &lo(),
+    )
+    .await;
+    assert!(o.result.is_err());
+}
+
+fn lo() -> Vec<ipnet::IpNet> {
+    vec!["127.0.0.0/8".parse().unwrap()]
+}
+
+#[tokio::test]
+async fn loopback_panels_need_owner_approval() {
+    let p = start(Flavor::Xui2, "/").await;
+    let o = read(
+        PanelKind::ThreeXui,
+        &Origin::parse(&p.url).unwrap(),
+        Some(&p.ca_pem),
+        &pw(),
+        &mut Session::default(),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(o.result.unwrap_err().kind(), "refused");
+    assert!(lock(&p.fake.seen).is_empty(), "nothing was sent");
+}
+
+async fn read_kind(kind: PanelKind, flavor: Flavor, creds: Credentials) -> ReadOutcome {
+    let p = start(flavor, "/p/").await;
+    read(
+        kind,
+        &Origin::parse(&p.url).unwrap(),
+        Some(&p.ca_pem),
+        &creds,
+        &mut Session::default(),
+        None,
+        &lo(),
+    )
+    .await
+}
+
+fn tok(t: &str) -> Credentials {
+    Credentials::Token(SecretString::new(t))
+}
+
+fn wrong_pw() -> Credentials {
+    Credentials::Password {
+        username: "admin".into(),
+        password: SecretString::new("wrong"),
+    }
+}
+
+#[tokio::test]
+async fn legacy_xui_reports_inbound_traffic_not_users() {
+    let o = read_kind(PanelKind::XuiLegacy, Flavor::XuiLegacy, pw()).await;
+    let s = o.result.as_ref().expect("read");
+    assert_eq!(s.users, Users::default(), "inbounds are not users");
+    let t = s.traffic.as_ref().unwrap();
+    assert_eq!((t.up_bytes, t.down_bytes), (101, 902));
+    assert_eq!(s.core_running, Some(true));
+    assert_eq!(s.remote_host.as_ref().unwrap().mem_pct, Some(25.0));
+    assert_eq!(
+        ops(&o),
+        [
+            "POST login 200",
+            "POST xui/inbound/list 200",
+            "POST server/status 200"
+        ]
+    );
+    let o = read_kind(PanelKind::XuiLegacy, Flavor::XuiLegacy, wrong_pw()).await;
+    assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
+}
+
+#[tokio::test]
+async fn rebecca_uses_the_marzban_compatible_contract() {
+    let o = read_kind(PanelKind::Rebecca, Flavor::Rebecca, pw()).await;
+    let s = o.result.as_ref().expect("read");
+    assert_eq!(
+        s.users,
+        Users {
+            total: Some(30),
+            active: Some(25),
+            disabled: Some(2),
+            expired: Some(1),
+            limited: Some(1),
+            on_hold: Some(1),
+            online: Some(4)
+        }
+    );
+    assert_eq!(
+        s.remote_host.as_ref().unwrap().mem_pct,
+        Some(25.0),
+        "memory object"
+    );
+    assert_eq!(
+        s.nodes,
+        Some(Nodes {
+            total: 3,
+            connected: 2
+        })
+    );
+    assert!(s.online_window.as_deref().unwrap().contains("Rebecca"));
+    let o = read_kind(PanelKind::Rebecca, Flavor::Rebecca, wrong_pw()).await;
+    assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
+}
+
+#[tokio::test]
+async fn pasarguard_reads_system_and_simple_nodes_only() {
+    let o = read_kind(PanelKind::Pasarguard, Flavor::Pasarguard, pw()).await;
+    let s = o.result.as_ref().expect("read");
+    assert_eq!(
+        s.users,
+        Users {
+            total: Some(40),
+            active: Some(30),
+            disabled: Some(4),
+            expired: Some(2),
+            limited: Some(1),
+            on_hold: Some(3),
+            online: Some(6)
+        }
+    );
+    assert_eq!(
+        s.nodes,
+        Some(Nodes {
+            total: 2,
+            connected: 1
+        })
+    );
+    let t = s.traffic.as_ref().unwrap();
+    assert_eq!((t.up_bytes, t.down_bytes), (1000, 3000));
+    assert_eq!(
+        ops(&o),
+        [
+            "POST api/admin/token 200",
+            "GET api/system 200",
+            "GET api/nodes/simple 200"
+        ]
+    );
+    assert!(s.online_window.as_deref().unwrap().contains("2 minutes"));
+    let o = read_kind(PanelKind::Pasarguard, Flavor::Pasarguard, tok("stale")).await;
+    assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
+}
+
+#[tokio::test]
+async fn marzneshin_counts_and_sudo_only_nodes() {
+    let o = read_kind(PanelKind::Marzneshin, Flavor::Marzneshin, pw()).await;
+    let s = o.result.as_ref().expect("read");
+    assert_eq!(s.users.total, Some(12));
+    assert_eq!(s.users.online, Some(2));
+    assert_eq!(s.users.disabled, None, "never zero for a missing field");
+    assert!(s.nodes.is_none());
+    assert!(s.unavailable.iter().any(|u| u.contains("sudo admin")));
+    assert_eq!(
+        ops(&o),
+        [
+            "POST api/admins/token 200",
+            "GET api/system/stats/users 200",
+            "GET api/system/stats/nodes 403"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn remnawave_hiddify_sui_token_adapters() {
+    let o = read_kind(PanelKind::Remnawave, Flavor::Remnawave, tok("rw-token")).await;
+    let s = o.result.as_ref().expect("remnawave");
+    assert_eq!(
+        s.users,
+        Users {
+            total: Some(80),
+            active: Some(70),
+            disabled: Some(5),
+            expired: Some(2),
+            limited: Some(3),
+            on_hold: None,
+            online: Some(11)
+        }
+    );
+    assert_eq!(
+        s.nodes,
+        Some(Nodes {
+            total: 2,
+            connected: 1
+        })
+    );
+    assert_eq!(s.remote_host.as_ref().unwrap().mem_pct, Some(25.0));
+    let o = read_kind(PanelKind::Remnawave, Flavor::Remnawave, tok("bad")).await;
+    assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
+    let o = read_kind(PanelKind::Remnawave, Flavor::Remnawave, pw()).await;
+    assert_eq!(o.result.unwrap_err().kind(), "invalid_url", "token only");
+
+    let o = read_kind(PanelKind::Hiddify, Flavor::Hiddify, tok("hd-key")).await;
+    let s = o.result.as_ref().expect("hiddify");
+    assert_eq!(
+        (s.users.total, s.users.online, s.users.active),
+        (Some(15), Some(2), None)
+    );
+    assert_eq!(s.remote_host.as_ref().unwrap().mem_pct, Some(25.0));
+    let o = read_kind(PanelKind::Hiddify, Flavor::Hiddify, tok("nope")).await;
+    assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
+
+    let o = read_kind(PanelKind::SUi, Flavor::SUi, tok("sui-token")).await;
+    let s = o.result.as_ref().expect("s-ui");
+    assert_eq!((s.users.online, s.users.total), (Some(3), None));
+    assert_eq!(s.core_running, Some(true));
+    assert_eq!(
+        ops(&o),
+        [
+            "GET apiv2/status?r=cpu,mem,sbd 200",
+            "GET apiv2/onlines 200"
+        ]
+    );
+    let o = read_kind(PanelKind::SUi, Flavor::SUi, tok("deleted")).await;
+    assert_eq!(
+        o.result.unwrap_err(),
+        PanelError::BadCredentials,
+        "200 with success=false"
+    );
+}
+
+#[tokio::test]
+async fn hui_envelope_codes_and_json_sign_in() {
+    let o = read_kind(PanelKind::HUi, Flavor::HUi, pw()).await;
+    let s = o.result.as_ref().expect("read");
+    assert_eq!(s.users.online, Some(5));
+    assert_eq!(s.version.as_deref(), Some("v0.0.40"));
+    assert_eq!(
+        (s.core_running, s.core_version.as_deref()),
+        (Some(true), Some("v2.6.1"))
+    );
+    assert_eq!(s.remote_host.as_ref().unwrap().mem_pct, Some(41.0));
+    let o = read_kind(PanelKind::HUi, Flavor::HUi, wrong_pw()).await;
+    assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
+    // A stale pasted token: HTTP 200 with code 50401 is not a success.
+    let o = read_kind(PanelKind::HUi, Flavor::HUi, tok("stale")).await;
+    assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
+}
+
+#[test]
+fn every_kind_round_trips_and_declares_operations() {
+    for k in KINDS {
+        assert_eq!(PanelKind::parse(k.as_str()), Some(*k));
+        assert!(!k.auth_modes().is_empty());
+        assert!(*k == PanelKind::Generic || !k.allowed().is_empty());
+        // Writes are limited to sign-in and documented read-only POSTs.
+        for a in k.allowed() {
+            assert!(a.method == "GET" || a.method == "POST", "{k:?} {a:?}");
+        }
+    }
+    let covered: Vec<_> = CATALOG
+        .iter()
+        .filter(|c| c.kind.is_some())
+        .map(|c| c.id)
+        .collect();
+    assert_eq!(covered.len(), 13, "{covered:?}");
 }

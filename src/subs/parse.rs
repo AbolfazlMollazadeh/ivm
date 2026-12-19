@@ -201,15 +201,15 @@ pub fn parse_feed(body: &[u8]) -> Result<Parsed, FeedError> {
     if trimmed.is_empty() {
         return Err(FeedError::Empty);
     }
-    if trimmed.starts_with('{') || trimmed.starts_with('[') {
-        return Err(FeedError::UnsupportedFormat(
-            "JSON client configuration (use a share-link subscription)",
-        ));
-    }
-    if trimmed.starts_with("proxies:") || trimmed.contains("\nproxies:") {
-        return Err(FeedError::UnsupportedFormat(
-            "Clash YAML (use a share-link subscription)",
-        ));
+    if let Some(conv) = super::formats::convert(trimmed) {
+        let conv = conv.map_err(FeedError::UnsupportedFormat)?;
+        return finish(
+            conv.format,
+            conv.records
+                .into_iter()
+                .enumerate()
+                .map(|(i, r)| (i + 1, r)),
+        );
     }
     let (lines, format) = if trimmed.contains("://") {
         (trimmed.to_string(), "plain")
@@ -222,22 +222,31 @@ pub fn parse_feed(body: &[u8]) -> Result<Parsed, FeedError> {
             None => return Err(FeedError::Empty),
         }
     };
+    let records = lines
+        .lines()
+        .enumerate()
+        .map(|(i, l)| (i + 1, l.trim()))
+        .filter(|(_, l)| !(l.is_empty() || l.starts_with('#') || l.starts_with("//")))
+        .map(|(i, l)| (i, Ok(l.to_string())));
+    finish(format, records)
+}
+
+/// Validate records (share URIs, or reasons they could not be expressed)
+/// with the one strict parser, dropping duplicates.
+fn finish(
+    format: &'static str,
+    records: impl Iterator<Item = (usize, Result<String, String>)>,
+) -> Result<Parsed, FeedError> {
     let mut out = Parsed {
         format,
         ..Parsed::default()
     };
     let mut seen = std::collections::HashSet::new();
-    let mut records = 0usize;
-    for (i, line) in lines.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
-            continue;
-        }
-        records += 1;
-        if records > MAX_RECORDS {
+    for (n, (line, rec)) in records.enumerate() {
+        if n >= MAX_RECORDS {
             return Err(FeedError::TooManyRecords);
         }
-        match parse_uri(line) {
+        match rec.and_then(|u| parse_uri(&u)) {
             Ok(c) => {
                 if seen.insert(c.identity()) {
                     out.configs.push(c);
@@ -245,10 +254,7 @@ pub fn parse_feed(body: &[u8]) -> Result<Parsed, FeedError> {
                     out.duplicates += 1;
                 }
             }
-            Err(reason) => out.issues.push(ParseIssue {
-                line: i + 1,
-                reason,
-            }),
+            Err(reason) => out.issues.push(ParseIssue { line, reason }),
         }
     }
     if out.configs.is_empty() {
@@ -774,10 +780,11 @@ mod tests {
             parse_feed(b"{\"outbounds\":[]}"),
             Err(FeedError::UnsupportedFormat(_))
         ));
-        assert!(matches!(
-            parse_feed(b"port: 7890\nproxies:\n  - name: a"),
-            Err(FeedError::UnsupportedFormat(_))
-        ));
+        // Clash YAML is read now; a proxy without a type yields no config.
+        assert_eq!(
+            parse_feed(b"port: 7890\nproxies:\n  - name: a").unwrap_err(),
+            FeedError::Empty
+        );
         assert_eq!(
             parse_feed(&vec![b'a'; MAX_FEED_BYTES + 1]).unwrap_err(),
             FeedError::TooLarge

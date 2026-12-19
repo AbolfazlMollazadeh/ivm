@@ -1,0 +1,42 @@
+# cargo-deny policy (Phase 8 dependency review). Run: cargo deny check
+[graph]
+all-features = false
+
+[advisories]
+# CI fetches the database; local runs may use --offline with db-path.
+# Unmaintained crates are reviewed case by case; vulnerabilities fail.
+unmaintained = "workspace"
+yanked = "deny"
+# No ignores: every advisory must be fixed or analyzed here with an owner decision.
+ignore = [
+    # curve25519-dalek 4.1.3 (boringtun -> x25519-dalek; no 4.x fix exists,
+    # boringtun 0.7 requires ^4). Only the AVX-512 backend is affected and
+    # 4.x can select it only on nightly; IVM is built on stable and
+    # .cargo/config.toml forces the serial backend. Remove when boringtun
+    # moves to curve25519-dalek >= 5.1. See SECURITY-REVIEW.md finding 8.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend not compiled: stable toolchain and serial backend forced" },
+]
+
+[licenses]
+# IVM is AGPL-3.0-only; every dependency must be compatible with it.
+allow = [
+  "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause",
+  "ISC", "Unicode-3.0", "Unicode-DFS-2016", "Zlib", "MPL-2.0", "CC0-1.0", "0BSD",
+  "CDLA-Permissive-2.0", "AGPL-3.0-only", "BSL-1.0",
+]
+confidence-threshold = 0.9
+
+[[licenses.clarify]]
+# ring: ISC-style licenses for its own code plus OpenSSL/BoringSSL parts.
+crate = "ring"
+expression = "Apache-2.0 AND ISC"
+license-files = [{ path = "LICENSE", hash = 0xbd0eed23 }]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

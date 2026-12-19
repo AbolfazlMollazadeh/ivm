@@ -33,7 +33,7 @@ jobs:
           - { toolchain: stable, os: ubuntu-24.04 }
           - { toolchain: stable, os: ubuntu-22.04 }
           # Proposed minimum supported Rust (E01).
-          - { toolchain: "1.85.0", os: ubuntu-24.04 }
+          - { toolchain: "1.89.0", os: ubuntu-24.04 }
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal
@@ -57,13 +57,116 @@ jobs:
           sha256sum "$RUNNER_TEMP/engine/bin/shoes"
       - run: IVM_SHOES="$RUNNER_TEMP/engine/bin/shoes" cargo test --locked --lib proxytest -- --nocapture
 
+  wireguard-kernel:
+    name: WireGuard interop (Linux kernel peer)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: sudo apt-get update && sudo apt-get install -y wireguard-tools openssl
+      - name: Kernel WireGuard peer in a network namespace (synthetic keys)
+        run: |
+          set -eu
+          W="$RUNNER_TEMP/wg"; mkdir -p "$W"; cd "$W"
+          wg genkey > peer.key; wg pubkey < peer.key > peer.pub
+          wg genkey > ivm.key; wg pubkey < ivm.key > ivm.pub
+          wg genkey > other.key; wg pubkey < other.key > other.pub
+          sudo ip netns add wgpeer
+          sudo ip link add veth-h type veth peer name veth-p
+          sudo ip link set veth-p netns wgpeer
+          sudo ip addr add 10.200.0.1/30 dev veth-h && sudo ip link set veth-h up
+          sudo ip -n wgpeer addr add 10.200.0.2/30 dev veth-p
+          sudo ip -n wgpeer link set veth-p up && sudo ip -n wgpeer link set lo up
+          sudo ip -n wgpeer link add wg0 type wireguard
+          sudo ip netns exec wgpeer wg set wg0 listen-port 51820 private-key peer.key peer "$(cat ivm.pub)" allowed-ips 10.9.0.2/32
+          sudo ip -n wgpeer addr add 10.9.0.1/24 dev wg0 && sudo ip -n wgpeer link set wg0 up
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=ivm-ci-ca -keyout ca.key -out ca.pem -addext basicConstraints=critical,CA:TRUE
+          openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=10.9.0.1 -keyout s.key -out s.csr
+          printf 'subjectAltName=IP:10.9.0.1\nextendedKeyUsage=serverAuth\n' > ext
+          openssl x509 -req -in s.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile ext -out s.pem
+          sudo ip netns exec wgpeer python3 "$GITHUB_WORKSPACE/tests/support/wg-echo.py" 10.9.0.1 8443 s.pem s.key &
+          sleep 1
+          enc() { python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$1"; }
+          echo "IVM_WG_URI=wireguard://$(enc "$(cat ivm.key)")@10.200.0.2:51820?publickey=$(enc "$(cat peer.pub)")&address=10.9.0.2/32" >> "$GITHUB_ENV"
+          echo "IVM_WG_BAD_URI=wireguard://$(enc "$(cat ivm.key)")@10.200.0.2:51820?publickey=$(enc "$(cat other.pub)")&address=10.9.0.2/32" >> "$GITHUB_ENV"
+          echo "IVM_WG_DEST=https://10.9.0.1:8443/probe" >> "$GITHUB_ENV"
+          echo "IVM_WG_CA=$W/ca.pem" >> "$GITHUB_ENV"
+      - run: cargo test --locked --lib wireguard -- --include-ignored --nocapture
+
+  bootstrap-installer:
+    name: one-line installer acceptance (bash <(…), mock release server)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: pip install --break-system-packages ziglang && cargo install --locked cargo-zigbuild cargo-cyclonedx@0.5.10 && cargo install --locked cargo-about@0.9.3 --features cli
+      - run: bash -n install.sh && shellcheck install.sh packaging/*.sh tests/installer/run.sh
+      - name: Build a package signed with a throwaway test key
+        run: |
+          umask 077; openssl genpkey -algorithm ed25519 -out "$RUNNER_TEMP/test.key"
+          packaging/build-release.sh --target amd64 --out "$RUNNER_TEMP/rel" --sign-key "$RUNNER_TEMP/test.key"
+      - run: sudo -E tests/installer/run.sh "$RUNNER_TEMP/rel" "$RUNNER_TEMP/test.key"
+
+  arm64:
+    name: arm64 cross build (run under QEMU)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --target aarch64-unknown-linux-gnu && rustup default stable
+      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu qemu-user
+      - name: Build release for aarch64
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+        run: cargo build --release --locked --target aarch64-unknown-linux-gnu
+      - name: Run the arm64 binary under QEMU
+        run: |
+          B=target/aarch64-unknown-linux-gnu/release/ivm
+          file "$B" | grep -q 'ARM aarch64'
+          export QEMU_LD_PREFIX=/usr/aarch64-linux-gnu
+          qemu-aarch64 "$B" --version
+          qemu-aarch64 "$B" --config "$RUNNER_TEMP/c.toml" init --state-dir "$RUNNER_TEMP/s"
+          qemu-aarch64 "$B" --config "$RUNNER_TEMP/c.toml" collect-once
+          qemu-aarch64 "$B" --config "$RUNNER_TEMP/c.toml" backup create --out "$RUNNER_TEMP/b.ivmbak"
+          qemu-aarch64 "$B" --config "$RUNNER_TEMP/c.toml" backup verify "$RUNNER_TEMP/b.ivmbak"
+          sha256sum "$B"
+
+  debian:
+    name: Debian 12 compatibility (release binary from Ubuntu 22.04)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --release --locked
+      - name: Run in debian:12 and ubuntu:24.04 containers
+        run: |
+          for img in debian:12 ubuntu:24.04; do
+            docker run --rm -v "$PWD/target/release/ivm:/usr/local/bin/ivm:ro" "$img" sh -ec '
+              ivm --version
+              ivm --config /tmp/c.toml init --state-dir /tmp/s
+              ivm --config /tmp/c.toml collect-once
+              ivm --config /tmp/c.toml status || test $? -eq 4
+              ivm --config /tmp/c.toml backup create --out /tmp/b.ivmbak
+              ivm --config /tmp/c.toml backup verify /tmp/b.ivmbak
+              echo "$0 ok"' "$img"
+          done
+
+  supply-chain:
+    name: dependency review (cargo-deny)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories licenses sources bans
+
   release-build:
     name: release build (${{ matrix.toolchain }})
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix:
-        toolchain: [stable, "1.85.0"]
+        toolchain: [stable, "1.89.0"]
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal
@@ -114,8 +217,18 @@ jobs:
           ps -o user=,cmd= -C ivm | grep '^ivm '
           sleep 12 && sudo ivm status
           ! sudo ss -ltnp | grep -q '"ivm"'   # engine-only mode: no listener
-          sudo ./install.sh --trust-root DEV-TRUST-ROOT.pub | grep -q 'Existing installation'
+          # Capture first: grep -q would close the pipe and kill the installer mid-run.
+          sudo ./install.sh --trust-root DEV-TRUST-ROOT.pub > "$RUNNER_TEMP/reinstall.log" 2>&1
+          grep -q 'Existing installation' "$RUNNER_TEMP/reinstall.log" && grep -q 'Pre-upgrade backup' "$RUNNER_TEMP/reinstall.log"
           sudo systemctl restart ivm.service && sleep 3 && systemctl is-active ivm.service
+          # Pre-upgrade backup was taken and verifies; manual backup, restore, release list.
+          BK=$(sudo sh -c 'ls /var/lib/ivm/backups/pre-upgrade-*.ivmbak' | head -1) && test -n "$BK"
+          sudo ivm backup verify "$BK"
+          sudo ivm backup create --out /root/manual.ivmbak && sudo ivm backup verify /root/manual.ivmbak
+          ! sudo ivm backup restore /root/manual.ivmbak --yes   # refused while running
+          sudo systemctl stop ivm.service && sudo ivm backup restore /root/manual.ivmbak --yes
+          sudo systemctl start ivm.service && sleep 3 && systemctl is-active ivm.service && sudo ivm status
+          sudo ivm release list | grep -q current
           sudo /usr/local/lib/ivm/uninstall.sh && test -d /var/lib/ivm
           sudo ./uninstall.sh --purge && ! test -d /var/lib/ivm
       - name: Tampered package is refused

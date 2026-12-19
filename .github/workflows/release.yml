@@ -1,0 +1,54 @@
+name: release
+# Builds signed release artifacts for a version tag and attaches them to a
+# DRAFT GitHub release. Publishing the draft is a manual owner decision.
+# Needs the repository secret IVM_RELEASE_KEY (PEM Ed25519 private key);
+# without it the job fails before anything is uploaded.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04 # oldest supported GLIBC for the published binaries
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: rustup toolchain install 1.89.0 --profile minimal --target aarch64-unknown-linux-gnu && rustup default 1.89.0
+      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu qemu-user
+      - run: cargo install --locked cargo-cyclonedx --version 0.5.10 && cargo install --locked cargo-about --version 0.9.3 --features cli
+      - name: Tag matches Cargo.toml version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" = "${GITHUB_REF_NAME}"
+      - name: Build and sign
+        env:
+          IVM_RELEASE_KEY: ${{ secrets.IVM_RELEASE_KEY }}
+        run: |
+          set -eu
+          test -n "$IVM_RELEASE_KEY" || { echo "IVM_RELEASE_KEY secret is missing"; exit 1; }
+          umask 077; printf '%s\n' "$IVM_RELEASE_KEY" > "$RUNNER_TEMP/k.pem"
+          packaging/build-release.sh --target amd64 --target arm64 --sign-key "$RUNNER_TEMP/k.pem"
+          rm -f "$RUNNER_TEMP/k.pem"
+      - name: Verify artifacts
+        run: |
+          set -eu
+          cd dist/release
+          openssl pkeyutl -verify -rawin -pubin -inkey RELEASE-KEY.pub -in SHA256SUMS -sigfile SHA256SUMS.sig
+          sha256sum -c SHA256SUMS
+          for t in ivm-v*-linux-*.tar.gz; do d=${t%.tar.gz}; tar -xzf "$t";
+            openssl pkeyutl -verify -rawin -pubin -inkey RELEASE-KEY.pub -in "$d/SHA256SUMS" -sigfile "$d/SHA256SUMS.sig";
+            (cd "$d" && sha256sum --strict -c SHA256SUMS); done
+          ./ivm-v*-linux-amd64/ivm --version
+          QEMU_LD_PREFIX=/usr/aarch64-linux-gnu qemu-aarch64 ./ivm-v*-linux-arm64/ivm --version
+      - name: Draft release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist/release
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "IVM $GITHUB_REF_NAME" --notes-file ../../docs/RELEASE-NOTES-v1.0.0.md \
+            ivm-v*-linux-*.tar.gz SHA256SUMS SHA256SUMS.sig SBOM.json THIRD-PARTY-LICENSES.html RELEASE-KEY.pub

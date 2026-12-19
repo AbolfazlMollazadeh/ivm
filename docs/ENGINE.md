@@ -26,6 +26,18 @@ Isolation of each test worker:
   hard deadline, kill on drop.
 * orphan scan at start-up: leftover workers are killed and reported.
 
-Not covered yet: WireGuard (needs a userspace tunnel engine), Hysteria2
+WireGuard (F07): `src/proxytest/wg.rs`. boringtun performs the Noise IK
+handshake over a connected UDP socket to the policy-checked endpoint; the
+authenticated handshake response is stage 3. smoltcp runs a userspace TCP/IP
+stack on the interface address, so the HTTPS request (stage 4, nonce bound)
+can only travel inside the tunnel: there is no direct route to fall back to.
+No TUN device, no capabilities, no extra process. Limitations: the first
+IPv4 interface address is used; WARP `reserved` bytes are reported as
+unsupported; a destination host name is resolved locally (with the address
+policy) and the IP is reached through the tunnel. The controlled test uses a
+responder built from the same libraries (not independent); the CI job
+`wireguard-kernel` runs against a Linux kernel WireGuard peer.
+
+Not covered yet: Hysteria2
 obfuscation and certificate pinning, gRPC/HTTP-2/xHTTP transports. Each is
 reported as an explicit `unsupported` result, never as healthy.

@@ -194,12 +194,11 @@ impl Http01 {
             }
         }
         // IPv6 is optional (the host may have no IPv6 or a dual-stack socket).
-        if let Ok(l) = std::net::TcpListener::bind(SocketAddr::from(([0u16; 8], port))) {
-            if l.set_nonblocking(true).is_ok() {
-                if let Ok(l) = tokio::net::TcpListener::from_std(l) {
-                    listeners.push(l);
-                }
-            }
+        if let Ok(l) = std::net::TcpListener::bind(SocketAddr::from(([0u16; 8], port)))
+            && l.set_nonblocking(true).is_ok()
+            && let Ok(l) = tokio::net::TcpListener::from_std(l)
+        {
+            listeners.push(l);
         }
         let stop = tokio_util::sync::CancellationToken::new();
         let path = format!("/.well-known/acme-challenge/{token}");
@@ -270,14 +269,12 @@ async fn account(acme: &AcmeConfig, cfg: &Config, key: &MasterKey) -> Result<Acc
     let store = SecretStore { key };
     // The stored record names its directory; an account is reused only
     // with the same CA directory.
-    if let Ok(saved) = store.get(&db, ACCOUNT_SECRET) {
-        if let Ok(rec) = serde_json::from_str::<StoredAccount>(saved.expose()) {
-            if rec.directory_url == acme.directory_url {
-                if let Ok(a) = builder()?.from_credentials(rec.credentials).await {
-                    return Ok(a);
-                }
-            }
-        }
+    if let Ok(saved) = store.get(&db, ACCOUNT_SECRET)
+        && let Ok(rec) = serde_json::from_str::<StoredAccount>(saved.expose())
+        && rec.directory_url == acme.directory_url
+        && let Ok(a) = builder()?.from_credentials(rec.credentials).await
+    {
+        return Ok(a);
     }
     if !acme.agree_tos {
         return Err(AcmeError::TermsNotAccepted);
@@ -402,13 +399,13 @@ pub fn install(
     chain_pem: &str,
     key_pem: &SecretString,
 ) -> Result<CertSummary, AcmeError> {
-    let chain: Vec<_> = rustls_pemfile::certs(&mut chain_pem.as_bytes())
+    let chain: Vec<_> = crate::pem::certs(&mut chain_pem.as_bytes())
         .collect::<Result<_, _>>()
         .map_err(|e| tls::TlsError::Parse(e.to_string()))?;
     if chain.is_empty() {
         return Err(tls::TlsError::Parse("empty certificate chain".into()).into());
     }
-    let key = rustls_pemfile::private_key(&mut key_pem.expose().as_bytes())
+    let key = crate::pem::private_key(&mut key_pem.expose().as_bytes())
         .map_err(|e| tls::TlsError::Parse(e.to_string()))?
         .ok_or_else(|| tls::TlsError::Parse("no private key".into()))?;
     let (_, summary) = tls::verify(chain, key, &cfg.web.public_host, UnixMillis::now())?;

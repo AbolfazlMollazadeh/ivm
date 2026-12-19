@@ -29,6 +29,9 @@ pub struct Proposal {
     ca_pem: Option<String>,
     #[serde(default)]
     interval_s: Option<u32>,
+    /// Generic adapter mapping (JSON text).
+    #[serde(default)]
+    spec: Option<String>,
     /// Explicit operator intent to store the verified connection.
     #[serde(default)]
     approve: bool,
@@ -54,6 +57,7 @@ impl Proposal {
                 ca_pem: self.ca_pem.filter(|p| !p.trim().is_empty()),
                 interval_s: self.interval_s.unwrap_or(300),
                 creds,
+                spec: self.spec.filter(|s| !s.trim().is_empty()),
             },
             self.approve,
         ))
@@ -77,17 +81,25 @@ fn failure(status: StatusCode, e: &PanelError, ops: &[panels::http::OpRecord]) -
 }
 
 /// Validate the destination and certificate, sign in, read once.
-async fn probe(np: &NewPanel) -> Result<(panels::http::Origin, panels::ReadOutcome), Response> {
+async fn probe(
+    np: &NewPanel,
+    approved: &[ipnet::IpNet],
+) -> Result<(panels::http::Origin, panels::ReadOutcome), Response> {
     let origin = np
         .validate()
         .map_err(|e| failure(StatusCode::BAD_REQUEST, &e, &[]))?;
     let mut session = Session::default();
+    let spec = np
+        .spec()
+        .map_err(|e| failure(StatusCode::BAD_REQUEST, &e, &[]))?;
     let out = panels::read(
         np.kind,
         &origin,
         np.ca_pem.as_deref(),
         &np.creds,
         &mut session,
+        spec.as_ref(),
+        approved,
     )
     .await;
     Ok((origin, out))
@@ -108,7 +120,11 @@ pub async fn test(
         },
         Err(m) => return failure(StatusCode::BAD_REQUEST, &PanelError::InvalidUrl(m), &[]),
     };
-    let (origin, out) = match probe(&np).await {
+    let approved = st
+        .with_db(|db| crate::subs::env_from(db.connection()).allow_private)
+        .await
+        .unwrap_or_default();
+    let (origin, out) = match probe(&np, &approved).await {
         Ok(x) => x,
         Err(r) => return r,
     };
@@ -149,7 +165,11 @@ pub async fn create(
         return err(StatusCode::BAD_REQUEST, "approval_required");
     }
     // Save only after a successful validation in this same request.
-    let (origin, out) = match probe(&np).await {
+    let approved = st
+        .with_db(|db| crate::subs::env_from(db.connection()).allow_private)
+        .await
+        .unwrap_or_default();
+    let (origin, out) = match probe(&np, &approved).await {
         Ok(x) => x,
         Err(r) => return r,
     };

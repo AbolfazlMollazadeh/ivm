@@ -13,13 +13,17 @@ BIN="$ROOT/target/debug/ivm"
 WORK=$(mktemp -d)
 PORT=${IVM_BROWSER_PORT:-17780}
 trap 'kill "$PID" 2>/dev/null || true; rm -rf "$WORK"' EXIT
+export IVM_SHOES
 
 "$BIN" --config "$WORK/c.toml" init --state-dir "$WORK/state" >/dev/null
 "$BIN" --config "$WORK/c.toml" web setup --bind 127.0.0.1 --port "$PORT" --public-host 127.0.0.1 \
   --allow 127.0.0.1/32 --tls lab --yes >/dev/null
 printf '012589\n012589\n' | script -qec "$BIN --config $WORK/c.toml auth reset --custom" /dev/null >/dev/null
 
-"$BIN" --config "$WORK/c.toml" run 2>"$WORK/engine.log" &
+# Test-only trust: the engine also trusts the throwaway lab CA so it can
+# fetch the local feed and reach the local destination (subs.mjs).
+cat /etc/ssl/certs/ca-certificates.crt "$WORK/state/tls/lab-ca.pem" > "$WORK/roots.pem" 2>/dev/null || cp "$WORK/state/tls/lab-ca.pem" "$WORK/roots.pem"
+SSL_CERT_FILE="$WORK/roots.pem" "$BIN" --config "$WORK/c.toml" run 2>"$WORK/engine.log" &
 PID=$!
 i=0
 until (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; do
@@ -28,4 +32,30 @@ done
 node tests/browser/dashboard.mjs "https://127.0.0.1:$PORT" "$EVIDENCE"
 node tests/browser/panels.mjs "https://127.0.0.1:$PORT" "$EVIDENCE"
 node tests/browser/alerts.mjs "https://127.0.0.1:$PORT" "$EVIDENCE"
+# Subscriptions end to end (needs the pinned test engine: IVM_SHOES).
+if [ -n "${IVM_SHOES:-}" ] && [ -x "$IVM_SHOES" ]; then
+  T="$WORK/state/tls"
+  node tests/browser/subs.mjs "https://127.0.0.1:$PORT" "$EVIDENCE" "$T/lab-ca.pem" "$T/server.pem" "$T/server.key" "$IVM_SHOES"
+else
+  echo "SKIP subs.mjs: set IVM_SHOES to the pinned shoes binary"
+fi
 node tests/browser/login.mjs "https://127.0.0.1:$PORT" "$EVIDENCE" "$BIN" "$WORK/c.toml"
+
+# Server & Network page: needs an instance without targets, so a second
+# throwaway instance is started after the first one is stopped.
+kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true
+W2="$WORK/second"; mkdir -p "$W2"
+"$BIN" --config "$W2/c.toml" init --state-dir "$W2/state" >/dev/null
+"$BIN" --config "$W2/c.toml" web setup --bind 127.0.0.1 --port "$PORT" --public-host 127.0.0.1 \
+  --allow 127.0.0.1/32 --tls lab --yes >/dev/null
+printf '012589\n012589\n' | script -qec "$BIN --config $W2/c.toml auth reset --custom" /dev/null >/dev/null
+"$BIN" --config "$W2/c.toml" run 2>"$W2/engine.log" &
+PID=$!
+i=0
+until (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; do
+  i=$((i + 1)); [ $i -gt 100 ] && { cat "$W2/engine.log"; exit 1; }; sleep 0.1
+done
+python3 -m http.server --bind 127.0.0.1 17781 >/dev/null 2>&1 &
+HTTP_PID=$!
+trap 'kill "$PID" "$HTTP_PID" 2>/dev/null || true; rm -rf "$WORK"' EXIT
+node tests/browser/server.mjs "https://127.0.0.1:$PORT" "$EVIDENCE" 17781

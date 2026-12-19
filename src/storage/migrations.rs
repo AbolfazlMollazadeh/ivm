@@ -343,4 +343,12 @@ CREATE TABLE outbox (
 CREATE INDEX outbox_pending ON outbox(state, next_ms);
 "#,
     },
+    Migration {
+        version: 7,
+        name: "generic_panel_mapping",
+        sql: r#"
+-- T13: the reviewed declarative mapping of a generic panel (not secret).
+ALTER TABLE panels ADD COLUMN spec TEXT;
+"#,
+    },
 ];

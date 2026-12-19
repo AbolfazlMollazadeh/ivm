@@ -81,7 +81,7 @@ impl Web {
     fn tls_client(&self) -> Arc<rustls::ClientConfig> {
         let ca = std::fs::read(self.cfg.paths.state_dir.join("tls/lab-ca.pem")).unwrap();
         let mut roots = rustls::RootCertStore::empty();
-        for c in rustls_pemfile::certs(&mut ca.as_slice()) {
+        for c in ivm::pem::certs(&mut ca.as_slice()) {
             roots.add(c.unwrap()).unwrap();
         }
         Arc::new(
@@ -637,15 +637,16 @@ fn panels_api_contract() {
     );
     assert_eq!(r.status, 400);
     assert_eq!(r.json()["error"]["kind"], "invalid_url");
-    // Unreachable panel: a classified failure with a corrective action.
+    // A loopback panel without owner approval is refused before any
+    // connection, with a corrective action (address policy, V04).
     let r = w.req("POST", "/api/v1/panels/test", &h, Some(body));
     assert_eq!(r.status, 422, "{}", r.body);
-    assert_eq!(r.json()["error"]["kind"], "transport");
+    assert_eq!(r.json()["error"]["kind"], "refused");
     assert!(
         r.json()["error"]["action"]
             .as_str()
             .unwrap()
-            .contains("reachable")
+            .contains("allowed network")
     );
     assert!(!r.body.contains("\"p\""), "password echoed: {}", r.body);
     // Saving requires explicit approval and a successful test.
@@ -660,5 +661,46 @@ fn panels_api_contract() {
         w.req("DELETE", "/api/v1/panels/99", &h[..2], None).status,
         404
     );
+    w.stop();
+}
+
+#[test]
+fn larger_bodies_only_where_needed() {
+    let mut w = Web::new("127.0.0.1/32");
+    w.start();
+    let ok = w.login(PIN);
+    let csrf = ok.json()["csrf"].as_str().unwrap().to_string();
+    let cookie = ok.cookie();
+    let h = [
+        ("Cookie", cookie.as_str()),
+        ("X-CSRF-Token", csrf.as_str()),
+        ("Content-Type", "application/json"),
+    ];
+    // ~160 KiB of pasted share links is accepted (not 413) and imported.
+    let lines: Vec<String> = (0..2000)
+        .map(|i| {
+            format!("vless://00000000-0000-4000-8000-{i:012}@h{i}.example.com:443?security=tls")
+        })
+        .collect();
+    let body = serde_json::json!({"content": lines.join("\n"), "name": "Pasted", "approve": true})
+        .to_string();
+    assert!(body.len() > 100 * 1024);
+    let r = w.req("POST", "/api/v1/subscriptions", &h, Some(&body));
+    assert_eq!(r.status, 201, "{r:?}");
+    assert_eq!(r.json()["configs"], 2000);
+    // The pasted text never comes back.
+    let list = w.req("GET", "/api/v1/subscriptions", &h[..1], None);
+    assert!(!list.body.contains("h1999.example.com"));
+    // Other endpoints keep the 8 KiB limit.
+    let big = format!(r#"{{"cidrs":["{}"],"approve":true}}"#, "1".repeat(9_000));
+    assert_eq!(
+        w.req("POST", "/api/v1/settings/internal-ranges", &h, Some(&big))
+            .status,
+        413
+    );
+    // The sponsor logo limit is enforced by validation, not by a 413.
+    let logo = "A".repeat(90_000);
+    let s = serde_json::json!({"enabled": false, "logo": logo}).to_string();
+    assert_eq!(w.req("POST", "/api/v1/sponsor", &h, Some(&s)).status, 400);
     w.stop();
 }

@@ -1,0 +1,17 @@
+name: Feature request
+description: Suggest an improvement, a panel or a protocol
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes: { label: What problem would this solve? }
+    validations: { required: true }
+  - type: textarea
+    id: proposal
+    attributes: { label: Proposal, description: "For a new panel: its project URL, version and the documented read-only API" }
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope
+      options:
+        - label: I checked ROADMAP.md and existing issues

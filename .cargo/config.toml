@@ -1,0 +1,6 @@
+# Pin curve25519-dalek (used by boringtun via x25519-dalek for WireGuard) to
+# its portable backend. RUSTSEC-2026-0620 affects only the AVX-512 backend,
+# which 4.x selects solely on nightly; this makes the choice explicit for
+# every build. See docs/SECURITY-REVIEW.md (finding 8).
+[build]
+rustflags = ["--cfg", 'curve25519_dalek_backend="serial"']

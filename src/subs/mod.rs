@@ -6,6 +6,7 @@
 //! and removed items keep their history until retention.
 
 pub mod fetch;
+pub mod formats;
 pub mod parse;
 
 use std::collections::{HashMap, HashSet};
@@ -107,6 +108,54 @@ pub enum SubError {
     Duplicate(String),
     #[error("{0}")]
     Invalid(String),
+}
+
+/// Marker for a pasted source (configuration text instead of a feed URL),
+/// stored sealed like a URL. It never leaves this host.
+pub const INLINE: &str = "ivm-inline:\n";
+pub const MAX_INLINE_BYTES: usize = 512 * 1024;
+
+/// Add pasted configuration text (share URIs, JSON, Clash YAML or a
+/// WireGuard file). Parsed now; nothing is stored when nothing is usable.
+pub fn add_inline(
+    db: &mut Db,
+    key: &MasterKey,
+    name: &str,
+    content: &str,
+    test_interval_s: u32,
+) -> Result<i64, SubError> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 48 || name.chars().any(char::is_control) {
+        return Err(SubError::Invalid(
+            "name must be 1-48 printable characters".into(),
+        ));
+    }
+    if content.len() > MAX_INLINE_BYTES {
+        return Err(SubError::Invalid(format!(
+            "pasted text is larger than {MAX_INLINE_BYTES} bytes"
+        )));
+    }
+    parse::parse_feed(content.as_bytes()).map_err(|e| SubError::Invalid(e.to_string()))?;
+    if db
+        .connection()
+        .query_row(
+            "SELECT 1 FROM subscriptions WHERE name = ?1",
+            [name],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some()
+    {
+        return Err(SubError::Duplicate(name.into()));
+    }
+    let sid = format!("sub:{}", hex::<12>());
+    let sealed = SecretString::new(format!("{INLINE}{content}"));
+    SecretStore { key }.put(db, &sid, "subscription-inline", &sealed)?;
+    db.connection().execute(
+        "INSERT INTO subscriptions(name, secret_id, host_hint, interval_s, test_interval_s, created_ms) VALUES (?1, ?2, 'pasted', 86400, ?3, ?4)",
+        params![name, sid, test_interval_s.clamp(60, 86_400), UnixMillis::now().0],
+    )?;
+    Ok(db.connection().last_insert_rowid())
 }
 
 pub fn add(
@@ -323,7 +372,13 @@ pub async fn refresh(
         )
     };
     let now = UnixMillis::now();
-    let body = match fetch::get(u.expose(), &env, parse::MAX_FEED_BYTES).await {
+    let fetched = match u.expose().strip_prefix(INLINE) {
+        Some(text) => Ok(text.as_bytes().to_vec()),
+        None => fetch::get(u.expose(), &env, parse::MAX_FEED_BYTES)
+            .await
+            .map(|b| b.to_vec()),
+    };
+    let body = match fetched {
         Ok(b) => b,
         Err(e) => {
             let _ = record_fetch_error(

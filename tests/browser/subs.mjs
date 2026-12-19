@@ -99,6 +99,15 @@ p.once('dialog', (d) => d.accept());
 await p.click('#subsList [data-sact=refresh]');
 await p.waitForFunction(() => /Refresh failing/.test(document.querySelector('#subsList')?.innerText || ''), null, { timeout: 20000 });
 check('empty feed keeps the previous configurations', (await p.locator('#subsList tbody tr').count()) === 2);
+// Pasted import: sing-box JSON, recognized automatically, nothing fetched.
+await p.check('#sform [name=src][value=paste]');
+check('paste mode shows the text area and hides the URL', await p.locator('#sform [name=content]').isVisible() && await p.locator('#sform [name=url]').isHidden());
+await p.fill('#sform [name=name]', 'Pasted');
+await p.fill('#sform [name=content]', JSON.stringify({ outbounds: [{ type: 'trojan', server: 't.example.com', server_port: 443, password: 'synthetic-paste' }, { type: 'direct' }] }));
+await p.click('#sform button[type=submit]');
+await p.waitForFunction(() => /Added|could not|failed|invalid/i.test(document.querySelector('#sresult')?.innerText || ''), null, { timeout: 20000 });
+check('pasted sing-box JSON imported', /1 configuration\(s\) \(sing-box-json\)/.test(await p.locator('#sresult').innerText()), await p.locator('#sresult').innerText());
+check('pasted credentials never returned', !(await (await p.request.get(base + '/api/v1/subscriptions')).text()).includes('synthetic-paste'));
 check('no page errors (CSP-clean)', errors.length === 0, errors.join(' | '));
 await p.setViewportSize({ width: 390, height: 860 });
 await p.waitForTimeout(300);

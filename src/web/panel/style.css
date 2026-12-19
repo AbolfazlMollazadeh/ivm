@@ -319,12 +319,13 @@ dialog{padding:18px;max-height:90dvh}
 .ivm-form label{display:grid;gap:6px;font-size:.9rem;color:var(--muted)}
 .ivm-form label.inline{display:flex;align-items:center;gap:8px;color:var(--text)}
 .ivm-form fieldset{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:8px 18px}
+.ivm-form [hidden]{display:none!important}
 .ivm-form legend{font-size:.9rem;color:var(--muted);margin-bottom:6px}
-.ivm-form input:not([type=radio]),.ivm-form select,.ivm-form textarea{background:var(--lift);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;min-height:44px;width:100%;max-width:100%}
+.ivm-form input:not([type=radio]):not([type=checkbox]),.ivm-form select,.ivm-form textarea{background:var(--lift);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;min-height:44px;width:100%;max-width:100%}
 .ivm-form textarea{font-family:ui-monospace,monospace;font-size:.8rem;resize:vertical}
 .ivm-form input:focus-visible,.ivm-form select:focus-visible,.ivm-form textarea:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
 .ivm-form small{color:var(--dim);font-size:.8rem}
-.ivm-form input[type=radio]{accent-color:var(--gold)}
+.ivm-form input[type=radio],.ivm-form input[type=checkbox]{accent-color:var(--gold);width:18px;height:18px;margin:0;flex:none}
 .ivmx .controls button:not(.primary){border:1px solid var(--line);border-radius:12px;padding:10px 16px;min-height:44px;background:transparent;color:var(--text)}
 .ivmx .controls button:not(.primary):hover{background:var(--lift)}
 .ivm-kv{display:grid;grid-template-columns:minmax(120px,max-content) 1fr;gap:6px 18px;margin:8px 0;font-size:.9rem}
@@ -346,3 +347,9 @@ dialog{padding:18px;max-height:90dvh}
 .ivm-table td small{display:block;color:var(--dim);font-size:.76rem;margin-top:3px}
 .ivm-table tr.dim{opacity:.6}
 .ivm-table button{border:1px solid var(--line);border-radius:10px;padding:6px 12px;min-height:36px;background:transparent;color:var(--text)}
+
+.sp-card{display:flex;gap:14px;align-items:center}
+.sp-card small{display:block;color:var(--muted,#9a8f73);text-transform:uppercase;letter-spacing:.08em;font-size:11px}
+.sp-card b a{color:inherit;text-decoration:underline;text-decoration-color:var(--gold,#D4AF37)}
+.sp-logo{width:48px;height:48px;object-fit:contain;border-radius:8px;flex:none}
+.ivm-kv code{font-size:12px}

@@ -68,15 +68,40 @@ function renderCatalog(){
   <div class="ivm-cat">${data.catalog.map(c=>`<details><summary><span class="dim">${esc(c.id)}</span> ${esc(c.name)} <span class="pill ${c.adapter?'':'unknown'}">${c.adapter?'Adapter: '+esc(c.adapter):'No adapter'}</span></summary><p class="note">${esc(c.evidence)}</p><p class="note"><b>Next:</b> ${esc(c.next_action)}</p>${c.operations?'<p class="note">Requests sent:</p><ul>'+c.operations.map(o=>`<li><code>${esc(o.method)} ${esc(o.path)}</code> — ${esc(o.semantics)}</li>`).join('')+'</ul>':''}</details>`).join('')}</div>`;
 }
 
+// [value, label, token only, hint]
+const KINDS=[
+  ['3x-ui','3X-UI / MHSanaei',0,'Address including the web base path. v3 panels can use a scoped API token.'],
+  ['x-ui','X-UI 0.3.x (vaxilu)',0,'Legacy 0.3.x only. It has no client accounts, so user counts are not available.'],
+  ['alireza-x-ui','Alireza X-UI',0,'Address including the web base path.'],
+  ['marzban','Marzban',0,'Admin user name and password, or an access token.'],
+  ['rebecca','Rebecca',0,'Admin user name and password, or an access token (Marzban-compatible API).'],
+  ['pasarguard','PasarGuard',0,'Admin user name and password, or an access token.'],
+  ['marzneshin','Marzneshin',0,'Admin user name and password, or an access token. Node counts need a sudo admin.'],
+  ['remnawave','Remnawave',1,'Create an API token in Remnawave with read access to statistics and nodes.'],
+  ['hiddify','Hiddify Manager',1,'Address must include the admin proxy path; the API key is the admin UUID.'],
+  ['s-ui','S-UI',1,'Create an API token in S-UI settings.'],
+  ['h-ui','H-UI',0,'Address including the web context path.'],
+  ['generic','Generic API (declarative mapping)',1,'Reviewed GET-only mapping with an API token.'],
+];
+function applyKind(f){
+  const k=KINDS.find(x=>x[0]===f.kind.value)||KINDS[0],g=k[0]==='generic',tokenOnly=!!k[2];
+  f.querySelector('[data-generic]').hidden=!g;
+  f.querySelector('[data-authset]').hidden=tokenOnly;
+  if(tokenOnly)f.auth.value='token';
+  f.querySelector('[data-kindhint]').textContent=k[3];
+  for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==f.auth.value;
+}
 function renderForm(){
   const el=by('panelAdmin');if(!el||el.dataset.ready)return;
   el.dataset.ready='1';
   el.innerHTML=`<h2>Connect a panel</h2>
   <form id="pform" class="ivm-form" autocomplete="off" novalidate>
-    <label>Panel type<select name="kind"><option value="3x-ui">3X-UI</option><option value="marzban">Marzban</option></select></label>
+    <label>Panel type<select name="kind">${KINDS.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></label>
+    <p class="note" data-kindhint></p>
     <label>Name<input name="name" maxlength="48" required placeholder="Main panel"></label>
     <label>Panel address<input name="url" inputmode="url" spellcheck="false" required placeholder="https://panel.example.com:2053/base-path/"><small>The complete HTTPS address, including port and base path.</small></label>
-    <fieldset><legend>Sign in with</legend><label class="inline"><input type="radio" name="auth" value="password" checked> User name and password</label><label class="inline"><input type="radio" name="auth" value="token"> API token</label></fieldset>
+    <div data-generic hidden><label>Mapping (JSON)<textarea name="spec" rows="8" spellcheck="false" placeholder='{"auth":{"kind":"bearer"},"reads":["api/stats"],"fields":{"total":{"read":0,"pointer":"/users/total"}}}'></textarea><small>GET-only paths relative to the address above, JSON Pointer fields (total, active, disabled, expired, limited, on_hold, online, up_bytes, down_bytes, nodes_total, nodes_connected, version, core_version). The token is sent as a bearer token or in one named header.</small></label></div>
+    <fieldset data-authset><legend>Sign in with</legend><label class="inline"><input type="radio" name="auth" value="password" checked> User name and password</label><label class="inline"><input type="radio" name="auth" value="token"> API token</label></fieldset>
     <div data-auth="password"><label>User name<input name="username" autocomplete="off" spellcheck="false"></label><label>Password<input name="password" type="password" autocomplete="new-password"></label></div>
     <div data-auth="token" hidden><label>API token<input name="token" type="password" autocomplete="off" spellcheck="false"></label></div>
     <label>Refresh<select name="interval_s"><option value="60">Every minute</option><option value="300" selected>Every 5 minutes</option><option value="900">Every 15 minutes</option></select></label>
@@ -86,8 +111,10 @@ function renderForm(){
   </form>
   <div id="presult" role="status" aria-live="polite"></div>`;
   const f=by('pform');
+  applyKind(f);
   f.addEventListener('change',e=>{
-    if(e.target.name==='auth')for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==f.auth.value;
+    if(e.target.name==='kind')applyKind(f);
+    if(e.target.name==='auth'||e.target.name==='kind')for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==f.auth.value;
     if(e.target.name==='kind'||e.target.name==='auth'){tested=null}
   });
   f.addEventListener('input',()=>{if(tested){tested=null;by('presult').innerHTML='<p class="note">Changed. Test again before saving.</p>'}});
@@ -114,7 +141,7 @@ function opsHtml(ops){
   return `<details class="ivm-more"><summary>Requests sent (${ops.length})</summary><ul>${ops.map(o=>`<li><code>${esc(o.method)} ${esc(o.path)}</code> → ${o.status??'no answer'}</li>`).join('')}</ul></details>`;
 }
 function formBody(f){
-  const b={kind:f.kind.value,name:f.name.value.trim(),url:f.url.value.trim(),auth:f.auth.value,interval_s:Number(f.interval_s.value),ca_pem:f.ca_pem.value.trim()||null};
+  const b={kind:f.kind.value,name:f.name.value.trim(),url:f.url.value.trim(),auth:f.auth.value,interval_s:Number(f.interval_s.value),ca_pem:f.ca_pem.value.trim()||null,spec:f.kind.value==='generic'?f.spec.value.trim():null};
   if(b.auth==='password'){b.username=f.username.value.trim();b.password=f.password.value}else b.token=f.token.value.trim();
   return b;
 }

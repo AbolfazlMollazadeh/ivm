@@ -167,7 +167,7 @@ async fn tls_server(cert: &std::path::Path, key: &std::path::Path) -> u16 {
 fn roots(ca: &std::path::Path) -> rustls::RootCertStore {
     let pem = std::fs::read(ca).unwrap();
     let mut r = rustls::RootCertStore::empty();
-    for c in rustls_pemfile::certs(&mut pem.as_slice()) {
+    for c in crate::pem::certs(&mut pem.as_slice()) {
         r.add(c.unwrap()).unwrap();
     }
     r
@@ -206,28 +206,24 @@ async fn https_trust_name_and_success_are_distinct() {
     assert_eq!(mm.reason, Some("cert_name_mismatch"), "{mm:?}");
 }
 
-async fn dns_server(answer: Option<&'static str>, rcode: hickory_proto::op::ResponseCode) -> u16 {
-    use hickory_proto::op::{Message, MessageType};
-    use hickory_proto::rr::{RData, Record, rdata::A};
+/// Independent hand-built replies (with a compression pointer, as real
+/// servers send), not produced by IVM's codec.
+async fn dns_server(answer: Option<&'static str>, rcode: u8) -> u16 {
     let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let port = sock.local_addr().unwrap().port();
     tokio::spawn(async move {
         let mut buf = [0u8; 1500];
         while let Ok((n, from)) = sock.recv_from(&mut buf).await {
-            let q = Message::from_vec(&buf[..n]).unwrap();
-            let mut r = Message::new();
-            r.set_id(q.id())
-                .set_message_type(MessageType::Response)
-                .set_response_code(rcode);
-            r.add_queries(q.queries().to_vec());
-            if let (Some(a), Some(qq)) = (answer, q.queries().first()) {
-                r.add_answer(Record::from_rdata(
-                    qq.name().clone(),
-                    60,
-                    RData::A(A(a.parse().unwrap())),
-                ));
+            let mut r = buf[..n].to_vec();
+            r[2] |= 0x80; // QR
+            r[3] = 0x80 | rcode; // RA + rcode
+            if let Some(a) = answer {
+                r[7] = 1;
+                let ip: std::net::Ipv4Addr = a.parse().unwrap();
+                r.extend_from_slice(&[0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
+                r.extend_from_slice(&ip.octets());
             }
-            let _ = sock.send_to(&r.to_vec().unwrap(), from).await;
+            let _ = sock.send_to(&r, from).await;
         }
     });
     port
@@ -235,8 +231,7 @@ async fn dns_server(answer: Option<&'static str>, rcode: hickory_proto::op::Resp
 
 #[tokio::test]
 async fn dns_answers_rcodes_and_silence() {
-    use hickory_proto::op::ResponseCode;
-    let p = dns_server(Some("192.0.2.7"), ResponseCode::NoError).await;
+    let p = dns_server(Some("192.0.2.7"), 0).await;
     let mut s = spec(Protocol::Dns, "probe.example.@127.0.0.1", Some(p));
     let ok = check(&s, Family::V4).await;
     assert_eq!(ok.outcome, CheckOutcome::Ok, "{ok:?}");
@@ -246,7 +241,7 @@ async fn dns_answers_rcodes_and_silence() {
         check(&s, Family::V4).await.reason,
         Some("unexpected_answer")
     );
-    let nx = dns_server(None, ResponseCode::NXDomain).await;
+    let nx = dns_server(None, 3).await;
     assert_eq!(
         check(
             &spec(Protocol::Dns, "x.example.@127.0.0.1", Some(nx)),
@@ -256,7 +251,7 @@ async fn dns_answers_rcodes_and_silence() {
         .reason,
         Some("nxdomain")
     );
-    let empty = dns_server(None, ResponseCode::NoError).await;
+    let empty = dns_server(None, 0).await;
     assert_eq!(
         check(
             &spec(Protocol::Dns, "x.example.@127.0.0.1", Some(empty)),

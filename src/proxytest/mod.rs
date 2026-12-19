@@ -14,8 +14,8 @@
 //!
 //! Engines: `shoes` (MIT, pinned, separate supervised process) for VLESS,
 //! VMess, Trojan, Shadowsocks, SOCKS5 and HTTP(S) proxies; IVM's own Rust
-//! clients for Hysteria2 and TUIC v5 (QUIC). WireGuard has no engine yet and
-//! reports an explicit unsupported result.
+//! clients for Hysteria2 and TUIC v5 (QUIC); boringtun (Noise IK) with a
+//! smoltcp userspace TCP/IP stack for WireGuard (no TUN device, no root).
 
 // Stage functions return the final, fully described test result as their
 // error; it is produced once per test, not on a hot path, so boxing it
@@ -24,6 +24,7 @@
 
 pub mod quic;
 pub mod shoes;
+pub mod wg;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -199,10 +200,15 @@ fn is_private(ip: &IpAddr) -> bool {
 /// The address policy (V04): metadata and special addresses are always
 /// refused; private, loopback and link-local only when owner-approved.
 pub fn allowed(ip: &IpAddr, env: &Env) -> bool {
+    allowed_with(ip, &env.allow_private)
+}
+
+/// The same policy for any caller holding the approved ranges.
+pub fn allowed_with(ip: &IpAddr, approved: &[ipnet::IpNet]) -> bool {
     if crate::probes::forbidden(ip) {
         return false;
     }
-    !is_private(ip) || env.allow_private.iter().any(|n| n.contains(ip))
+    !is_private(ip) || approved.iter().any(|n| n.contains(ip))
 }
 
 /// Resolve and filter with the policy. Errors are stage-2 results.
@@ -351,14 +357,14 @@ where
         ));
     }
     let body = text.split_once("\r\n\r\n").map(|x| x.1).unwrap_or("");
-    if let Some(m) = &dest.marker {
-        if !body.contains(m.as_str()) {
-            return Err(TestResult::new(
-                Outcome::TrafficFailed,
-                4,
-                "the expected marker is missing from the response",
-            ));
-        }
+    if let Some(m) = &dest.marker
+        && !body.contains(m.as_str())
+    {
+        return Err(TestResult::new(
+            Outcome::TrafficFailed,
+            4,
+            "the expected marker is missing from the response",
+        ));
     }
     if dest.echo_nonce {
         if !body.contains(&n) {
@@ -404,7 +410,7 @@ pub async fn run(cfg: &ProxyConfig, dest: &Destination, env: &Env) -> TestResult
 pub fn engine_name(f: Family) -> &'static str {
     match f {
         Family::Hysteria2 | Family::Tuic => "ivm-quic",
-        Family::Wireguard => "none",
+        Family::Wireguard => "ivm-wireguard",
         _ => shoes::ENGINE,
     }
 }
@@ -421,6 +427,7 @@ async fn run_inner(cfg: &ProxyConfig, dest: &Destination, env: &Env) -> TestResu
     let resolve_ms = ms(t);
     let mut r = match cfg.family {
         Family::Hysteria2 | Family::Tuic => quic::run(cfg, addrs[0], dest, env).await,
+        Family::Wireguard => wg::run(cfg, addrs[0], dest, env).await,
         _ => shoes::run(cfg, addrs[0], dest, env).await,
     };
     r.timings.resolve_ms = Some(resolve_ms);
@@ -430,10 +437,7 @@ async fn run_inner(cfg: &ProxyConfig, dest: &Destination, env: &Env) -> TestResu
 /// Whether IVM can test this exact variant. Parsing alone proves nothing.
 pub fn supported(cfg: &ProxyConfig, env: &Env) -> Result<(), String> {
     match cfg.family {
-        Family::Wireguard => Err(
-            "WireGuard end-to-end tests need a userspace tunnel engine that is not bundled yet"
-                .into(),
-        ),
+        Family::Wireguard => wg::params(cfg).map(|_| ()),
         Family::Hysteria2 | Family::Tuic => quic::supported(cfg),
         _ => {
             if env.engine.is_none() {

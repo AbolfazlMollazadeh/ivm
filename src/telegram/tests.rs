@@ -31,8 +31,8 @@ fn fake() -> Arc<Mutex<FakeState>> {
             rt.block_on(async move {
                 let dir = tempfile::tempdir().unwrap();
                 let lab = crate::tls::generate_lab(dir.path(), "localhost", &dir.path().join("s.pem"), &dir.path().join("s.key")).unwrap();
-                let chain: Vec<_> = rustls_pemfile::certs(&mut std::fs::read(dir.path().join("s.pem")).unwrap().as_slice()).collect::<Result<_, _>>().unwrap();
-                let key = rustls_pemfile::private_key(&mut std::fs::read(dir.path().join("s.key")).unwrap().as_slice()).unwrap().unwrap();
+                let chain: Vec<_> = crate::pem::certs(&mut std::fs::read(dir.path().join("s.pem")).unwrap().as_slice()).collect::<Result<_, _>>().unwrap();
+                let key = crate::pem::private_key(&mut std::fs::read(dir.path().join("s.key")).unwrap().as_slice()).unwrap().unwrap();
                 let cfg = rustls::ServerConfig::builder_with_provider(crate::tls::provider()).with_safe_default_protocol_versions().unwrap().with_no_client_auth().with_single_cert(chain, key).unwrap();
                 let acc = tokio_rustls::TlsAcceptor::from(Arc::new(cfg));
                 let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

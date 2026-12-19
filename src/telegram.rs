@@ -96,9 +96,7 @@ fn roots() -> rustls::RootCertStore {
     let mut r = crate::probes::tls_roots();
     #[cfg(test)]
     if let Some(p) = tests::TEST_CA.get() {
-        for c in
-            rustls_pemfile::certs(&mut std::fs::read(p).unwrap_or_default().as_slice()).flatten()
-        {
+        for c in crate::pem::certs(&mut std::fs::read(p).unwrap_or_default().as_slice()).flatten() {
             let _ = r.add(c);
         }
     }

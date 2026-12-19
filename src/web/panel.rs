@@ -201,11 +201,13 @@ fn events(conn: &Connection, now: i64) -> rusqlite::Result<Vec<Value>> {
     })?;
     for r in rows {
         let (name, fam, at, outcome) = r?;
-        if let Some((pn, pf, po)) = &prev {
-            if *pn == name && *pf == fam && *po != outcome {
-                let kind = if outcome == "ok" { "recover" } else { "down" };
-                out.push(json!({ "name": format!("{name} ({fam})"), "kind": kind, "at": at }));
-            }
+        if let Some((pn, pf, po)) = &prev
+            && *pn == name
+            && *pf == fam
+            && *po != outcome
+        {
+            let kind = if outcome == "ok" { "recover" } else { "down" };
+            out.push(json!({ "name": format!("{name} ({fam})"), "kind": kind, "at": at }));
         }
         prev = Some((name, fam, outcome));
     }

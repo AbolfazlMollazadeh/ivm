@@ -200,3 +200,114 @@ commands were tested against a local fake Bot API only. Evidence:
 | N04 | Bounded outbox with unique event IDs, attempts, next retry, last safe error; exponential back-off with jitter; 429 retry_after honored; per-incident order; stale entries expire; old entries grouped into one summary; overflow drops milestones first and is visible; ambiguous timeout marked uncertain, never resent | INTEGRATION-TESTED | `outbox_order_silence_overflow_and_expiry`, `bot_commands_delivery_and_failures` | - |
 | N05 | Professional English and Persian with severity, resource, observer, time, value, coverage, next check, incident ID; labels sanitized; opt-in Persian Humor Mode on its own line; the combined CPU+RAM joke only with both sustained incidents, labelled a joke | FIXTURE-TESTED | `messages_facts_languages_and_humor_rules` | Native-speaker review of the Persian copy |
 | U-Alerts | Alerts page: incidents with evidence, next check, ack, silence, delivery states; Settings: Telegram, thresholds, sponsor slot (approved contact only, no tracking) | INTEGRATION-TESTED (Chrome) | `alerts.mjs` | - |
+
+## Release-candidate audit (2026-12-19, `phase-8/completion`, 1.0.0-rc.1)
+
+Machine-readable form: [`acceptance.json`](acceptance.json). Status words:
+IMPLEMENTED, LOCALLY VERIFIED (tests in this sandbox), INTEGRATION VERIFIED
+(against independent software, e.g. `shoes`, Pebble, kernel peers in CI),
+LIVE VERIFIED (real external systems), PARTIALLY IMPLEMENTED, BLOCKED,
+NOT IMPLEMENTED, UNSUPPORTED WITH EXPLANATION.
+
+Environment: Ubuntu 24.04 container, 2 vCPU Xeon 2.3 GHz, rustc 1.97.0
+(MSRV 1.89 declared; the exact 1.89.0 toolchain cannot be downloaded here),
+Chrome via Playwright. GitHub Actions: every job blocked by account billing
+since 2026-12-19 ("recent account payments have failed"); this is an
+infrastructure state, not a test result. No job was re-triggered.
+
+Local gate: `cargo fmt --check`; `cargo clippy --all-targets -D warnings`
+(default and `test-hooks`); `cargo test` **179 passed, 0 failed, 1 ignored**
+(the ignored test needs a kernel WireGuard peer, CI job
+`wireguard-kernel`); with `test-hooks` **182 passed**; `cargo deny check`
+clean (one documented, non-applicable ignore). Browser (Chrome, real
+binary): dashboard 14/14, panels 21/21, alerts and settings 21/21,
+subscriptions 15/15, login 25/25, server and network 11/11 = **107/107**.
+Repeats: interop 10/10, WireGuard 10/10, panic safety 10/10 and 10/10
+under full CPU load, dashboard (incl. logout navigation) 10/10.
+
+### Phase status
+| Phase | Status | Remaining |
+|-------|--------|-----------|
+| 1 Core engine | LOCALLY VERIFIED | Multi-day soak |
+| 2 Install and access | LOCALLY VERIFIED (installer verification, tamper and wrong-key refusal, dry run); systemd install/upgrade/rollback INTEGRATION VERIFIED in CI before the billing block | Live Let's Encrypt; current CI run |
+| 3 Server and network | LOCALLY VERIFIED | IPv6 paths on a dual-stack host; long windows |
+| 4 Panels | IMPLEMENTED for 13/13 targets, LOCALLY VERIFIED against fixtures in upstream response shapes | Live reads (0/13) need authorized panels |
+| 5 Subscriptions | 9/9 families implemented; 8 INTEGRATION VERIFIED vs `shoes`; WireGuard LOCALLY VERIFIED vs a same-library responder; JSON/YAML/WireGuard/pasted imports LOCALLY VERIFIED | Kernel WireGuard peer (CI job ready); live feeds |
+| 6 Alerts and Telegram | LOCALLY VERIFIED against a Bot API simulation | Live Telegram delivery (api.telegram.org unreachable here) |
+| 7 Web dashboard | LOCALLY VERIFIED (107 browser checks, screenshots) | - |
+| 8 Hardening and release | IMPLEMENTED: security review, cargo-deny, reproducible amd64 build (identical binary hash from a clean rebuild), SBOM, license notices, signed-package path, draft-release workflow | arm64 artifact (no cross toolchain here), owner release key, CI run |
+
+### Panels (13) — live-verified 0 of 13
+| ID | Target | Status |
+|----|--------|--------|
+| T01 | X-UI 0.3.x (vaxilu) | IMPLEMENTED, LOCALLY VERIFIED (tag 0.3.2 contract); 1.x UNSUPPORTED WITH EXPLANATION |
+| T02 | 3X-UI | IMPLEMENTED, LOCALLY VERIFIED (2.x session, v3 token) |
+| T03 | MHSanaei / Sanaei | alias of T02 |
+| T04 | Rebecca | IMPLEMENTED (Marzban-compatible path), LOCALLY VERIFIED |
+| T05 | PasarGuard | IMPLEMENTED, LOCALLY VERIFIED |
+| T06 | Marzneshin | IMPLEMENTED, LOCALLY VERIFIED |
+| T07 | Marzban | IMPLEMENTED, LOCALLY VERIFIED |
+| T08 | Hiddify Manager | IMPLEMENTED, LOCALLY VERIFIED |
+| T09 | Remnawave | IMPLEMENTED, LOCALLY VERIFIED |
+| T10 | Alireza X-UI | IMPLEMENTED, LOCALLY VERIFIED |
+| T11 | S-UI | IMPLEMENTED, LOCALLY VERIFIED (online count, host, core; user totals not read: they require credential-bearing data) |
+| T12 | H-UI | IMPLEMENTED, LOCALLY VERIFIED |
+| T13 | Generic REST | IMPLEMENTED, LOCALLY VERIFIED |
+Additional families investigated (V2Board, XBoard, SSPanel-UIM): no node
+monitoring contract; use T13. See docs/PANEL-COMPATIBILITY.md.
+
+### Protocols (9)
+| ID | Family | Status |
+|----|--------|--------|
+| F01 | VLESS | INTEGRATION VERIFIED (TCP+TLS); REALITY/Vision not in the controlled set |
+| F02 | VMess | INTEGRATION VERIFIED (TCP, WebSocket) |
+| F03 | Trojan | INTEGRATION VERIFIED |
+| F04 | Shadowsocks | INTEGRATION VERIFIED (aes-256-gcm); 2022 parsed only |
+| F05 | Hysteria2 | INTEGRATION VERIFIED (IVM client vs shoes) |
+| F06 | TUIC v5 | INTEGRATION VERIFIED (IVM client vs shoes) |
+| F07 | WireGuard | LOCALLY VERIFIED (boringtun + smoltcp vs same-library responder: verified, wrong key, wrong PSK, closed port, reserved bytes); kernel-peer test written, BLOCKED (needs root netns: CI) |
+| F08 | SOCKS5 | INTEGRATION VERIFIED (user/password) |
+| F09 | HTTP(S) proxy | INTEGRATION VERIFIED (HTTP CONNECT with auth) |
+
+### Performance (release build, this container, 2 vCPU)
+| Scenario | Duration | Avg CPU (one core) | Peak 5 s CPU | Peak RSS | Threads | FDs | Disk |
+|----------|----------|--------------------|--------------|----------|---------|-----|------|
+| 3 targets (ICMP, TCP, HTTP) every 10 s, host every 10 s, dashboard polled every 5 s | 304 s | 0.141 % | 0.4 % | 35.8 MB | 6 | 14 | 208 KB DB + 2.9 MB WAL |
+| same + one pasted subscription with 2000 configurations | 304 s | 0.289 % | 0.99 % | 42.1 MB | 6 | 14 | 1.5 MB DB + 4.0 MB WAL |
+Binary 15.5 MB. Not measured: multi-day stability, many concurrent panels,
+concurrent configuration tests at scale. `GET /api/v1/subscriptions`
+returns every configuration (no paging): fine at 2000, a known scaling
+limit beyond that.
+
+### Release artifacts (local, amd64)
+`ivm-v1.0.0-rc.1-linux-amd64.tar.gz` built by `packaging/build-release.sh`
+from commit c83e2aa, signed with a **throwaway test key** to exercise the
+path (not published, not a release key): signature and hashes verified,
+installer dry run passed, a modified file and a wrong key were refused.
+Binary SHA-256 `21b11e3a…5215a` reproduced exactly by a clean rebuild.
+The local binary requires GLIBC 2.39 (built on Ubuntu 24.04); published
+builds must come from Ubuntu 22.04 (release workflow). arm64: BLOCKED here.
+
+## Public launch preparation (2026-12-19)
+
+| Item | Status | Evidence |
+|------|--------|----------|
+| Root `install.sh` one-line bootstrap | LOCALLY VERIFIED | `bash -n`, ShellCheck clean; `tests/installer/run.sh` 30/30 through `bash <(…)` against a local HTTPS stand-in for GitHub; interactive `/dev/tty` prompts verified in a pty (transcript rendered as `assets/screenshots/installation.png`) |
+| Pinned-key signature check, checksum, safe extraction | LOCALLY VERIFIED | tampered, truncated, unsigned, foreign-key and symlink archives refused; nothing installed by a refused run |
+| Stable by default, release candidates only by explicit choice; no silent downgrade | LOCALLY VERIFIED | installer tests |
+| Update / reinstall / repair / rollback / uninstall / purge / offline | LOCALLY VERIFIED (without systemd) | installer tests; systemd start and auto-switch-back not exercised here (no systemd in the sandbox) |
+| Bundled protocol test engine (`shoes` 0.3.2, MIT) | LOCALLY VERIFIED | built from the checksum-pinned crate with glibc floor 2.31; interop tests pass with this build; linked at `/usr/lib/ivm/shoes` by the package installer |
+| glibc 2.31 floor (cargo-zigbuild) | IMPLEMENTED | highest symbol GLIBC_2.30 for `ivm` and `shoes`; executed on Ubuntu 24.04 only |
+| arm64 artifact | BLOCKED | no aarch64 Rust standard library or container registry reachable from this sandbox |
+| `sudo ivm` header and submenus, `ivm setup`, terminal Telegram setup | LOCALLY VERIFIED (menu, header, wizard in a pty); Telegram setup BLOCKED (api.telegram.org unreachable) | `console::tests`, pty runs |
+| README.md, README_FA.md, banners, screenshots | IMPLEMENTED | real lab captures (`tests/browser/screenshots.mjs`), rendered transcripts |
+| Secret and privacy audit | DONE | `docs/PUBLIC-LAUNCH-AUDIT.md` |
+| Rust gate | LOCALLY VERIFIED | 182 tests (185 with test-hooks) passed, clippy `-D warnings`, cargo-deny clean |
+| Public installation from GitHub | NOT YET POSSIBLE | needs the public repository, the owner's release key pinned, and a published signed release |
+
+Resource re-measurement with the glibc-2.31 release build (2026-12-19, same
+container, 5 min each): 3 checks — 0.147 % avg CPU, 0.39 % peak (5 s),
+35.8 MB RSS, 6 threads, 14 FDs; with 2,000 imported (untested)
+configurations — 0.317 % avg, 1.19 % peak, 42.5 MB, 6 threads, 14 FDs,
+1.5 MB DB + 4.0 MB WAL. Installer tests ran concurrently during part of the
+first run.

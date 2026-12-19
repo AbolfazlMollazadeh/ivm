@@ -47,8 +47,8 @@ done
 
 . /etc/os-release 2>/dev/null || die "cannot read /etc/os-release"
 case "${ID:-}:${VERSION_ID:-}" in
-  ubuntu:22.04|ubuntu:24.04|debian:12|debian:13) say "OS: $PRETTY_NAME (planned target)" ;;
-  *) say "WARNING: $PRETTY_NAME is not a planned target (Ubuntu 22.04/24.04, Debian 12/13). Continuing." ;;
+  ubuntu:22.04|ubuntu:24.04|debian:12|debian:13) say "OS: $PRETTY_NAME (supported target)" ;;
+  *) say "WARNING: $PRETTY_NAME is not a supported target (Ubuntu 22.04/24.04, Debian 12/13). Continuing." ;;
 esac
 
 VERSION=$(sed -n 's/.*"version": "\(.*\)".*/\1/p' "$PKG/manifest.json")
@@ -95,6 +95,23 @@ if [ "$DRY" -eq 1 ]; then
   exit 0
 fi
 
+# ------------------------------------------------------------- backup
+# An upgrade never starts without a verified backup of the existing data
+# (database, configuration, keys, certificate). Restore with
+# `ivm backup restore <file>`; roll back the binary with `ivm release rollback`.
+if [ -x "$BIN_LINK" ] && [ -f "$ETC/config.toml" ] && [ -d "$STATE" ]; then
+  install -d -m 0700 "$STATE/backups"
+  BK="$STATE/backups/pre-upgrade-$(date -u +%Y%m%dT%H%M%SZ).ivmbak"
+  if "$BIN_LINK" --config "$ETC/config.toml" backup create --out "$BK" >/dev/null 2>&1 \
+     && "$BIN_LINK" --config "$ETC/config.toml" backup verify "$BK" >/dev/null 2>&1; then
+    say "Pre-upgrade backup: $BK"
+  elif ! "$BIN_LINK" --help 2>/dev/null | grep -q '^  backup'; then
+    say "The installed IVM predates backups; continuing without a pre-upgrade backup"
+  else
+    die "Pre-upgrade backup failed. Nothing was installed."
+  fi
+fi
+
 # ------------------------------------------------------------- install
 if ! id ivm >/dev/null 2>&1; then
   useradd --system --home-dir "$STATE" --no-create-home --shell /usr/sbin/nologin ivm
@@ -107,12 +124,25 @@ rm -rf "$REL.new"
 install -d -m 0755 "$REL.new"
 install -m 0755 "$PKG/ivm" "$REL.new/ivm"
 install -m 0644 "$PKG/manifest.json" "$REL.new/manifest.json"
+# Protocol test engine (shoes, MIT) for subscription tests, per release.
+if [ -f "$PKG/engine/shoes" ]; then
+  install -d -m 0755 "$REL.new/engine"
+  install -m 0755 "$PKG/engine/shoes" "$REL.new/engine/shoes"
+  install -m 0644 "$PKG/engine/LICENSE-shoes" "$REL.new/engine/LICENSE-shoes"
+else
+  say "WARNING: this package has no protocol test engine; VLESS, VMess, Trojan, Shadowsocks, SOCKS5 and HTTP subscription tests will report 'engine not installed'."
+fi
 rm -rf "$REL"
 mv "$REL.new" "$REL"
 # Atomic switch of the current release; the previous one stays for rollback.
+PREV=$(readlink "$PREFIX/current" 2>/dev/null || true)
 ln -sfn "releases/$VERSION" "$PREFIX/current.new"
 mv -T "$PREFIX/current.new" "$PREFIX/current"
 ln -sfn "$PREFIX/current/ivm" "$BIN_LINK"
+# The engine looks for the test engine at /usr/lib/ivm/shoes.
+install -d -m 0755 /usr/lib/ivm
+if [ -f "$PREFIX/current/engine/shoes" ]; then ln -sfn "$PREFIX/current/engine/shoes" /usr/lib/ivm/shoes; fi
+[ -f "$PKG/ivm-install.sh" ] && install -m 0755 "$PKG/ivm-install.sh" "$PREFIX/ivm-install.sh"
 install -m 0755 "$PKG/uninstall.sh" "$PREFIX/uninstall.sh"
 install -d -m 0755 /usr/local/share/doc/ivm
 install -m 0644 "$PKG/README.md" /usr/local/share/doc/ivm/README.md
@@ -134,8 +164,21 @@ if [ "$SKIP_SYSTEMD" -eq 0 ]; then
   # Hourly check; a no-op unless ACME is configured and renewal is due.
   systemctl enable --now ivm-renew.timer >/dev/null
   systemctl restart ivm.service
-  sleep 2
-  systemctl is-active --quiet ivm.service || { systemctl status ivm.service --no-pager || true; die "ivm.service did not start"; }
+  started=0
+  for _ in 1 2 3 4 5 6; do sleep 1; systemctl is-active --quiet ivm.service && started=1 && break; done
+  if [ "$started" -eq 0 ]; then
+    systemctl status ivm.service --no-pager || true
+    if [ -n "$PREV" ] && [ "$PREV" != "releases/$VERSION" ] && [ -x "$PREFIX/$PREV/ivm" ]; then
+      say "The new release did not start; switching back to $PREV."
+      ln -sfn "$PREV" "$PREFIX/current.new" && mv -T "$PREFIX/current.new" "$PREFIX/current"
+      systemctl restart ivm.service || true
+      sleep 2
+      if systemctl is-active --quiet ivm.service; then
+        die "ivm.service did not start with $VERSION; the previous release ${PREV#releases/} is running again. If the database was migrated, restore the pre-upgrade backup (see 'ivm backup')."
+      fi
+    fi
+    die "ivm.service did not start"
+  fi
   say "ivm.service is running."
 else
   say "Skipped systemd. Start the engine as the ivm user: runuser -u ivm -- ivm --config $ETC/config.toml run"

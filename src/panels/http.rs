@@ -142,6 +142,8 @@ pub enum Body {
     /// `application/x-www-form-urlencoded`; values are percent-encoded here.
     Form(Vec<(&'static str, SecretString)>),
     Json(&'static str),
+    /// JSON object of string fields; values may be secrets.
+    JsonFields(Vec<(&'static str, SecretString)>),
 }
 
 pub struct Response {
@@ -154,6 +156,12 @@ pub struct Client {
     origin: Origin,
     tls: Arc<rustls::ClientConfig>,
     allow: &'static [Allowed],
+    /// Generic adapter: reviewed GET-only paths (relative to the base path).
+    pub get_paths: Vec<String>,
+    /// Generic adapter: API token in a named header.
+    pub api_header: Option<(String, SecretString)>,
+    /// Owner-approved internal ranges; others private/loopback are refused.
+    pub allow_private: Vec<ipnet::IpNet>,
     pub cookie: Option<SecretString>,
     pub bearer: Option<SecretString>,
     pub log: Vec<OpRecord>,
@@ -168,7 +176,7 @@ impl Client {
         let roots = match ca_pem {
             Some(pem) => {
                 let mut store = rustls::RootCertStore::empty();
-                for c in rustls_pemfile::certs(&mut pem.as_bytes()) {
+                for c in crate::pem::certs(&mut pem.as_bytes()) {
                     let c = c.map_err(|e| PanelError::InvalidUrl(format!("CA file: {e}")))?;
                     store
                         .add(c)
@@ -192,6 +200,9 @@ impl Client {
             origin,
             tls: Arc::new(tls),
             allow,
+            get_paths: Vec::new(),
+            api_header: None,
+            allow_private: Vec::new(),
             cookie: None,
             bearer: None,
             log: Vec::new(),
@@ -212,6 +223,7 @@ impl Client {
             .allow
             .iter()
             .any(|a| a.method == method && a.path == path)
+            && !(method == "GET" && self.get_paths.iter().any(|p| p == path))
         {
             return Err(PanelError::Refused(format!(
                 "{method} {path} is not an allowed read operation"
@@ -273,6 +285,9 @@ impl Client {
         if let Some(c) = &self.cookie {
             req = req.header(hyper::header::COOKIE, c.expose());
         }
+        if let Some((name, value)) = &self.api_header {
+            req = req.header(name.as_str(), value.expose());
+        }
         if let Some(t) = &self.bearer {
             req = req.header(
                 hyper::header::AUTHORIZATION,
@@ -284,6 +299,14 @@ impl Client {
             Body::Json(s) => {
                 req = req.header(hyper::header::CONTENT_TYPE, "application/json");
                 Bytes::from_static(s.as_bytes())
+            }
+            Body::JsonFields(fields) => {
+                req = req.header(hyper::header::CONTENT_TYPE, "application/json");
+                let m: serde_json::Map<String, serde_json::Value> = fields
+                    .iter()
+                    .map(|(k, v)| ((*k).to_string(), serde_json::Value::from(v.expose())))
+                    .collect();
+                Bytes::from(serde_json::Value::Object(m).to_string())
             }
             Body::Form(fields) => {
                 req = req.header(
@@ -341,10 +364,10 @@ impl Client {
                 .collect();
         let first = addrs
             .iter()
-            .find(|a| !crate::probes::forbidden(&a.ip()))
+            .find(|a| crate::proxytest::allowed_with(&a.ip(), &self.allow_private))
             .copied();
         first.ok_or_else(|| {
-            PanelError::Refused("the panel address resolves only to forbidden addresses".into())
+            PanelError::Refused("the panel address is private, loopback or forbidden; approve its range under Settings first".into())
         })
     }
 }
