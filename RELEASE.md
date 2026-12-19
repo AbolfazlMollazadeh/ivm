@@ -1,0 +1,75 @@
+# Releasing IVM
+
+## Artifacts
+
+`packaging/build-release.sh --target amd64 --target arm64 --sign-key KEY`
+produces in `dist/release/`:
+
+| File | Content |
+|------|---------|
+| `ivm-v<version>-linux-amd64.tar.gz` | package directory: binary, systemd units, `install.sh`, `uninstall.sh`, example config, manifest, per-package `SHA256SUMS` and `SHA256SUMS.sig`, SBOM, licenses |
+| `ivm-v<version>-linux-arm64.tar.gz` | the same for aarch64 |
+| `SHA256SUMS`, `SHA256SUMS.sig` | checksums of the tarballs, SBOM and license file, and their Ed25519 signature |
+| `SBOM.json` | CycloneDX 1.5 SBOM (cargo-cyclonedx) |
+| `THIRD-PARTY-LICENSES.html` | license texts of all crates (cargo-about) |
+| `RELEASE-KEY.pub` | public half of the signing key |
+
+## Signing and verification
+
+* The release key is an Ed25519 key generated and kept offline by the
+  owner (`openssl genpkey -algorithm ed25519 -out ivm-release.key`). It is
+  never committed, never stored on a build runner without being a secret,
+  and is not created by any script in this repository.
+* Its public key must be published through a second channel (repository
+  README and the release page) before the first stable release.
+* Operators verify before installing:
+
+  ```sh
+  openssl pkeyutl -verify -rawin -pubin -inkey RELEASE-KEY.pub \
+    -in SHA256SUMS -sigfile SHA256SUMS.sig
+  sha256sum --ignore-missing -c SHA256SUMS
+  tar -xzf ivm-v<version>-linux-amd64.tar.gz
+  sudo ./ivm-v<version>-linux-amd64/install.sh --trust-root RELEASE-KEY.pub
+  ```
+
+  The installer verifies the package's own signature and hashes again and
+  refuses to install anything that does not verify.
+
+## Reproducibility
+
+The script refuses a modified tree, fixes `SOURCE_DATE_EPOCH` to the commit
+time, remaps local paths, uses one codegen unit and writes deterministic
+archives (sorted names, fixed owner and mtime, `gzip -n`). Rebuilding the
+same commit with the same toolchain (`rustc` version in `manifest.json`) on
+the same distribution should give the same binary hash; this has been
+checked only on one host so far (see ACCEPTANCE.md).
+
+## Stable release gates (v1.0.0)
+
+| # | Gate | Status |
+|---|------|--------|
+| 1 | Release-critical requirements implemented or approved as deferred | Implemented; live-only items listed below need owner approval to defer |
+| 2 | No open critical/high security defects | Met (SECURITY-REVIEW.md) |
+| 3 | No known data-loss defects | Met (restore keeps previous files as `*.pre-restore`) |
+| 4 | No known authentication bypass | Met (tests + review) |
+| 5 | No known false-healthy results | Met (fail-closed tests per family) |
+| 6 | Mandatory regression tests pass | Met locally; CI blocked by account billing |
+| 7 | Install, upgrade, backup, restore, rollback evidence | Local and container evidence; CI installer job not run since billing block |
+| 8 | Artifacts built and verified per architecture | amd64 built locally; **arm64 not built** (no cross toolchain here; CI job exists) |
+| 9 | Documentation matches implementation | Updated for rc.1 |
+| 10 | Compatibility claims backed by evidence | Controlled evidence only; **no live panel, feed or Telegram verification** |
+| 11 | Real external integrations verified or deferral approved | **Open**: needs authorized live panels, feeds, Telegram bot, public ACME |
+| 12 | Required CI green or alternative accepted | **Open**: GitHub Actions billing block |
+| 13 | Signing and integrity | Tooling ready; **no release key exists** (owner action) |
+| 14 | Final source revision = tested revision | To be checked at tag time |
+
+## Procedure (after owner approval)
+
+1. Merge the release PR into `main` (owner).
+2. Tag `v<version>` on the tested `main` commit.
+3. Build both architectures (CI `release` workflow or locally), sign with
+   the offline key, verify every file, upload to a **draft** GitHub release.
+4. Check downloads and the installer from the draft assets on a clean
+   Ubuntu 22.04/24.04 and Debian 12 host, then publish.
+
+Release notes draft: `docs/RELEASE-NOTES-v1.0.0.md`.
