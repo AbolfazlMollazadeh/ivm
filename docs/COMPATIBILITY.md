@@ -17,6 +17,8 @@ Protocols and import formats: [PROTOCOL-COMPATIBILITY.md](PROTOCOL-COMPATIBILITY
 | Ubuntu 24.04 | Locally built, all tests and installer dry run/verification on this host | not built locally (no cross toolchain) |
 | Debian 12 | CI container job configured (not run) | not built |
 
-Local release build here needs GLIBC 2.39 (built on Ubuntu 24.04), so it
-installs only on 24.04; the installer refuses older hosts. Published builds
-must come from Ubuntu 22.04 (release workflow).
+Release binaries (IVM and the bundled `shoes` engine) are linked against
+GLIBC 2.31 with cargo-zigbuild; `objdump -T` shows GLIBC_2.30 as the highest
+symbol version, below Ubuntu 22.04 (2.35) and Debian 12 (2.36). They have been
+executed on Ubuntu 24.04 only; running them on 22.04 and Debian 12 hosts is
+still to be verified (no such hosts or container images reachable here).

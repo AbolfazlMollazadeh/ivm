@@ -1,0 +1,27 @@
+name: Bug report
+description: Something in IVM does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Never paste tokens, passwords, subscription links, PINs or private keys.**
+        Security problems: please follow SECURITY.md instead of opening an issue.
+  - type: input
+    id: version
+    attributes: { label: IVM version, description: "Output of `ivm --version`", placeholder: "ivm 1.0.0" }
+    validations: { required: true }
+  - type: input
+    id: os
+    attributes: { label: Operating system and architecture, placeholder: "Ubuntu 24.04, amd64" }
+    validations: { required: true }
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: Steps to reproduce and what you expected }
+    validations: { required: true }
+  - type: textarea
+    id: diag
+    attributes:
+      label: Diagnostics
+      description: "Output of `sudo ivm diagnose` and relevant lines of `journalctl -u ivm -n 50` (IVM redacts secrets; check again before posting)"
+      render: text

@@ -5,7 +5,31 @@
 * Root access, a correct clock, 100 MiB free under `/usr/local` and `/var/lib`.
 * `sha256sum`, `openssl`, `useradd`, `install` (present on these systems).
 * A package whose GLIBC requirement your OS meets. Release builds target
-  GLIBC 2.35 (Ubuntu 22.04); the installer checks and refuses a mismatch.
+  GLIBC 2.31 (cargo-zigbuild), so one build serves Ubuntu 22.04/24.04 and
+  Debian 12/13; the installer checks and refuses a mismatch.
+
+## One-line installation (recommended)
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh)
+```
+The bootstrap installer detects the system, downloads the newest stable
+release for your architecture from GitHub Releases, verifies `SHA256SUMS`
+with the Ed25519 release key pinned inside the installer (never with a key
+downloaded next to the release), checks the package hash, refuses archives
+with links or unsafe paths, runs the package installer and checks the
+service. Release candidates are installed only with `--prerelease` or an
+interactive "yes". Run the same command again to update, reinstall,
+repair, roll back or uninstall. Options: `--help`.
+
+To read it first:
+```bash
+curl -fsSLo ivm-install.sh https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh
+sudo bash ivm-install.sh --dry-run && sudo bash ivm-install.sh
+```
+
+Offline: download the tarball, `SHA256SUMS` and `SHA256SUMS.sig` on
+another machine, copy them into one directory and run
+`sudo bash ivm-install.sh --offline DIR`.
 
 ## From a signed release
 1. Download for your architecture: `ivm-v<version>-linux-<arch>.tar.gz`,

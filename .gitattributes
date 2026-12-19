@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.sh text eol=lf
+install.sh text eol=lf
+*.png binary
+*.woff binary
+*.svg text
+Cargo.lock linguist-generated=false
+src/web/panel/*.js linguist-language=JavaScript

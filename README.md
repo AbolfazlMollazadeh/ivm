@@ -147,10 +147,10 @@ read-only bot commands.
 
 | System | amd64 | arm64 |
 |--------|:-----:|:-----:|
-| Ubuntu 24.04 LTS | Supported | Planned (build not yet verified) |
-| Ubuntu 22.04 LTS | Supported (built for glibc ≥ 2.31) | Planned |
-| Debian 12 | Supported (built for glibc ≥ 2.31) | Planned |
-| Debian 13 | Expected to work, not yet verified | Planned |
+| Ubuntu 24.04 LTS | **Verified** (installer and package tests) | Planned (no build yet) |
+| Ubuntu 22.04 LTS | Built for it (glibc ≥ 2.31); install test pending | Planned |
+| Debian 12 | Built for it (glibc ≥ 2.31); install test pending | Planned |
+| Debian 13 | Expected to work; not verified | Planned |
 
 Evidence for each cell: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md). The installer checks
 your system and refuses unsupported combinations instead of guessing.

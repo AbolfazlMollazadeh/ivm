@@ -3,6 +3,26 @@
 All notable changes to IVM (Intelligent VPN Monitor). Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- One-line bootstrap installer (`install.sh`): signed-release discovery,
+  pinned-key verification, safe extraction, update/reinstall/repair/
+  rollback/uninstall, offline mode, English/Persian, setup wizard offer.
+- `ivm setup` first-run wizard; `sudo ivm` status header and grouped
+  submenus; Telegram setup from the terminal.
+- Release packages bundle the `shoes` protocol test engine with its
+  license, notices and SBOM; binaries target glibc 2.31.
+- Complete Persian README, banners, screenshots, community files,
+  installer acceptance tests, public launch audit.
+
+### Fixed
+- Packages did not install the protocol test engine, so VLESS, VMess,
+  Trojan, Shadowsocks, SOCKS5 and HTTP tests reported "engine not
+  installed" on fresh installations.
+- A failed start after an upgrade now switches back to the previous
+  release automatically.
+
 ## [1.0.0-rc.1] - unreleased (release candidate)
 
 First feature-complete candidate for v1.0.0. Not a stable release: the

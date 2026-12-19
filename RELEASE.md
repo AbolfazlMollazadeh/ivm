@@ -7,7 +7,7 @@ produces in `dist/release/`:
 
 | File | Content |
 |------|---------|
-| `ivm-v<version>-linux-amd64.tar.gz` | package directory: binary, systemd units, `install.sh`, `uninstall.sh`, example config, manifest, per-package `SHA256SUMS` and `SHA256SUMS.sig`, SBOM, licenses |
+| `ivm-v<version>-linux-amd64.tar.gz` | package directory: binary (glibc ≥ 2.31), protocol test engine `engine/shoes` (MIT) with its license, notices and SBOM, systemd units, package `install.sh`, `uninstall.sh`, bootstrap copy `ivm-install.sh`, example config, manifest, per-package `SHA256SUMS` and `SHA256SUMS.sig`, SBOM, licenses |
 | `ivm-v<version>-linux-arm64.tar.gz` | the same for aarch64 |
 | `SHA256SUMS`, `SHA256SUMS.sig` | checksums of the tarballs, SBOM and license file, and their Ed25519 signature |
 | `SBOM.json` | CycloneDX 1.5 SBOM (cargo-cyclonedx) |
@@ -17,7 +17,10 @@ produces in `dist/release/`:
 ## Signing and verification
 
 * The release key is an Ed25519 key generated and kept offline by the
-  owner (`openssl genpkey -algorithm ed25519 -out ivm-release.key`). It is
+  owner: `packaging/release-key.sh /secure/ivm-release.key`. Its PUBLIC
+  half is pinned in the bootstrap installer with
+  `packaging/pin-release-key.sh /secure/ivm-release.pub` and committed;
+  the bootstrap never trusts a key that is only downloaded with a release. It is
   never committed, never stored on a build runner without being a secret,
   and is not created by any script in this repository.
 * Its public key must be published through a second channel (repository
