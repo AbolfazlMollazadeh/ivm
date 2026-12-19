@@ -58,13 +58,18 @@ function renderAdmin(){
   const el=by('subsAdmin');if(!el||el.dataset.ready)return;el.dataset.ready='1';
   el.innerHTML=`<h2>Add subscription</h2>
   <form id="sform" class="ivm-form" autocomplete="off" novalidate>
-    <label>Subscription URL<input name="url" type="password" spellcheck="false" placeholder="https://…" autocomplete="off"><small>Stored encrypted. It is never shown again or written to logs.</small></label>
+    <fieldset><legend>Source</legend><label class="inline"><input type="radio" name="src" value="url" checked> Subscription URL</label><label class="inline"><input type="radio" name="src" value="paste"> Paste configurations</label></fieldset>
+    <label data-src="url">Subscription URL<input name="url" type="password" spellcheck="false" placeholder="https://…" autocomplete="off"><small>Stored encrypted. It is never shown again or written to logs.</small></label>
+    <label data-src="paste" hidden>Configurations<textarea name="content" rows="6" spellcheck="false" autocomplete="off" placeholder="vless://…  (one per line), sing-box or Xray JSON, Clash / Mihomo YAML, or a WireGuard .conf"></textarea><small>Stored encrypted on this server. Formats are recognized automatically.</small></label>
     <label>Name (optional)<input name="name" maxlength="48"></label>
-    <label>Refresh<select name="interval_s"><option value="900">Every 15 minutes</option><option value="3600" selected>Every hour</option><option value="21600">Every 6 hours</option></select></label>
+    <label data-src="url">Refresh<select name="interval_s"><option value="900">Every 15 minutes</option><option value="3600" selected>Every hour</option><option value="21600">Every 6 hours</option></select></label>
     <label>Test each configuration<select name="test_interval_s"><option value="300">Every 5 minutes</option><option value="900" selected>Every 15 minutes</option><option value="3600">Every hour</option></select></label>
     <div class="controls"><button class="primary" type="submit">Fetch &amp; Add</button></div>
   </form><div id="sresult" role="status" aria-live="polite"></div>`;
 }
+
+function showSrc(f){for(const el of f.querySelectorAll('[data-src]'))el.hidden=el.dataset.src!==f.src.value}
+document.addEventListener('change',e=>{if(e.target.name==='src'&&e.target.form?.id==='sform')showSrc(e.target.form)});
 
 async function refresh(){
   clearTimeout(timer);if(!by('subsList'))return;
@@ -77,8 +82,9 @@ document.addEventListener('submit',async e=>{
     e.preventDefault();if(busy)return;busy=true;const f=e.target,b=f.querySelector('button[type=submit]');b.disabled=true;
     by('sresult').innerHTML='<p class="note">Fetching and checking the feed…</p>';
     try{
-      const r=await api('POST','/api/v1/subscriptions',{url:f.url.value.trim(),name:f.name.value.trim()||null,interval_s:+f.interval_s.value,test_interval_s:+f.test_interval_s.value,approve:true});
-      if(r.status===201){f.reset();by('sresult').innerHTML=`<p class="note"><span class="pill isok"><i class="dot go"></i>Added</span> ${r.body.configs} configuration(s) (${esc(r.body.format)})${r.body.duplicates?`, ${r.body.duplicates} duplicate(s) merged`:''}${r.body.issues?.length?`, ${r.body.issues.length} line(s) could not be parsed`:''}.</p>`;refresh()}
+      const paste=f.src.value==='paste';
+      const r=await api('POST','/api/v1/subscriptions',{url:paste?'':f.url.value.trim(),content:paste?f.content.value:null,name:f.name.value.trim()||null,interval_s:+f.interval_s.value,test_interval_s:+f.test_interval_s.value,approve:true});
+      if(r.status===201){f.reset();showSrc(f);by('sresult').innerHTML=`<p class="note"><span class="pill isok"><i class="dot go"></i>Added</span> ${r.body.configs} configuration(s) (${esc(r.body.format)})${r.body.duplicates?`, ${r.body.duplicates} duplicate(s) merged`:''}${r.body.issues?.length?`, ${r.body.issues.length} line(s) could not be parsed`:''}.</p>`;refresh()}
       else by('sresult').innerHTML=`<p class="note ivm-warn">${esc(r.body.message||r.body.error||'Not added.')}</p>`;
     }catch(err){by('sresult').innerHTML=`<p class="note ivm-warn">${esc(err.message)}</p>`}finally{busy=false;b.disabled=false}
   }else if(e.target.id==='dform'){

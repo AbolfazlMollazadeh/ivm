@@ -65,7 +65,11 @@ pub async fn list(State(st): State<AppState>, headers: HeaderMap) -> Response {
 pub struct NewSub {
     #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
     url: String,
+    /// Pasted configuration text instead of a feed URL.
+    #[serde(default)]
+    content: Option<String>,
     #[serde(default)]
     interval_s: Option<u32>,
     #[serde(default)]
@@ -107,16 +111,18 @@ pub async fn create(
         .filter(|x| !x.trim().is_empty())
         .unwrap_or_else(|| format!("Feed {}", UnixMillis::now().0 % 10_000));
     let (url, k2) = (n.url.clone(), key.clone());
+    let content = n.content.clone().filter(|c| !c.trim().is_empty());
     let added = st
-        .with_db(move |db| {
-            subs::add(
+        .with_db(move |db| match content {
+            Some(text) => subs::add_inline(db, &k2, &name, &text, n.test_interval_s.unwrap_or(900)),
+            None => subs::add(
                 db,
                 &k2,
                 &name,
                 &url,
                 n.interval_s.unwrap_or(3600),
                 n.test_interval_s.unwrap_or(900),
-            )
+            ),
         })
         .await;
     let id = match added {
