@@ -53,7 +53,7 @@ the web panel automatically. Then open the menu:
 sudo ivm
 ```
 
-> **Release status:** IVM is at **1.0.0-rc.1**. The one-line installer installs signed releases
+> **Release status:** IVM is at **1.0.0-rc.2**. The one-line installer installs signed releases
 > from the [Releases page](https://github.com/AbolfazlMollazadeh/ivm/releases); until a stable
 > release exists it tells you so and installs a release candidate only if you ask for it
 > (`--prerelease`).

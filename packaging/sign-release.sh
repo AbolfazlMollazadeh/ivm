@@ -25,7 +25,7 @@ for t in "$IN"/ivm-v*-linux-*.tar.gz; do
   echo "signed $n"
 done
 for f in "$IN"/SBOM*.json "$IN"/THIRD-PARTY-LICENSES*.html; do [ -f "$f" ] && cp "$f" "$OUT/"; done
-( cd "$OUT" && sha256sum ivm-v*-linux-*.tar.gz SBOM.json THIRD-PARTY-LICENSES.html > SHA256SUMS )
+( cd "$OUT" && sha256sum ivm-v*-linux-*.tar.gz SBOM.json SBOM-shoes.json THIRD-PARTY-LICENSES.html THIRD-PARTY-LICENSES-shoes.html > SHA256SUMS )
 openssl pkeyutl -sign -rawin -inkey "$KEY" -in "$OUT/SHA256SUMS" -out "$OUT/SHA256SUMS.sig"
 openssl pkey -in "$KEY" -pubout -out "$OUT/RELEASE-KEY.pub"
 openssl pkeyutl -verify -rawin -pubin -inkey "$OUT/RELEASE-KEY.pub" -in "$OUT/SHA256SUMS" -sigfile "$OUT/SHA256SUMS.sig"

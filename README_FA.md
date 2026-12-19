@@ -53,7 +53,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/
 sudo ivm
 ```
 
-> **وضعیت انتشار:** نسخه فعلی IVM ‏**1.0.0-rc.1** است. نصب‌کننده تک‌خطی نسخه‌های امضاشده را از
+> **وضعیت انتشار:** نسخه فعلی IVM ‏**1.0.0-rc.2** است. نصب‌کننده تک‌خطی نسخه‌های امضاشده را از
 > [صفحه نسخه‌ها](https://github.com/AbolfazlMollazadeh/ivm/releases) نصب می‌کند؛ تا وقتی نسخه پایدار
 > منتشر نشده، همین را به شما می‌گوید و نامزد انتشار را فقط با درخواست خودتان نصب می‌کند
 > (`--prerelease`).
