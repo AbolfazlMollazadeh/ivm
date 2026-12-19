@@ -14,6 +14,8 @@ the installer. Method: code review of trust boundaries, automated
 | 5 | `time` RFC 2822 parsing DoS (RUSTSEC-2026-0009) | Not reachable (IVM never parses RFC 2822) | **Fixed**: time 0.3.55 |
 | 6 | Status snapshot reported clock skew for a sample committed mid-read | Low (false "degraded") | **Fixed** |
 | 7 | Dashboard session-expiry events from page scripts were ignored | Low (stale page after expiry) | **Fixed** |
+| 8 | `curve25519-dalek` 4.1.3 AVX-512 backend miscomputes scalar multiplication (RUSTSEC-2026-0620); pulled in by boringtun 0.7 for WireGuard | Not reachable: 4.x selects AVX-512 only on nightly; IVM builds on stable and `.cargo/config.toml` forces the serial backend | **Accepted with documented ignore** in `deny.toml`; no 4.x fix exists. Remove when boringtun moves to curve25519-dalek ≥ 5.1. Residual risk: a third party rebuilding on nightly with its own RUSTFLAGS overriding the config |
+| 9 | WireGuard tester could fall back to a direct route | Design check | **Not possible**: the in-tunnel HTTPS request runs over a userspace smoltcp socket whose only egress is the boringtun session; tests prove failed tunnels never reach the destination |
 
 ## Controls verified by tests
 * All `/api/v1` handlers that take a session require it; mutations require

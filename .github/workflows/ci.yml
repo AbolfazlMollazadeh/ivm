@@ -57,6 +57,42 @@ jobs:
           sha256sum "$RUNNER_TEMP/engine/bin/shoes"
       - run: IVM_SHOES="$RUNNER_TEMP/engine/bin/shoes" cargo test --locked --lib proxytest -- --nocapture
 
+  wireguard-kernel:
+    name: WireGuard interop (Linux kernel peer)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: sudo apt-get update && sudo apt-get install -y wireguard-tools openssl
+      - name: Kernel WireGuard peer in a network namespace (synthetic keys)
+        run: |
+          set -eu
+          W="$RUNNER_TEMP/wg"; mkdir -p "$W"; cd "$W"
+          wg genkey > peer.key; wg pubkey < peer.key > peer.pub
+          wg genkey > ivm.key; wg pubkey < ivm.key > ivm.pub
+          wg genkey > other.key; wg pubkey < other.key > other.pub
+          sudo ip netns add wgpeer
+          sudo ip link add veth-h type veth peer name veth-p
+          sudo ip link set veth-p netns wgpeer
+          sudo ip addr add 10.200.0.1/30 dev veth-h && sudo ip link set veth-h up
+          sudo ip -n wgpeer addr add 10.200.0.2/30 dev veth-p
+          sudo ip -n wgpeer link set veth-p up && sudo ip -n wgpeer link set lo up
+          sudo ip -n wgpeer link add wg0 type wireguard
+          sudo ip netns exec wgpeer wg set wg0 listen-port 51820 private-key peer.key peer "$(cat ivm.pub)" allowed-ips 10.9.0.2/32
+          sudo ip -n wgpeer addr add 10.9.0.1/24 dev wg0 && sudo ip -n wgpeer link set wg0 up
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=ivm-ci-ca -keyout ca.key -out ca.pem -addext basicConstraints=critical,CA:TRUE
+          openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=10.9.0.1 -keyout s.key -out s.csr
+          printf 'subjectAltName=IP:10.9.0.1\nextendedKeyUsage=serverAuth\n' > ext
+          openssl x509 -req -in s.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile ext -out s.pem
+          sudo ip netns exec wgpeer python3 "$GITHUB_WORKSPACE/tests/support/wg-echo.py" 10.9.0.1 8443 s.pem s.key &
+          sleep 1
+          enc() { python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$1"; }
+          echo "IVM_WG_URI=wireguard://$(enc "$(cat ivm.key)")@10.200.0.2:51820?publickey=$(enc "$(cat peer.pub)")&address=10.9.0.2/32" >> "$GITHUB_ENV"
+          echo "IVM_WG_BAD_URI=wireguard://$(enc "$(cat ivm.key)")@10.200.0.2:51820?publickey=$(enc "$(cat other.pub)")&address=10.9.0.2/32" >> "$GITHUB_ENV"
+          echo "IVM_WG_DEST=https://10.9.0.1:8443/probe" >> "$GITHUB_ENV"
+          echo "IVM_WG_CA=$W/ca.pem" >> "$GITHUB_ENV"
+      - run: cargo test --locked --lib wireguard -- --include-ignored --nocapture
+
   arm64:
     name: arm64 cross build (run under QEMU)
     runs-on: ubuntu-24.04

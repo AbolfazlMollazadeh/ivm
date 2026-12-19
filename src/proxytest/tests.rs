@@ -384,3 +384,217 @@ fn worker_config_has_no_direct_route_and_pins_the_address() {
     quic::varint(0x401, &mut b);
     assert_eq!(b, [0x44, 0x01]);
 }
+
+/// WireGuard (F07): IVM's tester against a WireGuard responder on loopback.
+/// The responder is built from the same libraries (boringtun + smoltcp), so
+/// this proves the tunnel, handshake and in-tunnel HTTPS path end to end but
+/// is NOT independent interoperability; the CI job `wireguard-kernel` covers
+/// a Linux kernel peer.
+mod wireguard {
+    use super::*;
+    use crate::proxytest::wg::{Endpoint, pump};
+    use base64::Engine as _;
+    use boringtun::noise::Tunn;
+    use boringtun::x25519::{PublicKey, StaticSecret};
+    use smoltcp::socket::tcp;
+    use smoltcp::wire::{IpAddress, IpCidr};
+
+    fn b64(k: &[u8; 32]) -> String {
+        let s = base64::engine::general_purpose::STANDARD.encode(k);
+        s.replace('+', "%2B")
+            .replace('/', "%2F")
+            .replace('=', "%3D")
+    }
+
+    fn lab_for(host: &str) -> Lab {
+        let dir = tempfile::tempdir().unwrap();
+        let cert = dir.path().join("s.pem");
+        let key = dir.path().join("s.key");
+        let l = crate::tls::generate_lab(dir.path(), host, &cert, &key).unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        for c in crate::pem::certs(&mut std::fs::read(&l.ca_cert).unwrap().as_slice()) {
+            roots.add(c.unwrap()).unwrap();
+        }
+        let chain: Vec<_> = crate::pem::certs(&mut std::fs::read(&cert).unwrap().as_slice())
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let k = crate::pem::private_key(&mut std::fs::read(&key).unwrap().as_slice())
+            .unwrap()
+            .unwrap();
+        let server_cfg = rustls::ServerConfig::builder_with_provider(crate::tls::provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(chain, k)
+            .unwrap();
+        Lab {
+            _dir: dir,
+            cert,
+            key,
+            roots: Arc::new(roots),
+            server_cfg: Arc::new(server_cfg),
+        }
+    }
+
+    /// Responder: accepts one in-tunnel TCP connection on 192.0.2.1:443 and
+    /// relays it to the local HTTPS destination.
+    async fn responder(
+        server: [u8; 32],
+        client_pub: [u8; 32],
+        psk: Option<[u8; 32]>,
+        dest_port: u16,
+    ) -> u16 {
+        let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let port = udp.local_addr().unwrap().port();
+        let tunn = Tunn::new(
+            StaticSecret::from(server),
+            PublicKey::from(client_pub),
+            psk,
+            None,
+            7,
+            None,
+        );
+        let addr = IpCidr::new(IpAddress::v4(192, 0, 2, 1), 32);
+        tokio::spawn(async move {
+            let mut ep = Endpoint::new(udp, None, tunn, &[addr], 1420);
+            let mut s = tcp::Socket::new(
+                tcp::SocketBuffer::new(vec![0; 65536]),
+                tcp::SocketBuffer::new(vec![0; 65536]),
+            );
+            s.listen(443).unwrap();
+            let h = ep.sockets.add(s);
+            let local = tokio::net::TcpStream::connect(("127.0.0.1", dest_port))
+                .await
+                .unwrap();
+            pump(
+                &mut ep,
+                h,
+                local,
+                std::time::Instant::now() + Duration::from_secs(15),
+            )
+            .await;
+        });
+        port
+    }
+
+    fn keys(n: u8) -> ([u8; 32], [u8; 32]) {
+        let s = StaticSecret::from([n; 32]);
+        (s.to_bytes(), PublicKey::from(&s).to_bytes())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn wireguard_verifies_through_the_tunnel_and_fails_closed() {
+        let lab = lab_for("192.0.2.1");
+        let (dport, hits) = destination(&lab).await;
+        let e = env(&lab, None);
+        let d = Destination::parse("https://192.0.2.1/probe", 200, Some("ivm-ok".into()), true)
+            .unwrap();
+        let (cpriv, cpub) = keys(3);
+        let (spriv, spub) = keys(5);
+        let psk = [9u8; 32];
+
+        // Correct keys and pre-shared key: verified, nonce bound.
+        let port = responder(spriv, cpub, Some(psk), dport).await;
+        let uri = format!(
+            "wireguard://{}@127.0.0.1:{port}?publickey={}&presharedkey={}&address=10.7.0.2/32&mtu=1380",
+            b64(&cpriv),
+            b64(&spub),
+            b64(&psk)
+        );
+        let c = parse_uri(&uri).unwrap();
+        assert!(supported(&c, &e).is_ok());
+        let r = run(&c, &d, &e).await;
+        assert_eq!(r.outcome, Outcome::Verified, "{r:?}");
+        assert_eq!(r.stage, 5);
+        assert!(r.bound.is_some() && r.timings.handshake_ms.is_some());
+        assert_eq!(r.engine, "ivm-wireguard (boringtun + smoltcp)");
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        // Wrong peer public key: no authenticated response, nothing reaches the destination.
+        let port = responder(spriv, cpub, Some(psk), dport).await;
+        let (_, other) = keys(11);
+        let uri = format!(
+            "wireguard://{}@127.0.0.1:{port}?publickey={}&presharedkey={}&address=10.7.0.2/32",
+            b64(&cpriv),
+            b64(&other),
+            b64(&psk)
+        );
+        let r = run(&parse_uri(&uri).unwrap(), &d, &e).await;
+        assert_eq!((r.outcome, r.stage), (Outcome::HandshakeFailed, 3), "{r:?}");
+
+        // Wrong pre-shared key also fails at the handshake.
+        let port = responder(spriv, cpub, Some(psk), dport).await;
+        let uri = format!(
+            "wireguard://{}@127.0.0.1:{port}?publickey={}&presharedkey={}&address=10.7.0.2/32",
+            b64(&cpriv),
+            b64(&spub),
+            b64(&[1u8; 32])
+        );
+        let r = run(&parse_uri(&uri).unwrap(), &d, &e).await;
+        assert_eq!((r.outcome, r.stage), (Outcome::HandshakeFailed, 3), "{r:?}");
+
+        // Closed UDP port.
+        let uri = format!(
+            "wireguard://{}@127.0.0.1:{}?publickey={}&address=10.7.0.2/32",
+            b64(&cpriv),
+            free_udp(),
+            b64(&spub)
+        );
+        let r = run(&parse_uri(&uri).unwrap(), &d, &e).await;
+        assert!(
+            matches!(
+                r.outcome,
+                Outcome::TransportFailed | Outcome::HandshakeFailed
+            ),
+            "{r:?}"
+        );
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "failed tunnels never reach the destination"
+        );
+
+        // WARP 'reserved' bytes and malformed keys are explicit, not guessed.
+        let uri = format!(
+            "wireguard://{}@127.0.0.1:1?publickey={}&address=10.7.0.2/32&reserved=1,2,3",
+            b64(&cpriv),
+            b64(&spub)
+        );
+        assert!(
+            supported(&parse_uri(&uri).unwrap(), &e)
+                .unwrap_err()
+                .contains("reserved")
+        );
+    }
+}
+
+/// Independent WireGuard interoperability: IVM against a Linux kernel
+/// WireGuard peer prepared by the CI job `wireguard-kernel` (needs root to
+/// create the namespace, so it is ignored by default). Environment:
+/// IVM_WG_URI (share link for IVM), IVM_WG_BAD_URI (same with a wrong peer
+/// key), IVM_WG_DEST (https URL inside the tunnel), IVM_WG_CA (CA PEM path).
+#[tokio::test]
+#[ignore = "needs a kernel WireGuard peer (CI job wireguard-kernel)"]
+async fn wireguard_kernel_peer() {
+    let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} is not set"));
+    let mut roots = rustls::RootCertStore::empty();
+    for c in crate::pem::certs(&mut std::fs::read(var("IVM_WG_CA")).unwrap().as_slice()) {
+        roots.add(c.unwrap()).unwrap();
+    }
+    let roots = Arc::new(roots);
+    let e = Env {
+        engine: None,
+        allow_private: vec!["10.0.0.0/8".parse().unwrap()],
+        dest_roots: Some(roots.clone()),
+        proxy_roots: Some(roots),
+        deadline: Duration::from_secs(20),
+    };
+    let d = Destination::parse(&var("IVM_WG_DEST"), 200, Some("ivm-ok".into()), true).unwrap();
+    for _ in 0..10 {
+        let r = run(&parse_uri(&var("IVM_WG_URI")).unwrap(), &d, &e).await;
+        assert_eq!((r.outcome, r.stage), (Outcome::Verified, 5), "{r:?}");
+        assert!(r.bound.is_some());
+    }
+    let r = run(&parse_uri(&var("IVM_WG_BAD_URI")).unwrap(), &d, &e).await;
+    assert_eq!((r.outcome, r.stage), (Outcome::HandshakeFailed, 3), "{r:?}");
+}

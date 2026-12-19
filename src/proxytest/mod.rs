@@ -14,8 +14,8 @@
 //!
 //! Engines: `shoes` (MIT, pinned, separate supervised process) for VLESS,
 //! VMess, Trojan, Shadowsocks, SOCKS5 and HTTP(S) proxies; IVM's own Rust
-//! clients for Hysteria2 and TUIC v5 (QUIC). WireGuard has no engine yet and
-//! reports an explicit unsupported result.
+//! clients for Hysteria2 and TUIC v5 (QUIC); boringtun (Noise IK) with a
+//! smoltcp userspace TCP/IP stack for WireGuard (no TUN device, no root).
 
 // Stage functions return the final, fully described test result as their
 // error; it is produced once per test, not on a hot path, so boxing it
@@ -24,6 +24,7 @@
 
 pub mod quic;
 pub mod shoes;
+pub mod wg;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -409,7 +410,7 @@ pub async fn run(cfg: &ProxyConfig, dest: &Destination, env: &Env) -> TestResult
 pub fn engine_name(f: Family) -> &'static str {
     match f {
         Family::Hysteria2 | Family::Tuic => "ivm-quic",
-        Family::Wireguard => "none",
+        Family::Wireguard => "ivm-wireguard",
         _ => shoes::ENGINE,
     }
 }
@@ -426,6 +427,7 @@ async fn run_inner(cfg: &ProxyConfig, dest: &Destination, env: &Env) -> TestResu
     let resolve_ms = ms(t);
     let mut r = match cfg.family {
         Family::Hysteria2 | Family::Tuic => quic::run(cfg, addrs[0], dest, env).await,
+        Family::Wireguard => wg::run(cfg, addrs[0], dest, env).await,
         _ => shoes::run(cfg, addrs[0], dest, env).await,
     };
     r.timings.resolve_ms = Some(resolve_ms);
@@ -435,10 +437,7 @@ async fn run_inner(cfg: &ProxyConfig, dest: &Destination, env: &Env) -> TestResu
 /// Whether IVM can test this exact variant. Parsing alone proves nothing.
 pub fn supported(cfg: &ProxyConfig, env: &Env) -> Result<(), String> {
     match cfg.family {
-        Family::Wireguard => Err(
-            "WireGuard end-to-end tests need a userspace tunnel engine that is not bundled yet"
-                .into(),
-        ),
+        Family::Wireguard => wg::params(cfg).map(|_| ()),
         Family::Hysteria2 | Family::Tuic => quic::supported(cfg),
         _ => {
             if env.engine.is_none() {

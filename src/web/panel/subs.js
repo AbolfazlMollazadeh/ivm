@@ -32,7 +32,7 @@ function renderDest(){
     <label class="inline"><input type="checkbox" name="echo" ${d?.echo_nonce?'checked':''}> The destination echoes the <code>ivm-test</code> value</label>
     <div class="controls"><button class="primary" type="submit">${d?'Update destination':'Approve destination'}</button>${d?'<button type="button" data-sact="cleardest">Remove</button>':''}</div>
   </form>
-  <p class="note">Engine: ${esc(data.engine.name)} ${data.engine.installed?'installed':'<b>not installed</b> (VLESS, VMess, Trojan, Shadowsocks, SOCKS5 and HTTP tests are unavailable)'} · Hysteria2 and TUIC use IVM's own clients · WireGuard tests are not available yet.</p>`;
+  <p class="note">Engine: ${esc(data.engine.name)} ${data.engine.installed?'installed':'<b>not installed</b> (VLESS, VMess, Trojan, Shadowsocks, SOCKS5 and HTTP tests are unavailable)'} · Hysteria2 and TUIC use IVM's own clients · WireGuard uses a built-in userspace tunnel (boringtun + smoltcp).</p>`;
 }
 
 function renderList(){

@@ -47,6 +47,6 @@ backup: `sudo systemctl stop ivm && sudo ivm backup restore <file> --yes`.
 | Certificate renewal failing | `sudo ivm diagnose` shows ACME state; HTTP-01 needs port 80 reachable; `sudo ivm tls rollback` restores the previous pair. |
 | Panel shows "refused by IVM policy" | Its address is private or loopback: approve the range (`POST /api/v1/settings/internal-ranges`) only if it is yours. |
 | Subscription tests "waiting" | Approve a test destination you control on the Subscriptions page. |
-| Configuration "unsupported" | The variant is not testable (WireGuard, gRPC, Hysteria2 obfs…); it is never shown as healthy. |
+| Configuration "unsupported" | The variant is not testable (gRPC, Hysteria2 obfs, WARP reserved bytes…); it is never shown as healthy. |
 | Telegram "conflict" | Another client or a webhook receives the bot's updates; IVM will not take it over. |
 | Telegram unreachable | The server needs outbound HTTPS to api.telegram.org. Messages stay queued for 24 h. |

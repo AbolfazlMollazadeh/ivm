@@ -57,6 +57,10 @@ h3 = "0.0.8"
 h3-quinn = "0.0.10"
 http = "1"
 bytes = "1"
+# WireGuard tests (F07): userspace Noise (boringtun, no TUN device) and a
+# userspace TCP/IP stack (smoltcp; 0.12 is the newest within MSRV 1.89).
+boringtun = { version = "0.7", default-features = false }
+smoltcp = { version = "0.12", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp"] }
 
 [dev-dependencies]
 tempfile = "3"
