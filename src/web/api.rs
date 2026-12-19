@@ -169,7 +169,10 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(super::panel::dashboard))
         .route("/login", get(assets::index))
-        .route("/manage", get(|| async { axum::response::Redirect::to("./#network") }))
+        .route(
+            "/manage",
+            get(|| async { axum::response::Redirect::to("./#network") }),
+        )
         .route("/style.css", get(super::panel::style))
         .route("/graphics.js", get(super::panel::graphics))
         .route("/live.js", get(super::panel::live))

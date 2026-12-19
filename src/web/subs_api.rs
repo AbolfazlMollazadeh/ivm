@@ -13,7 +13,6 @@ use super::api::{AppState, err};
 use crate::domain::UnixMillis;
 use crate::subs::{self, DestinationSetting};
 
-
 const DAY: i64 = 86_400_000;
 
 pub(crate) fn summaries(c: &rusqlite::Connection, now: i64) -> rusqlite::Result<serde_json::Value> {
@@ -314,7 +313,11 @@ pub async fn set_destination(
     }
     if let Some(p) = d.preset.as_deref() {
         let Some(s) = subs::preset(p) else {
-            return bad(StatusCode::BAD_REQUEST, "invalid_destination", "unknown preset");
+            return bad(
+                StatusCode::BAD_REQUEST,
+                "invalid_destination",
+                "unknown preset",
+            );
         };
         return match st
             .with_db(move |db| crate::settings::put(db.connection(), subs::SETTING_DESTINATION, &s))

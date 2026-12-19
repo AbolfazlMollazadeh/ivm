@@ -67,20 +67,21 @@ pub const PRESETS: &[(&str, &str, &str, u16)] = &[
 ];
 
 pub fn preset(id: &str) -> Option<DestinationSetting> {
-    PRESETS.iter().find(|p| p.0 == id).map(|p| DestinationSetting {
-        url: p.2.into(),
-        expect_status: p.3,
-        marker: None,
-        echo_nonce: false,
-    })
+    PRESETS
+        .iter()
+        .find(|p| p.0 == id)
+        .map(|p| DestinationSetting {
+            url: p.2.into(),
+            expect_status: p.3,
+            marker: None,
+            echo_nonce: false,
+        })
 }
 
 /// The destination tests use: the operator's choice, else the automatic
 /// default. Returns the setting and its mode (automatic, preset id or
 /// custom).
-pub fn effective_destination(
-    c: &Connection,
-) -> rusqlite::Result<(DestinationSetting, String)> {
+pub fn effective_destination(c: &Connection) -> rusqlite::Result<(DestinationSetting, String)> {
     let stored: Option<DestinationSetting> = crate::settings::get(c, SETTING_DESTINATION)?;
     Ok(match stored {
         None => (preset(PRESETS[0].0).expect("preset"), "automatic".into()),

@@ -45,10 +45,11 @@ async function renderTelegram(){
     <label class="inline"><input type="checkbox" name="humor" ${s?.humor?'checked':''}> Persian Humor Mode (adds one light line after the facts)</label>
     <label class="inline"><input type="checkbox" name="milestones" ${s?.milestones!==false?'checked':''}> Healthy milestones (1 h … 30 days without incidents)</label>
     <label class="inline"><input type="checkbox" name="digest" ${s?.daily_digest?'checked':''}> Daily summary</label>
+    <label>Time zone for message times<select name="timezone">${[['','Automatic (Tehran for Persian, UTC for English)'],['Asia/Tehran','Asia/Tehran (UTC+03:30)'],['UTC','UTC'],['Asia/Dubai','Asia/Dubai (UTC+04:00)'],['Europe/Istanbul','Europe/Istanbul (UTC+03:00)'],['Asia/Kabul','Asia/Kabul (UTC+04:30)']].map(([v,l])=>`<option value="${v}" ${(s?.timezone||'')===v?'selected':''}>${l}</option>`).join('')}</select></label>
     <label>Send the daily summary after (UTC)<select name="digest_hour">${Array.from({length:24},(_,h)=>`<option value="${h}" ${(s?.digest_hour_utc??5)===h?'selected':''}>${String(h).padStart(2,'0')}:00 UTC</option>`).join('')}</select></label>
     <div class="controls"><button class="primary" type="submit">${s?'Save and send test':'Connect and send test'}</button>${s?'<button type="button" data-aact="tgtest">Queue test</button><button type="button" data-aact="tgoff">Turn off</button>':''}</div>
   </form><div id="tgres" role="status" aria-live="polite"></div>
-  <p class="note">The bot answers only your private chat, read-only: /status /server /network /panels /subs /alerts /capacity /help /start.</p>`;
+  <p class="note">The bot answers only your private chat, read-only: /menu /status /server /network /panels /nodes /subs /alerts /today /help. Menus use buttons, updated in place.</p>`;
 }
 
 const PF=[['cpu_open_pct','CPU opens at (%)'],['cpu_recover_pct','CPU recovers below (%)'],['mem_open_available_pct','Memory opens at available (%)'],['mem_recover_available_pct','Memory recovers above available (%)'],['disk_open_pct','Disk opens at used (%)'],['disk_recover_pct','Disk recovers below (%)'],['loss_open_pct','Packet loss opens at (%)'],['loss_recover_pct','Packet loss recovers below (%)'],['check_failures_to_open','Failed checks to open'],['config_failures_to_open','Failed configuration tests to open'],['panel_failures_to_open','Failed panel reads to open']];
@@ -106,7 +107,7 @@ async function renderSysinfo(){
   <dt>Dashboard</dt><dd><bdi>${esc(s.web?.origin||'')}</bdi> · TLS ${esc(s.web?.tls_mode||'')}</dd>
   ${c?`<dt>Certificate</dt><dd>${esc((c.subject_alt_names||[]).join(', '))} · issuer ${esc(c.issuer)} · expires ${esc(c.not_after)}</dd>`:''}
   <dt>Session</dt><dd>idle expiry ${esc(s.session?.idle_expires_at||'')}</dd>
-  <dt>Server sampling</dt><dd>every ${esc(String(s.monitoring?.host_interval_secs??'—'))} s (change with <code>sudo ivm</code> › 10)</dd>
+  <dt>Server refresh interval</dt><dd>every ${esc(String(s.monitoring?.host_interval_secs??'—'))} s (change with <code>sudo ivm</code> › Settings › Server Refresh Interval)</dd>
   <dt>Retention</dt><dd>${(s.retention||[]).map(x=>esc(x.what)+': '+esc(x.keep)).join(' · ')}</dd>
   <dt>Access recovery</dt><dd><code>${esc(s.recovery||'')}</code></dd>
   <dt>Diagnostics</dt><dd><code>sudo ivm diagnose</code></dd></dl>`;
@@ -115,7 +116,7 @@ async function renderSysinfo(){
 document.addEventListener('submit',async e=>{
   const f=e.target;
   if(f.id==='tgform'){e.preventDefault();const b=f.querySelector('button[type=submit]');b.disabled=true;by('tgres').innerHTML='<p class="note">Verifying the bot and sending a test message…</p>';
-    try{const r=await api('POST','api/v1/telegram',{token:f.token.value.trim()||null,chat_id:Number(f.chat_id.value),language:f.language.value,humor:f.humor.checked,milestones:f.milestones.checked,daily_digest:f.digest.checked,digest_hour_utc:+f.digest_hour.value,approve:true});
+    try{const r=await api('POST','api/v1/telegram',{token:f.token.value.trim()||null,chat_id:Number(f.chat_id.value),language:f.language.value,humor:f.humor.checked,milestones:f.milestones.checked,daily_digest:f.digest.checked,digest_hour_utc:+f.digest_hour.value,timezone:f.timezone.value,approve:true});
       by('tgres').innerHTML=r.status===200?`<p class="note"><span class="pill isok"><i class="dot go"></i>Delivered</span> Test message ${esc(r.body.test_message_id)} sent by @${esc(r.body.bot)}.</p>`:`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`;
       if(r.status===200)setTimeout(renderTelegram,600)}finally{b.disabled=false}}
   if(f.id==='mform'){e.preventDefault();const r=await api('POST','api/v1/maintenance',{start_ms:new Date(f.start.value).getTime(),end_ms:new Date(f.end.value).getTime(),note:f.note.value.trim()});

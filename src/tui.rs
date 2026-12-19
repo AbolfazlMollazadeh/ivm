@@ -10,7 +10,7 @@ use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use crate::cli_i18n::{Lang, normalize_answer};
-use crate::console::{Palette, palette};
+use crate::console::palette;
 
 // ------------------------------------------------------------------ basics
 
@@ -117,72 +117,11 @@ pub fn t(lang: Lang, en: &'static str, fa: &'static str) -> &'static str {
 
 // ------------------------------------------------------------------ logo
 
-const LOGO_UNICODE: [&str; 6] = [
-    "██╗██╗   ██╗███╗   ███╗",
-    "██║██║   ██║████╗ ████║",
-    "██║██║   ██║██╔████╔██║",
-    "██║╚██╗ ██╔╝██║╚██╔╝██║",
-    "██║ ╚████╔╝ ██║ ╚═╝ ██║",
-    "╚═╝  ╚═══╝  ╚═╝     ╚═╝",
-];
-const LOGO_ASCII: [&str; 5] = [
-    " ___ __     __ __  __ ",
-    "|_ _|\\ \\   / /|  \\/  |",
-    " | |  \\ \\ / / | |\\/| |",
-    " | |   \\ V /  | |  | |",
-    "|___|   \\_/   |_|  |_|",
-];
-
-/// Metallic gold: bright highlight to deep gold, top to bottom.
-fn shade(p: &Palette, i: usize, n: usize) -> &'static str {
-    if p.reset.is_empty() {
-        return "";
-    }
-    let truecolor = matches!(
-        std::env::var("COLORTERM").as_deref(),
-        Ok("truecolor" | "24bit")
-    );
-    const TRUE: [&str; 6] = [
-        "\x1b[1;38;2;255;236;160m",
-        "\x1b[1;38;2;250;214;110m",
-        "\x1b[1;38;2;238;192;72m",
-        "\x1b[1;38;2;222;170;48m",
-        "\x1b[1;38;2;196;146;36m",
-        "\x1b[1;38;2;160;116;28m",
-    ];
-    const C256: [&str; 6] = [
-        "\x1b[1;38;5;229m",
-        "\x1b[1;38;5;222m",
-        "\x1b[1;38;5;220m",
-        "\x1b[1;38;5;214m",
-        "\x1b[1;38;5;178m",
-        "\x1b[1;38;5;136m",
-    ];
-    let k = (i * 6 / n.max(1)).min(5);
-    if truecolor { TRUE[k] } else { C256[k] }
-}
-
-/// Logo, version and tagline; simplified on narrow terminals.
+/// One-line brand header: name, version and tagline.
 pub fn brand(lang: Lang, w: usize) -> String {
     let p = palette();
-    let mut o = String::from("\n");
-    if w >= 30 {
-        let rows: Vec<&str> = if unicode() {
-            LOGO_UNICODE.to_vec()
-        } else {
-            LOGO_ASCII.to_vec()
-        };
-        for (i, r) in rows.iter().enumerate() {
-            o.push_str(&line(&format!(
-                "  {}{r}{}",
-                shade(&p, i, rows.len()),
-                p.reset
-            )));
-        }
-    } else {
-        o.push_str(&line(&format!("  {}{}IVM{}", p.gold, p.bold, p.reset)));
-    }
-    o.push_str(&line(&format!(
+    let tag = t(lang, "Intelligent VPN Monitor", "پایشگر هوشمند VPN");
+    let head = format!(
         "  {}{}IVM{} {}v{}{}",
         p.bold,
         p.gold,
@@ -190,16 +129,18 @@ pub fn brand(lang: Lang, w: usize) -> String {
         p.bright,
         env!("CARGO_PKG_VERSION"),
         p.reset
-    )));
-    o.push_str(&line(&format!(
-        "  {}{}{}",
-        p.dim,
-        rtl(
-            lang,
-            t(lang, "Intelligent VPN Monitor", "پایشگر هوشمند VPN")
-        ),
-        p.reset
-    )));
+    );
+    let mut o = String::from("\n");
+    if w >= 50 {
+        o.push_str(&line(&format!(
+            "{head}  {}{}{}",
+            p.dim,
+            rtl(lang, tag),
+            p.reset
+        )));
+    } else {
+        o.push_str(&line(&head));
+    }
     o
 }
 

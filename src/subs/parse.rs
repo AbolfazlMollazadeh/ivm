@@ -464,7 +464,10 @@ fn is_uuid(s: &str) -> bool {
 /// The remark of a share link (`#name`, or VMess `ps`), cleaned for
 /// display: printable, single line, at most 60 characters.
 pub fn share_name(uri: &str) -> Option<String> {
-    let raw = if uri.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("vmess://")) {
+    let raw = if uri
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("vmess://"))
+    {
         let body = uri[8..].split('#').next().unwrap_or("");
         let v: serde_json::Value = serde_json::from_slice(&b64(body)?).ok()?;
         v.get("ps")?.as_str()?.to_string()
@@ -751,7 +754,10 @@ mod tests {
     #[test]
     fn share_names_and_flags() {
         assert_eq!(
-            share_name(&format!("vless://{U}@1.2.3.4:443?security=tls#%F0%9F%87%A9%F0%9F%87%AA%20Germany%2001")).as_deref(),
+            share_name(&format!(
+                "vless://{U}@1.2.3.4:443?security=tls#%F0%9F%87%A9%F0%9F%87%AA%20Germany%2001"
+            ))
+            .as_deref(),
             Some("🇩🇪 Germany 01")
         );
         assert_eq!(flag_country("🇩🇪 Germany 01").as_deref(), Some("DE"));

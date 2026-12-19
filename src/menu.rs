@@ -68,60 +68,46 @@ pub fn run(config_path: &Path, lang: Option<Lang>) -> u8 {
             item(
                 "1",
                 "Web Panel",
-                "Access and settings",
+                "Install, port, path, code",
                 "پنل وب",
-                "دسترسی و تنظیمات",
+                "نصب، پورت، مسیر، کد",
             ),
             item(
                 "2",
                 "Service",
-                "Start, stop and restart",
+                "Start, stop, health, logs",
                 "سرویس",
-                "شروع، توقف، ری‌استارت",
+                "شروع، توقف، سلامت، لاگ",
             ),
             item(
                 "3",
-                "Monitoring",
-                "Targets and intervals",
-                "پایش",
-                "اهداف و بازه‌ها",
-            ),
-            item(
-                "4",
                 "Telegram Bot",
                 "Alerts and reports",
                 "ربات تلگرام",
                 "هشدار و گزارش",
             ),
             item(
-                "5",
-                "Diagnostics",
-                "Health and logs",
-                "عیب‌یابی",
-                "سلامت و لاگ‌ها",
-            ),
-            item(
-                "6",
+                "4",
                 "Backup & Restore",
                 "Protect your data",
                 "پشتیبان و بازیابی",
                 "حفاظت از داده‌ها",
             ),
             item(
-                "7",
+                "5",
                 "Update",
                 "Upgrade and rollback",
                 "به‌روزرسانی",
                 "ارتقا و بازگشت",
             ),
             item(
-                "8",
+                "6",
                 "Settings",
-                "Language and preferences",
+                "Language, refresh, advanced",
                 "تنظیمات",
-                "زبان و ترجیحات",
+                "زبان، بازه، پیشرفته",
             ),
-            item("9", "Uninstall", "Remove IVM", "حذف نصب", "حذف IVM"),
+            item("7", "Uninstall", "Remove IVM", "حذف نصب", "حذف IVM"),
             item("0", "Exit", "", "خروج", ""),
         ];
         out(&tui::menu(lang, tui::width(), &items));
@@ -135,84 +121,15 @@ pub fn run(config_path: &Path, lang: Option<Lang>) -> u8 {
                 crate::webpanel::menu(config_path, lang);
                 continue;
             }
-            "2" => match service_menu(lang) {
+            "2" => match service_menu(config_path, lang) {
                 Some(c) => c,
                 None => continue,
             },
-            "3" => match screen(
-                lang,
-                "Monitoring",
-                "پایش",
-                None,
-                &[
-                    item(
-                        "1",
-                        "Sampling Interval",
-                        "Server resources",
-                        "بازه نمونه‌برداری",
-                        "منابع سرور",
-                    ),
-                    item(
-                        "2",
-                        "Targets & Panels",
-                        "Managed in the dashboard",
-                        "اهداف و پنل‌ها",
-                        "در داشبورد",
-                    ),
-                    item("0", "Back", "", "بازگشت", ""),
-                ],
-            )
-            .as_str()
-            {
-                "1" => monitoring_menu(config_path, lang),
-                "2" => {
-                    managed_in_dashboard(cfg.as_ref(), lang);
-                    exit::OK
-                }
-                _ => continue,
-            },
-            "4" => match telegram_menu(config_path, lang) {
+            "3" => match telegram_menu(config_path, lang) {
                 Some(c) => c,
                 None => continue,
             },
-            "5" => match screen(
-                lang,
-                "Diagnostics",
-                "عیب‌یابی",
-                None,
-                &[
-                    item(
-                        "1",
-                        "Health & Version",
-                        "Engine status",
-                        "سلامت و نسخه",
-                        "وضعیت موتور",
-                    ),
-                    item(
-                        "2",
-                        "Full Check",
-                        "All diagnostics",
-                        "بررسی کامل",
-                        "همه بررسی‌ها",
-                    ),
-                    item(
-                        "3",
-                        "Recent Logs",
-                        "Last 50 lines",
-                        "لاگ‌های اخیر",
-                        "۵۰ خط آخر",
-                    ),
-                    item("0", "Back", "", "بازگشت", ""),
-                ],
-            )
-            .as_str()
-            {
-                "1" => health_and_version(config_path),
-                "2" => diagnose(config_path, false),
-                "3" => print_result(ops::journal(50)),
-                _ => continue,
-            },
-            "6" => match screen(
+            "4" => match screen(
                 lang,
                 "Backup & Restore",
                 "پشتیبان و بازیابی",
@@ -273,11 +190,11 @@ pub fn run(config_path: &Path, lang: Option<Lang>) -> u8 {
                 },
                 _ => continue,
             },
-            "7" => match update_menu(lang) {
+            "5" => match update_menu(lang) {
                 Some(c) => c,
                 None => continue,
             },
-            "8" => match screen(
+            "6" => match screen(
                 lang,
                 "Settings",
                 "تنظیمات",
@@ -292,6 +209,20 @@ pub fn run(config_path: &Path, lang: Option<Lang>) -> u8 {
                     ),
                     item(
                         "2",
+                        "Server Refresh Interval",
+                        "How often resources are read",
+                        "بازه به‌روزرسانی سرور",
+                        "فاصله خواندن منابع",
+                    ),
+                    item(
+                        "3",
+                        "Advanced Web Settings",
+                        "Certificate, access, bind",
+                        "تنظیمات پیشرفته وب",
+                        "گواهی، دسترسی، اتصال",
+                    ),
+                    item(
+                        "4",
                         "Setup Wizard",
                         "Guided first-run setup",
                         "راه‌انداز",
@@ -309,10 +240,15 @@ pub fn run(config_path: &Path, lang: Option<Lang>) -> u8 {
                     }
                     continue;
                 }
-                "2" => crate::console::setup(config_path, Some(lang)),
+                "2" => monitoring_menu(config_path, lang),
+                "3" => {
+                    crate::webpanel::advanced_settings(config_path, lang);
+                    continue;
+                }
+                "4" => crate::console::setup(config_path, Some(lang)),
                 _ => continue,
             },
-            "9" => uninstall(lang),
+            "7" => uninstall(lang),
             _ => continue,
         };
         if code != exit::OK {
@@ -343,18 +279,14 @@ fn home_header(cfg: Option<&Config>, lang: Lang) -> String {
         ("Service", "سرویس", svc),
         ("Web Panel", "پنل وب", web),
         (
-            "CPU / RAM",
-            "پردازنده / حافظه",
+            "Server",
+            "سرور",
             tui::ltr(&format!(
-                "{} / {}",
+                "CPU {} · RAM {} · up {}",
                 dash(s.cpu_pct.map(|v| format!("{v:.0}%"))),
-                dash(s.mem_pct.map(|v| format!("{v:.0}%")))
+                dash(s.mem_pct.map(|v| format!("{v:.0}%"))),
+                dash(s.uptime_s.map(crate::console::human_uptime))
             )),
-        ),
-        (
-            "Uptime",
-            "مدت روشن بودن",
-            tui::ltr(&dash(s.uptime_s.map(crate::console::human_uptime))),
         ),
     ];
     let (tg, pn) = (
@@ -419,28 +351,6 @@ fn print_result(r: Result<String, String>) -> u8 {
 
 fn l(lang: Lang, en: &'static str, fa: &'static str) -> &'static str {
     if lang == Lang::Fa { fa } else { en }
-}
-
-fn managed_in_dashboard(cfg: Option<&Config>, lang: Lang) {
-    match cfg.filter(|c| c.web.enabled) {
-        Some(c) => out(&format!(
-            "{}\n  {}\n",
-            l(
-                lang,
-                "Targets (Network › Manage checks), panels (Panels › Connect a panel) and subscriptions (Subscriptions › Add) are managed in the dashboard:",
-                "اهداف (شبکه › مدیریت بررسی‌ها)، پنل‌ها (پنل‌ها › اتصال پنل) و اشتراک‌ها (اشتراک‌ها › افزودن) در داشبورد مدیریت می‌شوند:"
-            ),
-            c.web.url()
-        )),
-        None => out(&format!(
-            "{}\n",
-            l(
-                lang,
-                "Targets, panels and subscriptions are managed in the web dashboard, which is not enabled yet (main menu › Web Panel).",
-                "اهداف، پنل‌ها و اشتراک‌ها در داشبورد وب مدیریت می‌شوند که هنوز فعال نیست (منوی اصلی › پنل وب)."
-            )
-        )),
-    }
 }
 
 fn telegram_menu(config_path: &Path, lang: Lang) -> Option<u8> {
@@ -1204,7 +1114,7 @@ fn monitoring_menu(config_path: &Path, lang: Lang) -> u8 {
 
 // ----------------------------------------------------------------- service
 
-fn service_menu(lang: Lang) -> Option<u8> {
+fn service_menu(config_path: &Path, lang: Lang) -> Option<u8> {
     let status = tui::rows(
         lang,
         tui::width(),
@@ -1249,6 +1159,20 @@ fn service_menu(lang: Lang) -> Option<u8> {
                 "بدون اجرای خودکار",
                 "غیرفعال در بوت",
             ),
+            item(
+                "8",
+                "Health & Version",
+                "Engine status",
+                "سلامت و نسخه",
+                "وضعیت موتور",
+            ),
+            item(
+                "9",
+                "Full Check",
+                "All diagnostics",
+                "بررسی کامل",
+                "همه بررسی‌ها",
+            ),
             item("0", "Back", "", "بازگشت", ""),
         ],
     );
@@ -1264,6 +1188,8 @@ fn service_menu(lang: Lang) -> Option<u8> {
         "4" => ops::systemctl(&["restart", "ivm.service"]),
         "5" => ops::journal(50),
         "6" => ops::systemctl(&["enable", "ivm.service"]),
+        "8" => return Some(health_and_version(config_path)),
+        "9" => return Some(diagnose(config_path, false)),
         "7" => {
             if !confirm(
                 lang,
