@@ -334,3 +334,53 @@ async fn udp_needs_a_validated_reply() {
     s.port = None;
     assert_eq!(check(&s, Family::V4).await.reason, Some("port_missing"));
 }
+
+#[tokio::test]
+async fn udp_dns_mode_needs_a_dns_answer_to_our_query() {
+    // A DNS server: answers with the query id, QR set, NXDOMAIN, no records.
+    let srv = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let port = srv.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut b = [0u8; 512];
+        while let Ok((n, a)) = srv.recv_from(&mut b).await {
+            let mut r = b[..n].to_vec();
+            r[2] |= 0x80;
+            r[3] = (r[3] & 0xf0) | 3;
+            let _ = srv.send_to(&r, a).await;
+        }
+    });
+    // Answers as DNS but with another id.
+    let wrong = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let wrong_port = wrong.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut b = [0u8; 512];
+        while let Ok((n, a)) = wrong.recv_from(&mut b).await {
+            let mut r = b[..n].to_vec();
+            r[0] ^= 0xff;
+            r[2] |= 0x80;
+            let _ = wrong.send_to(&r, a).await;
+        }
+    });
+    // An echo service is not a DNS server: the echoed query is not an answer.
+    let echo = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let echo_port = echo.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut b = [0u8; 512];
+        while let Ok((n, a)) = echo.recv_from(&mut b).await {
+            let _ = echo.send_to(&b[..n], a).await;
+        }
+    });
+    let mut s = spec(Protocol::Udp, "127.0.0.1", Some(port));
+    s.expect = Some(crate::probes::UDP_DNS.into());
+    s.timeout = Duration::from_millis(600);
+    assert_eq!(check(&s, Family::V4).await.outcome, CheckOutcome::Ok);
+    for p in [wrong_port, echo_port] {
+        s.port = Some(p);
+        let r = check(&s, Family::V4).await;
+        assert_eq!(
+            (r.outcome, r.reason),
+            (CheckOutcome::Failed, Some("unexpected_reply")),
+            "port {p}"
+        );
+    }
+}

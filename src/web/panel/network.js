@@ -12,6 +12,12 @@ const DEFPORT={tcp:443,udp:9000,http:80,https:443};
 // animate in empty fields, disappear on focus and are never submitted.
 const EX={icmp:['192.0.2.10','IP address or domain'],tcp:['example.com:443','Host and port'],udp:['echo.example.com:9000','Host and port of a reply service'],dns:['example.com','Name to query'],http:['http://example.com/health','URL'],https:['https://example.com/health','URL']};
 const HINT={icmp:'Measures latency, loss and jitter with ping. No port needed.',tcp:'Opens a TCP connection; no data is sent.',udp:'Sends one small datagram with a random code. Only a reply that echoes it counts, so the destination must run an echo or reply service.',dns:'Asks the resolver for the name and checks that it answers.',http:'Requests the URL and checks the status code.',https:'Requests the URL over verified HTTPS and checks the status code.'};
+// Provider presets (v1 design): they only fill the form; nothing is sent
+// until the operator adds the monitor. "Custom" leaves the fields empty.
+const PROVIDERS=['Google','Cloudflare','Custom'];
+const PRESET={tcp:['www.google.com:443','www.cloudflare.com:443'],udp:['8.8.8.8:53','1.1.1.1:53'],icmp:['8.8.8.8','1.1.1.1'],dns:['www.google.com','www.cloudflare.com'],http:['http://www.google.com/','http://www.cloudflare.com/'],https:['https://www.google.com/','https://www.cloudflare.com/']};
+const RESOLVER=['8.8.8.8','1.1.1.1'];
+let preset=2;
 const RES={cpu:'CPU',memory:'Memory',disk:'Disk /',swap:'Swap'};
 let csrf='',timer=0,running=false,lastList=[],range='24H',server=null;
 const sparks=new Map();// key → {at,data}
@@ -62,11 +68,15 @@ async function renderMonitors(){
   observe(el);
 }
 function form(){
+  preset=2;
   return `<form id="nform" autocomplete="off" novalidate>
+    <label>Check from<select name="src"><option value="mother" selected>Mother server</option></select><small class="dim">Checks run from this server. Paired server agents are not available in this version.</small></label>
     <label>Protocol<select name="protocol">${Object.entries(PROTO).map(([k,l])=>`<option value="${k}"${k==='tcp'?' selected':''}>${l}</option>`).join('')}</select></label>
+    <div class="opts" role="group" aria-label="Destination preset">${PROVIDERS.map((p,i)=>`<button type="button" class="btn${i===preset?' primary':''}" data-npreset="${i}" aria-pressed="${i===preset}">${p}</button>`).join('')}</div>
     <label><span data-hostlabel>Host and port</span><input name="host" required spellcheck="false" autocapitalize="off" inputmode="url" data-examples="example.com:443"></label>
     <p class="small" data-hint></p>
     <label data-dns hidden>Resolver<input name="resolver" spellcheck="false" inputmode="decimal" data-examples="1.1.1.1"></label>
+    <label data-udp hidden>Expected reply<select name="udpmode"><option value="dns">DNS over UDP</option><option value="echo" selected>Nonce echo</option></select><small class="dim" data-udphint></small></label>
     <label data-dns hidden>Record<select name="record"><option value="v4">A (IPv4)</option><option value="v6">AAAA (IPv6)</option></select></label>
     <label>Name (optional)<input name="name" maxlength="48"></label>
     <label>Check every<select name="interval_s"><option value="30">30 seconds</option><option value="60" selected>1 minute</option><option value="300">5 minutes</option></select></label>
@@ -80,9 +90,13 @@ function form(){
     <div id="nresult" role="status"></div>
     <button class="btn primary wide" type="submit">Add Monitor</button></form>`;
 }
-function applyProto(f){const p=f.protocol.value,dns=p==='dns';
-  f.host.dataset.examples=EX[p][0];f.querySelector('[data-hostlabel]').textContent=EX[p][1];f.querySelector('[data-hint]').textContent=HINT[p];
+function applyProto(f){const p=f.protocol.value,dns=p==='dns',udp=p==='udp';
+  f.host.dataset.examples=EX[p][0];f.querySelector('[data-hostlabel]').textContent=EX[p][1];f.querySelector('[data-hint]').textContent=udp?'Sends one small request. Only a validated reply counts, so the destination must run a reply service: a DNS server answering IVM\u2019s query, or an echo service returning IVM\u2019s random code.':HINT[p];
   for(const el of f.querySelectorAll('[data-dns]'))el.hidden=!dns;f.querySelector('[data-fam]').hidden=dns;
+  f.querySelector('[data-udp]').hidden=!udp;f.querySelector('[data-expect]').hidden=udp;
+  if(preset<2){f.host.value=PRESET[p][preset];if(dns)f.resolver.value=RESOLVER[preset];if(udp)f.udpmode.value='dns'}
+  if(udp)f.querySelector('[data-udphint]').textContent=f.udpmode.value==='dns'?'The destination must be a DNS server; IVM asks it for example.com.':'The destination must run an echo or reply service.';
+  for(const b of f.querySelectorAll('[data-npreset]')){const on=+b.dataset.npreset===preset;b.classList.toggle('primary',on);b.setAttribute('aria-pressed',on)}
   document.dispatchEvent(new CustomEvent('ivm-examples'))}
 // "host:port", "[v6]:port" or a URL → parts; nothing is resolved here.
 function parseHost(p,v){
@@ -156,17 +170,21 @@ async function refresh(first){
   if(!document.hidden)try{await Promise.all([renderMonitors(),renderServer()])}catch{}
   timer=setTimeout(refresh,by('serverRes')?5000:15000);
 }
-document.addEventListener('change',e=>{if(e.target.form?.id==='nform'&&e.target.name==='protocol')applyProto(e.target.form)});
+document.addEventListener('change',e=>{if(e.target.form?.id==='nform'&&['protocol','udpmode'].includes(e.target.name))applyProto(e.target.form)});
+document.addEventListener('input',e=>{const f=e.target.form;if(f?.id==='nform'&&(e.target.name==='host'||e.target.name==='resolver')&&preset<2){preset=2;for(const b of f.querySelectorAll('[data-npreset]')){const on=b.dataset.npreset==='2';b.classList.toggle('primary',on);b.setAttribute('aria-pressed',on)}}});
 document.addEventListener('submit',async e=>{
   if(e.target.id!=='nform')return;e.preventDefault();const f=e.target,b=f.querySelector('button[type=submit]'),out=by('nresult');
   const p=f.protocol.value;if(!f.host.value.trim()){out.innerHTML=warnBox(`Enter ${EX[p][1].toLowerCase()}, for example ${EX[p][0]}.`);return}
   const x=parseHost(p,f.host.value);if(x.err){out.innerHTML=warnBox(esc(x.err));return}
   const res=f.resolver.value.trim();if(p==='dns'&&res&&!/^[0-9a-f.:]+$/i.test(res)){out.innerHTML=warnBox('The resolver must be an IP address, such as 1.1.1.1.');return}
   const host=p==='dns'&&res?`${x.host}@${res}`:x.host;
+  const expect=p==='udp'?(f.udpmode.value==='dns'?'dns':null):(f.expect.value.trim()||null),families=p==='dns'?f.record.value:f.families.value;
+  // The same check twice only doubles traffic (the server refuses it too).
+  if(lastList.map(z=>z.target).some(t=>t.protocol===p&&String(t.host).toLowerCase()===host.toLowerCase()&&(t.port??null)===(x.port??null)&&(t.path??null)===(x.path||null)&&(t.expect||null)===expect&&t.families===families)){out.innerHTML=warnBox('This check already exists');return}
   b.disabled=true;
   let nh=by('nlink');if(!nh){nh=document.createElement('div');nh.id='nlink';f.before(nh)}f.hidden=true;
   const L=IVMFx.link(nh,{kind:'monitor',to:x.host.length>18?x.host.slice(0,17)+'…':x.host,title:'Adding monitor…'}).step('Saving monitor…');
-  const r=await api('POST','api/v1/targets',{name:f.name.value.trim()||x.host,group:f.group.value,protocol:p,host,port:x.port,path:x.path||null,expect:f.expect.value.trim()||null,families:p==='dns'?f.record.value:f.families.value,interval_s:+f.interval_s.value,timeout_ms:+f.timeout_ms.value,approved:true});
+  const r=await api('POST','api/v1/targets',{name:f.name.value.trim()||x.host,group:f.group.value,protocol:p,host,port:x.port,path:x.path||null,expect,families,interval_s:+f.interval_s.value,timeout_ms:+f.timeout_ms.value,approved:true});
   b.disabled=false;
   if(r.status===201){
     L.step('Saving monitor…',true).step('First check…');
@@ -179,6 +197,7 @@ document.addEventListener('submit',async e=>{
   else{f.hidden=false;nh.remove();out.innerHTML=warnBox(esc(r.body.message||r.body.error||'Check the details and try again.'))}
 });
 document.addEventListener('click',async e=>{
+  const pb=e.target.closest('[data-npreset]');if(pb){const f=pb.closest('form');preset=+pb.dataset.npreset;if(preset===2){f.host.value='';f.resolver.value='';f.udpmode.value='echo'}applyProto(f);return}
   const rg=e.target.closest('[data-nrange]');if(rg){range=rg.dataset.nrange;return refresh(true)}
   const b=e.target.closest('[data-nact]');if(!b)return;const a=b.dataset.nact;
   if(a==='add'){IVMApp.show('Add monitor',form());applyProto(by('nform'));return}

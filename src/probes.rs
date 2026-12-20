@@ -318,6 +318,11 @@ async fn tcp(spec: &TargetSpec, family: Family) -> CheckResult {
 /// one small datagram carrying a random nonce goes out, and only a reply
 /// that echoes the nonce counts (an echo or reply service must be running).
 /// Silence is a failure with reason `no_reply`; it never counts as up.
+/// `expect` value of a UDP monitor whose destination is a DNS server.
+pub const UDP_DNS: &str = "dns";
+/// The reserved example name asked in DNS-over-UDP mode (RFC 2606).
+const UDP_DNS_NAME: &str = "example.com";
+
 async fn udp(spec: &TargetSpec, family: Family) -> CheckResult {
     let deadline = Instant::now() + spec.timeout;
     let Some(port) = spec.port else {
@@ -344,9 +349,21 @@ async fn udp(spec: &TargetSpec, family: Family) -> CheckResult {
         return CheckResult::unknown(family, "request", "rng");
     };
     let nonce: String = n.iter().map(|b| format!("{b:02x}")).collect();
-    let msg = format!("IVM-PROBE {nonce}\n");
+    // Two reply contracts: a DNS server (a real DNS answer carrying our
+    // random query id) or an echo service (the reply contains our nonce).
+    // Either way an unrelated packet is never counted as success.
+    let dns_mode = spec.expect.as_deref() == Some(UDP_DNS);
+    let qid = u16::from_be_bytes([n[0], n[1]]);
+    let msg = if dns_mode {
+        match dns::encode_query(qid, UDP_DNS_NAME, dns::TYPE_A) {
+            Ok(q) => q,
+            Err(_) => return CheckResult::unknown(family, "request", "encode"),
+        }
+    } else {
+        format!("IVM-PROBE {nonce}\n").into_bytes()
+    };
     let t0 = Instant::now();
-    if sock.send(msg.as_bytes()).await.is_err() {
+    if sock.send(&msg).await.is_err() {
         return CheckResult::fail(family, "request", "send_failed");
     }
     let mut buf = [0u8; 512];
@@ -370,7 +387,12 @@ async fn udp(spec: &TargetSpec, family: Family) -> CheckResult {
             }
             Ok(Err(_)) => return CheckResult::fail(family, "response", "unreachable"),
             Ok(Ok(len)) => {
-                if String::from_utf8_lossy(&buf[..len]).contains(&nonce) {
+                let valid = if dns_mode {
+                    dns::parse_response(&buf[..len]).is_ok_and(|r| r.id == qid)
+                } else {
+                    String::from_utf8_lossy(&buf[..len]).contains(&nonce)
+                };
+                if valid {
                     return CheckResult::ok(family, "response", ms(t0.elapsed()))
                         .with_detail(addr.to_string());
                 }

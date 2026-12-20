@@ -121,7 +121,7 @@ function paint(m,tg,lists){
   const toggle=label?`<button type="button" class="chip ${lead?.cls==='bad'?'bad':lead?'warn':'muted'} attntoggle" data-ovtoggle data-label="${esc(short)}" aria-label="${esc(label)}" aria-expanded="${expanded}" aria-controls="attnAll"><span>${expanded?'Hide':short}</span>${U.ic('next')}</button>`:'';
   let head;
   if(lead){
-    head=`<div class="notice ${lead.cls==='bad'?'':'nwarn'} attnlead ${lead.cls}"><span class="mark">${U.ic('warn')}</span><a class="grow" href="${lead.href}" ${lead.retry?'data-ovretry':''}><b>${String(lead.title).replace(/[\u{1F1E6}-\u{1F1FF}]{2}\s*/gu,"")}</b><small>${lead.text}</small></a>${toggle||`<a class="chip ${lead.cls==='bad'?'bad':'warn'}" href="${lead.href}">${lead.act} ${U.ic('next')}</a>`}</div>`;
+    head=`<div class="notice ${lead.cls==='bad'?'':'nwarn'} attnlead ${lead.cls}"${m.pend?' aria-busy="true"':''}><span class="mark">${U.ic('warn')}</span><a class="grow" href="${lead.href}" ${lead.retry?'data-ovretry':''}><b>${String(lead.title).replace(/[\u{1F1E6}-\u{1F1FF}]{2}\s*/gu,"")}</b><small>${lead.text}</small></a>${toggle||`<a class="chip ${lead.cls==='bad'?'bad':'warn'}" href="${lead.href}">${lead.act} ${U.ic('next')}</a>`}</div>`;
   }else if(m.pend){
     head=`<div class="notice nunk attnlead unk slim" aria-busy="true"><span class="mark">${U.ic('clock')}</span><div class="grow"><b>Checking services…</b><small>Fresh results appear as each source answers.</small></div>${toggle}</div>`;
   }else if(m.healthy){

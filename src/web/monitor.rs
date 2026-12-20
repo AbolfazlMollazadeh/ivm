@@ -206,6 +206,11 @@ pub async fn add_target(
             Json(json!({ "error": "invalid_target", "message": m })),
         )
             .into_response(),
+        Some(Err(targets::TargetError::Duplicate(id))) => (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "duplicate", "message": "This check already exists", "id": id })),
+        )
+            .into_response(),
         _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
 }

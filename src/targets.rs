@@ -115,6 +115,8 @@ impl Target {
 pub enum TargetError {
     #[error("{0}")]
     Invalid(&'static str),
+    #[error("this check already exists")]
+    Duplicate(i64),
     #[error("database error: {0}")]
     Sql(#[from] rusqlite::Error),
 }
@@ -170,6 +172,16 @@ impl NewTarget {
         {
             return Err(Invalid("path must start with / and contain no spaces"));
         }
+        if self.protocol == Protocol::Udp
+            && self
+                .expect
+                .as_deref()
+                .is_some_and(|e| e != crate::probes::UDP_DNS)
+        {
+            return Err(Invalid(
+                "UDP monitors expect either a DNS answer (\"dns\") or an echo of IVM's nonce (empty)",
+            ));
+        }
         if self.expect.as_ref().is_some_and(|e| e.len() > 200) {
             return Err(Invalid("expected value is too long"));
         }
@@ -190,6 +202,25 @@ impl NewTarget {
 pub fn add(conn: &mut Connection, t: &NewTarget, now: UnixMillis) -> Result<i64, TargetError> {
     t.validate()?;
     let tx = conn.transaction()?;
+    // The same check twice only doubles the traffic; reject it.
+    let dup: Option<i64> = tx
+        .query_row(
+            "SELECT id FROM targets WHERE protocol = ?1 AND lower(host) = lower(?2) AND port IS ?3
+               AND path IS ?4 AND IFNULL(expect, '') = IFNULL(?5, '') AND families = ?6 LIMIT 1",
+            params![
+                t.protocol.as_str(),
+                t.host.trim(),
+                t.port,
+                t.path,
+                t.expect,
+                t.families.as_str()
+            ],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = dup {
+        return Err(TargetError::Duplicate(id));
+    }
     tx.execute(
         "INSERT INTO targets(name, grp, protocol, host, port, path, expect, families, interval_s, timeout_ms, enabled, approved_at_ms, created_ms)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, ?11)",
@@ -542,5 +573,66 @@ mod tests {
         assert_eq!(cov.eligible_slots, 5);
         assert!(remove(c, id).unwrap());
         assert!(list(c).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_same_check_twice_is_rejected_and_udp_modes_are_validated() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Db::open(&dir.path().join("t.db"), OpenMode::ReadWriteMigrate).unwrap();
+        let id = add(db.connection_mut(), &nt(), UnixMillis(1)).unwrap();
+        let again = NewTarget {
+            name: "Other name".into(),
+            ..nt()
+        };
+        assert!(
+            matches!(add(db.connection_mut(), &again, UnixMillis(2)), Err(TargetError::Duplicate(d)) if d == id)
+        );
+        // A different port, family or protocol is a different check.
+        assert!(
+            add(
+                db.connection_mut(),
+                &NewTarget {
+                    port: Some(443),
+                    ..nt()
+                },
+                UnixMillis(3)
+            )
+            .is_ok()
+        );
+        assert!(
+            add(
+                db.connection_mut(),
+                &NewTarget {
+                    families: Families::V4,
+                    ..nt()
+                },
+                UnixMillis(4)
+            )
+            .is_ok()
+        );
+        let udp = NewTarget {
+            protocol: Protocol::Udp,
+            ..nt()
+        };
+        assert!(
+            add(db.connection_mut(), &udp, UnixMillis(5)).is_ok(),
+            "nonce echo"
+        );
+        let dns = NewTarget {
+            expect: Some("dns".into()),
+            ..udp.clone()
+        };
+        assert!(
+            add(db.connection_mut(), &dns, UnixMillis(6)).is_ok(),
+            "DNS over UDP is its own check"
+        );
+        assert!(
+            NewTarget {
+                expect: Some("pong".into()),
+                ..udp
+            }
+            .validate()
+            .is_err()
+        );
     }
 }

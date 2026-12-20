@@ -156,6 +156,8 @@ check('Back returns to the nodes list', /\/nodes$/.test(p.url()));
 // Overview → the recent incident → that node and time range.
 await p.goto(base + '/#home');
 await p.waitForSelector('#attn a', { timeout: 15000 });
+// Sources answer independently; read once every source has answered.
+await p.waitForFunction(() => !document.querySelector('#view [aria-busy=true]'), null, { timeout: 15000 });
 const lead0 = await p.locator('#attn').innerText();
 check('history is collapsed behind "View all"', /View all \d+ incidents|View recent history/.test(await p.getAttribute('[data-ovtoggle]', 'aria-label')) && !/Germany 01 recovered/.test(lead0), lead0.slice(0, 160));
 await p.click('[data-ovtoggle]');
