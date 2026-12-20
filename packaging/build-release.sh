@@ -47,7 +47,7 @@ SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || 
 export SOURCE_DATE_EPOCH
 export RUSTFLAGS="${RUSTFLAGS:-} --cfg curve25519_dalek_backend=\"serial\" --remap-path-prefix=$ROOT=. --remap-path-prefix=$HOME/.cargo=cargo"
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
-mkdir -p "$OUT"
+mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 TOOLS=${IVM_TOOLS:-}
 cyclonedx() { if [ -n "$TOOLS" ]; then "$TOOLS/cargo-cyclonedx" cyclonedx "$@"; else cargo cyclonedx "$@"; fi; }
 about() { if [ -n "$TOOLS" ]; then "$TOOLS/cargo-about" "$@"; else cargo about "$@"; fi; }
