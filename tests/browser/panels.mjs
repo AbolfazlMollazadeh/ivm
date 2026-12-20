@@ -26,7 +26,9 @@ const caPem = fs.readFileSync(path.join(dir, 'ca.pem'), 'utf8');
 
 // Synthetic nodes: 5 of 7 connected.
 const NODES = [['Germany 01', 'connected'], ['Netherlands 01', 'connected'], ['Finland 01', 'error'], ['Turkey 01', 'connected'], ['Germany 02', 'connected'], ['France 01', 'error'], ['Sweden 01', 'connected']]
-  .map(([name, status], i) => ({ id: i + 1, name, status, core_config_id: 1 }));
+  // Synthetic addresses: one public literal IP (offline GeoIP), one host name
+  // (never resolved for location); the rest report no address.
+  .map(([name, status], i) => ({ id: i + 1, name, status, core_config_id: 1, ...(i === 0 ? { address: '1.0.0.7' } : i === 1 ? { address: 'nl.node.example' } : {}) }));
 const seen = [];
 const fake = https.createServer({ key: fs.readFileSync(path.join(dir, 'srv.key')), cert: fs.readFileSync(path.join(dir, 'srv.pem')) }, (req, res) => {
   let body = '';
@@ -111,6 +113,26 @@ check('node count: 5 of 7 online', /5 of 7/.test(nodesText), nodesText.slice(0, 
 const order = await p.locator('#panelsView .nrow b').evaluateAll((a) => a.map((x) => x.textContent));
 check('affected nodes first', /Finland|France/.test(order[0]) && /Finland|France/.test(order[1]), order.join(','));
 await p.screenshot({ path: path.join(outDir, 'panel-nodes-iphone.png'), fullPage: true });
+// Node location: GeoIP of the node's own IP, a manual override, and back.
+const sub = async (nm) => p.locator('#panelsView .nrow', { hasText: nm }).innerText();
+check('node rows say where the location comes from', /GeoIP/.test(await sub('Germany 01')) && /Unknown IP/.test(await sub('Netherlands 01')), (await sub('Germany 01')) + ' | ' + (await sub('Netherlands 01')));
+await p.locator('#panelsView .nrow', { hasText: 'Germany 01' }).click();
+await p.waitForSelector('#nHead [data-pact=geo]', { timeout: 10000 });
+await p.click('#nHead [data-pact=geo]');
+await p.waitForSelector('#geoForm');
+const method = await p.locator('#nGeo .method').innerText();
+check('location form shows the node IP and offline GeoIP country', /Node IP · 1\.0\.0\.7/.test(method) && /GeoIP · United States/.test(method), method);
+await p.selectOption('#geoForm [name=cc]', 'DE');
+await p.click('#geoForm button[type=submit]');
+await p.waitForFunction(() => /Saved · Germany/.test(document.querySelector('#nGeo')?.textContent || ''), null, { timeout: 8000 });
+await p.waitForFunction(() => document.querySelector('#geoForm [name=cc]')?.value === 'DE', null, { timeout: 8000 });
+check('manual country saved and shown', true);
+await p.selectOption('#geoForm [name=cc]', '');
+await p.click('#geoForm button[type=submit]');
+await p.waitForFunction(() => /automatic from the node IP/.test(document.querySelector('#nGeo')?.textContent || ''), null, { timeout: 8000 });
+check('location can return to automatic', await p.$eval('#geoForm [name=cc]', (s) => s.value === ''));
+check('no request reached the node or panel for the location', !seen.some((s) => /location|1\.0\.0\.7/.test(s)), seen.slice(-5).join(','));
+await p.goBack();
 await p.goto(base + '/#panels');
 await p.waitForSelector('#psum');
 const list = await p.locator('#panelsView').innerText();

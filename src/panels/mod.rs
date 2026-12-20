@@ -453,6 +453,69 @@ pub struct NodeInfo {
     pub country: Option<String>,
 }
 
+/// Where a node is, and how IVM knows: the operator's override, the country
+/// the panel itself reports, or offline GeoIP of the node's own literal IP.
+/// The panel's address is never used in place of a node's.
+pub fn node_location(
+    conn: &Connection,
+    panel: i64,
+    n: &NodeInfo,
+) -> Result<serde_json::Value, rusqlite::Error> {
+    let manual: Option<String> = conn
+        .query_row(
+            "SELECT country FROM node_locations WHERE panel_id = ?1 AND node_id = ?2",
+            params![panel, n.id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let ip = n.address.as_deref().and_then(crate::geoip::literal_ip);
+    let geo = ip.and_then(crate::geoip::country);
+    let (country, source) = match (&manual, &n.country, &geo) {
+        (Some(c), _, _) => (Some(c.clone()), "manual"),
+        (None, Some(c), _) => (Some(c.clone()), "panel"),
+        (None, None, Some(c)) => (Some(c.clone()), "geoip"),
+        _ => (None, "unknown"),
+    };
+    let ip_note = match (n.address.as_deref(), ip) {
+        (None, _) => "not reported by the panel",
+        (Some(_), None) => "host name; not resolved for location",
+        (Some(_), Some(a)) if !crate::geoip::is_public(a) => "private or reserved address",
+        (Some(_), Some(_)) if geo.is_none() => "no country in the offline table",
+        _ => "",
+    };
+    Ok(serde_json::json!({
+        "country": country,
+        "source": source,
+        "ip": ip.map(|a| a.to_string()),
+        "geoip": geo,
+        "panel_country": n.country,
+        "manual": manual,
+        "ip_note": ip_note,
+    }))
+}
+
+/// Set or clear (`None`) the operator's country for a node.
+pub fn set_node_location(
+    conn: &Connection,
+    panel: i64,
+    node: &str,
+    country: Option<&str>,
+    now: UnixMillis,
+) -> Result<(), rusqlite::Error> {
+    match country {
+        Some(c) => conn.execute(
+            "INSERT INTO node_locations(panel_id, node_id, country, updated_ms) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(panel_id, node_id) DO UPDATE SET country = excluded.country, updated_ms = excluded.updated_ms",
+            params![panel, node, c, now.0],
+        )?,
+        None => conn.execute(
+            "DELETE FROM node_locations WHERE panel_id = ?1 AND node_id = ?2",
+            params![panel, node],
+        )?,
+    };
+    Ok(())
+}
+
 /// Nodes counted as connected: exactly those whose state is `online`, so the
 /// summary total always agrees with the per-node list.
 pub fn online_count(nodes: &[NodeInfo]) -> u64 {
@@ -960,6 +1023,7 @@ pub fn remove(db: &mut Db, id: i64) -> Result<bool, rusqlite::Error> {
     let Some(secret) = secret else {
         return Ok(false);
     };
+    tx.execute("DELETE FROM node_locations WHERE panel_id = ?1", [id])?;
     tx.execute("DELETE FROM panels WHERE id = ?1", [id])?;
     tx.execute("DELETE FROM secrets WHERE id = ?1", [secret])?;
     tx.commit()?;

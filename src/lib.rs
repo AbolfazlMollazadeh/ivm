@@ -13,6 +13,7 @@ pub mod cli_i18n;
 pub mod config;
 pub mod console;
 pub mod domain;
+pub mod geoip;
 pub mod history;
 pub mod incidents;
 pub mod jobs;

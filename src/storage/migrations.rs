@@ -431,4 +431,19 @@ DROP TABLE targets;
 ALTER TABLE targets_new RENAME TO targets;
 "#,
     },
+    Migration {
+        version: 11,
+        name: "node_locations",
+        sql: r#"
+-- 1.0: an operator's country override for a panel node. Without a row the
+-- country comes from the node's own IP (offline GeoIP) or is unknown.
+CREATE TABLE node_locations (
+    panel_id INTEGER NOT NULL REFERENCES panels(id) ON DELETE CASCADE,
+    node_id TEXT NOT NULL,
+    country TEXT NOT NULL CHECK (length(country) = 2 AND country = upper(country)),
+    updated_ms INTEGER NOT NULL,
+    PRIMARY KEY (panel_id, node_id)
+) STRICT;
+"#,
+    },
 ];

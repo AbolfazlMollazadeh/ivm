@@ -96,7 +96,7 @@ function card(x){
   const st=nodeBad?['iswarn',`${nc.all-nc.on} node${nc.all-nc.on>1?'s':''} offline`]:(STATE[x.state]||STATE.pending),tr=trends.get(p.id)?.online;
   return `<a class="card pad stack pcard" href="#panels/panel/${p.id}" data-pact="open" data-id="${p.id}">${U.title(esc(p.name),pill(st,'bg'))}
     <small>${esc(x.kind_label)} · API ${last?.latency_ms!=null?Math.round(last.latency_ms)+' ms':'—'} · synced ${ago(x.last_ok_ms)}</small>
-    ${s?`<div class="between"><div><small>Online</small>${U.stat(fmt(u.online))}</div><div><small>Active</small>${U.stat(fmt(u.active))}</div><div><small>Nodes up</small>${U.stat(nc?fmt(nc.on)+' / '+fmt(nc.all):'—')}</div></div>`:'<p>Collecting history</p>'}
+    ${s?`<div class="panelNums"><div><small>Online</small>${U.stat(fmt(u.online))}</div><div><small>Active</small>${U.stat(fmt(u.active))}</div><div><small>Nodes up</small>${U.stat(nc?fmt(nc.on)+' / '+fmt(nc.all):'—')}</div></div>`:'<p>Collecting history</p>'}
     ${tr&&tr.filter(v=>v!=null).length>1?U.spark(tr):''}
     ${x.last_error&&(x.state!=='ok'||x.last_error.kind==='persistence')?`<p class="small bad">${esc(x.last_error.message||x.last_error.kind)}</p>`:''}
     <div class="between mini">View panel ${U.ic('next')}</div></a>`;
@@ -115,7 +115,7 @@ function listView(){
   const nOk=data.panels.filter(fresh).length,n=data.panels.length;
   const head=`<div class="between"><span class="muted">${nOk===n?`${n} connected`:`${nOk} of ${n} connected`}</span>${U.btn('data-pact="go" data-v="connect"','Connect Panel','add','primary')}</div>`;
   if(!data.panels.length)return U.stack(head+U.box(U.title('No panel connected')+`<p class="small">IVM reads users, nodes and traffic with a read-only account and never changes the panel.</p><div class="flex wrap">${U.btn('data-pact="go" data-v="connect"','Connect Panel','add','primary')}${U.btn('data-pact="go" data-v="compat"','Supported panels','info')}</div>`));
-  return U.stack(head+banner()+`<div class="stack pcards">${data.panels.map(card).join('')}</div><div>${U.btn('data-pact="go" data-v="compat"',`Supported panels (${data.catalog_total})`,'info')}</div>`);
+  return U.stack(head+banner()+`<div class="rack pcards">${data.panels.map(card).join('')}</div><div>${U.btn('data-pact="go" data-v="compat"',`Supported panels (${data.catalog_total})`,'info')}</div>`);
 }
 
 // ----------------------------------------------------------- panel view
@@ -151,10 +151,17 @@ function nodeLine(n){
   if(n.samples_24h<12)return `Collecting · ${fmt(n.samples_24h)} samples`;
   return `${T.pct(n.availability_24h)} online · 24h`;
 }
+// Location: operator override, the panel's own country, or offline GeoIP of
+// the node's literal IP. Never the panel's address.
+const LOCSRC={manual:'Manual',panel:'Panel',geoip:'GeoIP',unknown:'Unknown IP'};
+const ISO='AD AE AF AG AL AM AO AR AT AU AZ BA BB BD BE BF BG BH BI BJ BN BO BR BS BT BW BY BZ CA CD CF CG CH CI CL CM CN CO CR CU CV CY CZ DE DJ DK DM DO DZ EC EE EG ER ES ET FI FJ FM FR GA GB GD GE GH GM GN GQ GR GT GW GY HK HN HR HT HU ID IE IL IN IQ IR IS IT JM JO JP KE KG KH KI KM KN KP KR KW KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MG MH MK ML MM MN MO MR MT MU MV MW MX MY MZ NA NE NG NI NL NO NP NR NZ OM PA PE PG PH PK PL PS PT PW PY QA RO RS RU RW SA SB SC SD SE SG SI SK SL SM SN SO SR SS ST SV SY SZ TD TG TH TJ TL TM TN TO TR TT TV TW TZ UA UG US UY UZ VA VC VE VN VU WS YE ZA ZM ZW'.split(' ');
+let regionNames=null;try{regionNames=new Intl.DisplayNames(['en'],{type:'region'})}catch{}
+const cname=c=>{try{return regionNames?.of(c)||c}catch{return c}};
+const nodeFlag=n=>n.location?.country?U.flag(n.location.country.toLowerCase()):U.flagOf(n.name);
 function nodeRow(n,pid){
   const nm=T.stripFlag(n.name)||n.name,[c,l]=NODE[n.state]||NODE.unknown,slow=n.state==='online'&&n.open_event==='traffic_drop';
   const tr=(n.trend||[]).map(v=>v==null?null:Number(v)),col=c==='isbad'?'var(--red)':slow?'var(--orange)':'var(--chart)';
-  return U.brow(`data-pact="nodepage" data-id="${pid}" data-v="${esc(n.id)}" aria-label="${esc(nm)}, ${esc(l)}"`,'',esc(nm),nodeLine(n)+(n.down_bps!=null&&c!=='isbad'?' · '+T.mbps(n.down_bps)+' ↓':''),U.chip(slow?'Slow':l,slow?'warn':CC[c]||'muted'),tr.some(v=>v!=null)?U.spark(tr,col):'',U.flagOf(n.name)).replace('class="row"','class="row nrow"');
+  return U.brow(`data-pact="nodepage" data-id="${pid}" data-v="${esc(n.id)}" aria-label="${esc(nm)}, ${esc(l)}"`,'',esc(nm),nodeLine(n)+(n.down_bps!=null&&c!=='isbad'?' · '+T.mbps(n.down_bps)+' ↓':'')+(n.location?' · '+LOCSRC[n.location.source]:''),U.chip(slow?'Slow':l,slow?'warn':CC[c]||'muted'),tr.some(v=>v!=null)?U.spark(tr,col):'',nodeFlag(n)).replace('class="row"','class="row nrow"');
 }
 function nodesTab(pid,s){
   if(!nodes||nodesFor!==pid)return '<section class="card pad full"><p class="note">Loading nodes…</p></section>';
@@ -193,8 +200,8 @@ function detailView(){
   const nodeBad=nc&&nc.on<nc.all&&x.state==='ok';
   return `<div class="stack"><a class="flex mini backlink" href="#panels" data-pact="go" data-v="list">${U.ic('back')}VPN Panels</a>${U.title(esc(x.panel.name),pill(STATE[x.state]||STATE.pending,'bg'))}<small>${esc(x.kind_label)}${s?.version?' '+esc(s.version):''} · synced ${ago(x.last_ok_ms)}</small>
   ${nodeBad&&tab!=='nodes'?`<button type="button" class="notice nwarn" data-pact="tab" data-v="nodes"><span class="mark">${U.ic('warn')}</span><span class="grow"><b>${fmt(nc.on)} of ${fmt(nc.all)} nodes online</b></span><span class="chip warn">View nodes ${U.ic('next')}</span></button>`:''}
-  <div class="between wrap"><div class="tabs" role="tablist">${tabs.map(([k,l])=>`<button type="button" role="tab" aria-selected="${tab===k}" class="${tab===k?'active':''}" data-pact="tab" data-v="${k}">${l}</button>`).join('')}</div>
-  ${['traffic','users','history'].includes(tab)?`<div class="tabs" role="group">${RANGES.map(([v,l])=>`<button type="button" data-pact="range" data-v="${v}" class="${range===v?'active':''}" aria-pressed="${range===v}">${l.toUpperCase()}</button>`).join('')}</div>`:''}</div>
+  <div class="tabline"><div class="tabs" role="tablist">${tabs.map(([k,l])=>`<button type="button" role="tab" aria-selected="${tab===k}" class="${tab===k?'active':''}" data-pact="tab" data-v="${k}">${l}</button>`).join('')}</div></div>
+  ${['traffic','users','history'].includes(tab)?`<div class="switcher"><span class="small dim">Range</span><div class="tabs" role="group">${RANGES.map(([v,l])=>`<button type="button" data-pact="range" data-v="${v}" class="${range===v?'active':''}" aria-pressed="${range===v}">${l.toUpperCase()}</button>`).join('')}</div></div>`:''}
   ${detail&&detailErr?`<p class="small ivm-warn">${esc(detailErr)} Showing the previous result.</p>`:''}
   ${detail&&['traffic','users','history'].includes(tab)?`<p class="small dim newdata">${firstReading(x)}</p>`:''}
   <div class="two pagegrid">${body}</div></div>`;
@@ -334,7 +341,23 @@ function nodeSkeleton(){
     <div class="kfacts" id="nFacts"></div>
   </section>
   <section class="card pad full">${U.title('Event history','<small id="nEvCount"></small>')}<div id="nEvents"></div></section>
+  <section class="card pad full" id="nGeo" hidden></section>
   <section class="card pad full"><details class="ivm-more" id="nDetails"><summary>Node details</summary><div id="nTech"></div></details></section></div>`;
+}
+let geoOpen=false,geoMsg='';
+function geoForm(n){
+  const el=by('nGeo');if(!el)return;el.hidden=!geoOpen;if(!geoOpen)return;
+  const L=n?.location;
+  if(!L){set('nGeo',`${U.title('Node location')}<p class="note">The location appears after the panel reports this node.</p>`);return}
+  const ipLine=L.ip?`Node IP · ${esc(L.ip)}`:`Node IP · unavailable${L.ip_note?' · '+esc(L.ip_note):''}`;
+  const geoLine=L.geoip?`GeoIP · ${esc(cname(L.geoip))} (offline table)`:L.panel_country?`Panel · ${esc(cname(L.panel_country))}`:`GeoIP · ${L.ip?esc(L.ip_note||'no country'):'needs a public node IP'}`;
+  const opts=ISO.map(c=>[c,cname(c)]).sort((a,b)=>a[1].localeCompare(b[1])).map(([c,t])=>`<option value="${c}" ${L.manual===c?'selected':''}>${esc(t)}</option>`).join('');
+  set('nGeo',`${U.title('Node location',L.country?U.flag(L.country.toLowerCase()):'')}
+    <div class="method small">${ipLine}<br>${geoLine}</div>
+    <form id="geoForm" class="ivm-form"><label>Country<select name="cc"><option value="">Automatic · Node IP</option>${opts}</select></label>
+    <div class="controls"><button type="submit" class="primary">Save</button><button type="button" class="secondary" data-pact="geoclose">Close</button></div>
+    <p class="small" role="status">${esc(geoMsg)}</p></form>
+    <p class="note">Stored on this server only. Nothing is sent to the panel or the node.</p>`);
 }
 function set(id,html){const el=by(id);if(el&&el._h!==html){el._h=html;el.innerHTML=html}}
 function fillNode(){
@@ -343,8 +366,9 @@ function fillNode(){
   const name=h?.node?.name||nodes?.nodes?.find(n=>n.id===nid)?.name||nid,fl=T.flag(name),nm=T.stripFlag(name)||name;
   const live=nodes?.nodes?.find(n=>n.id===nid),state=live?.state||h?.node?.state||'unknown';
   const lastTs=h?.last?.ts;
+  geoForm(live||h?.node);
   set('nHead',`<a class="flex mini backlink" href="#panels/panel/${pid}/nodes" data-pact="go" data-v="panel:${pid}" data-t="nodes">${U.ic('back')}${esc(x?.panel.name||h?.panel?.name||'Panel')} · Nodes</a>
-    ${U.title(`<span class="flex">${U.flagOf(name)}<span class="clip" title="${esc(nm)}">${esc(nm)}</span></span>`,pill(NODE[state]||NODE.unknown,'bg'))}
+    ${U.title(`<span class="flex">${live?nodeFlag(live):U.flagOf(name)}<span class="clip" title="${esc(nm)}">${esc(nm)}</span></span>`,pill(NODE[state]||NODE.unknown,'bg')+U.btn('data-pact="geo"','IP location','network'))}
     <small class="dim">${lastTs?`Last observed ${T.when(lastTs)} · ${ago(lastTs)}`:'No observation yet'}${nodes?.panel_ok===false?' · <span class="warn">panel not answering</span>':''}</small>`);
   const [cls,text]=h?headline(h):['unknown','Loading…'];
   set('nSum',`<span class="mark">${U.ic(cls==='ok'?'trend':cls==='unknown'?'info':'warn')}</span><span class="grow">${esc(text)}</span>`);
@@ -556,7 +580,15 @@ document.addEventListener('change',e=>{
   if(e.target.name==='auth'){for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==f.auth.value;
     if(f.auth.value==='token')f.password.value='';else f.token.value=''}});
 document.addEventListener('input',e=>{if(e.target.form?.id==='pform'&&e.target.name==='url'){clearTimeout(normTimer);normTimer=setTimeout(()=>normalize(e.target.form),450)}});
-document.addEventListener('submit',e=>{if(e.target.id==='pform'){e.preventDefault();connect(e.target)}});
+document.addEventListener('submit',e=>{if(e.target.id==='pform'){e.preventDefault();connect(e.target)}
+  if(e.target.id==='geoForm'){e.preventDefault();saveGeo(e.target)}});
+async function saveGeo(f){
+  const [pid,nid]=nodeIds(),cc=f.cc.value||null;geoMsg='Saving…';fillNode();
+  try{const r=await api('PUT',`api/v1/panels/${pid}/nodes/${encodeURIComponent(nid)}/location`,{country:cc});
+    geoMsg=r.status===200?(cc?`Saved · ${cname(cc)} (manual)`:'Saved · automatic from the node IP'):`Not saved (HTTP ${r.status}).`;
+    if(r.status===200){await loadNodes(pid);await loadNode()}}
+  catch(e){geoMsg='Not saved: '+(e.message||'network error')}
+  fillNode()}
 document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset?.ev){d.open?openEv.add(d.dataset.ev):openEv.delete(d.dataset.ev)}},true);
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-pact]');if(!b||!root()?.contains(b))return;
@@ -567,6 +599,8 @@ document.addEventListener('click',async e=>{
   if(act==='nodepage')return go('node:'+b.dataset.id+':'+v);
   if(act==='tab'){tab=v;replaceHash();draw();return load()}
   if(act==='nfilter'){filter=v;draw();return}
+  if(act==='geo'){geoOpen=!geoOpen;geoMsg='';fillNode();if(geoOpen)by('nGeo')?.scrollIntoView({block:'nearest'});return}
+  if(act==='geoclose'){geoOpen=false;fillNode();return}
   if(act==='retry'){detailErr='';draw();return load()}
   if(act==='range'){range=+v;detail=null;draw();return load()}
   if(act==='nrange'){const w=windowOf();nq.r=v;if(nq.end){const span=NRANGES.find(x=>x[0]===v)[1];nq.end=w.from+span;if(nq.end>=Date.now()-6e4)nq.end=null}replaceHash();fillNode();return loadNode()}

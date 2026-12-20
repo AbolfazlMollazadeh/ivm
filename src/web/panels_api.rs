@@ -648,6 +648,7 @@ pub async fn nodes(
                         "down_bps": n.down_bps,
                         "up_bps": n.up_bps,
                         "cpu_pct": n.cpu_pct,
+                        "location": panels::node_location(c, id, n)?,
                         "observed_ms": ts,
                         "trend": nodehist::trend(&s, from, now + 1, 48),
                         "availability_24h": stats.availability_pct,
@@ -713,7 +714,11 @@ pub async fn node_history(
             let reads = nodehist::panel_failures(c, id, from, to)?;
             let info = panels::last_good(c, id)?
                 .and_then(|(_, snap)| snap.node_list.into_iter().find(|n| n.id == node));
-            Ok::<_, rusqlite::Error>(Some((p, s, reads, info, node)))
+            let loc = match &info {
+                Some(n) => Some(panels::node_location(c, id, n)?),
+                None => None,
+            };
+            Ok::<_, rusqlite::Error>(Some((p, s, reads, info.map(|n| (n, loc)), node)))
         })
         .await;
     let (p, s, reads, info, node) = match r {
@@ -734,9 +739,9 @@ pub async fn node_history(
         .map(|x| json!({ "ts": x.ts, "state": x.state, "down_bps": x.down, "up_bps": x.up }));
     Json(json!({
         "panel": { "id": p.id, "name": p.name, "kind_label": p.kind.label() },
-        "node": info.map(|n| json!({ "id": n.id, "name": n.name, "state": n.state, "message": n.message,
+        "node": info.map(|(n, loc)| json!({ "id": n.id, "name": n.name, "state": n.state, "message": n.message,
             "core_version": n.core_version, "node_version": n.node_version, "cpu_pct": n.cpu_pct,
-            "mem_used": n.mem_used, "mem_total": n.mem_total, "uptime_s": n.uptime_s }))
+            "mem_used": n.mem_used, "mem_total": n.mem_total, "uptime_s": n.uptime_s, "location": loc }))
             .unwrap_or_else(|| json!({ "id": node, "name": node, "state": "unknown" })),
         "from": from,
         "to": to,
@@ -809,5 +814,54 @@ mod series_tests {
                 .filter_map(|p| p["down_mbps"].as_f64())
                 .all(|r| r >= 0.0)
         );
+    }
+}
+
+#[derive(Deserialize)]
+pub struct LocationBody {
+    /// ISO 3166 alpha-2 code, or null for automatic (node IP).
+    country: Option<String>,
+}
+
+/// Set or clear the operator's country for one node. Local only: nothing is
+/// sent to the panel or the node.
+pub async fn set_location(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path((id, node)): Path<(i64, String)>,
+    Json(b): Json<LocationBody>,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    let cc = match b
+        .country
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+    {
+        None => None,
+        Some(c) if c.len() == 2 && c.chars().all(|x| x.is_ascii_alphabetic()) => {
+            Some(c.to_ascii_uppercase())
+        }
+        Some(_) => return err(StatusCode::BAD_REQUEST, "invalid_country"),
+    };
+    if node.is_empty() || node.len() > 200 {
+        return err(StatusCode::BAD_REQUEST, "invalid_node");
+    }
+    let r = st
+        .with_db(move |db| {
+            let c = db.connection();
+            if !panels::list(c)?.iter().any(|p| p.id == id) {
+                return Ok(false);
+            }
+            panels::set_node_location(c, id, &node, cc.as_deref(), UnixMillis::now())?;
+            Ok::<_, rusqlite::Error>(true)
+        })
+        .await;
+    match r {
+        Some(Ok(true)) => Json(json!({ "ok": true })).into_response(),
+        Some(Ok(false)) => err(StatusCode::NOT_FOUND, "not_found"),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
 }

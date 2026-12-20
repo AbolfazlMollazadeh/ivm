@@ -279,6 +279,10 @@ pub fn router(state: AppState) -> Router {
             get(super::panels_api::node_history),
         )
         .route(
+            "/api/v1/panels/{id}/nodes/{node}/location",
+            axum::routing::put(super::panels_api::set_location),
+        )
+        .route(
             "/api/v1/subscriptions",
             get(super::subs_api::list)
                 .post(super::subs_api::create)
