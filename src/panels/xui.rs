@@ -20,11 +20,24 @@ use super::{PanelError, RemoteHost, Snapshot, Traffic, Users, json};
 use crate::domain::UnixMillis;
 use crate::redact::SecretString;
 
+/// Public sign-in CSRF token (3X-UI v3 and later); older releases answer 404.
+const CSRF: Allowed = Allowed {
+    method: "GET",
+    path: "csrf-token",
+    semantics: "public CSRF token for the sign-in form; changes nothing",
+};
+
 pub const ALLOWED: &[Allowed] = &[
+    CSRF,
     Allowed {
         method: "POST",
         path: "login",
         semantics: "documented session sign-in; creates only a login session",
+    },
+    Allowed {
+        method: "POST",
+        path: "panel/api/clients/onlines",
+        semantics: "documented read of online client emails (v3 route); changes nothing",
     },
     Allowed {
         method: "GET",
@@ -108,6 +121,16 @@ pub async fn login(
     username: &str,
     password: &SecretString,
 ) -> Result<SecretString, PanelError> {
+    // 3X-UI v3 requires the session's CSRF token on the sign-in POST. The
+    // token and its pre-login session cookie come from a public GET; older
+    // releases (and Alireza X-UI, VPN-UI 2.x) do not have it and sign in as
+    // before. The token is used for this one request only.
+    let pre = csrf_token(c).await;
+    let (saved_cookie, saved_header) = (c.cookie.take(), c.api_header.take());
+    if let Some((cookie, token)) = &pre {
+        c.cookie = Some(cookie.clone());
+        c.api_header = Some(("X-CSRF-Token".into(), token.clone()));
+    }
     let r = c
         .send(
             "POST",
@@ -117,7 +140,10 @@ pub async fn login(
                 ("password", password.clone()),
             ]),
         )
-        .await?;
+        .await;
+    c.cookie = saved_cookie;
+    c.api_header = saved_header;
+    let r = r?;
     match r.status.as_u16() {
         200 => {}
         401 | 403 => return Err(PanelError::BadCredentials),
@@ -132,13 +158,37 @@ pub async fn login(
     if !env.success {
         return Err(PanelError::BadCredentials);
     }
-    if r.set_cookies.is_empty() {
-        return Err(PanelError::SchemaDrift(
-            "login succeeded without a session cookie".into(),
-        ));
-    }
     let _ = env.msg;
-    Ok(SecretString::new(r.set_cookies.join("; ")))
+    if !r.set_cookies.is_empty() {
+        return Ok(SecretString::new(r.set_cookies.join("; ")));
+    }
+    // A v3 panel may keep the pre-login session (now signed in).
+    match pre {
+        Some((cookie, _)) => Ok(cookie),
+        None => Err(PanelError::SchemaDrift(
+            "login succeeded without a session cookie".into(),
+        )),
+    }
+}
+
+/// `GET csrf-token` → (session cookie, token), or `None` when the panel has
+/// no such route (404, redirect or anything but the documented JSON).
+async fn csrf_token(c: &mut Client) -> Option<(SecretString, SecretString)> {
+    if !c.allows("GET", CSRF.path) {
+        return None;
+    }
+    let r = c.send("GET", CSRF.path, Body::Empty).await.ok()?;
+    if r.status.as_u16() != 200 || r.set_cookies.is_empty() {
+        return None;
+    }
+    let env: Envelope<String> = serde_json::from_slice(&r.body).ok()?;
+    let t = env
+        .obj
+        .filter(|t| env.success && (16..=256).contains(&t.len()))?;
+    Some((
+        SecretString::new(r.set_cookies.join("; ")),
+        SecretString::new(t),
+    ))
 }
 
 fn check(status: u16, what: &str) -> Result<(), PanelError> {
@@ -154,6 +204,8 @@ fn check(status: u16, what: &str) -> Result<(), PanelError> {
 pub struct Routes {
     pub list: &'static str,
     pub onlines: &'static str,
+    /// Where the online list moved in a newer release (tried on 404/405).
+    pub onlines_moved: Option<&'static str>,
     pub status: &'static str,
     pub name: &'static str,
 }
@@ -161,6 +213,7 @@ pub struct Routes {
 pub const ROUTES_3XUI: Routes = Routes {
     list: "panel/api/inbounds/list",
     onlines: "panel/api/inbounds/onlines",
+    onlines_moved: Some("panel/api/clients/onlines"),
     status: "panel/api/server/status",
     name: "3X-UI",
 };
@@ -170,6 +223,7 @@ pub const ROUTES_3XUI: Routes = Routes {
 pub const ROUTES_ALIREZA: Routes = Routes {
     list: "xui/API/inbounds/",
     onlines: "xui/API/inbounds/onlines",
+    onlines_moved: None,
     status: "xui/API/server/status",
     name: "Alireza X-UI",
 };
@@ -261,10 +315,19 @@ pub async fn collect_routes(c: &mut Client, routes: &Routes) -> Result<Snapshot,
 
     // Online now. Older and newer releases differ; a missing route is an
     // unavailable field, not a failure.
-    let r = c.send("POST", routes.onlines, Body::Json("{}")).await?;
+    let mut r = c.send("POST", routes.onlines, Body::Json("{}")).await?;
+    if let (404 | 405, Some(moved)) = (r.status.as_u16(), routes.onlines_moved) {
+        r = c.send("POST", moved, Body::Json("{}")).await?;
+    }
     match r.status.as_u16() {
-        200 => {
-            let env: Envelope<Vec<String>> = json(&r.body, "online list")?;
+        200 => 'arm: {
+            let Some(env) = super::opt_json::<Envelope<Vec<String>>>(
+                &r.body,
+                "online list",
+                &mut snap.unavailable,
+            ) else {
+                break 'arm;
+            };
             if env.success {
                 let n = env.obj.unwrap_or_default().len() as u64;
                 snap.users.online = Some(n);
@@ -274,23 +337,28 @@ pub async fn collect_routes(c: &mut Client, routes: &Routes) -> Result<Snapshot,
                     .push("online: the panel refused the online list".into());
             }
         }
+        401 => return Err(PanelError::SessionExpired),
         403 => snap
             .unavailable
             .push("online: insufficient permission".into()),
         404 | 405 => snap
             .unavailable
             .push("online: not exposed by this release".into()),
-        s => {
-            return Err(PanelError::Transport(format!(
-                "online list answered HTTP {s}"
-            )));
-        }
+        s => snap
+            .unavailable
+            .push(format!("online: partial, the panel answered HTTP {s}")),
     }
 
     let r = c.send("GET", routes.status, Body::Empty).await?;
     match r.status.as_u16() {
-        200 => {
-            let env: Envelope<Status> = json(&r.body, "server status")?;
+        200 => 'arm: {
+            let Some(env) = super::opt_json::<Envelope<Status>>(
+                &r.body,
+                "server status",
+                &mut snap.unavailable,
+            ) else {
+                break 'arm;
+            };
             if let Some(st) = env.obj.filter(|_| env.success) {
                 let mem_pct = st.mem.as_ref().and_then(|m| match (m.current, m.total) {
                     (Some(c), Some(t)) if t > 0.0 => Some(c / t * 100.0),
@@ -312,17 +380,16 @@ pub async fn collect_routes(c: &mut Client, routes: &Routes) -> Result<Snapshot,
                 }
             }
         }
+        401 => return Err(PanelError::SessionExpired),
         403 => snap
             .unavailable
             .push("host status: insufficient permission".into()),
         404 | 405 => snap
             .unavailable
             .push("host status: not exposed by this release".into()),
-        s => {
-            return Err(PanelError::Transport(format!(
-                "server status answered HTTP {s}"
-            )));
-        }
+        s => snap
+            .unavailable
+            .push(format!("host status: partial, the panel answered HTTP {s}")),
     }
     if snap.version.is_none() {
         snap.unavailable
@@ -383,8 +450,14 @@ pub async fn collect_legacy(c: &mut Client) -> Result<Snapshot, PanelError> {
     );
     let r = c.send("POST", "server/status", Body::Empty).await?;
     match r.status.as_u16() {
-        200 => {
-            let env: Envelope<Status> = json(&r.body, "server status")?;
+        200 => 'arm: {
+            let Some(env) = super::opt_json::<Envelope<Status>>(
+                &r.body,
+                "server status",
+                &mut snap.unavailable,
+            ) else {
+                break 'arm;
+            };
             if let Some(st) = env.obj.filter(|_| env.success) {
                 let mem_pct = st.mem.as_ref().and_then(|m| match (m.current, m.total) {
                     (Some(c), Some(t)) if t > 0.0 => Some(c / t * 100.0),
@@ -402,14 +475,13 @@ pub async fn collect_legacy(c: &mut Client) -> Result<Snapshot, PanelError> {
                 }
             }
         }
+        401 => return Err(PanelError::SessionExpired),
         404 | 405 => snap
             .unavailable
             .push("host status: not exposed by this release".into()),
-        s => {
-            return Err(PanelError::Transport(format!(
-                "server status answered HTTP {s}"
-            )));
-        }
+        s => snap
+            .unavailable
+            .push(format!("host status: partial, the panel answered HTTP {s}")),
     }
     snap.unavailable
         .push("panel version: X-UI 0.3.x does not report it".into());

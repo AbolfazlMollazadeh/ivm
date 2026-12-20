@@ -333,7 +333,9 @@
       $('#check').classList.add('on');
       setStatus(t('login.accepted'), 'ok');
       const go = () => { if (/\/login$/.test(location.pathname)) { location.replace('./'); return; } clearEntry(); $('#check').classList.remove('on'); wrap.classList.remove('accepted'); phase = 'ready'; setLocked(false); showApp(data && data.csrf); };
-      later(go, reduceMotion() ? 150 : 650);
+      // Glide out while the next page loads: navigation is not delayed.
+      if (!reduceMotion()) { $('#login-view').classList.add('leaving'); try { sessionStorage.setItem('ivm-glide', '1'); } catch (e) { /* private mode */ } }
+      go();
     }
     function fmtWait(s) {
       const m = Math.floor(s / 60), sec = s % 60;
@@ -426,10 +428,12 @@
     stopPolling();
     $('#app-view').hidden = true;
     $('#login-view').hidden = false;
+    $('#login-view').classList.remove('leaving');
     if (!login) login = createLogin();
     login.show();
     applyLang();
   }
+  window.addEventListener('pageshow', () => { const v = $('#login-view'); if (v) v.classList.remove('leaving'); });
   function showApp(token) {
     if (token) csrf = token;
     $('#login-view').hidden = true;

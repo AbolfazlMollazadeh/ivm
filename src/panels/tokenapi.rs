@@ -114,10 +114,22 @@ struct RwOnline {
     online_now: u64,
 }
 
+/// Remnawave node fields read for monitoring and location; nothing else.
 #[derive(Deserialize)]
 struct RwNode {
+    uuid: Option<String>,
+    name: Option<String>,
+    address: Option<String>,
     #[serde(rename = "isConnected")]
     is_connected: bool,
+    #[serde(rename = "isConnecting", default)]
+    is_connecting: bool,
+    #[serde(rename = "isDisabled", default)]
+    is_disabled: bool,
+    #[serde(rename = "countryCode")]
+    country_code: Option<String>,
+    #[serde(rename = "xrayVersion")]
+    xray_version: Option<String>,
 }
 
 pub async fn collect_remnawave(c: &mut Client) -> Result<Snapshot, PanelError> {
@@ -150,11 +162,52 @@ pub async fn collect_remnawave(c: &mut Client) -> Result<Snapshot, PanelError> {
     });
     let r = c.send("GET", "api/nodes", Body::Empty).await?;
     match r.status.as_u16() {
-        200 => {
-            let n: RwEnvelope<Vec<RwNode>> = json(&r.body, "nodes")?;
+        200 => 'arm: {
+            let Some(n) =
+                super::opt_json::<RwEnvelope<Vec<RwNode>>>(&r.body, "nodes", &mut snap.unavailable)
+            else {
+                break 'arm;
+            };
+            let total = n.response.len() as u64;
+            snap.node_list = n
+                .response
+                .into_iter()
+                .filter_map(|n| {
+                    let id = n.uuid.clone().filter(|u| !u.is_empty()).or_else(|| {
+                        super::stable_node_id(None, n.name.as_deref(), n.address.as_deref())
+                    })?;
+                    // Paused nodes are not offline; a node the panel cannot
+                    // reach yet is connecting.
+                    let state = if n.is_disabled {
+                        "disabled"
+                    } else if n.is_connected {
+                        "online"
+                    } else if n.is_connecting {
+                        "connecting"
+                    } else {
+                        "offline"
+                    };
+                    Some(super::NodeInfo {
+                        name: n.name.clone().unwrap_or_else(|| id.clone()),
+                        id,
+                        state: state.into(),
+                        address: n.address.filter(|a| !a.trim().is_empty()),
+                        core_version: n.xray_version.filter(|v| !v.is_empty()),
+                        country: n
+                            .country_code
+                            .filter(|c| {
+                                c.len() == 2
+                                    && c.chars().all(|c| c.is_ascii_alphabetic())
+                                    && c != "XX"
+                            })
+                            .map(|c| c.to_ascii_uppercase()),
+                        ..super::NodeInfo::default()
+                    })
+                })
+                .collect();
             snap.nodes = Some(Nodes {
-                total: n.response.len() as u64,
-                connected: n.response.iter().filter(|n| n.is_connected).count() as u64,
+                total,
+                connected: super::online_count(&snap.node_list),
             });
         }
         401 => return Err(PanelError::BadCredentials),
@@ -164,7 +217,9 @@ pub async fn collect_remnawave(c: &mut Client) -> Result<Snapshot, PanelError> {
         404 | 405 => snap
             .unavailable
             .push("nodes: not exposed by this release".into()),
-        s => return Err(PanelError::Transport(format!("nodes answered HTTP {s}"))),
+        s => snap
+            .unavailable
+            .push(format!("nodes: partial, the panel answered HTTP {s}")),
     }
     for f in [
         "on_hold: Remnawave has no on-hold status",
@@ -310,8 +365,18 @@ pub async fn collect_sui(c: &mut Client) -> Result<Snapshot, PanelError> {
     if !m.success {
         return Err(PanelError::BadCredentials);
     }
-    snap.users.online = Some(m.obj.and_then(|o| o.user).map_or(0, |u| u.len() as u64));
-    snap.online_window = Some("users with traffic in the last 10-second stats cycle (S-UI)".into());
+    // S-UI (Go) serialises an empty online list as `"user": null`, so a null
+    // list inside the object is zero; a missing object is unknown, not zero.
+    match m.obj {
+        Some(o) => {
+            snap.users.online = Some(o.user.map_or(0, |u| u.len() as u64));
+            snap.online_window =
+                Some("users with traffic in the last 10-second stats cycle (S-UI)".into());
+        }
+        None => snap
+            .unavailable
+            .push("online: partial, the online list had no data object".into()),
+    }
     snap.unavailable.push(
         "user totals and status counts: only exposed with client credentials, which IVM does not request"
             .into(),
@@ -382,6 +447,20 @@ const HUI_OK: i64 = 20000;
 const HUI_UNAUTHORIZED: i64 = 50401;
 const HUI_FORBIDDEN: i64 = 50403;
 
+/// H-UI answers HTTP 200 with an envelope code, but a reverse proxy or an
+/// expired JWT filter can answer with a plain HTTP status first.
+fn hui_http(status: u16, what: &str) -> Result<(), PanelError> {
+    match status {
+        200 => Ok(()),
+        401 => Err(PanelError::SessionExpired),
+        403 => Err(PanelError::Forbidden(what.into())),
+        404 => Err(PanelError::Unsupported(format!(
+            "{what}: not found at this address; check the web context path"
+        ))),
+        s => Err(PanelError::Transport(format!("{what} answered HTTP {s}"))),
+    }
+}
+
 fn hui_code(code: i64, what: &str) -> Result<(), PanelError> {
     match code {
         HUI_OK => Ok(()),
@@ -431,12 +510,7 @@ pub async fn collect_hui(c: &mut Client) -> Result<Snapshot, PanelError> {
     let r = c
         .send("GET", "hui/monitor/monitorSystem", Body::Empty)
         .await?;
-    if r.status.as_u16() != 200 {
-        return Err(PanelError::Transport(format!(
-            "system monitor answered HTTP {}",
-            r.status.as_u16()
-        )));
-    }
+    hui_http(r.status.as_u16(), "system monitor")?;
     let res: HuiResult<HuiSystem> = json(&r.body, "system monitor")?;
     hui_code(res.code, "system monitor")?;
     let sys = res
@@ -455,16 +529,21 @@ pub async fn collect_hui(c: &mut Client) -> Result<Snapshot, PanelError> {
     let r = c
         .send("GET", "hui/monitor/monitorHysteria2", Body::Empty)
         .await?;
-    if r.status.as_u16() != 200 {
-        return Err(PanelError::Transport(format!(
-            "Hysteria2 monitor answered HTTP {}",
-            r.status.as_u16()
-        )));
-    }
-    let res: HuiResult<HuiHy2> = json(&r.body, "Hysteria2 monitor")?;
-    match hui_code(res.code, "Hysteria2 monitor") {
-        Ok(()) => {
-            if let Some(h) = res.data {
+    let hy2 = match r.status.as_u16() {
+        // An older H-UI without the Hysteria2 monitor: the field is
+        // unavailable, the panel itself answered.
+        404 | 405 => Err(PanelError::SchemaDrift(
+            "route not exposed by this release".into(),
+        )),
+        st => {
+            hui_http(st, "Hysteria2 monitor")?;
+            let res: HuiResult<HuiHy2> = json(&r.body, "Hysteria2 monitor")?;
+            hui_code(res.code, "Hysteria2 monitor").map(|()| res.data)
+        }
+    };
+    match hy2 {
+        Ok(data) => {
+            if let Some(h) = data {
                 snap.users.online = h.user_total;
                 snap.core_version = h.version.filter(|v| !v.is_empty());
                 snap.core_running = h.running;
@@ -475,7 +554,7 @@ pub async fn collect_hui(c: &mut Client) -> Result<Snapshot, PanelError> {
             }
         }
         // The Hysteria2 stats API may be off or the core stopped: the field
-        // is unavailable, the panel itself answered.
+        // is unavailable, the panel itself answered. Auth errors still fail.
         Err(PanelError::SchemaDrift(m)) => snap
             .unavailable
             .push(format!("online, core: {m} (Hysteria2 stats unavailable)")),
@@ -484,4 +563,35 @@ pub async fn collect_hui(c: &mut Client) -> Result<Snapshot, PanelError> {
     snap.unavailable
         .push("user totals and status counts, traffic, nodes: not read".into());
     Ok(snap)
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+
+    #[test]
+    fn hui_http_status_and_envelope_codes_are_distinct() {
+        assert_eq!(hui_http(401, "x"), Err(PanelError::SessionExpired));
+        assert!(matches!(hui_http(403, "x"), Err(PanelError::Forbidden(_))));
+        assert!(matches!(
+            hui_http(404, "x"),
+            Err(PanelError::Unsupported(_))
+        ));
+        assert!(matches!(hui_http(502, "x"), Err(PanelError::Transport(_))));
+        assert_eq!(hui_http(200, "x"), Ok(()));
+        assert_eq!(
+            hui_code(HUI_UNAUTHORIZED, "x"),
+            Err(PanelError::SessionExpired)
+        );
+        assert!(matches!(
+            hui_code(HUI_FORBIDDEN, "x"),
+            Err(PanelError::Forbidden(_))
+        ));
+        // A token API: invalid token (401) vs missing endpoint (404).
+        assert_eq!(first_status(401, "x"), Err(PanelError::BadCredentials));
+        assert!(matches!(
+            first_status(404, "x"),
+            Err(PanelError::Unsupported(_))
+        ));
+    }
 }

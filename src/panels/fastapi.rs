@@ -21,7 +21,10 @@
 use serde::Deserialize;
 
 use super::http::{Allowed, Body, Client};
-use super::{NodeInfo, Nodes, PanelError, RemoteHost, Snapshot, Traffic, Users, json, node_state};
+use super::{
+    NodeInfo, Nodes, PanelError, RemoteHost, Snapshot, Traffic, Users, json, node_state,
+    online_count,
+};
 use crate::redact::SecretString;
 
 pub const ALLOWED_PASARGUARD: &[Allowed] = &[
@@ -150,6 +153,10 @@ struct PgNode {
     id: i64,
     name: String,
     status: String,
+    /// The node's own address as the panel stores it, when the release
+    /// includes it in the simple listing. Never replaced by the panel's IP.
+    #[serde(default)]
+    address: Option<String>,
 }
 
 /// `NodeRealtimeStats` (app/models/stats.py).
@@ -206,12 +213,11 @@ pub async fn collect_pasarguard(c: &mut Client) -> Result<Snapshot, PanelError> 
     });
     let r = c.send("GET", "api/nodes/simple", Body::Empty).await?;
     match r.status.as_u16() {
-        200 => {
-            let n: PgNodes = json(&r.body, "nodes")?;
-            snap.nodes = Some(Nodes {
-                total: n.nodes.len() as u64,
-                connected: n.nodes.iter().filter(|n| n.status == "connected").count() as u64,
-            });
+        200 => 'arm: {
+            let Some(n) = super::opt_json::<PgNodes>(&r.body, "nodes", &mut snap.unavailable)
+            else {
+                break 'arm;
+            };
             snap.node_list = n
                 .nodes
                 .into_iter()
@@ -219,9 +225,14 @@ pub async fn collect_pasarguard(c: &mut Client) -> Result<Snapshot, PanelError> 
                     id: n.id.to_string(),
                     name: n.name,
                     state: node_state(&n.status).into(),
+                    address: n.address.filter(|a| !a.trim().is_empty()),
                     ..NodeInfo::default()
                 })
                 .collect();
+            snap.nodes = Some(Nodes {
+                total: snap.node_list.len() as u64,
+                connected: online_count(&snap.node_list),
+            });
         }
         401 => return Err(PanelError::SessionExpired),
         403 => snap
@@ -230,16 +241,23 @@ pub async fn collect_pasarguard(c: &mut Client) -> Result<Snapshot, PanelError> 
         404 | 405 => snap
             .unavailable
             .push("nodes: not exposed by this release".into()),
-        s => return Err(PanelError::Transport(format!("nodes answered HTTP {s}"))),
+        s => snap
+            .unavailable
+            .push(format!("nodes: partial, the panel answered HTTP {s}")),
     }
     if !snap.node_list.is_empty() {
         let r = c
             .send("GET", "api/nodes/realtime_stats", Body::Empty)
             .await?;
         match r.status.as_u16() {
-            200 => {
-                let stats: std::collections::HashMap<String, Option<PgNodeStats>> =
-                    json(&r.body, "node statistics")?;
+            200 => 'arm: {
+                let Some(stats) = super::opt_json::<
+                    std::collections::HashMap<String, Option<PgNodeStats>>,
+                >(
+                    &r.body, "node statistics", &mut snap.unavailable
+                ) else {
+                    break 'arm;
+                };
                 for n in &mut snap.node_list {
                     if let Some(Some(st)) = stats.get(&n.id) {
                         n.cpu_pct = st.cpu_usage.filter(|v| v.is_finite());
@@ -308,8 +326,12 @@ pub async fn collect_marzneshin(c: &mut Client) -> Result<Snapshot, PanelError> 
         .push("disabled: Marzneshin does not report a disabled count".into());
     let r = c.send("GET", "api/system/stats/nodes", Body::Empty).await?;
     match r.status.as_u16() {
-        200 => {
-            let n: MzNodes = json(&r.body, "node statistics")?;
+        200 => 'arm: {
+            let Some(n) =
+                super::opt_json::<MzNodes>(&r.body, "node statistics", &mut snap.unavailable)
+            else {
+                break 'arm;
+            };
             snap.nodes = Some(Nodes {
                 total: n.total,
                 connected: n.healthy,
@@ -322,7 +344,9 @@ pub async fn collect_marzneshin(c: &mut Client) -> Result<Snapshot, PanelError> 
         404 | 405 => snap
             .unavailable
             .push("nodes: not exposed by this release".into()),
-        s => return Err(PanelError::Transport(format!("nodes answered HTTP {s}"))),
+        s => snap
+            .unavailable
+            .push(format!("nodes: partial, the panel answered HTTP {s}")),
     }
     for f in [
         "panel version: not reported by these endpoints",

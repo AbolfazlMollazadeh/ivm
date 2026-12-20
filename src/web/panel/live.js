@@ -21,9 +21,9 @@ window.IVMFeed=(()=>{
    }
    return out;
  }
- async function refresh(r=range){
+ async function refresh(r=range,reset){
    if(stopped)return;
-   range=r;clearTimeout(next);ctrl?.abort();const id=++seq;
+   range=r;if(reset)errors=0;clearTimeout(next);ctrl?.abort();const id=++seq;
    if(document.hidden)return;
    const ac=ctrl=new AbortController();const timeout=setTimeout(()=>ac.abort(),7000);
    try{

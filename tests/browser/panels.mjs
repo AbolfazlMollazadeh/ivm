@@ -26,7 +26,9 @@ const caPem = fs.readFileSync(path.join(dir, 'ca.pem'), 'utf8');
 
 // Synthetic nodes: 5 of 7 connected.
 const NODES = [['Germany 01', 'connected'], ['Netherlands 01', 'connected'], ['Finland 01', 'error'], ['Turkey 01', 'connected'], ['Germany 02', 'connected'], ['France 01', 'error'], ['Sweden 01', 'connected']]
-  .map(([name, status], i) => ({ id: i + 1, name, status, core_config_id: 1 }));
+  // Synthetic addresses: one public literal IP (offline GeoIP), one host name
+  // (never resolved for location); the rest report no address.
+  .map(([name, status], i) => ({ id: i + 1, name, status, core_config_id: 1, ...(i === 0 ? { address: '1.0.0.7' } : i === 1 ? { address: 'nl.node.example' } : {}) }));
 const seen = [];
 const fake = https.createServer({ key: fs.readFileSync(path.join(dir, 'srv.key')), cert: fs.readFileSync(path.join(dir, 'srv.pem')) }, (req, res) => {
   let body = '';
@@ -67,6 +69,17 @@ await p.screenshot({ path: path.join(outDir, 'panels-empty-iphone.png') });
 await p.locator('#panelsView [data-v=connect]').first().click();
 await p.waitForSelector('#pform');
 check('advanced settings start collapsed', !(await p.locator('#pform details').getAttribute('open')));
+// Auth controls follow the backend's capabilities: a token typed for a
+// token-only panel must not survive a switch to the password-only Alireza X-UI.
+await p.selectOption('#pform [name=kind]', 's-ui');
+check('token-only S-UI offers only an API token', await p.locator('#pform [data-auth=token]').isVisible() && !(await p.locator('#pform [data-auth=password]').isVisible()));
+await p.fill('#pform [name=token]', 'synthetic-sui-token');
+const kindOpts = await p.locator('#pform [name=kind] option').evaluateAll((os) => os.map((o) => o.value));
+check('legacy X-UI is not offered; VPN-UI is', !kindOpts.includes('x-ui') && kindOpts.includes('vpn-ui'), kindOpts.join(','));
+await p.selectOption('#pform [name=kind]', 'alireza-x-ui');
+const az = await p.$eval('#pform', (f) => ({ tok: f.token.value, auth: f.auth.value, tokDisabled: f.querySelector('input[name=auth][value=token]').disabled, setHidden: f.querySelector('[data-authset]').hidden, pwVisible: !f.querySelector('[data-auth=password]').hidden }));
+check('switching S-UI -> Alireza: password only, token cleared and not selectable', az.tok === '' && az.auth === 'password' && az.tokDisabled && az.setHidden && az.pwVisible, JSON.stringify(az));
+await p.selectOption('#pform [name=kind]', 'pasarguard');
 await p.fill('#pform [name=name]', 'Main');
 await p.fill('#pform [name=url]', `https://127.0.0.1:${port}/dashboard/#/admins`);
 await p.waitForFunction(() => /will use/.test(document.querySelector('[data-urlnote]')?.textContent || ''), null, { timeout: 5000 });
@@ -78,6 +91,10 @@ await p.click('#pform details summary');
 await p.fill('#pform [name=ca_pem]', caPem);
 await p.screenshot({ path: path.join(outDir, 'panels-connect-iphone.png'), fullPage: true });
 await p.click('#pform button[type=submit]');
+// /dashboard/ may be a legitimate base path: IVM asks before sending anything.
+await p.waitForSelector('#pcard [data-pact=usebase]', { timeout: 5000 });
+check('ambiguous base path is confirmed before credentials are sent', seen.length === 0, seen.join(','));
+await p.click('#pcard [data-pact=usebase]');
 // The connection animation runs while the request is in flight, without
 // claiming success; success only after the backend confirmed the panel.
 await p.waitForSelector('#panelsView .fxlink', { timeout: 5000 });
@@ -98,16 +115,54 @@ check('node count: 5 of 7 online', /5 of 7/.test(nodesText), nodesText.slice(0, 
 const order = await p.locator('#panelsView .nrow b').evaluateAll((a) => a.map((x) => x.textContent));
 check('affected nodes first', /Finland|France/.test(order[0]) && /Finland|France/.test(order[1]), order.join(','));
 await p.screenshot({ path: path.join(outDir, 'panel-nodes-iphone.png'), fullPage: true });
+// Node location: GeoIP of the node's own IP, a manual override, and back.
+const sub = async (nm) => p.locator('#panelsView .nrow', { hasText: nm }).innerText();
+check('node rows say where the location comes from', /GeoIP/.test(await sub('Germany 01')) && /Unknown IP/.test(await sub('Netherlands 01')), (await sub('Germany 01')) + ' | ' + (await sub('Netherlands 01')));
+await p.locator('#panelsView .nrow', { hasText: 'Germany 01' }).click();
+await p.waitForSelector('#nHead [data-pact=geo]', { timeout: 10000 });
+await p.click('#nHead [data-pact=geo]');
+await p.waitForSelector('#geoForm');
+const method = await p.locator('#nGeo .method').innerText();
+check('location form shows the node IP and offline GeoIP country', /Node IP · 1\.0\.0\.7/.test(method) && /GeoIP · United States/.test(method), method);
+await p.selectOption('#geoForm [name=cc]', 'DE');
+await p.click('#geoForm button[type=submit]');
+await p.waitForFunction(() => /Saved · Germany/.test(document.querySelector('#nGeo')?.textContent || ''), null, { timeout: 8000 });
+await p.waitForFunction(() => document.querySelector('#geoForm [name=cc]')?.value === 'DE', null, { timeout: 8000 });
+check('manual country saved and shown', true);
+await p.selectOption('#geoForm [name=cc]', '');
+await p.click('#geoForm button[type=submit]');
+await p.waitForFunction(() => /automatic from the node IP/.test(document.querySelector('#nGeo')?.textContent || ''), null, { timeout: 8000 });
+check('location can return to automatic', await p.$eval('#geoForm [name=cc]', (s) => s.value === ''));
+check('no request reached the node or panel for the location', !seen.some((s) => /location|1\.0\.0\.7/.test(s)), seen.slice(-5).join(','));
+await p.goBack();
+// Panel settings: Sync now reads at once; a second request is rate limited.
+await p.goto(base + '/#panels/panel/1/settings');
+await p.waitForSelector('#panelsView [data-pact=sync]', { timeout: 10000 });
+const readsBefore = seen.filter((x) => x === 'GET /api/system').length;
+await p.click('#panelsView [data-pact=sync]');
+await p.waitForFunction(() => /Synced just now|did not answer|Requested/.test(document.getElementById('psync')?.textContent || ''), null, { timeout: 25000 });
+check('Sync now reads the panel at once', /Synced just now/.test(await p.locator('#psync').innerText()) && seen.filter((x) => x === 'GET /api/system').length > readsBefore, await p.locator('#psync').innerText());
+await p.click('#panelsView [data-pact=sync]');
+await p.waitForFunction(() => /Try again in/.test(document.getElementById('psync')?.textContent || ''), null, { timeout: 8000 });
+check('a second Sync now within 30 s is refused with a wait time', true);
+await p.click('#panelsView [data-pact=pin]');
+check('Show on Overview makes this panel the Overview source', await p.evaluate(() => localStorage.getItem('ivm-ov-scope')) === '1' && /Shown on Overview/.test(await p.locator('#panelsView [data-pact=pin]').innerText()));
+await p.goto(base + '/#home');
+await p.waitForFunction(() => /Main/.test(document.getElementById('scopeName')?.textContent || ''), null, { timeout: 10000 });
+check('Overview strip follows the pinned panel', /Nodes up/.test(await p.locator('.card.strip').innerText()));
+await p.evaluate(() => localStorage.setItem('ivm-ov-scope', 'host'));
 await p.goto(base + '/#panels');
 await p.waitForSelector('#psum');
 const list = await p.locator('#panelsView').innerText();
 check('summary never hides a node outage behind a green badge', /5 of 7 nodes online/.test(list) && /2 nodes offline/.test(list), list.slice(0, 300));
+// Measure the settled page, not a view transition in flight.
+await p.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'), null, { timeout: 5000 }).catch(() => {});
 const overflow = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 check('no horizontal overflow on iPhone', overflow <= 0, String(overflow));
 await p.screenshot({ path: path.join(outDir, 'panels-list-iphone.png'), fullPage: true });
 await p.locator('#panelsView [data-v=compat]').click();
 await p.waitForSelector('.ivm-cat');
-check('supported panels have their own view', (await p.locator('.ivm-cat details').count()) === 13);
+check('supported panels have their own view', (await p.locator('.ivm-cat details').count()) === 14);
 for (const mode of ['light']) {
   await p.goto(base + '/#panels');
   await p.evaluate(() => { localStorage.setItem('ivm-visual-v1', JSON.stringify({ mode: 'light', motion: true })); });

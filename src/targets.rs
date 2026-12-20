@@ -80,6 +80,9 @@ pub struct NewTarget {
     pub timeout_ms: u32,
     /// The operator explicitly approves checking this destination.
     pub approved: bool,
+    /// Run the check from this paired agent instead of the Mother server.
+    #[serde(default)]
+    pub agent_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -96,6 +99,8 @@ pub struct Target {
     pub interval_s: u32,
     pub timeout_ms: u32,
     pub enabled: bool,
+    /// `None`: checked by the Mother server; otherwise by this agent.
+    pub agent_id: Option<i64>,
 }
 
 impl Target {
@@ -115,6 +120,8 @@ impl Target {
 pub enum TargetError {
     #[error("{0}")]
     Invalid(&'static str),
+    #[error("this check already exists")]
+    Duplicate(i64),
     #[error("database error: {0}")]
     Sql(#[from] rusqlite::Error),
 }
@@ -170,6 +177,16 @@ impl NewTarget {
         {
             return Err(Invalid("path must start with / and contain no spaces"));
         }
+        if self.protocol == Protocol::Udp
+            && self
+                .expect
+                .as_deref()
+                .is_some_and(|e| e != crate::probes::UDP_DNS)
+        {
+            return Err(Invalid(
+                "UDP monitors expect either a DNS answer (\"dns\") or an echo of IVM's nonce (empty)",
+            ));
+        }
         if self.expect.as_ref().is_some_and(|e| e.len() > 200) {
             return Err(Invalid("expected value is too long"));
         }
@@ -190,9 +207,37 @@ impl NewTarget {
 pub fn add(conn: &mut Connection, t: &NewTarget, now: UnixMillis) -> Result<i64, TargetError> {
     t.validate()?;
     let tx = conn.transaction()?;
+    // The same check twice only doubles the traffic; reject it.
+    let dup: Option<i64> = tx
+        .query_row(
+            "SELECT id FROM targets WHERE protocol = ?1 AND lower(host) = lower(?2) AND port IS ?3
+               AND path IS ?4 AND IFNULL(expect, '') = IFNULL(?5, '') AND families = ?6 AND agent_id IS ?7 LIMIT 1",
+            params![
+                t.protocol.as_str(),
+                t.host.trim(),
+                t.port,
+                t.path,
+                t.expect,
+                t.families.as_str(),
+                t.agent_id
+            ],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = dup {
+        return Err(TargetError::Duplicate(id));
+    }
+    if let Some(a) = t.agent_id {
+        let known: Option<i64> = tx
+            .query_row("SELECT id FROM agents WHERE id = ?1", [a], |r| r.get(0))
+            .optional()?;
+        if known.is_none() {
+            return Err(TargetError::Invalid("this server node is not paired"));
+        }
+    }
     tx.execute(
-        "INSERT INTO targets(name, grp, protocol, host, port, path, expect, families, interval_s, timeout_ms, enabled, approved_at_ms, created_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, ?11)",
+        "INSERT INTO targets(name, grp, protocol, host, port, path, expect, families, interval_s, timeout_ms, enabled, approved_at_ms, created_ms, agent_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, ?11, ?12)",
         params![
             t.name.trim(),
             t.group.as_str(),
@@ -204,7 +249,8 @@ pub fn add(conn: &mut Connection, t: &NewTarget, now: UnixMillis) -> Result<i64,
             t.families.as_str(),
             t.interval_s,
             t.timeout_ms,
-            now.0
+            now.0,
+            t.agent_id
         ],
     )?;
     let id = tx.last_insert_rowid();
@@ -254,7 +300,7 @@ pub fn remove(conn: &Connection, id: i64) -> Result<bool, TargetError> {
 
 pub fn list(conn: &Connection) -> Result<Vec<Target>, TargetError> {
     let mut st = conn.prepare(
-        "SELECT id, name, grp, protocol, host, port, path, expect, families, interval_s, timeout_ms, enabled FROM targets ORDER BY grp, name",
+        "SELECT id, name, grp, protocol, host, port, path, expect, families, interval_s, timeout_ms, enabled, agent_id FROM targets ORDER BY grp, name",
     )?;
     let rows = st.query_map([], |r| {
         Ok(Target {
@@ -270,6 +316,7 @@ pub fn list(conn: &Connection) -> Result<Vec<Target>, TargetError> {
             interval_s: r.get(9)?,
             timeout_ms: r.get(10)?,
             enabled: r.get::<_, i64>(11)? == 1,
+            agent_id: r.get(12)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -281,12 +328,57 @@ pub fn slot_start(now: UnixMillis, interval_s: u32) -> i64 {
     now.0.div_euclid(i) * i
 }
 
+/// One stored outcome, borrowed: from a local check or an agent's report.
+pub struct Row<'a> {
+    pub family: &'a str,
+    pub outcome: &'a str,
+    pub stage: &'a str,
+    pub reason: Option<&'a str>,
+    pub latency_ms: Option<f64>,
+    pub rtt_min_ms: Option<f64>,
+    pub rtt_avg_ms: Option<f64>,
+    pub rtt_max_ms: Option<f64>,
+    pub jitter_ms: Option<f64>,
+    pub sent: Option<u32>,
+    pub received: Option<u32>,
+    pub detail: Option<&'a str>,
+}
+
+impl CheckResult {
+    pub fn row(&self) -> Row<'_> {
+        Row {
+            family: self.family.as_str(),
+            outcome: self.outcome.as_str(),
+            stage: self.stage,
+            reason: self.reason,
+            latency_ms: self.latency_ms,
+            rtt_min_ms: self.rtt_min_ms,
+            rtt_avg_ms: self.rtt_avg_ms,
+            rtt_max_ms: self.rtt_max_ms,
+            jitter_ms: self.jitter_ms,
+            sent: self.sent,
+            received: self.received,
+            detail: self.detail.as_deref(),
+        }
+    }
+}
+
 /// Store the final outcome for a slot (a retry replaces, never adds).
 pub fn record(
     conn: &Connection,
     target: i64,
     slot: i64,
     r: &CheckResult,
+    now: UnixMillis,
+) -> Result<(), TargetError> {
+    record_row(conn, target, slot, &r.row(), now)
+}
+
+pub fn record_row(
+    conn: &Connection,
+    target: i64,
+    slot: i64,
+    r: &Row<'_>,
     now: UnixMillis,
 ) -> Result<(), TargetError> {
     conn.execute(
@@ -299,10 +391,10 @@ pub fn record(
             sent = excluded.sent, received = excluded.received, detail = excluded.detail",
         params![
             target,
-            r.family.as_str(),
+            r.family,
             slot,
             now.0,
-            r.outcome.as_str(),
+            r.outcome,
             r.stage,
             r.reason,
             r.latency_ms,
@@ -429,6 +521,7 @@ mod tests {
             interval_s: 60,
             timeout_ms: 2000,
             approved: true,
+            agent_id: None,
         }
     }
 
@@ -542,5 +635,66 @@ mod tests {
         assert_eq!(cov.eligible_slots, 5);
         assert!(remove(c, id).unwrap());
         assert!(list(c).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_same_check_twice_is_rejected_and_udp_modes_are_validated() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Db::open(&dir.path().join("t.db"), OpenMode::ReadWriteMigrate).unwrap();
+        let id = add(db.connection_mut(), &nt(), UnixMillis(1)).unwrap();
+        let again = NewTarget {
+            name: "Other name".into(),
+            ..nt()
+        };
+        assert!(
+            matches!(add(db.connection_mut(), &again, UnixMillis(2)), Err(TargetError::Duplicate(d)) if d == id)
+        );
+        // A different port, family or protocol is a different check.
+        assert!(
+            add(
+                db.connection_mut(),
+                &NewTarget {
+                    port: Some(443),
+                    ..nt()
+                },
+                UnixMillis(3)
+            )
+            .is_ok()
+        );
+        assert!(
+            add(
+                db.connection_mut(),
+                &NewTarget {
+                    families: Families::V4,
+                    ..nt()
+                },
+                UnixMillis(4)
+            )
+            .is_ok()
+        );
+        let udp = NewTarget {
+            protocol: Protocol::Udp,
+            ..nt()
+        };
+        assert!(
+            add(db.connection_mut(), &udp, UnixMillis(5)).is_ok(),
+            "nonce echo"
+        );
+        let dns = NewTarget {
+            expect: Some("dns".into()),
+            ..udp.clone()
+        };
+        assert!(
+            add(db.connection_mut(), &dns, UnixMillis(6)).is_ok(),
+            "DNS over UDP is its own check"
+        );
+        assert!(
+            NewTarget {
+                expect: Some("pong".into()),
+                ..udp
+            }
+            .validate()
+            .is_err()
+        );
     }
 }

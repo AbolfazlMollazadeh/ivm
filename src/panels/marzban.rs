@@ -16,7 +16,7 @@ use serde::Deserialize;
 use super::http::{Allowed, Body, Client};
 use super::{
     NodeInfo, Nodes, PanelError, RemoteHost, Snapshot, Traffic, Users, json, node_message,
-    node_state,
+    node_state, online_count, stable_node_id,
 };
 use crate::redact::SecretString;
 
@@ -204,8 +204,10 @@ pub async fn collect_as(c: &mut Client, name: &str) -> Result<Snapshot, PanelErr
 
     let r = c.send("GET", "api/core", Body::Empty).await?;
     match r.status.as_u16() {
-        200 => {
-            let core: Core = json(&r.body, "core")?;
+        200 => 'arm: {
+            let Some(core) = super::opt_json::<Core>(&r.body, "core", &mut snap.unavailable) else {
+                break 'arm;
+            };
             snap.core_version = core.version;
             snap.core_running = core.started;
         }
@@ -213,33 +215,50 @@ pub async fn collect_as(c: &mut Client, name: &str) -> Result<Snapshot, PanelErr
         403 | 404 => snap
             .unavailable
             .push("core: not readable with this account".into()),
-        s => return Err(PanelError::Transport(format!("core answered HTTP {s}"))),
+        s => snap
+            .unavailable
+            .push(format!("core: partial, the panel answered HTTP {s}")),
     }
 
     let r = c.send("GET", "api/nodes", Body::Empty).await?;
     match r.status.as_u16() {
-        200 => {
-            let nodes: Vec<Node> = json(&r.body, "nodes")?;
-            snap.nodes = Some(Nodes {
-                total: nodes.len() as u64,
-                connected: nodes
-                    .iter()
-                    .filter(|n| n.status.as_deref() == Some("connected"))
-                    .count() as u64,
-            });
+        200 => 'arm: {
+            let Some(nodes) = super::opt_json::<Vec<Node>>(&r.body, "nodes", &mut snap.unavailable)
+            else {
+                break 'arm;
+            };
+            let total = nodes.len() as u64;
+            let mut unnamed = 0usize;
             snap.node_list = nodes
                 .into_iter()
-                .enumerate()
-                .map(|(i, n)| NodeInfo {
-                    id: n.id.map_or_else(|| format!("#{i}"), |v| v.to_string()),
-                    name: n.name.unwrap_or_else(|| format!("Node {}", i + 1)),
-                    state: node_state(n.status.as_deref().unwrap_or("")).into(),
-                    message: node_message(n.message),
-                    address: n.address,
-                    core_version: n.xray_version,
-                    ..NodeInfo::default()
+                .filter_map(|n| {
+                    // A node with neither id, name nor address cannot be
+                    // tracked across reads; it is counted but not listed.
+                    let Some(id) = stable_node_id(n.id, n.name.as_deref(), n.address.as_deref())
+                    else {
+                        unnamed += 1;
+                        return None;
+                    };
+                    Some(NodeInfo {
+                        name: n.name.clone().unwrap_or_else(|| id.clone()),
+                        id,
+                        state: node_state(n.status.as_deref().unwrap_or("")).into(),
+                        message: node_message(n.message),
+                        address: n.address,
+                        core_version: n.xray_version,
+                        ..NodeInfo::default()
+                    })
                 })
                 .collect();
+            snap.nodes = Some(Nodes {
+                total,
+                connected: online_count(&snap.node_list),
+            });
+            if unnamed > 0 {
+                snap.unavailable.push(format!(
+                    "nodes: {unnamed} node(s) without id, name or address are counted but not listed"
+                ));
+            }
         }
         401 => return Err(PanelError::SessionExpired),
         403 => snap
@@ -248,7 +267,9 @@ pub async fn collect_as(c: &mut Client, name: &str) -> Result<Snapshot, PanelErr
         404 => snap
             .unavailable
             .push("nodes: not exposed by this release".into()),
-        s => return Err(PanelError::Transport(format!("nodes answered HTTP {s}"))),
+        s => snap
+            .unavailable
+            .push(format!("nodes: partial, the panel answered HTTP {s}")),
     }
     Ok(snap)
 }

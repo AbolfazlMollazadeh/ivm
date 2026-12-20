@@ -16,7 +16,6 @@
 #                         (its fingerprint is shown and must be confirmed)
 #   --action ACTION       install | update | reinstall | repair | rollback |
 #                         uninstall | purge   (default: ask when installed)
-#   --lang en|fa          installer language (default: ask)
 #   --yes                 answer yes to confirmations (never to purge)
 #   --no-setup            do not offer the setup wizard
 #   --skip-systemd        install files only (hosts without systemd)
@@ -44,7 +43,7 @@ PINNED_KEY_SHA256="324064988d516df6f0a25898e240cbccfab44d1b71367583e750361e81abc
 # ---------------------------------------------------------------------------
 
 HELP=0 VERSION_REQ="" ALLOW_PRE=0 OFFLINE="" TRUST="" ACTION="" LANG_SEL="" YES=0
-NO_SETUP=0 SKIP_SYSTEMD=0 DRY=0
+NO_SETUP=0 NODE=0 SKIP_SYSTEMD=0 DRY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) VERSION_REQ="${2:-}"; shift 2 ;;
@@ -55,6 +54,7 @@ while [ $# -gt 0 ]; do
     --lang) LANG_SEL="${2:-}"; shift 2 ;;
     --yes|-y) YES=1; shift ;;
     --no-setup) NO_SETUP=1; shift ;;
+    --node) NO_SETUP=1; NODE=1; shift ;;
     --skip-systemd) SKIP_SYSTEMD=1; shift ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) HELP=1; shift ;;
@@ -69,8 +69,10 @@ IVM installer: bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMolla
   --offline DIR      install from verified local files (tarball, SHA256SUMS, SHA256SUMS.sig)
   --trust-root FILE  use this Ed25519 public key (fingerprint shown, confirmation needed)
   --action A         install|update|reinstall|repair|rollback|uninstall|purge
-  --lang en|fa       language          --yes          confirm (never purge)
+  --yes              confirm (never purge)
   --no-setup         skip the setup wizard            --skip-systemd install files only
+  --node             install as a server node (no web panel); then run the
+                     'sudo ivm node join' command from the Mother's Connect node
   --dry-run          verify everything, change nothing
 USAGE
   exit 0
@@ -94,28 +96,8 @@ case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
   *) OK="ok" BAD="x" WRN="!" DOT="-" LINE="----------------------------------------" ;;
 esac
 
-L=en
-t() { # t KEY -> message in the selected language
+t() { # t KEY -> message
   local k="$1"
-  if [ "$L" = fa ]; then
-    case "$k" in
-      title) echo "نصب‌کننده IVM" ;;
-      os) echo "شناسایی سیستم‌عامل" ;; arch) echo "بررسی معماری پردازنده" ;;
-      req) echo "بررسی پیش‌نیازهای سیستم" ;; find) echo "یافتن آخرین نسخه" ;;
-      dl) echo "دریافت IVM" ;; sig) echo "بررسی امضای نسخه" ;; sum) echo "بررسی چک‌سام‌ها" ;;
-      ext) echo "باز کردن امن بسته" ;; inst) echo "نصب اجزای اجرایی و سرویس‌ها" ;;
-      health) echo "بررسی سلامت سرویس" ;; finished) echo "نصب کامل شد" ;;
-      root) echo "این نصب به دسترسی root نیاز دارد." ;;
-      installed) echo "IVM از قبل نصب است" ;; choose) echo "یک گزینه را انتخاب کنید" ;;
-      menu) echo "۱ به‌روزرسانی  ۲ نصب دوباره  ۳ تعمیر  ۴ بازگشت به نسخه قبل  ۵ حذف نصب  ۰ لغو" ;;
-      setup) echo "راه‌انداز اولیه اکنون اجرا شود؟" ;;
-      cancel) echo "لغو شد. چیزی تغییر نکرد." ;;
-      nostable) echo "هنوز هیچ نسخه پایدار منتشر نشده است." ;;
-      usepre) echo "نسخه پیش‌انتشار (نامزد انتشار) نصب شود؟ این نسخه پایدار نیست." ;;
-      purgeq) echo "برای حذف دائمی پیکربندی و همه داده‌ها عبارت DELETE را بنویسید" ;;
-      *) echo "$k" ;;
-    esac
-  else
     case "$k" in
       title) echo "IVM installer" ;;
       os) echo "Detecting operating system" ;; arch) echo "Checking architecture" ;;
@@ -133,7 +115,6 @@ t() { # t KEY -> message in the selected language
       purgeq) echo "Type DELETE to permanently remove the configuration and all monitoring data" ;;
       *) echo "$k" ;;
     esac
-  fi
 }
 
 STEP_NO=0
@@ -150,12 +131,12 @@ ask() { # ask PROMPT DEFAULT -> answer (default when no terminal)
 }
 confirm_explicit() { # like confirm, but --yes does not answer it (unstable releases)
   [ -z "$TTY" ] && return 1
-  case "$(ask "$1 (y/n)" n)" in y|Y|yes|YES|بله|آره) return 0 ;; *) return 1 ;; esac
+  case "$(ask "$1 (y/n)" n)" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
 }
 confirm() { # confirm PROMPT -> 0 when yes
   [ "$YES" -eq 1 ] && return 0
   [ -z "$TTY" ] && return 1
-  case "$(ask "$1 (y/n)" n)" in y|Y|yes|YES|بله|آره) return 0 ;; *) return 1 ;; esac
+  case "$(ask "$1 (y/n)" n)" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
 }
 
 banner() {
@@ -191,15 +172,9 @@ if [ "$(id -u)" -ne 0 ]; then
   exec sudo bash "$self" "$@"
 fi
 
-# ------------------------------------------------------------------ language
-# Asked once: an existing installation keeps the language saved by `ivm`.
-SAVED_LANG=$(sed -n '1s/^\(en\|fa\)$/\1/p' /etc/ivm/language 2>/dev/null || true)
-if [ -n "$LANG_SEL" ]; then L="$LANG_SEL"
-elif [ -n "$SAVED_LANG" ]; then L="$SAVED_LANG"
-elif [ -n "$TTY" ]; then
-  printf '%s1%s English   %s2%s فارسی\n' "$BRIGHT" "$NC" "$BRIGHT" "$NC" >"$TTY"
-  case "$(ask "Language / زبان" 1)" in 2|۲|fa) L=fa ;; *) L=en ;; esac
-fi
+# The installer and the ivm command line are English only. --lang en is
+# still accepted for older scripts; any other value is refused.
+case "$LANG_SEL" in ""|en) ;; *) echo "IVM is English only: --lang accepts only en" >&2; exit 2 ;; esac
 banner
 printf '%s%s%s\n\n' "$BOLD" "$(t title)" "$NC"
 
@@ -276,8 +251,8 @@ if [ -n "$CUR" ] && [ -z "$ACTION" ]; then
   if [ -z "$TTY" ] && [ "$YES" -eq 0 ]; then die "no terminal to ask; pass --action update|reinstall|repair|rollback|uninstall"; fi
   printf '  %s\n' "$(t menu)"
   case "$(ask "$(t choose)" 1)" in
-    1|۱) ACTION=update ;; 2|۲) ACTION=reinstall ;; 3|۳) ACTION=repair ;;
-    4|۴) ACTION=rollback ;; 5|۵) ACTION=uninstall ;; *) info "$(t cancel)"; exit 0 ;;
+    1) ACTION=update ;; 2) ACTION=reinstall ;; 3) ACTION=repair ;;
+    4) ACTION=rollback ;; 5) ACTION=uninstall ;; *) info "$(t cancel)"; exit 0 ;;
   esac
 fi
 [ -n "$ACTION" ] || ACTION=install
@@ -446,16 +421,16 @@ if [ "$SKIP_SYSTEMD" -eq 0 ]; then
   ok "ivm.service active"
 fi
 
-# Remember the language for `sudo ivm` (never asked again).
-"$BIN" language "$L" >/dev/null 2>&1 || true
-
 printf '\n%s%s %s — IVM %s%s\n' "$GREEN$BOLD" "$OK" "$(t finished)" "$VER" "$NC"
+if [ "$NODE" -eq 1 ]; then
+  info "Server node: now run the 'sudo ivm node join --server ...' command shown in the Mother's Nodes > Connect node."
+fi
 
 # Fresh installations offer the web panel (public address, secret path,
 # login code and HTTPS are configured automatically). Updates keep the
 # existing panel settings untouched.
 if [ "$NO_SETUP" -eq 0 ] && [ -n "$TTY" ] && [ "$ACTION" = install ] && [ "$SKIP_SYSTEMD" -eq 0 ]; then
-  eargs=(--lang "$L" web enable --install)
+  eargs=(web enable --install)
   [ "$YES" -eq 1 ] && eargs+=(--yes)
   # The setup wizard talks to the operator's terminal: reading and writing it is intended.
   # shellcheck disable=SC2094

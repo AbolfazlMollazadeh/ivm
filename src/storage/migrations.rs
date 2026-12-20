@@ -431,4 +431,82 @@ DROP TABLE targets;
 ALTER TABLE targets_new RENAME TO targets;
 "#,
     },
+    Migration {
+        version: 11,
+        name: "node_locations",
+        sql: r#"
+-- 1.0: an operator's country override for a panel node. Without a row the
+-- country comes from the node's own IP (offline GeoIP) or is unknown.
+CREATE TABLE node_locations (
+    panel_id INTEGER NOT NULL REFERENCES panels(id) ON DELETE CASCADE,
+    node_id TEXT NOT NULL,
+    country TEXT NOT NULL CHECK (length(country) = 2 AND country = upper(country)),
+    updated_ms INTEGER NOT NULL,
+    PRIMARY KEY (panel_id, node_id)
+) STRICT;
+"#,
+    },
+    Migration {
+        version: 12,
+        name: "agents",
+        sql: r#"
+-- 1.0: remote server agents. An agent pairs with a one-time code (stored as a
+-- SHA-256 hash, expiring) and then authenticates with its own random token,
+-- also stored only as a hash. Revoking an agent deletes its row, its samples
+-- and the network checks assigned to it.
+CREATE TABLE agents (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    token_hash BLOB NOT NULL UNIQUE,
+    hostname TEXT,
+    version TEXT,
+    last_addr TEXT,
+    created_ms INTEGER NOT NULL,
+    last_seen_ms INTEGER
+) STRICT;
+CREATE TABLE agent_pairings (
+    code_hash BLOB PRIMARY KEY,
+    name TEXT NOT NULL,
+    created_ms INTEGER NOT NULL,
+    expires_ms INTEGER NOT NULL
+) STRICT;
+CREATE TABLE agent_samples (
+    agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    ts_ms INTEGER NOT NULL,
+    cpu_pct REAL,
+    mem_pct REAL,
+    disk_pct REAL,
+    swap_pct REAL,
+    load1 REAL,
+    rx_bps REAL,
+    tx_bps REAL,
+    uptime_s INTEGER,
+    PRIMARY KEY (agent_id, ts_ms)
+) STRICT, WITHOUT ROWID;
+-- A network check runs on the Mother server (NULL) or on one agent.
+ALTER TABLE targets ADD COLUMN agent_id INTEGER REFERENCES agents(id) ON DELETE CASCADE;
+"#,
+    },
+    Migration {
+        version: 13,
+        name: "node_addresses",
+        sql: r#"
+-- 1.0: an operator may give a node's address when the panel does not report
+-- one (PasarGuard lists addresses only next to node API keys, which IVM never
+-- reads). The row may now carry an address, a country, or both.
+CREATE TABLE node_locations_new (
+    panel_id INTEGER NOT NULL REFERENCES panels(id) ON DELETE CASCADE,
+    node_id TEXT NOT NULL,
+    country TEXT CHECK (country IS NULL OR (length(country) = 2 AND country = upper(country))),
+    address TEXT CHECK (address IS NULL OR (length(address) BETWEEN 1 AND 255)),
+    updated_ms INTEGER NOT NULL,
+    PRIMARY KEY (panel_id, node_id),
+    CHECK (country IS NOT NULL OR address IS NOT NULL)
+) STRICT;
+INSERT INTO node_locations_new(panel_id, node_id, country, updated_ms)
+    SELECT panel_id, node_id, country, updated_ms FROM node_locations;
+DROP TABLE node_locations;
+ALTER TABLE node_locations_new RENAME TO node_locations;
+"#,
+    },
 ];

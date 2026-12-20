@@ -35,6 +35,7 @@ node tests/browser/perf.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENC
 node tests/browser/panels.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 node tests/browser/monitoring.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" "$WORK/state/ivm.db"
 node tests/browser/alerts.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
+node tests/browser/nodes.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" "$BIN"
 # Subscriptions end to end (needs the pinned test engine: IVM_SHOES).
 if [ -n "${IVM_SHOES:-}" ] && [ -x "$IVM_SHOES" ]; then
   T="$WORK/state/tls"

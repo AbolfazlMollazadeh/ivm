@@ -361,7 +361,9 @@ impl Db {
     }
 
     pub fn put_secret(&mut self, rec: &SecretRecord) -> Result<(), StorageError> {
-        let tx = self.conn.transaction()?;
+        // A savepoint, so a caller can make the secret part of a larger
+        // atomic write (it behaves as a transaction when used alone).
+        let tx = self.conn.savepoint()?;
         tx.execute(
             "INSERT INTO secrets(id, purpose, key_version, nonce, ciphertext, created_ms, rotated_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)

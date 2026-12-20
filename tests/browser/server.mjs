@@ -67,12 +67,35 @@ check('UDP explains that a reply service is required', /reply service/.test(awai
 await p.fill('#nform [name=host]', 'echo.example.com');
 await p.click('#nform button[type="submit"]');
 check('missing UDP port explained before anything is sent', /Add the port/.test(await p.locator('#nresult').innerText()));
+// Provider presets only fill the form; Custom clears it. UDP asks which
+// reply proves the service: DNS for the public resolvers, echo otherwise.
+await p.selectOption('#nform [name=protocol]', 'tcp');
+const presetHost = async (i) => { await p.click(`#nform [data-npreset="${i}"]`); return p.inputValue('#nform [name=host]'); };
+check('Google and Cloudflare presets fill the destination; Custom clears it', (await presetHost(0)) === 'www.google.com:443' && (await presetHost(1)) === 'www.cloudflare.com:443' && (await presetHost(2)) === '');
+await p.click('#nform [data-npreset="1"]');
+await p.selectOption('#nform [name=protocol]', 'udp');
+check('UDP preset is a DNS server checked with a DNS query', (await p.inputValue('#nform [name=host]')) === '1.1.1.1:53' && (await p.inputValue('#nform [name=udpmode]')) === 'dns' && await p.locator('#nform [name=udpmode]').isVisible());
+await p.click('#nform [data-npreset="2"]');
+check('Custom UDP defaults to nonce echo', (await p.inputValue('#nform [name=udpmode]')) === 'echo');
+check('checks run from the mother server only (no agents offered)', (await p.locator('#nform [name=src] option').count()) === 1);
 await p.click('#sheet [data-act=close]');
 await p.waitForFunction(() => !document.querySelector('#sheet').open);
 await addMonitor({ host: `http://127.0.0.1:${httpPort}/`, protocol: 'http', name: 'Local web service', interval_s: 30, group: 'domestic', families: 'v4', timeout_ms: 2000 });
 check('HTTP URL parsed into host, port and path', true);
 await addMonitor({ host: '127.0.0.1:9', protocol: 'tcp', name: 'Closed local port', interval_s: 30, families: 'v4', timeout_ms: 2000 });
 await addMonitor({ host: '127.0.0.1', protocol: 'icmp', name: 'Loopback ICMP', interval_s: 30, families: 'v4', timeout_ms: 2000 });
+// The same check twice is refused with a clear message.
+await p.click('#netMonitors [data-nact=add]');
+await p.waitForSelector('#nform');
+await p.click('#nform details summary');
+await p.selectOption('#nform [name=protocol]', 'icmp');
+await p.fill('#nform [name=host]', '127.0.0.1');
+await p.selectOption('#nform [name=families]', 'v4');
+await p.click('#nform button[type="submit"]');
+await p.waitForFunction(() => /already exists/.test(document.querySelector('#nresult')?.textContent || ''), null, { timeout: 8000 });
+check('duplicate monitor rejected: "This check already exists"', /This check already exists/.test(await p.locator('#nresult').innerText()));
+await p.click('#sheet [data-act=close]');
+await p.waitForFunction(() => !document.querySelector('#sheet').open);
 await addMonitor({ host: `127.0.0.1:${udpPort}`, protocol: 'udp', name: 'Local UDP echo', interval_s: 30, families: 'v4', timeout_ms: 2000 });
 check('four monitors added through the form', (await p.locator('#netMonitors a.row').count()) === 4);
 check('Add Monitor and Run Test share one toolbar', (await p.locator('#netMonitors .toolbar [data-nact=add]').count()) === 1 && (await p.locator('#netMonitors .toolbar [data-nact=runall]').count()) === 1);

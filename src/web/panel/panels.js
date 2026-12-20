@@ -20,7 +20,7 @@ const pill=([c,l],bg='')=>U.chip(l,CC[c]||'muted',bg);
 const trends=new Map();// panel id → {at, online[]} from stored reads
 const RANGES=[[3600,'1h'],[21600,'6h'],[86400,'24h'],[604800,'7d'],[2592000,'30d']];
 const NRANGES=[['6h',6*36e5,'6H'],['12h',12*36e5,'12H'],['24h',864e5,'24H'],['7d',7*864e5,'7D'],['30d',30*864e5,'30D']];
-let csrf='',data=null,detail=null,view='list',tab='overview',range=86400,busy=false,timer=0;
+let csrf='',data=null,detail=null,view='list',tab='overview',range=86400,busy=false,timer=0,loadGen=0,detailErr='';
 let nodes=null,nodesFor=0,filter='all';
 let hist=null,histKey='',nq={r:'24h',end:null,m:'tp',ev:null},openEv=new Set(),reveal=true;
 
@@ -76,14 +76,18 @@ function replaceHash(){const h=hashFor(view);if(location.hash!==h)history.replac
 
 // ------------------------------------------------------------- list view
 function nodeCounts(x){const n=x.snapshot?.nodes;return n?{on:n.connected,all:n.total}:null}
+// Totals come only from panels whose newest read succeeded and is fresh:
+// stale, failed and paused snapshots are shown on their cards, not summed.
+function fresh(x){return x.state==='ok'&&!!x.snapshot}
 function banner(){
-  const ps=data.panels,good=ps.filter(x=>x.snapshot),ok=ps.filter(x=>x.state==='ok').length;
+  const ps=data.panels,good=ps.filter(fresh),ok=good.length,active=ps.filter(x=>x.state!=='disabled').length;
   const sum=f=>{const v=good.map(f).filter(x=>x!=null);return v.length?v.reduce((a,b)=>a+b,0):null};
   const on=sum(x=>x.snapshot.nodes?.connected),all=sum(x=>x.snapshot.nodes?.total),users=sum(x=>x.snapshot.users?.online);
-  const bad=ok<ps.length,nodeBad=all!=null&&on<all;
+  const bad=ok<active,nodeBad=all!=null&&on<all,paused=ps.length-active;
   const cls=bad?'isbad':nodeBad?'iswarn':'isok';
-  const head=bad?`${ps.length-ok} of ${ps.length} panels not connected`:nodeBad?`${fmt(on)} of ${fmt(all)} nodes online`:ps.length===1?'Panel connected':`All ${ps.length} panels connected`;
-  const right=[all!=null&&!nodeBad?`${fmt(on)} of ${fmt(all)} nodes online`:'',users!=null?`${fmt(users)} users online`:''].filter(Boolean).join(' · ');
+  const head=!active?'All panels paused':bad?`${active-ok} of ${active} panels not connected`:nodeBad?`${fmt(on)} of ${fmt(all)} nodes online`:active===1?'Panel connected':`All ${active} panels connected`;
+  const cover=bad&&ok?`totals from ${ok} of ${active} panels`:'';
+  const right=[all!=null&&!nodeBad?`${fmt(on)} of ${fmt(all)} nodes online`:'',users!=null?`${fmt(users)} users online`:'',cover,paused?`${paused} paused`:''].filter(Boolean).join(' · ');
   return `<div id="psum" class="notice ${cls==='isok'?'nok':cls==='iswarn'?'nwarn':''}" role="status"><span class="mark">${U.ic(cls==='isok'?'check':'warn')}</span><span class="grow"><b>${head}</b>${right?`<small>${right}</small>`:''}</span></div>`;
 }
 function card(x){
@@ -92,27 +96,34 @@ function card(x){
   const st=nodeBad?['iswarn',`${nc.all-nc.on} node${nc.all-nc.on>1?'s':''} offline`]:(STATE[x.state]||STATE.pending),tr=trends.get(p.id)?.online;
   return `<a class="card pad stack pcard" href="#panels/panel/${p.id}" data-pact="open" data-id="${p.id}">${U.title(esc(p.name),pill(st,'bg'))}
     <small>${esc(x.kind_label)} · API ${last?.latency_ms!=null?Math.round(last.latency_ms)+' ms':'—'} · synced ${ago(x.last_ok_ms)}</small>
-    ${s?`<div class="between"><div><small>Online</small>${U.stat(fmt(u.online))}</div><div><small>Active</small>${U.stat(fmt(u.active))}</div><div><small>Nodes up</small>${U.stat(nc?fmt(nc.on)+' / '+fmt(nc.all):'—')}</div></div>`:'<p>Collecting history</p>'}
+    ${s?`<div class="panelNums"><div><small>Online</small>${U.stat(fmt(u.online))}</div><div><small>Active</small>${U.stat(fmt(u.active))}</div><div><small>Nodes up</small>${U.stat(nc?fmt(nc.on)+' / '+fmt(nc.all):'—')}</div></div>`:'<p>Collecting history</p>'}
     ${tr&&tr.filter(v=>v!=null).length>1?U.spark(tr):''}
-    ${x.last_error&&x.state!=='ok'?`<p class="small bad">${esc(x.last_error.message||x.last_error.kind)}</p>`:''}
+    ${x.last_error&&(x.state!=='ok'||x.last_error.kind==='persistence')?`<p class="small bad">${esc(x.last_error.message||x.last_error.kind)}</p>`:''}
     <div class="between mini">View panel ${U.ic('next')}</div></a>`;
 }
-// Online-users trend per panel from stored reads, refreshed every 5 minutes.
+// Online-users trend per panel from stored reads, refetched whenever the
+// panel's newest read changes (not on a fixed timer that hides new samples).
 async function loadTrends(){if(!data)return;let changed=false;
-  for(const x of data.panels){const c=trends.get(x.panel.id);if(c&&Date.now()-c.at<300000)continue;
-    try{const r=await api('GET',`api/v1/panels/${x.panel.id}/history?range=86400`);if(r.status===200){trends.set(x.panel.id,{at:Date.now(),online:(r.body.series||[]).map(p=>p.online??null)});changed=true}}catch{}}
+  for(const x of data.panels){const c=trends.get(x.panel.id),last=x.recent?.at(-1)?.ts_ms??0;if(c&&c.last===last)continue;
+    try{const r=await api('GET',`api/v1/panels/${x.panel.id}/history?range=86400`);
+      if(r.status===200)trends.set(x.panel.id,{last,online:(r.body.series||[]).map(p=>p.online??null)});
+      else trends.set(x.panel.id,{last:-1,online:c?.online,err:true});changed=true}
+    catch{trends.set(x.panel.id,{last:-1,online:c?.online,err:true});changed=true}}
   if(changed&&view==='list')draw()}
 function listView(){
   if(!data)return '<section class="card pad full"><div class="skel tlskel"></div></section>';
-  const head=`<div class="between"><span class="muted">${data.panels.length} connected</span>${U.btn('data-pact="go" data-v="connect"','Connect Panel','add','primary')}</div>`;
+  const nOk=data.panels.filter(fresh).length,n=data.panels.length;
+  const head=`<div class="between"><span class="muted">${nOk===n?`${n} connected`:`${nOk} of ${n} connected`}</span>${U.btn('data-pact="go" data-v="connect"','Connect Panel','add','primary')}</div>`;
   if(!data.panels.length)return U.stack(head+U.box(U.title('No panel connected')+`<p class="small">IVM reads users, nodes and traffic with a read-only account and never changes the panel.</p><div class="flex wrap">${U.btn('data-pact="go" data-v="connect"','Connect Panel','add','primary')}${U.btn('data-pact="go" data-v="compat"','Supported panels','info')}</div>`));
-  return U.stack(head+banner()+`<div class="stack pcards">${data.panels.map(card).join('')}</div><div>${U.btn('data-pact="go" data-v="compat"',`Supported panels (${data.catalog_total})`,'info')}</div>`);
+  return U.stack(head+banner()+`<div class="rack pcards">${data.panels.map(card).join('')}</div><div>${U.btn('data-pact="go" data-v="compat"',`Supported panels (${data.catalog_total})`,'info')}</div>`);
 }
 
 // ----------------------------------------------------------- panel view
 function series(key){return (detail?.series||[]).map(p=>p[key]??null)}
 function labels(){return (detail?.series||[]).map(p=>hm(p.t))}
-function rates(key){const s=detail?.series||[];return s.map((p,i)=>{if(!i)return null;const a=s[i-1][key],b=p[key];if(a==null||b==null||b<a)return null;const dt=(p.t-s[i-1].t)/1000;return dt>0?(b-a)/dt*8/1e6:null})}
+// Throughput is computed by the server from every stored read before the
+// series is thinned, so resets, gaps and peaks are not lost here.
+function rates(key){return (detail?.series||[]).map(p=>p[key+'_mbps']??null)}
 function chartBox(id,title,legend=''){return `<section class="card pad full">${U.title(title,legend)}<div class="histplot" id="${id}"></div></section>`}
 function kv(rows){return U.stats(rows.filter(r=>r).map(([k,v,t])=>[k,v+(t?`<small>${esc(t)}</small>`:'')]))}
 function overviewTab(x,s){
@@ -123,7 +134,7 @@ function overviewTab(x,s){
     if(h.mem_pct!=null)res.push(['Memory',pct(h.mem_pct)+(h.mem_total?` · ${bytes(h.mem_used)} / ${bytes(h.mem_total)}`:'')]);
     if(h.disk_total)res.push(['Disk',pct(h.disk_used/h.disk_total*100)+` · ${bytes(h.disk_used)} / ${bytes(h.disk_total)}`]);
     if(h.uptime_s!=null)res.push(['Uptime',dur(h.uptime_s)])}
-  return `<section class="card pad half"><h2>Connection</h2>${kv([['Status',pill(STATE[x.state]||STATE.pending)],['API response',last?.lat!=null?Math.round(last.lat)+' ms':'—'],['Last sync',ago(x.last_ok_ms)],['24 h availability',detail.reads>=12?pct(detail.availability_24h):`collecting · ${fmt(detail.reads)} reads`],s?.version&&['Panel version',esc(s.version)],(s?.core_version||s?.core_running!=null)&&['Core',esc(s.core_version||'')+(s.core_running==null?'':s.core_running?' · running':' · stopped')]])}${x.last_error&&x.state!=='ok'?`<p class="note ivm-warn"><b>${esc(x.last_error.message||'')}</b><br>${esc(x.last_error.action||'')}</p>`:''}</section>
+  return `<section class="card pad half"><h2>Connection</h2>${kv([['Status',pill(STATE[x.state]||STATE.pending)],['API response',last?.lat!=null?Math.round(last.lat)+' ms':'—'],['Last sync',ago(x.last_ok_ms)],['24 h availability',detail.reads>=12?pct(detail.availability_24h):`collecting · ${fmt(detail.reads)} reads`],s?.version&&['Panel version',esc(s.version)],(s?.core_version||s?.core_running!=null)&&['Core',esc(s.core_version||'')+(s.core_running==null?'':s.core_running?' · running':' · stopped')]])}${x.last_error&&(x.state!=='ok'||x.last_error.kind==='persistence')?`<p class="note ivm-warn"><b>${esc(x.last_error.message||'')}</b><br>${esc(x.last_error.action||'')}</p>`:''}</section>
   <section class="card pad half"><h2>Users</h2>${users.length?kv(users.map(([k,v])=>[k,fmt(v)])):'<p class="note">No user counts reported.</p>'}${s?.online_window?`<p class="note">Online means ${esc(s.online_window)}.</p>`:''}</section>
   <section class="card pad half"><h2>Traffic volume</h2>${s?.traffic?kv([['Upload',bytes(s.traffic.up_bytes)],['Download',bytes(s.traffic.down_bytes)],['Total',bytes(s.traffic.up_bytes+s.traffic.down_bytes)]])+`<p class="note">${esc(s.traffic.scope)}. Panel-wide totals, not per node.</p>`:'<p class="note">This panel does not report traffic totals.</p>'}</section>
   <section class="card pad half"><h2>Panel host</h2>${res.length?kv(res)+`<p class="note">The panel's server, not this IVM server.</p>`:'<p class="note">This panel does not report its own host resources.</p>'}</section>
@@ -140,10 +151,17 @@ function nodeLine(n){
   if(n.samples_24h<12)return `Collecting · ${fmt(n.samples_24h)} samples`;
   return `${T.pct(n.availability_24h)} online · 24h`;
 }
+// Location: operator override, the panel's own country, or offline GeoIP of
+// the node's literal IP. Never the panel's address.
+const LOCSRC={manual:'Manual',panel:'Panel',geoip:'GeoIP',unknown:'Unknown IP'};
+const ISO='AD AE AF AG AL AM AO AR AT AU AZ BA BB BD BE BF BG BH BI BJ BN BO BR BS BT BW BY BZ CA CD CF CG CH CI CL CM CN CO CR CU CV CY CZ DE DJ DK DM DO DZ EC EE EG ER ES ET FI FJ FM FR GA GB GD GE GH GM GN GQ GR GT GW GY HK HN HR HT HU ID IE IL IN IQ IR IS IT JM JO JP KE KG KH KI KM KN KP KR KW KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MG MH MK ML MM MN MO MR MT MU MV MW MX MY MZ NA NE NG NI NL NO NP NR NZ OM PA PE PG PH PK PL PS PT PW PY QA RO RS RU RW SA SB SC SD SE SG SI SK SL SM SN SO SR SS ST SV SY SZ TD TG TH TJ TL TM TN TO TR TT TV TW TZ UA UG US UY UZ VA VC VE VN VU WS YE ZA ZM ZW'.split(' ');
+let regionNames=null;try{regionNames=new Intl.DisplayNames(['en'],{type:'region'})}catch{}
+const cname=c=>{try{return regionNames?.of(c)||c}catch{return c}};
+const nodeFlag=n=>n.location?.country?U.flag(n.location.country.toLowerCase()):U.flagOf(n.name);
 function nodeRow(n,pid){
   const nm=T.stripFlag(n.name)||n.name,[c,l]=NODE[n.state]||NODE.unknown,slow=n.state==='online'&&n.open_event==='traffic_drop';
   const tr=(n.trend||[]).map(v=>v==null?null:Number(v)),col=c==='isbad'?'var(--red)':slow?'var(--orange)':'var(--chart)';
-  return U.brow(`data-pact="nodepage" data-id="${pid}" data-v="${esc(n.id)}" aria-label="${esc(nm)}, ${esc(l)}"`,'',esc(nm),nodeLine(n)+(n.down_bps!=null&&c!=='isbad'?' · '+T.mbps(n.down_bps)+' ↓':''),U.chip(slow?'Slow':l,slow?'warn':CC[c]||'muted'),tr.some(v=>v!=null)?U.spark(tr,col):'',U.flagOf(n.name)).replace('class="row"','class="row nrow"');
+  return U.brow(`data-pact="nodepage" data-id="${pid}" data-v="${esc(n.id)}" aria-label="${esc(nm)}, ${esc(l)}"`,'',esc(nm),nodeLine(n)+(n.down_bps!=null&&c!=='isbad'?' · '+T.mbps(n.down_bps)+' ↓':'')+(n.location?' · '+LOCSRC[n.location.source]:''),U.chip(slow?'Slow':l,slow?'warn':CC[c]||'muted'),tr.some(v=>v!=null)?U.spark(tr,col):'',nodeFlag(n)).replace('class="row"','class="row nrow"');
 }
 function nodesTab(pid,s){
   if(!nodes||nodesFor!==pid)return '<section class="card pad full"><p class="note">Loading nodes…</p></section>';
@@ -158,9 +176,15 @@ function nodesTab(pid,s){
     <div class="rows nrows">${shown.map(n=>nodeRow(n,pid)).join('')||'<p class="note">No node needs attention.</p>'}</div>
     <p class="note">State comes from the panel. Throughput is the panel's per-node rate.</p></section>`;
 }
+// "Show on Overview" makes this panel the Overview's source (stored in this
+// browser, same setting as the Overview's source picker).
+const pinned=id=>{try{return localStorage.getItem('ivm-ov-scope')===String(id)}catch{return false}};
+let syncMsg='';
 function settingsTab(x){
   const p=x.panel;
   return `<section class="card pad full"><h2>Connection settings</h2>${kv([['Type',esc(x.kind_label)],['Address',esc(p.address)],['Sign-in',p.auth==='token'?'API token':'User name and password'],['Refresh',`every ${Math.round(p.interval_s/60)} min`],p.private_ca&&['Certificate','private CA']])}
+  <div class="controls">${p.enabled?`<button class="secondary" data-pact="sync" data-id="${p.id}">Sync now</button>`:''}<button class="secondary" data-pact="pin" data-id="${p.id}" aria-pressed="${pinned(p.id)}">${pinned(p.id)?'Shown on Overview':'Show on Overview'}</button></div>
+  <p class="small" id="psync" role="status">${esc(syncMsg)}</p>
   <div class="controls"><button class="secondary" data-pact="${p.enabled?'disable':'enable'}" data-id="${p.id}">${p.enabled?'Pause reads':'Resume reads'}</button><button class="secondary danger" data-pact="remove" data-id="${p.id}">Remove connection</button></div>
   <p class="note">Removing the connection deletes it from IVM only. The panel is not changed.</p></section>`;
 }
@@ -172,18 +196,38 @@ function detailView(){
   let body='<section class="card pad full"><div class="skel tlskel"></div></section>';
   if(tab==='nodes')body=nodesTab(id,s);
   else if(tab==='settings')body=settingsTab(x);
+  else if(!detail&&detailErr)body=`<section class="card pad full"><p class="note ivm-warn">${esc(detailErr)}</p><button type="button" class="secondary" data-pact="retry">Retry</button></section>`;
   else if(detail){
     if(tab==='overview')body=overviewTab(x,s);
     if(tab==='traffic')body=s?.traffic?chartBox('c-traffic','Panel throughput','<span class="dim">Mbps, all nodes</span>')+'<p class="note">Computed from the change in the panel’s cumulative counters between reads; a counter reset is skipped. This is the whole panel, not one node.</p>':'<section class="card pad full"><p class="note">This panel does not report traffic counters.</p></section>';
     if(tab==='users')body=chartBox('c-online','Online users')+chartBox('c-active','Active users');
-    if(tab==='history')body=chartBox('c-lat','API response time','<span class="dim">ms</span>')+chartBox('c-res','Panel host CPU and memory','<span class="dim">%</span>')+`<p class="note">${fmt(detail.reads)} reads in this range.</p>`;
+    if(tab==='history')body=chartBox('c-lat','API response time','<span class="dim">ms</span>')+chartBox('c-res','Panel host CPU and memory','<span class="dim">%</span>')+eventsBox(x);
   }
   const nodeBad=nc&&nc.on<nc.all&&x.state==='ok';
   return `<div class="stack"><a class="flex mini backlink" href="#panels" data-pact="go" data-v="list">${U.ic('back')}VPN Panels</a>${U.title(esc(x.panel.name),pill(STATE[x.state]||STATE.pending,'bg'))}<small>${esc(x.kind_label)}${s?.version?' '+esc(s.version):''} · synced ${ago(x.last_ok_ms)}</small>
   ${nodeBad&&tab!=='nodes'?`<button type="button" class="notice nwarn" data-pact="tab" data-v="nodes"><span class="mark">${U.ic('warn')}</span><span class="grow"><b>${fmt(nc.on)} of ${fmt(nc.all)} nodes online</b></span><span class="chip warn">View nodes ${U.ic('next')}</span></button>`:''}
-  <div class="between wrap"><div class="tabs" role="tablist">${tabs.map(([k,l])=>`<button type="button" role="tab" aria-selected="${tab===k}" class="${tab===k?'active':''}" data-pact="tab" data-v="${k}">${l}</button>`).join('')}</div>
-  ${['traffic','users','history'].includes(tab)?`<div class="tabs" role="group">${RANGES.map(([v,l])=>`<button type="button" data-pact="range" data-v="${v}" class="${range===v?'active':''}" aria-pressed="${range===v}">${l.toUpperCase()}</button>`).join('')}</div>`:''}</div>
+  <div class="tabline"><div class="tabs" role="tablist">${tabs.map(([k,l])=>`<button type="button" role="tab" aria-selected="${tab===k}" class="${tab===k?'active':''}" data-pact="tab" data-v="${k}">${l}</button>`).join('')}</div></div>
+  ${['traffic','users','history'].includes(tab)?`<div class="switcher"><span class="small dim">Range</span><div class="tabs" role="group">${RANGES.map(([v,l])=>`<button type="button" data-pact="range" data-v="${v}" class="${range===v?'active':''}" aria-pressed="${range===v}">${l.toUpperCase()}</button>`).join('')}</div></div>`:''}
+  ${detail&&detailErr?`<p class="small ivm-warn">${esc(detailErr)} Showing the previous result.</p>`:''}
+  ${detail&&['traffic','users','history'].includes(tab)?`<p class="small dim newdata">${firstReading(x)}</p>`:''}
   <div class="two pagegrid">${body}</div></div>`;
+}
+// Connection events in the range: each change between answering and not
+// answering, from stored reads (newest first).
+function eventsBox(x){
+  const ser=detail?.series||[],ev=[];let prev=null;
+  for(const p of ser){if(prev!==null&&p.ok!==prev)ev.push({t:p.t,ok:p.ok,err:p.err});prev=p.ok}
+  const last=x.recent?.at(-1);
+  const rows=ev.slice(-8).reverse().map(e=>`<div class="row"><span class="grow"><b>${e.ok?'Answering again':'Stopped answering'}</b><small>${esc(T.when(e.t))}${e.err?' · '+esc(String(e.err).replace(/_/g,' ')):''}</small></span>${U.chip(e.ok?'Recovered':'Failed',e.ok?'mint':'bad')}</div>`).join('');
+  return `<section class="card pad full">${U.title('Events')}${kv([['Latest sync',x.last_ok_ms?ago(x.last_ok_ms):'never'],['Session',last?(last.ok?'Connected':'Not connected'):'—'],['Reads in range',fmt(detail.reads)]])}${rows?`<div class="rows">${rows}</div>`:'<p class="note">No connection changes in this range.</p>'}</section>`;
+}
+// Honest sample status: the first reading cannot produce a rate yet.
+function firstReading(x){
+  const last=x.recent?.at(-1)?.ts_ms,due=last&&x.panel.enabled?last+x.panel.interval_s*1000:null;
+  const nx=due?` · next reading due ${due<=Date.now()?'now':hm(due)}`:'';
+  if((detail.reads||0)<2)return `First reading saved. Waiting for the next sample to calculate throughput${nx}.`;
+  const gaps=(detail.series||[]).filter(p=>p.gap).length;
+  return `Updated ${ago(last)}${gaps?` · striped interval · ${gaps} sample${gaps>1?'s':''} missing`:''}${nx}`;
 }
 function charts(){
   if(!detail)return;const T0=(detail.series||[]).map(p=>p.t);
@@ -312,7 +356,25 @@ function nodeSkeleton(){
     <div class="kfacts" id="nFacts"></div>
   </section>
   <section class="card pad full">${U.title('Event history','<small id="nEvCount"></small>')}<div id="nEvents"></div></section>
+  <section class="card pad full" id="nGeo" hidden></section>
   <section class="card pad full"><details class="ivm-more" id="nDetails"><summary>Node details</summary><div id="nTech"></div></details></section></div>`;
+}
+let geoOpen=false,geoMsg='';
+function geoForm(n){
+  const el=by('nGeo');if(!el)return;el.hidden=!geoOpen;if(!geoOpen)return;
+  const L=n?.location;
+  if(!L){set('nGeo',`${U.title('Node location')}<p class="note">The location appears after the panel reports this node.</p>`);return}
+  const addrLine=L.address?`Address · ${esc(L.address)} (${L.address_source==='operator'?'entered here':'from the panel'})`:'Address · not reported by the panel';
+  const ipLine=L.ip?`Node IP · ${esc(L.ip)}${L.resolved_from?' (DNS of '+esc(L.resolved_from)+')':''}`:`Node IP · unavailable${L.ip_note?' · '+esc(L.ip_note):''}`;
+  const geoLine=L.geoip?`GeoIP · ${esc(cname(L.geoip))} (offline table)`:L.panel_country?`Panel · ${esc(cname(L.panel_country))}`:`GeoIP · ${L.ip?esc(L.ip_note||'no country'):'needs a public node IP'}`;
+  const opts=ISO.map(c=>[c,cname(c)]).sort((a,b)=>a[1].localeCompare(b[1])).map(([c,t])=>`<option value="${c}" ${L.manual===c?'selected':''}>${esc(t)}</option>`).join('');
+  set('nGeo',`${U.title('Node location',L.country?U.flag(L.country.toLowerCase()):'')}
+    <div class="method small">${addrLine}<br>${ipLine}<br>${geoLine}</div>
+    <form id="geoForm" class="ivm-form"><label>Country<select name="cc"><option value="">Automatic · Node IP</option>${opts}</select></label>
+    <label>Node address<input name="addr" maxlength="255" spellcheck="false" autocapitalize="off" autocomplete="off" value="${esc(L.operator_address||'')}" placeholder="203.0.113.10 or node.example.com"><small>Used only when the panel does not report one. IVM never connects to it; a host name is looked up in DNS for its country.</small></label>
+    <div class="controls"><button type="submit" class="primary">Save</button><button type="button" class="secondary" data-pact="geoclose">Close</button></div>
+    <p class="small" role="status">${esc(geoMsg)}</p></form>
+    <p class="note">Stored on this server only. Nothing is sent to the panel or the node.</p>`);
 }
 function set(id,html){const el=by(id);if(el&&el._h!==html){el._h=html;el.innerHTML=html}}
 function fillNode(){
@@ -321,8 +383,9 @@ function fillNode(){
   const name=h?.node?.name||nodes?.nodes?.find(n=>n.id===nid)?.name||nid,fl=T.flag(name),nm=T.stripFlag(name)||name;
   const live=nodes?.nodes?.find(n=>n.id===nid),state=live?.state||h?.node?.state||'unknown';
   const lastTs=h?.last?.ts;
+  geoForm(live||h?.node);
   set('nHead',`<a class="flex mini backlink" href="#panels/panel/${pid}/nodes" data-pact="go" data-v="panel:${pid}" data-t="nodes">${U.ic('back')}${esc(x?.panel.name||h?.panel?.name||'Panel')} · Nodes</a>
-    ${U.title(`<span class="flex">${U.flagOf(name)}<span class="clip" title="${esc(nm)}">${esc(nm)}</span></span>`,pill(NODE[state]||NODE.unknown,'bg'))}
+    ${U.title(`<span class="flex">${live?nodeFlag(live):U.flagOf(name)}<span class="clip" title="${esc(nm)}">${esc(nm)}</span></span>`,pill(NODE[state]||NODE.unknown,'bg')+U.btn('data-pact="geo"','IP location','network'))}
     <small class="dim">${lastTs?`Last observed ${T.when(lastTs)} · ${ago(lastTs)}`:'No observation yet'}${nodes?.panel_ok===false?' · <span class="warn">panel not answering</span>':''}</small>`);
   const [cls,text]=h?headline(h):['unknown','Loading…'];
   set('nSum',`<span class="mark">${U.ic(cls==='ok'?'trend':cls==='unknown'?'info':'warn')}</span><span class="grow">${esc(text)}</span>`);
@@ -386,7 +449,7 @@ const KINDS=[
   ['rebecca','Rebecca',0,'Marzban-compatible API.'],
   ['3x-ui','3X-UI / MHSanaei',0,'Include the web base path if you set one.'],
   ['alireza-x-ui','Alireza X-UI',0,'Include the web base path if you set one.'],
-  ['x-ui','X-UI 0.3.x (vaxilu)',0,'User counts are not available on 0.3.x.'],
+  ['vpn-ui','VPN-UI (3X-UI based)',0,'Include the web base path if you set one. Password sign-in only.'],
   ['remnawave','Remnawave',1,'Create a read-only API token in Remnawave.'],
   ['hiddify','Hiddify Manager',1,'Include the admin proxy path; the key is the admin UUID.'],
   ['s-ui','S-UI',1,'Create an API token in S-UI settings.'],
@@ -400,6 +463,7 @@ function connectView(){
     <label>Panel type<select name="kind">${KINDS.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></label>
     <label>Name<input name="name" maxlength="48" required placeholder="Main"></label>
     <label>Panel address<input name="url" inputmode="url" spellcheck="false" autocapitalize="off" autocomplete="off" required data-examples="${URL_EXAMPLES}"><small>HTTPS uses port 443 automatically. Add a port only if yours is different.</small><small data-kindhint class="dim"></small><small data-urlnote role="status"></small></label>
+    <label>Web base path<input name="basepath" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="/your-path/"><small>Include the configured login prefix. Leave empty for root.</small></label>
     <fieldset data-authset><legend>Sign in with</legend><div class="seg radios"><label><input type="radio" name="auth" value="password" checked><span>Password</span></label><label><input type="radio" name="auth" value="token"><span>API token</span></label></div></fieldset>
     <div data-auth="password"><label>User name<input name="username" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label>Password<input name="password" type="password" autocomplete="new-password"></label></div>
     <div data-auth="token" hidden><label>API token<input name="token" type="password" autocomplete="off" spellcheck="false"></label></div>
@@ -412,21 +476,40 @@ function connectView(){
     <div class="controls"><button class="primary" type="submit">Test &amp; Connect</button><button type="button" class="link" data-pact="go" data-v="compat">Supported panels</button></div>
   </form><div id="presult" role="status" aria-live="polite"></div></section>`;
 }
+// Sign-in methods come from the backend catalog (auth_modes per adapter);
+// the KINDS flag is only a fallback before the list has loaded. Switching
+// to an adapter that does not accept a method clears that method's fields,
+// so a token typed for S-UI is never kept (or sent) for Alireza X-UI.
+function authModes(kind){
+  const c=(data?.catalog||[]).find(x=>x.adapter===kind&&Array.isArray(x.auth));
+  if(c)return c.auth;
+  const k=KINDS.find(x=>x[0]===kind);return k?.[2]?['token']:['password','token'];
+}
 function applyKind(f){
-  const k=KINDS.find(x=>x[0]===f.kind.value)||KINDS[0],tokenOnly=!!k[2];
+  const k=KINDS.find(x=>x[0]===f.kind.value)||KINDS[0],modes=authModes(k[0]);
   f.querySelector('[data-generic]').hidden=k[0]!=='generic';
-  f.querySelector('[data-authset]').hidden=tokenOnly;
-  if(tokenOnly)f.auth.value='token';
+  f.querySelector('[data-authset]').hidden=modes.length<2;
+  for(const r of f.querySelectorAll('input[name=auth]')){const ok=modes.includes(r.value);r.disabled=!ok;r.closest('label').hidden=!ok}
+  if(!modes.includes(f.auth.value))f.auth.value=modes[0];
+  if(!modes.includes('token'))f.token.value='';
+  if(!modes.includes('password')){f.username.value='';f.password.value=''}
   f.querySelector('[data-kindhint]').textContent=k[3];
   for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==f.auth.value;
 }
+// Address + optional base path field → the one URL IVM uses. A path in both
+// places that disagrees is never guessed.
+function fullUrl(f){const u=f.url.value.trim(),bp=(f.basepath?.value||'').trim().replace(/^\/+|\/+$/g,'');if(!bp||!u)return u;
+  try{const x=new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(u)?u:'https://'+u),cur=x.pathname.replace(/\/+$/,'');
+    if(cur&&cur!=='/'+bp)return {conflict:`The address already has the path ${cur}/ and the base path field says /${bp}/. Keep one of them.`};
+    x.pathname='/'+bp+'/';x.hash='';x.search='';return x.toString()}catch{return u}}
 let normTimer=0;
 async function normalize(f){
-  const note=f.querySelector('[data-urlnote]'),url=f.url.value.trim();
+  const note=f.querySelector('[data-urlnote]'),url=fullUrl(f);
+  if(url?.conflict){note.innerHTML=`<span class="ivm-warn">${esc(url.conflict)}</span>`;return {error:url.conflict}}
   if(!url){note.textContent='';return null}
   try{const r=await api('POST','api/v1/panels/normalize',{kind:f.kind.value,url});
     if(r.status!==200)return null;
-    note.innerHTML=r.body.error?`<span class="ivm-warn">${esc(r.body.error)}</span>`:r.body.changed?`IVM will use <b>${esc(r.body.url)}</b> (${esc(r.body.notes.join('; '))}). Same server, so credentials stay on it.`:'';
+    note.innerHTML=r.body.error?`<span class="ivm-warn">${esc(r.body.error)}</span>`:[r.body.changed?`IVM will use <b>${esc(r.body.url)}</b> (${esc(r.body.notes.join('; '))}). Same server and path, so credentials stay on it.`:'',r.body.suggested?`This address ${esc(r.body.suggest_note)}: <b>${esc(r.body.suggested)}</b>? You will be asked before anything is sent.`:''].filter(Boolean).join('<br>');
     return r.body;
   }catch{return null}
 }
@@ -442,7 +525,11 @@ async function connect(f){
   // The corrected address is shown before any credential is sent.
   const nb=await normalize(f);
   if(nb?.error){out.innerHTML=`<p class="note ivm-warn"><b>${esc(nb.error)}</b><br>${esc(HINT.invalid_url)}</p>`;busy=false;btn.disabled=false;return}
-  const b={kind:f.kind.value,name:f.name.value.trim(),url:f.url.value.trim(),auth:f.auth.value,interval_s:+f.interval_s.value,ca_pem:f.ca_pem.value.trim()||null,spec:f.kind.value==='generic'?f.spec.value.trim():null,approve:true};
+  // Ambiguous path: never guess. Ask before any credential is sent.
+  if(nb?.suggested&&f.dataset.keep!==nb.url){
+    out.innerHTML=`<div class="notice nwarn"><span class="mark">${U.ic('warn')}</span><div class="grow"><b>Which address is the panel’s API base?</b><small>${esc(nb.url)} ${esc(nb.suggest_note)}. Nothing has been sent yet.</small><span class="controls"><button type="button" class="primary" data-pact="usebase" data-v="${esc(nb.suggested)}">Use ${esc(nb.suggested)}</button><button type="button" class="link" data-pact="keepbase" data-v="${esc(nb.url)}">Keep ${esc(nb.url)}</button></span></div></div>`;
+    busy=false;btn.disabled=false;return}
+  const b={kind:f.kind.value,name:f.name.value.trim(),url:nb?.url||fullUrl(f),auth:f.auth.value,interval_s:+f.interval_s.value,ca_pem:f.ca_pem.value.trim()||null,spec:f.kind.value==='generic'?f.spec.value.trim():null,approve:true};
   if(b.auth==='password'){b.username=f.username.value.trim();b.password=f.password.value}else b.token=f.token.value.trim();
   let host=by('plink');if(!host){host=document.createElement('div');host.id='plink';f.before(host)}
   f.hidden=true;host.scrollIntoView({block:'center',behavior:IVMFx.reduced()?'auto':'smooth'});
@@ -456,10 +543,11 @@ async function connect(f){
       f.reset();data=null;refresh();return}
     const er=r.body.error||{};
     const msg=typeof er==='object'?er.message:r.body.message||er;
-    const at=FAILED_AT[er.kind]??0;
+    const at={connect:0,auth:1,read:2,nodes:3}[er.stage]??FAILED_AT[er.kind]??0;
     for(let i=0;i<at;i++)L.step(STAGES[i]+'…',true);
     L.step(STAGES[at]+'…',false);
-    L.fail({title:'Not connected',lines:[`<b>${esc(msg||'The panel did not accept the connection.')}</b>`,esc(HINT[er.kind]||er.action||'Check the details and try again.')]});
+    const why={path:'The address answered, but this API path was not found (HTTP 404 or an unexpected page). Check the panel type and the web base path. Authentication has not been confirmed.',permission:HINT.insufficient_scope,rate_limited:'The panel is limiting requests (HTTP 429). Wait a minute and try again.',timeout:HINT.timeout}[er.reason];
+    L.fail({title:'Not connected',lines:[`<b>${esc(msg||'The panel did not accept the connection.')}</b>`,esc(why||HINT[er.kind]||er.action||'Check the details and try again.')]});
     out.innerHTML=r.body.operations?.length?`<details class="ivm-more"><summary>Requests sent (${r.body.operations.length})</summary><ul>${r.body.operations.map(o=>`<li><code>${esc(o.method)} ${esc(o.path)}</code> → ${o.status??'no answer'}</li>`).join('')}</ul></details>`:'';
     f.hidden=false;
   }catch(e){L.step(STAGES[0]+'…',false);L.fail({title:'Not connected',lines:[esc(e.message)]});f.hidden=false}
@@ -490,12 +578,17 @@ async function load(){
   if(!view.startsWith('panel:'))return;
   const id=+view.split(':')[1];
   if(tab==='nodes')return loadNodes(id);
-  try{const r=await api('GET',`api/v1/panels/${id}/history?range=${range}`);if(r.status===200&&view==='panel:'+id){detail=r.body;draw()}}catch{}
+  // Only the newest request for this panel AND range may paint.
+  const gen=++loadGen,want=range;
+  try{const r=await api('GET',`api/v1/panels/${id}/history?range=${want}`);
+    if(gen!==loadGen||view!=='panel:'+id||range!==want)return;
+    if(r.status===200){detail=r.body;detailErr=''}else detailErr=`History could not be loaded (HTTP ${r.status}).`;draw()}
+  catch(e){if(gen===loadGen){detailErr='History could not be loaded: '+(e.message||'network error');draw()}}
 }
 async function refresh(){
   clearTimeout(timer);if(!root())return;
   if(document.hidden){timer=setTimeout(refresh,30000);return}
-  try{const r=await api('GET','api/v1/panels');if(r.status===200){data=r.body;
+  try{const r=await api('GET','api/v1/panels');if(r.status===200){data=r.body;if(view==='connect'&&by('pform'))applyKind(by('pform'));
     if(view==='list'||view==='compat'||view.startsWith('panel:'))draw();
     if(view==='list')loadTrends();
     if(view.startsWith('node:')){const [pid]=nodeIds();await loadNodes(pid);if(!nq.end)await loadNode();else fillNode()}
@@ -509,18 +602,40 @@ document.addEventListener('change',e=>{
     nq.end=w.span<=864e5?start+w.span:start+864e5;if(nq.end>=Date.now()-6e4)nq.end=null;nq.ev=null;replaceHash();fillNode();loadNode();return}
   const f=e.target.form;if(f?.id!=='pform')return;
   if(e.target.name==='kind'){applyKind(f);normalize(f)}
-  if(e.target.name==='auth')for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==f.auth.value});
-document.addEventListener('input',e=>{if(e.target.form?.id==='pform'&&e.target.name==='url'){clearTimeout(normTimer);normTimer=setTimeout(()=>normalize(e.target.form),450)}});
-document.addEventListener('submit',e=>{if(e.target.id==='pform'){e.preventDefault();connect(e.target)}});
+  if(e.target.name==='auth'){for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==f.auth.value;
+    if(f.auth.value==='token')f.password.value='';else f.token.value=''}});
+document.addEventListener('input',e=>{if(e.target.form?.id==='pform'&&['url','basepath'].includes(e.target.name)){clearTimeout(normTimer);normTimer=setTimeout(()=>normalize(e.target.form),450)}});
+document.addEventListener('submit',e=>{if(e.target.id==='pform'){e.preventDefault();connect(e.target)}
+  if(e.target.id==='geoForm'){e.preventDefault();saveGeo(e.target)}});
+async function saveGeo(f){
+  const [pid,nid]=nodeIds(),cc=f.cc.value||null,addr=f.addr.value.trim()||null;geoMsg='Saving…';fillNode();
+  try{const r=await api('PUT',`api/v1/panels/${pid}/nodes/${encodeURIComponent(nid)}/location`,{country:cc,address:addr});
+    geoMsg=r.status===200?(cc?`Saved · ${cname(cc)} (manual)`:'Saved · automatic from the node IP'):r.status===400?'Not saved: enter an IP address or a public host name.':`Not saved (HTTP ${r.status}).`;
+    if(r.status===200){await loadNodes(pid);await loadNode()}}
+  catch(e){geoMsg='Not saved: '+(e.message||'network error')}
+  fillNode()}
 document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset?.ev){d.open?openEv.add(d.dataset.ev):openEv.delete(d.dataset.ev)}},true);
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-pact]');if(!b||!root()?.contains(b))return;
   const act=b.dataset.pact,v=b.dataset.v;if(b.tagName==='A')e.preventDefault();
   if(act==='go')return go(v,b.dataset.t);
+  if(act==='usebase'||act==='keepbase'){const f=by('pform');if(!f)return;if(act==='usebase'){f.url.value=v;if(f.basepath)f.basepath.value=''}f.dataset.keep=act==='keepbase'?v:'';by('presult').innerHTML='';return connect(f)}
   if(act==='open')return go('panel:'+b.dataset.id);
   if(act==='nodepage')return go('node:'+b.dataset.id+':'+v);
   if(act==='tab'){tab=v;replaceHash();draw();return load()}
   if(act==='nfilter'){filter=v;draw();return}
+  if(act==='pin'){const id=b.dataset.id;try{localStorage.setItem('ivm-ov-scope',pinned(id)?'host':String(id))}catch{}draw();return}
+  if(act==='sync'){const id=b.dataset.id;syncMsg='Reading the panel…';draw();
+    try{const r=await api('POST',`api/v1/panels/${id}/sync`);
+      if(r.status===202){const before=data?.panels.find(p=>p.panel.id===+id)?.recent?.at(-1)?.ts_ms||0;
+        for(let i=0;i<20;i++){await new Promise(ok=>setTimeout(ok,1000));const q=await api('GET','api/v1/panels');if(q.status===200){data=q.body;const x=data.panels.find(p=>p.panel.id===+id),t=x?.recent?.at(-1)?.ts_ms||0;if(t>before){syncMsg=x.recent.at(-1).ok?'Synced just now.':'The panel did not answer: '+(x.last_error?.message||'see Connection');break}}}
+        if(syncMsg==='Reading the panel…')syncMsg='Requested. The result appears with the next reading.'}
+      else syncMsg=r.body.message||`Not synced (HTTP ${r.status}).`}
+    catch(e){syncMsg='Not synced: '+(e.message||'network error')}
+    draw();load();return}
+  if(act==='geo'){geoOpen=!geoOpen;geoMsg='';fillNode();if(geoOpen)by('nGeo')?.scrollIntoView({block:'nearest'});return}
+  if(act==='geoclose'){geoOpen=false;fillNode();return}
+  if(act==='retry'){detailErr='';draw();return load()}
   if(act==='range'){range=+v;detail=null;draw();return load()}
   if(act==='nrange'){const w=windowOf();nq.r=v;if(nq.end){const span=NRANGES.find(x=>x[0]===v)[1];nq.end=w.from+span;if(nq.end>=Date.now()-6e4)nq.end=null}replaceHash();fillNode();return loadNode()}
   if(act==='nshift'){const w=windowOf();let end=w.to+(+v)*w.span;if(end>=Date.now()-6e4)end=null;nq.end=end;nq.ev=null;replaceHash();fillNode();return loadNode()}

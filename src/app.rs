@@ -243,6 +243,13 @@ impl Engine {
             )
             .job(),
         });
+        s.add(JobSpec {
+            id: TaskId::new("geoip.maintain").expect("static id"),
+            interval: Duration::from_secs(20),
+            offset: Duration::from_secs(3),
+            deadline: Duration::from_secs(15),
+            run: crate::jobs::geoip_job(self.cfg.paths.state_dir.clone(), self.db.clone()),
+        });
         #[cfg(feature = "test-hooks")]
         crate::test_hooks::add_jobs(&mut s);
         s
@@ -257,6 +264,8 @@ impl Engine {
             version = env!("CARGO_PKG_VERSION"),
             "engine started"
         );
+        crate::geoip::update::load_installed(&self.cfg.paths.state_dir);
+        crate::jobs::load_geoip_settings(&self.db);
         let scheduler = self.build_scheduler(shutdown.clone());
         // The optional web listener. A failure here is reported and leaves
         // the engine running (I02): monitoring never depends on the panel.
@@ -289,7 +298,17 @@ impl Engine {
             shutdown.clone(),
         );
         let bot_task = tokio::spawn(bot.run());
+        // A paired server node reports to its Mother (idle otherwise).
+        let node_task = crate::node::spawn(
+            &self.cfg,
+            self.db.clone(),
+            self._key.clone(),
+            shutdown.clone(),
+        );
         let report = scheduler.run(shutdown).await;
+        if let Some(h) = node_task {
+            let _ = tokio::time::timeout(Duration::from_secs(2), h).await;
+        }
         let _ = tokio::time::timeout(Duration::from_secs(2), bot_task).await;
         if let Some(h) = web {
             let _ = tokio::time::timeout(Duration::from_secs(5), h).await;

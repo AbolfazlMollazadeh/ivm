@@ -195,6 +195,33 @@ impl Fake {
     ) -> Option<(u16, String, String)> {
         use Flavor::*;
         let flavor = self.flavor;
+        // 3X-UI v3 (main): CSRF-protected sign-in, online list under clients/.
+        if flavor == Xui3 {
+            let rel = path.strip_prefix(self.base)?;
+            let ok = |b: &str| Some((200, String::new(), b.to_string()));
+            let authed = header("cookie").as_deref() == Some(&format!("3x-ui={}", self.token()))
+                || header("authorization").as_deref() == Some("Bearer api-token-v3");
+            return match (method, rel) {
+                ("GET", "csrf-token") => Some((
+                    200,
+                    "Set-Cookie: 3x-ui=pre; Path=/; HttpOnly\r\n".into(),
+                    r#"{"success":true,"msg":"","obj":"csrf-token-0123456789abcdef"}"#.into(),
+                )),
+                ("POST", "login")
+                    if header("x-csrf-token").as_deref() != Some("csrf-token-0123456789abcdef")
+                        || header("cookie").as_deref() != Some("3x-ui=pre") =>
+                {
+                    Some((403, String::new(), String::new()))
+                }
+                ("POST", "panel/api/inbounds/onlines") => {
+                    Some((404, String::new(), "404 page not found".into()))
+                }
+                ("POST", "panel/api/clients/onlines") if authed => {
+                    ok(r#"{"success":true,"msg":"","obj":["active1"]}"#)
+                }
+                _ => None,
+            };
+        }
         if !matches!(
             flavor,
             XuiLegacy | Rebecca | Pasarguard | Marzneshin | Remnawave | Hiddify | SUi | HUi
@@ -268,7 +295,7 @@ impl Fake {
             ),
             (Pasarguard, "GET", "api/nodes/simple") => s(
                 200,
-                r#"{"nodes":[{"id":1,"name":"x","status":"connected","core_config_id":1},{"id":2,"name":"y","status":"error","core_config_id":null}],"total":2}"#,
+                r#"{"nodes":[{"id":1,"name":"x","status":"connected","address":"198.51.100.7","core_config_id":1},{"id":2,"name":"y","status":"error","core_config_id":null}],"total":2}"#,
             ),
             (Pasarguard, "GET", "api/nodes/realtime_stats") => s(
                 200,
@@ -300,7 +327,7 @@ impl Fake {
             ),
             (Remnawave, "GET", "api/nodes") => s(
                 200,
-                r#"{"response":[{"uuid":"u1","name":"a","address":"10.0.0.1","isConnected":true,"isDisabled":false},{"uuid":"u2","name":"b","address":"10.0.0.2","isConnected":false,"isDisabled":true}]}"#,
+                r#"{"response":[{"uuid":"u1","name":"a","address":"10.0.0.1","isConnected":true,"isDisabled":false,"countryCode":"de"},{"uuid":"u2","name":"b","address":"10.0.0.2","isConnected":false,"isDisabled":true}]}"#,
             ),
             (Hiddify, _, _) if header("hiddify-api-key").as_deref() != Some("hd-key") => {
                 s(401, r#"{"message":"Unauthorized"}"#)
@@ -513,6 +540,7 @@ async fn xui_2x_password_flow_reads_distinct_counts() {
     assert_eq!(
         ops(&o),
         [
+            "GET csrf-token 404",
             "POST login 200",
             "GET panel/api/inbounds/list 200",
             "POST panel/api/inbounds/onlines 200",
@@ -527,7 +555,7 @@ async fn xui_2x_password_flow_reads_distinct_counts() {
     );
     assert!(
         seen.iter()
-            .skip(1)
+            .filter(|(m, path, _)| !(m == "POST" && path.ends_with("/login")))
             .all(|(_, _, body)| !body.contains("s3cret") && !body.contains("pass"))
     );
 
@@ -578,9 +606,10 @@ async fn xui_session_expiry_logs_in_once_and_never_loops() {
     .await;
     assert!(o.result.is_ok());
     assert_eq!(
-        &ops(&o)[..3],
+        &ops(&o)[..4],
         [
             "GET panel/api/inbounds/list 404",
+            "GET csrf-token 404",
             "POST login 200",
             "GET panel/api/inbounds/list 200"
         ]
@@ -601,8 +630,55 @@ async fn xui_session_expiry_logs_in_once_and_never_loops() {
     assert_eq!(o.result.as_ref().unwrap_err(), &PanelError::BadCredentials);
     assert_eq!(
         ops(&o),
-        ["GET panel/api/inbounds/list 404", "POST login 200"]
+        [
+            "GET panel/api/inbounds/list 404",
+            "GET csrf-token 404",
+            "POST login 200"
+        ]
     );
+}
+
+#[tokio::test]
+async fn xui_v3_password_sign_in_sends_the_csrf_token() {
+    let p = start(Flavor::Xui3, "/").await;
+    let origin = Origin::parse(&p.url).unwrap();
+    let mut s = Session::default();
+    let o = read(
+        PanelKind::ThreeXui,
+        &origin,
+        Some(&p.ca_pem),
+        &pw(),
+        &mut s,
+        None,
+        &lo(),
+    )
+    .await;
+    let snap = o.result.as_ref().expect("v3 password read");
+    assert_eq!(snap.users.online, Some(1));
+    let seq = ops(&o);
+    assert!(
+        seq[0].contains("csrf-token") && seq[1].contains("login"),
+        "{seq:?}"
+    );
+    // The pre-login token is never kept in the session.
+    assert!(
+        s.cookie
+            .as_ref()
+            .is_some_and(|c| !c.expose().contains("csrf"))
+    );
+    // Older 2.x panels (no csrf-token route) still sign in.
+    let p2 = start(Flavor::Xui2, "/").await;
+    let o = read(
+        PanelKind::ThreeXui,
+        &Origin::parse(&p2.url).unwrap(),
+        Some(&p2.ca_pem),
+        &pw(),
+        &mut Session::default(),
+        None,
+        &lo(),
+    )
+    .await;
+    assert!(o.result.is_ok());
 }
 
 #[tokio::test]
@@ -623,8 +699,9 @@ async fn xui_v3_token_flow_marks_missing_fields_unavailable() {
     .await;
     let snap = o.result.as_ref().expect("read");
     assert_eq!(snap.version.as_deref(), Some("3.1.0"));
-    assert_eq!(snap.users.online, None);
-    assert!(snap.unavailable.iter().any(|u| u.starts_with("online")));
+    // v3 moved the online list to clients/onlines.
+    assert_eq!(snap.users.online, Some(1));
+    assert!(ops(&o).iter().any(|x| x.contains("clients/onlines")));
     assert_eq!(snap.remote_host.as_ref().unwrap().mem_pct, None);
     assert!(!ops(&o).iter().any(|x| x.contains("login")));
     // A rejected token is bad credentials, not an endless refresh.
@@ -662,7 +739,7 @@ async fn failures_are_classified() {
     )
     .await;
     assert_eq!(o.result.clone().unwrap_err(), PanelError::BadCredentials);
-    assert_eq!(ops(&o), ["POST login 200"]);
+    assert_eq!(ops(&o), ["GET csrf-token 404", "POST login 200"]);
     // Wrong base path.
     let other = p.url.replace("/real/", "/");
     let o = read(
@@ -704,7 +781,9 @@ async fn failures_are_classified() {
     )
     .await;
     assert_eq!(o.result.unwrap_err(), PanelError::Redirect);
-    assert_eq!(lock(&r.fake.seen).len(), 1);
+    // The public csrf-token probe and the sign-in, both to the configured
+    // origin; neither redirect is followed.
+    assert_eq!(lock(&r.fake.seen).len(), 2);
     // Wrong panel type: a Marzban adapter against 3X-UI.
     let o = read(
         PanelKind::Marzban,
@@ -967,7 +1046,8 @@ async fn one_hanging_panel_does_not_delay_another() {
     runner.clone().dispatch().await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(lock(&hang.fake.seen).len(), 1);
-    assert_eq!(lock(&good.fake.seen).len(), 4);
+    // csrf-token probe, login, list, onlines, status.
+    assert_eq!(lock(&good.fake.seen).len(), 5);
 }
 
 #[test]
@@ -979,14 +1059,14 @@ fn backoff_grows_and_caps() {
 }
 
 #[test]
-fn catalog_has_thirteen_rows_with_status() {
-    assert_eq!(CATALOG.len(), 13);
+fn catalog_has_fourteen_rows_with_status() {
+    assert_eq!(CATALOG.len(), 14);
     let ids: Vec<_> = CATALOG.iter().map(|c| c.id).collect();
     assert_eq!(
         ids,
         [
             "T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10", "T11", "T12",
-            "T13"
+            "T13", "T14"
         ]
     );
     assert!(
@@ -1457,7 +1537,7 @@ async fn hui_envelope_codes_and_json_sign_in() {
 
 #[test]
 fn every_kind_round_trips_and_declares_operations() {
-    for k in KINDS {
+    for k in ALL_KINDS {
         assert_eq!(PanelKind::parse(k.as_str()), Some(*k));
         assert!(!k.auth_modes().is_empty());
         assert!(*k == PanelKind::Generic || !k.allowed().is_empty());
@@ -1471,35 +1551,90 @@ fn every_kind_round_trips_and_declares_operations() {
         .filter(|c| c.kind.is_some())
         .map(|c| c.id)
         .collect();
-    assert_eq!(covered.len(), 13, "{covered:?}");
+    assert_eq!(covered.len(), 14, "{covered:?}");
+    // Legacy X-UI still parses for stored panels but is not offered.
+    assert_eq!(PanelKind::parse("x-ui"), Some(PanelKind::XuiLegacy));
+    assert_eq!(PanelKind::parse_new("x-ui"), None);
+    assert!(!KINDS.contains(&PanelKind::XuiLegacy));
+    assert_eq!(PanelKind::parse_new("vpn-ui"), Some(PanelKind::VpnUi));
+    assert_eq!(PanelKind::VpnUi.auth_modes(), &[super::AuthMode::Password]);
+}
+
+#[tokio::test]
+async fn vpn_ui_reads_through_the_3x_ui_session_contract() {
+    let p = start(Flavor::Xui2, "/vpn/").await;
+    let origin = Origin::parse(&p.url).unwrap();
+    let mut s = Session::default();
+    let o = read(
+        PanelKind::VpnUi,
+        &origin,
+        Some(&p.ca_pem),
+        &pw(),
+        &mut s,
+        None,
+        &lo(),
+    )
+    .await;
+    let snap = o.result.expect("vpn-ui read");
+    assert_eq!(snap.users.total, Some(5));
+    assert!(s.cookie.is_some());
 }
 
 #[test]
-fn dashboard_addresses_become_the_api_base() {
-    use super::{PanelKind, normalize_url};
+fn addresses_keep_their_base_path_and_ui_pages_are_only_suggested() {
+    use super::{PanelKind, normalize_url, suggest_base};
+    // Fragment and query are removed automatically; the path never is.
     let (u, n) = normalize_url(
         PanelKind::Pasarguard,
         "https://example.com/dashboard/#/admins",
     );
-    assert_eq!(u, "https://example.com/");
-    assert_eq!(n.len(), 2);
-    let (u, _) = normalize_url(
-        PanelKind::Pasarguard,
-        "https://example.com:8443/proxy/dashboard/",
+    assert_eq!(u, "https://example.com/dashboard/");
+    assert_eq!(n.len(), 1);
+    let (u, n) = normalize_url(PanelKind::ThreeXui, "https://h.example:2053/panel/?x=1");
+    assert_eq!(
+        u, "https://h.example:2053/panel/",
+        "a /panel/ base path is kept"
     );
-    assert_eq!(u, "https://example.com:8443/proxy/");
-    // A custom base path that merely contains the word stays.
-    let (u, n) = normalize_url(PanelKind::Pasarguard, "https://example.com/mydashboard/");
-    assert_eq!(u, "https://example.com/mydashboard/");
-    assert!(n.is_empty());
-    let (u, _) = normalize_url(
-        PanelKind::ThreeXui,
-        "https://h.example:2053/secret/panel/inbounds",
+    assert_eq!(n.len(), 1);
+    // A trailing web-interface page is only suggested, prefix kept.
+    assert_eq!(
+        suggest_base(
+            PanelKind::Pasarguard,
+            "https://example.com:8443/proxy/dashboard/"
+        )
+        .unwrap()
+        .0,
+        "https://example.com:8443/proxy/"
     );
-    assert_eq!(u, "https://h.example:2053/secret/");
-    let (u, n) = normalize_url(PanelKind::Remnawave, "https://r.example/");
-    assert_eq!(u, "https://r.example/");
-    assert!(n.is_empty());
+    assert_eq!(
+        suggest_base(
+            PanelKind::ThreeXui,
+            "https://h.example:2053/secret/panel/inbounds"
+        )
+        .unwrap()
+        .0,
+        "https://h.example:2053/secret/"
+    );
+    // /panel inside a longer base path is not a suffix: no suggestion.
+    assert!(suggest_base(PanelKind::ThreeXui, "https://h.example/panel/secret/").is_none());
+    assert!(suggest_base(PanelKind::Pasarguard, "https://example.com/mydashboard/").is_none());
+    assert!(suggest_base(PanelKind::Remnawave, "https://r.example/dashboard/").is_none());
+    // IPv6 and IP addresses with ports keep their authority.
+    assert_eq!(
+        suggest_base(
+            PanelKind::AlirezaXui,
+            "https://[2001:db8::1]:54321/xyz/panel/"
+        )
+        .unwrap()
+        .0,
+        "https://[2001:db8::1]:54321/xyz/"
+    );
+    assert_eq!(
+        suggest_base(PanelKind::XuiLegacy, "https://192.0.2.4:54321/xui/inbounds")
+            .unwrap()
+            .0,
+        "https://192.0.2.4:54321/"
+    );
 }
 
 #[test]
@@ -1540,4 +1675,433 @@ fn node_history_ignores_failed_panel_reads() {
     assert!(n1.down_since_ms.is_none());
     assert!(!h[1].present);
     assert_eq!(h[1].availability, Some(100.0));
+}
+
+#[tokio::test]
+async fn a_failed_first_sample_write_stores_nothing() {
+    let (_dir, db, key) = test_db();
+    let np = NewPanel {
+        kind: PanelKind::ThreeXui,
+        name: "Atomic".into(),
+        url: "https://10.0.0.5:2053/".into(),
+        ca_pem: None,
+        interval_s: 60,
+        creds: pw(),
+        spec: None,
+    };
+    let origin = np.validate().unwrap();
+    let first = ReadOutcome {
+        result: Ok(Snapshot::default()),
+        ops: vec![],
+        latency_ms: 1.0,
+    };
+    // Injected write failure: the first sample cannot be inserted.
+    lock(&db)
+        .connection()
+        .execute_batch(
+            "CREATE TEMP TRIGGER fail_reads BEFORE INSERT ON panel_reads
+             BEGIN SELECT RAISE(ABORT, 'disk full (injected)'); END;",
+        )
+        .unwrap();
+    let r = add_with_first(
+        &mut lock(&db),
+        &key,
+        &np,
+        &origin,
+        None,
+        &first,
+        UnixMillis(5),
+    );
+    assert!(matches!(r, Err(StoreError::Sql(_))), "{r:?}");
+    let count = |sql: &str| -> i64 {
+        lock(&db)
+            .connection()
+            .query_row(sql, [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(count("SELECT COUNT(*) FROM panels"), 0);
+    assert_eq!(
+        count("SELECT COUNT(*) FROM secrets WHERE purpose = 'panel-credentials'"),
+        0
+    );
+    // After recovery the same connection saves completely.
+    lock(&db)
+        .connection()
+        .execute_batch("DROP TRIGGER fail_reads")
+        .unwrap();
+    let id = add_with_first(
+        &mut lock(&db),
+        &key,
+        &np,
+        &origin,
+        None,
+        &first,
+        UnixMillis(6),
+    )
+    .unwrap();
+    assert_eq!(count("SELECT COUNT(*) FROM panels"), 1);
+    assert_eq!(count("SELECT COUNT(*) FROM panel_reads"), 1);
+    assert!(last_good(lock(&db).connection(), id).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_reading_that_cannot_be_saved_is_reported_and_not_scheduled_as_success() {
+    let (_dir, db, key) = test_db();
+    let good = start(Flavor::Xui2, "/").await;
+    let np = NewPanel {
+        kind: PanelKind::ThreeXui,
+        name: "persist".into(),
+        url: good.url.clone(),
+        ca_pem: Some(good.ca_pem.clone()),
+        interval_s: 60,
+        creds: pw(),
+        spec: None,
+    };
+    let o = np.validate().unwrap();
+    let id = add(&mut lock(&db), &key, &np, &o, None, UnixMillis(1)).unwrap();
+    crate::settings::put(
+        lock(&db).connection(),
+        crate::subs::SETTING_ALLOW_PRIVATE,
+        &lo(),
+    )
+    .unwrap();
+    lock(&db)
+        .connection()
+        .execute_batch(
+            "CREATE TEMP TRIGGER fail_reads BEFORE INSERT ON panel_reads
+             BEGIN SELECT RAISE(ABORT, 'disk full (injected)'); END;",
+        )
+        .unwrap();
+    let runner = PanelRunner::new(db.clone(), key, tokio_util::sync::CancellationToken::new());
+    runner.clone().dispatch().await.unwrap();
+    let t0 = Instant::now();
+    while persist_error(id).is_none() {
+        assert!(
+            t0.elapsed() < Duration::from_secs(10),
+            "no persistence error"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let (_, msg) = persist_error(id).unwrap();
+    assert!(msg.contains("injected"), "{msg}");
+    assert!(!msg.contains("s3cret"), "{msg}");
+    let st = runner.state.lock().unwrap().get(&id).cloned().unwrap();
+    loop {
+        let g = st.lock().await;
+        if !g.running {
+            assert_eq!(g.failures, 1, "a failed save must count as a failure");
+            break;
+        }
+        drop(g);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // Recovery clears the error on the next saved reading.
+    lock(&db)
+        .connection()
+        .execute_batch("DROP TRIGGER fail_reads")
+        .unwrap();
+    st.lock().await.next_due = None;
+    runner.clone().dispatch().await.unwrap();
+    let t0 = Instant::now();
+    while persist_error(id).is_some() {
+        assert!(t0.elapsed() < Duration::from_secs(10), "error not cleared");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn node_states_ids_and_addresses_come_from_the_panel_only() {
+    // Remnawave: a paused node is "disabled", never offline; country is the
+    // panel's own per-node field.
+    let p = start(Flavor::Remnawave, "/").await;
+    let o = read(
+        PanelKind::Remnawave,
+        &Origin::parse(&p.url).unwrap(),
+        Some(&p.ca_pem),
+        &Credentials::Token(SecretString::new("rw-token")),
+        &mut Session::default(),
+        None,
+        &lo(),
+    )
+    .await;
+    {
+        let s = o.result.as_ref().expect("remnawave read");
+        let states: Vec<_> = s
+            .node_list
+            .iter()
+            .map(|n| (n.id.as_str(), n.state.as_str()))
+            .collect();
+        assert_eq!(states, [("u1", "online"), ("u2", "disabled")]);
+        assert_eq!(s.nodes.as_ref().unwrap().connected, 1);
+        assert_eq!(s.node_list[0].country.as_deref(), Some("DE"));
+        assert_eq!(s.node_list[0].address.as_deref(), Some("10.0.0.1"));
+    }
+
+    // Two PasarGuard panels: same upstream node ids, separate histories, and
+    // the node address is the node's, never the panel's.
+    let (_dir, db, key) = test_db();
+    let mut ids = vec![];
+    for name in ["pg-a", "pg-b"] {
+        let f = start(Flavor::Pasarguard, "/").await;
+        let np = NewPanel {
+            kind: PanelKind::Pasarguard,
+            name: name.into(),
+            url: f.url.clone(),
+            ca_pem: Some(f.ca_pem.clone()),
+            interval_s: 60,
+            creds: pw(),
+            spec: None,
+        };
+        let origin = np.validate().unwrap();
+        let o = read(
+            PanelKind::Pasarguard,
+            &origin,
+            Some(&f.ca_pem),
+            &pw(),
+            &mut Session::default(),
+            None,
+            &lo(),
+        )
+        .await;
+        let s = o.result.as_ref().expect("pasarguard read");
+        assert_eq!(s.node_list[0].address.as_deref(), Some("198.51.100.7"));
+        assert_eq!(s.node_list[1].address, None, "no substitute address");
+        assert_eq!(s.nodes.as_ref().unwrap().connected, 1);
+        let id =
+            add_with_first(&mut lock(&db), &key, &np, &origin, None, &o, UnixMillis(10)).unwrap();
+        ids.push(id);
+    }
+    let c = lock(&db);
+    for id in &ids {
+        let n: i64 = c
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM node_samples WHERE panel_id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 2, "each panel keeps its own node history");
+    }
+    assert_ne!(ids[0], ids[1]);
+}
+
+#[test]
+fn node_ids_without_numbers_survive_reordering() {
+    assert_eq!(
+        stable_node_id(Some(7), Some("de"), None).as_deref(),
+        Some("7")
+    );
+    assert_eq!(
+        stable_node_id(None, Some(" de "), Some("x")).as_deref(),
+        Some("name:de")
+    );
+    assert_eq!(
+        stable_node_id(None, None, Some("198.51.100.9")).as_deref(),
+        Some("addr:198.51.100.9")
+    );
+    assert_eq!(stable_node_id(None, Some(""), Some(" ")), None);
+    let n = |id: &str, st: &str| NodeInfo {
+        id: id.into(),
+        state: st.into(),
+        ..NodeInfo::default()
+    };
+    assert_eq!(
+        online_count(&[
+            n("a", "online"),
+            n("b", "disabled"),
+            n("c", "unknown"),
+            n("d", "offline")
+        ]),
+        1
+    );
+}
+
+#[tokio::test]
+async fn generic_mapping_with_no_usable_metric_is_rejected() {
+    let p = start(Flavor::Generic, "/x/").await;
+    let origin = Origin::parse(&p.url).unwrap();
+    // Only a field the panel answers with null, plus a version string.
+    let spec = generic::Spec::parse(
+        r#"{"auth": {"kind": "header", "name": "X-Api-Key"}, "reads": ["api/v2/stats"],
+            "fields": {"expired": {"read": 0, "pointer": "/data/users/expired"},
+                       "version": {"read": 0, "pointer": "/version"}}}"#,
+    )
+    .unwrap();
+    let o = read(
+        PanelKind::Generic,
+        &origin,
+        Some(&p.ca_pem),
+        &Credentials::Token(SecretString::new("gen-key")),
+        &mut Session::default(),
+        Some(&spec),
+        &lo(),
+    )
+    .await;
+    assert!(
+        matches!(o.result, Err(PanelError::SchemaDrift(ref m)) if m.contains("no usable metric")),
+        "{:?}",
+        o.result
+    );
+    // A wrong key is still an auth failure, never masked as a mapping issue.
+    let o = read(
+        PanelKind::Generic,
+        &origin,
+        Some(&p.ca_pem),
+        &Credentials::Token(SecretString::new("wrong")),
+        &mut Session::default(),
+        Some(&spec),
+        &lo(),
+    )
+    .await;
+    assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
+}
+
+#[tokio::test]
+async fn sync_now_reads_at_once_and_is_rate_limited() {
+    let (_dir, db, key) = test_db();
+    let good = start(Flavor::Xui2, "/").await;
+    let np = NewPanel {
+        kind: PanelKind::ThreeXui,
+        name: "sync".into(),
+        url: good.url.clone(),
+        ca_pem: Some(good.ca_pem.clone()),
+        interval_s: 900,
+        creds: pw(),
+        spec: None,
+    };
+    let o = np.validate().unwrap();
+    let first = ReadOutcome {
+        result: Ok(Snapshot::default()),
+        ops: vec![],
+        latency_ms: 1.0,
+    };
+    let id = add_with_first(
+        &mut lock(&db),
+        &key,
+        &np,
+        &o,
+        None,
+        &first,
+        UnixMillis::now(),
+    )
+    .unwrap();
+    crate::settings::put(
+        lock(&db).connection(),
+        crate::subs::SETTING_ALLOW_PRIVATE,
+        &lo(),
+    )
+    .unwrap();
+    let reads = || -> i64 {
+        lock(&db)
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM panel_reads WHERE panel_id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let runner = PanelRunner::new(db.clone(), key, tokio_util::sync::CancellationToken::new());
+    runner.clone().dispatch().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        reads(),
+        1,
+        "a fresh read is not repeated before its interval"
+    );
+    request_sync(id, UnixMillis::now()).unwrap();
+    assert!(
+        request_sync(id, UnixMillis::now()).is_err(),
+        "a second request within 30 s is refused"
+    );
+    runner.clone().dispatch().await.unwrap();
+    let t0 = Instant::now();
+    while reads() < 2 {
+        assert!(t0.elapsed() < Duration::from_secs(10), "sync did not read");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[test]
+fn operator_addresses_and_resolved_host_names_locate_nodes() {
+    let (dir, db, key) = test_db();
+    let np = NewPanel {
+        kind: PanelKind::Pasarguard,
+        name: "PG".into(),
+        url: "https://10.0.0.6/".into(),
+        ca_pem: None,
+        interval_s: 60,
+        creds: pw(),
+        spec: None,
+    };
+    let origin = np.validate().unwrap();
+    let id = add(&mut lock(&db), &key, &np, &origin, None, UnixMillis(1)).unwrap();
+    let g = lock(&db);
+    let c = g.connection();
+    // PasarGuard's simple list carries no address.
+    let n = NodeInfo {
+        id: "7".into(),
+        name: "n7".into(),
+        ..NodeInfo::default()
+    };
+    let l = node_location(c, id, &n).unwrap();
+    assert_eq!(l["address_source"], "none");
+    assert_eq!(l["source"], "unknown");
+    // The operator gives a literal public IP (1.0.0.7 is US in the table).
+    set_node_location(c, id, "7", None, Some(Some("1.0.0.7")), UnixMillis(2)).unwrap();
+    let l = node_location(c, id, &n).unwrap();
+    assert_eq!(
+        (
+            l["address_source"].as_str(),
+            l["geoip"].as_str(),
+            l["source"].as_str()
+        ),
+        (Some("operator"), Some("US"), Some("geoip"))
+    );
+    // A manual country keeps the stored address; clearing the country keeps it too.
+    set_node_location(c, id, "7", Some("DE"), None, UnixMillis(3)).unwrap();
+    assert_eq!(node_location(c, id, &n).unwrap()["source"], "manual");
+    set_node_location(c, id, "7", None, None, UnixMillis(4)).unwrap();
+    assert_eq!(
+        node_location(c, id, &n).unwrap()["operator_address"],
+        "1.0.0.7"
+    );
+    // A host name is resolved in the background; a cached answer is used.
+    set_node_location(
+        c,
+        id,
+        "7",
+        None,
+        Some(Some("n7.example.net")),
+        UnixMillis(5),
+    )
+    .unwrap();
+    crate::geoip::seed_resolution("n7.example.net", "1.0.5.1".parse().unwrap());
+    let l = node_location(c, id, &n).unwrap();
+    assert_eq!(
+        (
+            l["ip"].as_str(),
+            l["geoip"].as_str(),
+            l["resolved_from"].as_str()
+        ),
+        (Some("1.0.5.1"), Some("AU"), Some("n7.example.net"))
+    );
+    // The panel's own address wins over the operator's.
+    let reported = NodeInfo {
+        address: Some("203.0.113.9".into()),
+        ..n.clone()
+    };
+    let l = node_location(c, id, &reported).unwrap();
+    assert_eq!(
+        (l["address_source"].as_str(), l["ip_note"].as_str()),
+        (Some("panel"), Some("private or reserved address"))
+    );
+    // Clearing both removes the row.
+    set_node_location(c, id, "7", None, Some(None), UnixMillis(6)).unwrap();
+    let rows: i64 = c
+        .query_row("SELECT count(*) FROM node_locations", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 0);
+    drop(dir);
 }

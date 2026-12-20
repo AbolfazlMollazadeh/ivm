@@ -209,7 +209,6 @@ sudo bash ivm-install.sh
 | `--prerelease` | Allow a release candidate when no stable release exists |
 | `--offline DIR` | Install from downloaded files (tarball, `SHA256SUMS`, `SHA256SUMS.sig`) |
 | `--action update \| reinstall \| repair \| rollback \| uninstall \| purge` | Skip the menu |
-| `--lang en \| fa` | Installer language |
 | `--dry-run` | Check and verify only |
 | `--no-setup` | Do not offer the setup wizard |
 
@@ -217,10 +216,7 @@ sudo bash ivm-install.sh
 
 ## First-run configuration
 
-The installer asks for the language once (English or فارسی) and remembers it; `sudo ivm`
-opens the menu directly from then on (change it in **Settings**, or `--lang` for one run).
-
-It then asks **Enable Web Panel? [Y/n]**. Answering yes configures everything without
+The installer and the `ivm` command line are in English. The installer asks **Enable Web Panel? [Y/n]**. Answering yes configures everything without
 network questions:
 
 * detects the server's public IP (interfaces, default route, then several HTTPS lookups
@@ -228,7 +224,11 @@ network questions:
 * picks the port (7780, or the next free one) and a random 16-character secret path,
 * generates a ten-digit login code (shown once) and a local HTTPS certificate,
 * opens the panel to all IP addresses (authentication, rate limits and CSRF protection
-  always apply), restarts the service and checks HTTPS locally.
+  always apply), restarts the service and checks HTTPS locally,
+* requests a trusted Let's Encrypt certificate automatically (domain or public IP; IP
+  certificates are short-lived and renewed by `ivm-renew.timer`). Let's Encrypt connects on
+  port 80; if that fails, nothing else changes and the summary says the panel is on its own,
+  not publicly trusted, certificate. `--no-acme` skips the request.
 
 ```
 IVM — Installation Complete
@@ -281,8 +281,8 @@ running, and the settings stay for a later installation.
 renew, status), *IP Restrictions* (public, restricted networks, localhost only), *Bind Address &
 Hostname*, *Restart Web Panel*.
 
-Scripting: `sudo ivm web enable [--host H] [--yes]`, `ivm web url`,
-`sudo ivm web setup … --panel-path random`, `sudo ivm language en|fa`.
+Scripting: `sudo ivm web enable [--host H] [--yes] [--no-acme]`, `ivm web url`,
+`sudo ivm web setup … --panel-path random`.
 
 ## Web dashboard
 

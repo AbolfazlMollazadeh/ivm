@@ -138,8 +138,7 @@ let spBust=0;
 async function renderSponsor(){
   const el=by('sponsor');if(!el)return;
   const r=await api('GET','api/v1/sponsor');if(r.status!==200)return;const s=r.body;
-  el.innerHTML=`<button class="row" type="button" role="switch" data-aact="inmapp" aria-pressed="${!!s.inmapp}" aria-checked="${!!s.inmapp}"><span class="grow"><b>Show INMAPP banner</b><small>Animated card on the Overview linking to @inmapp. No trackers or external scripts.</small></span><i class="switch sw ${s.inmapp?'on':''}" aria-hidden="true"></i></button>
-  <form id="spform" class="ivm-form" autocomplete="off" novalidate>
+  el.innerHTML=`<form id="spform" class="ivm-form" autocomplete="off" novalidate>
     <label class="inline"><input type="checkbox" name="enabled" ${s.enabled?'checked':''}> Show my own sponsor card instead</label>
     <div data-spfields ${s.enabled?'':'hidden'}>
     <p class="note">Your card replaces the INMAPP banner on the Overview; two banners are never shown together. The logo is stored on this server; nothing is loaded from or sent to sponsors. Contact: <a href="https://t.me/aqabolbol" rel="noopener noreferrer nofollow" target="_blank">@aqabolbol</a>.</p>
@@ -199,9 +198,6 @@ document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-aact]');if(!b)return;const a=b.dataset.aact;
   if(a==='tgtest'){b.disabled=true;const r=await api('POST','api/v1/telegram/test');b.disabled=false;if(r.status<300)IVMFx.confirm('Test message queued','ok','Delivery is shown once Telegram confirms it');by('tgres').innerHTML=r.status<300?'<p class="note">Test message queued. It is marked delivered under Alerts › Notification delivery only after Telegram confirms it.</p>':`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`;return}
   if(a==='copy'){const v=b.dataset.v;try{await navigator.clipboard.writeText(v);b.textContent='Copied'}catch{const i=document.createElement('input');i.value=v;i.readOnly=true;b.replaceWith(i);i.select()}setTimeout(()=>{if(b.isConnected)b.textContent='Copy link'},1600);return}
-  if(a==='inmapp'){const on=b.getAttribute('aria-pressed')!=='true';b.disabled=true;const r=await api('POST','api/v1/sponsor/inmapp',{enabled:on});b.disabled=false;
-    if(r.status===200){b.setAttribute('aria-pressed',String(on));b.setAttribute('aria-checked',String(on));b.querySelector('.sw').classList.toggle('on',on);IVMFx.confirm(on?'INMAPP banner on':'INMAPP banner off');document.dispatchEvent(new CustomEvent('ivm-sponsor-changed'))}
-    else IVMFx.confirm('Not saved','fail',r.body.message||r.body.error);return}
   if(a==='tgscreen'){preview(b.dataset.v);return}
   if(a==='amode'){amode=b.dataset.v;renderIncidents();return}
   if(a==='paircancel'||a==='pairagain'){clearTimeout(pairTimer);if(a==='paircancel')await api('DELETE','api/v1/telegram/pair');pair={state:'none'};by('tgpairbox').innerHTML=pairHtml();return}

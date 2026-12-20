@@ -103,36 +103,80 @@ for (const [name, v] of [['HTTP 500', 500], ['invalid JSON', 'invalid'], ['timeo
   await p.waitForTimeout(400);
   check('collapsing hides the list again', !(await p.isVisible('#attnAll')));
 }
+// P0: four panels, one node endpoint hangs. Unrelated cards and the other
+// panels' nodes must appear at once, without waiting for the slow one.
+{
+  const four = { panels: [21, 22, 23, 24].map((id) => ({ panel: { id, name: 'Synthetic ' + id, enabled: true }, state: 'ok' })) };
+  const nodeOf = (id) => ({ panel_ok: true, nodes: [{ id: 'n' + id, name: 'Node ' + id, state: 'online', down_bps: 1e6, trend: [] }] });
+  await p.route(/\/api\/v1\/panels\/2[1-4]\/nodes$/, (r) => { const id = Number(r.request().url().match(/panels\/(\d+)/)[1]); if (id === 22) return; return r.fulfill(json(nodeOf(id))); });
+  cfg = { panels: four, subs: sub('verified') };
+  await p.evaluate(() => { location.hash = '#settings'; });
+  await p.waitForTimeout(150);
+  const t0 = Date.now();
+  await p.evaluate(() => { location.hash = ''; document.querySelector('[data-act=home]').click(); });
+  await p.waitForFunction(() => /Node 21/.test(document.querySelector('#ovNodes')?.innerText || '') && /1\s*\/\s*1/.test(document.querySelector('#ovServices')?.innerText || ''), null, { timeout: 6000 }).catch(() => {});
+  const ms = Date.now() - t0;
+  const svc = await p.locator('#ovServices').innerText();
+  check('hanging node endpoint: other cards and nodes appear without waiting', ms < 3000 && /Configurations[\s\S]*1\s*\/\s*1/.test(svc) && /Node 2[134]/.test(await p.locator('#ovNodes').innerText()), `${ms} ms`);
+  check('no empty card while one source is still loading', (await p.locator('#ovNodes').innerText()).trim().length > 0 && (await p.locator('#attn').innerText()).trim().length > 0);
+  await p.waitForTimeout(9000);
+  check('the hanging panel is reported unavailable after its timeout', /Synthetic 22 nodes unavailable/.test(await p.locator('#attn').innerText() + await p.evaluate(() => document.querySelector('#attnAll')?.textContent || '')));
+  await p.unroute(/\/api\/v1\/panels\/2[1-4]\/nodes$/);
+}
 // Server strip and sponsor banner (real API for sponsor).
 await p.unrouteAll({ behavior: 'ignoreErrors' });
 await p.evaluate(() => { location.hash = '#settings'; });
 await p.waitForTimeout(200);
 await p.evaluate(() => document.querySelector('[data-act=home]').click());
-await p.waitForSelector('a.card.strip');
-const strip = await p.$eval('a.card.strip', (e) => ({ h: e.getBoundingClientRect().height, t: e.innerText }));
+await p.waitForSelector('.card.strip');
+const strip = await p.$eval('.card.strip', (e) => ({ h: e.getBoundingClientRect().height, t: e.innerText }));
 check('compact server strip 55–110 px on mobile with users and uptime', strip.h >= 55 && strip.h <= 110 && /online users/i.test(strip.t) && /Uptime/.test(strip.t), `${Math.round(strip.h)}px`);
+// Overview source picker: All panels sums only fresh panels; choice persists.
+{
+  const mk = (id, name, state, on, act, nOn, nAll) => ({ panel: { id, name, enabled: true }, kind_label: 'PasarGuard', state, snapshot: { users: { online: on, active: act }, nodes: { connected: nOn, total: nAll } }, recent: [] });
+  await p.route(/\/api\/v1\/panels$/, (r) => r.fulfill({ json: { panels: [mk(31, 'Synthetic A', 'ok', 10, 40, 3, 4), mk(32, 'Synthetic B', 'ok', 5, 20, 2, 2), mk(33, 'Synthetic C', 'stale', 99, 99, 9, 9)], catalog: [], catalog_total: 0 } }));
+  await p.route(/\/api\/v1\/panels\/3[1-3]\/nodes$/, (r) => r.fulfill({ json: { nodes: [], panel_ok: true } }));
+  await p.reload();
+  await p.waitForFunction(() => /Synthetic/.test(document.getElementById('ovServices')?.textContent + document.getElementById('attn')?.textContent + document.getElementById('ovNodes')?.textContent) || window.IVMOv?.panels().length === 3, null, { timeout: 10000 });
+  await p.click('.card.strip [data-act=scope]');
+  await p.waitForSelector('#sheet [data-act=scopepick][data-v=all]');
+  check('picker lists All panels, each panel and the mother server', (await p.locator('#sheet [data-act=scopepick]').count()) === 5, String(await p.locator('#sheet [data-act=scopepick]').count()));
+  await p.click('#sheet [data-act=scopepick][data-v=all]');
+  await p.waitForFunction(() => document.getElementById('p-online')?.textContent === '15', null, { timeout: 8000 }).catch(() => {});
+  const v = await p.$eval('.card.strip', (e) => ({ t: e.innerText, on: document.getElementById('p-online')?.textContent, nodes: document.getElementById('p-nodes')?.textContent, act: document.getElementById('p-active')?.textContent }));
+  check('All panels: online, nodes up and active from fresh panels only (stale excluded)', v.on === '15' && v.nodes === '5 / 6' && v.act === '60' && /All panels/.test(v.t) && /2 of 3 answering/.test(v.t), JSON.stringify(v));
+  await p.reload();
+  await p.waitForSelector('.card.strip');
+  check('source choice persists across reloads', /All panels/.test(await p.locator('.card.strip').innerText()));
+  await p.click('.card.strip [data-act=scope]');
+  await p.click('#sheet [data-act=scopepick][data-v="32"]');
+  await p.waitForFunction(() => document.getElementById('p-online')?.textContent === '5', null, { timeout: 8000 }).catch(() => {});
+  const one = await p.$eval('.card.strip', (e) => ({ t: e.innerText, on: document.getElementById('p-online')?.textContent, nodes: document.getElementById('p-nodes')?.textContent, act: document.getElementById('p-active')?.textContent }));
+  check('one panel: only that panel is counted', one.on === '5' && one.nodes === '2 / 2' && one.act === '20' && /Synthetic B/.test(one.t) , JSON.stringify(one));
+  await p.click('.card.strip [data-act=scope]');
+  await p.click('#sheet [data-act=scopepick][data-v=host]');
+  await p.waitForFunction(() => /Uptime/.test(document.querySelector('.card.strip')?.innerText || ''));
+  // (CPU / RAM is the fourth cell, hidden on phones by the strip layout.)
+  check('mother server source shows the server and its uptime again', /Mother server/.test(await p.locator('.card.strip').innerText()) && /Uptime/.test(await p.locator('.card.strip').innerText()) && await p.evaluate(() => localStorage.getItem('ivm-ov-scope')) === 'host');
+  await p.unrouteAll({ behavior: 'ignoreErrors' });
+}
 check('globe and hero removed', (await p.$$('#earth, .hero')).length === 0);
-await p.waitForSelector('#sponsorSlot .ad a', { timeout: 8000 });
-const inm = await p.$eval('#sponsorSlot .ad a', (a) => ({ href: a.href, rel: a.rel, target: a.target, h: a.getBoundingClientRect().height, tag: a.querySelector('.tag')?.textContent, logo: a.querySelector('img')?.src }));
-check('INMAPP banner on by default, links to https://t.me/inmapp in a new tab', inm.href === 'https://t.me/inmapp' && inm.target === '_blank' && /noopener/.test(inm.rel) && /sponsored/.test(inm.rel), JSON.stringify(inm));
-check('banner height 120–155 px on mobile, labelled Sponsored, local logo', inm.h >= 120 && inm.h <= 155 && /Sponsored/i.test(inm.tag) && inm.logo.startsWith(base), `${Math.round(inm.h)}px`);
-await p.click('[data-adpause]');
-check('pause control stops the animation', await p.$eval('#inmWrap', (w) => w.classList.contains('paused') && getComputedStyle(w.querySelector('.signal')).animationPlayState === 'paused'));
-await p.click('[data-adpause]');
+const noBanner = async () => (await p.$$('#sponsorSlot, #inmWrap, .homeCols .ad, a[href="https://t.me/inmapp"]')).length === 0;
+check('Overview has no sponsor slot or banner', await noBanner());
+check('service health immediately follows traffic', await p.locator('.homeCols > .trafficcard + .service #ovServices').count() === 1);
+check('no pause buttons (banner or live header)', (await p.$$('[data-adpause], [data-act=pause], button#mode')).length === 0 && (await p.getAttribute('#mode', 'role')) === 'status');
 await p.setViewportSize({ width: 390, height: 320 });
 await p.evaluate(() => scrollTo(0, 5000));
 await p.waitForTimeout(500);
-const off = await p.$eval('#inmWrap', (w) => w.getBoundingClientRect().bottom < 0 && w.classList.contains('paused'));
+check('short screens have no sponsor animation', await noBanner());
 await p.evaluate(() => scrollTo(0, 0));
 await p.setViewportSize({ width: 390, height: 844 });
-check('animation pauses when the banner is off screen', off);
-// Exactly one banner: own sponsor card replaces INMAPP.
 const csrf = (await (await p.request.get(base + '/api/v1/session')).json()).csrf;
 const H = { 'X-CSRF-Token': csrf, Origin: new URL(base).origin };
-await p.request.post(base + '/api/v1/sponsor', { data: { enabled: true, name: 'Synthetic sponsor', description: 'Test card', url: 'https://example.com/' }, headers: H });
+const ownResponse = await p.request.post(base + '/api/v1/sponsor', { data: { enabled: true, name: 'Synthetic sponsor', description: 'Test card', url: 'https://example.com/' }, headers: H });
 await p.evaluate(() => document.dispatchEvent(new CustomEvent('ivm-sponsor-changed')));
 await p.waitForTimeout(800);
-check('own sponsor card shown instead of INMAPP (never two)', (await p.$$('#sponsorSlot .ad a')).length === 1 && (await p.$$('#sponsorSlot .ad.own')).length === 1);
+check('saved custom sponsor leaves Overview clear', ownResponse.ok() && await noBanner());
 await p.request.post(base + '/api/v1/sponsor', { data: { enabled: false, name: 'Synthetic sponsor', description: 'Test card', url: 'https://example.com/' }, headers: H });
 const off2 = await p.request.post(base + '/api/v1/sponsor/inmapp', { data: { enabled: false }, headers: H });
 await p.evaluate(() => document.dispatchEvent(new CustomEvent('ivm-sponsor-changed')));

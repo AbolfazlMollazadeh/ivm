@@ -303,6 +303,8 @@ pub struct EnableOpts {
     pub host: Option<String>,
     pub assume_yes: bool,
     pub install: bool,
+    /// Request a Let's Encrypt certificate right after enabling (default).
+    pub acme: bool,
 }
 
 /// `ivm web enable` and the installer's "Enable Web Panel?" step.
@@ -332,7 +334,7 @@ pub fn enable(config_path: &Path, lang: Lang, o: EnableOpts) -> u8 {
                 lang,
                 t(
                     lang,
-                    "The panel will open to all IP addresses over HTTPS, protected by a login code and rate limits.",
+                    "The panel will open to all IP addresses over HTTPS, protected by a login code and rate limits. A trusted Let's Encrypt certificate is requested automatically (port 80 must be reachable); if that fails the panel keeps its own certificate and says so.",
                     "پنل از همه آدرس‌ها از طریق HTTPS در دسترس خواهد بود و با کد ورود و محدودیت تلاش محافظت می‌شود.",
                 ),
             ),
@@ -404,6 +406,9 @@ pub fn enable(config_path: &Path, lang: Lang, o: EnableOpts) -> u8 {
     match apply(config_path, &old, cfg.clone()) {
         Ok(rep) => {
             out(&summary(lang, &cfg, Some(&rep), o.install));
+            if o.acme {
+                auto_trusted_certificate(config_path, &cfg);
+            }
             exit::OK
         }
         Err(e) => {
@@ -1068,80 +1073,72 @@ fn install_wizard(config_path: &Path, lang: Lang, cfg: &Config) -> Done {
         }
     }
     out(&summary(lang, &new, Some(&rep), false));
-    offer_trusted_certificate(config_path, lang, &new, domain);
+    auto_trusted_certificate(config_path, &new);
     Done::Wait
 }
 
-/// After installation: offer a publicly trusted certificate. Declining or a
-/// failed request keeps the server's own certificate, and says so.
-fn offer_trusted_certificate(config_path: &Path, lang: Lang, cfg: &Config, domain: bool) {
+/// After installation: request a publicly trusted Let's Encrypt certificate
+/// automatically (no separate certificate step). A failed request installs
+/// nothing, keeps the server's own certificate and says plainly that it is
+/// not publicly trusted; `ivm-renew.timer` renews a trusted one and backs off
+/// after failures. Private or loopback addresses are skipped: no public CA
+/// can validate them.
+pub(crate) fn auto_trusted_certificate(config_path: &Path, cfg: &Config) -> bool {
     if cfg.web.tls_mode == TlsMode::Acme {
-        return;
+        return true;
     }
-    out(&tui::notice(
-        Tone::Plain,
-        &rtl(
-            lang,
-            if domain {
-                t(
-                    lang,
-                    "A trusted Let's Encrypt certificate removes the browser warning. Let's Encrypt checks this server on port 80, which must be free and reachable from the Internet, and the domain must point to this server. You accept the Let's Encrypt Subscriber Agreement (letsencrypt.org/repository).",
-                    "گواهی معتبر Let's Encrypt هشدار مرورگر را برطرف می‌کند. Let's Encrypt این سرور را روی پورت 80 بررسی می‌کند که باید آزاد و از اینترنت در دسترس باشد و دامنه باید به این سرور اشاره کند. با ادامه، توافق‌نامه Let's Encrypt (letsencrypt.org/repository) را می‌پذیرید.",
-                )
-            } else {
-                t(
-                    lang,
-                    "Let's Encrypt also issues certificates for IP addresses. They are short-lived (about six days) and IVM renews them automatically. Port 80 must be free and reachable from the Internet. You accept the Let's Encrypt Subscriber Agreement (letsencrypt.org/repository).",
-                    "Let's Encrypt برای آدرس IP هم گواهی صادر می‌کند. این گواهی کوتاه‌مدت است (حدود شش روز) و IVM آن را خودکار تمدید می‌کند. پورت 80 باید آزاد و از اینترنت در دسترس باشد. با ادامه، توافق‌نامه Let's Encrypt (letsencrypt.org/repository) را می‌پذیرید.",
-                )
-            },
-        ),
-    ));
-    if tui::yes_no(
-        lang,
-        "Request a Let's Encrypt certificate now?",
-        "اکنون گواهی Let's Encrypt درخواست شود؟",
-        domain,
-    ) != Some(true)
+    let host = cfg.web.public_host.trim();
+    let ip = host.trim_matches(['[', ']']).parse::<IpAddr>().ok();
+    // Test builds only (`--features test-hooks`): a local Pebble CA.
+    #[cfg(feature = "test-hooks")]
+    let hook = std::env::var("IVM_TEST_ACME_DIRECTORY").ok();
+    #[cfg(not(feature = "test-hooks"))]
+    let hook: Option<String> = None;
+    if let Some(ip) = ip
+        && !crate::geoip::is_public(ip)
+        && hook.is_none()
     {
         out(&tui::notice(
             Tone::Plain,
-            &rtl(
-                lang,
-                t(
-                    lang,
-                    "The panel keeps this server's own certificate. It is not publicly trusted, so browsers warn once. Request one later: Settings > Advanced Web Settings > Certificate.",
-                    "پنل با گواهی خود سرور ادامه می‌دهد. این گواهی عمومی معتبر نیست و مرورگر یک بار هشدار می‌دهد. بعداً: تنظیمات > تنظیمات پیشرفته وب > گواهی.",
-                ),
-            ),
+            "This address is private, so no public certificate authority can validate it. The panel uses this server's own certificate; browsers warn once because it is not publicly trusted.",
         ));
-        return;
+        return false;
     }
+    out(&tui::notice(
+        Tone::Plain,
+        if ip.is_some() {
+            "Requesting a trusted Let's Encrypt certificate for this IP address (short-lived, about six days; renewed automatically). Let's Encrypt connects to this server on port 80. By continuing you accept the Let's Encrypt Subscriber Agreement (letsencrypt.org/repository)."
+        } else {
+            "Requesting a trusted Let's Encrypt certificate for this domain (renewed automatically). The domain must point to this server and Let's Encrypt connects on port 80. By continuing you accept the Let's Encrypt Subscriber Agreement (letsencrypt.org/repository)."
+        },
+    ));
     let code = crate::menu::tls_command(
         config_path,
         crate::cli::TlsAction::Acme {
-            directory: None,
+            ca_root: hook
+                .as_ref()
+                .and_then(|_| std::env::var("IVM_TEST_ACME_CA_ROOT").ok())
+                .map(std::path::PathBuf::from),
+            http_port: hook
+                .as_ref()
+                .and_then(|_| std::env::var("IVM_TEST_ACME_HTTP_PORT").ok())
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(80),
+            directory: hook,
             staging: false,
             agree_tos: true,
             contact: None,
-            http_port: 80,
             profile: None,
-            ca_root: None,
         },
     );
     if code != exit::OK {
         out(&tui::notice(
             Tone::Warn,
-            &rtl(
-                lang,
-                t(
-                    lang,
-                    "No certificate was issued; nothing else was changed. The panel keeps this server's own certificate, which is not publicly trusted. No other service was stopped.",
-                    "گواهی صادر نشد و چیز دیگری تغییر نکرد. پنل با گواهی خود سرور ادامه می‌دهد که عمومی معتبر نیست. هیچ سرویس دیگری متوقف نشد.",
-                ),
-            ),
+            "No certificate was issued and nothing else was changed. The panel keeps this server's own certificate, which is NOT publicly trusted. No other service was stopped. Common causes: port 80 is used by another service or blocked by a firewall, or the domain does not point here. Retry: sudo ivm > Web Panel > Advanced > Certificate, or sudo ivm tls acme --agree-tos",
         ));
+        return false;
     }
+    true
 }
 
 /// Turns the dashboard off after confirmation. Monitoring, alerts and all

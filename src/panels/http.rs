@@ -144,6 +144,8 @@ pub enum Body {
     Json(&'static str),
     /// JSON object of string fields; values may be secrets.
     JsonFields(Vec<(&'static str, SecretString)>),
+    /// A built JSON document (server-node heartbeats; never panel secrets).
+    Value(serde_json::Value),
 }
 
 pub struct Response {
@@ -164,6 +166,12 @@ pub struct Client {
     pub allow_private: Vec<ipnet::IpNet>,
     pub cookie: Option<SecretString>,
     pub bearer: Option<SecretString>,
+    /// `Origin` header for POSTs to an IVM Mother server (its CSRF guard).
+    pub origin_header: Option<String>,
+    /// Response size cap; panels use `BODY_LIMIT`.
+    pub body_limit: usize,
+    /// Whole-request timeout; panels use `REQUEST_TIMEOUT`.
+    pub timeout: Duration,
     pub log: Vec<OpRecord>,
 }
 
@@ -196,17 +204,36 @@ impl Client {
             .map_err(|e| PanelError::Transport(e.to_string()))?
             .with_root_certificates(roots)
             .with_no_client_auth();
-        Ok(Self {
+        Ok(Self::with_tls(origin, Arc::new(tls), allow))
+    }
+
+    /// A client with a prepared TLS configuration (a pinned trust anchor).
+    pub fn with_tls(
+        origin: Origin,
+        tls: Arc<rustls::ClientConfig>,
+        allow: &'static [Allowed],
+    ) -> Self {
+        Self {
             origin,
-            tls: Arc::new(tls),
+            tls,
             allow,
             get_paths: Vec::new(),
             api_header: None,
             allow_private: Vec::new(),
             cookie: None,
             bearer: None,
+            origin_header: None,
+            body_limit: BODY_LIMIT,
+            timeout: REQUEST_TIMEOUT,
             log: Vec::new(),
-        })
+        }
+    }
+
+    /// Whether `method path` is on this client's allowlist.
+    pub fn allows(&self, method: &str, path: &str) -> bool {
+        self.allow
+            .iter()
+            .any(|a| a.method == method && a.path == path)
     }
 
     pub fn origin(&self) -> &Origin {
@@ -235,7 +262,7 @@ impl Client {
             path: path.into(),
             status: None,
         });
-        let r = tokio::time::timeout(REQUEST_TIMEOUT, self.exchange(method, path, body))
+        let r = tokio::time::timeout(self.timeout, self.exchange(method, path, body))
             .await
             .unwrap_or(Err(PanelError::Timeout))?;
         self.log[rec].status = Some(r.status.as_u16());
@@ -249,10 +276,26 @@ impl Client {
     }
 
     async fn exchange(&self, method: &str, path: &str, body: Body) -> Result<Response, PanelError> {
-        let addr = self.resolve().await?;
-        let tcp = tokio::net::TcpStream::connect(addr)
-            .await
-            .map_err(|e| PanelError::Transport(format!("connect: {}", e.kind())))?;
+        // Every permitted address is tried in turn, but only for the TCP
+        // connect: nothing has been sent yet, so no request is replayed. The
+        // TLS name and Host stay those of the configured origin, and the
+        // whole exchange stays inside the one request timeout.
+        let addrs = self.resolve().await?;
+        let per =
+            self.timeout.min(REQUEST_TIMEOUT) / u32::try_from(addrs.len().clamp(1, 4)).unwrap_or(1);
+        let mut last = PanelError::Transport("connect: no address".into());
+        let mut tcp = None;
+        for addr in addrs.iter().take(4) {
+            match tokio::time::timeout(per, tokio::net::TcpStream::connect(*addr)).await {
+                Ok(Ok(t)) => {
+                    tcp = Some(t);
+                    break;
+                }
+                Ok(Err(e)) => last = PanelError::Transport(format!("connect: {}", e.kind())),
+                Err(_) => last = PanelError::Timeout,
+            }
+        }
+        let Some(tcp) = tcp else { return Err(last) };
         let name = rustls::pki_types::ServerName::try_from(self.origin.host.clone())
             .map_err(|_| PanelError::InvalidUrl("invalid host name".into()))?;
         let tls = tokio_rustls::TlsConnector::from(self.tls.clone())
@@ -288,6 +331,9 @@ impl Client {
         if let Some((name, value)) = &self.api_header {
             req = req.header(name.as_str(), value.expose());
         }
+        if let Some(o) = &self.origin_header {
+            req = req.header(hyper::header::ORIGIN, o.as_str());
+        }
         if let Some(t) = &self.bearer {
             req = req.header(
                 hyper::header::AUTHORIZATION,
@@ -299,6 +345,10 @@ impl Client {
             Body::Json(s) => {
                 req = req.header(hyper::header::CONTENT_TYPE, "application/json");
                 Bytes::from_static(s.as_bytes())
+            }
+            Body::Value(v) => {
+                req = req.header(hyper::header::CONTENT_TYPE, "application/json");
+                Bytes::from(v.to_string())
             }
             Body::JsonFields(fields) => {
                 req = req.header(hyper::header::CONTENT_TYPE, "application/json");
@@ -338,12 +388,15 @@ impl Client {
             .map(|v| v.trim().to_string())
             .filter(|v| v.contains('='))
             .collect();
-        let body = Limited::new(body, BODY_LIMIT)
+        let body = Limited::new(body, self.body_limit)
             .collect()
             .await
             .map_err(|e| {
                 if e.to_string().contains("length limit") {
-                    PanelError::SchemaDrift(format!("response larger than {BODY_LIMIT} bytes"))
+                    PanelError::SchemaDrift(format!(
+                        "response larger than {} bytes",
+                        self.body_limit
+                    ))
                 } else {
                     PanelError::Transport(e.to_string())
                 }
@@ -356,19 +409,20 @@ impl Client {
         })
     }
 
-    async fn resolve(&self) -> Result<SocketAddr, PanelError> {
+    async fn resolve(&self) -> Result<Vec<SocketAddr>, PanelError> {
         let addrs: Vec<SocketAddr> =
             tokio::net::lookup_host((self.origin.host.as_str(), self.origin.port))
                 .await
                 .map_err(|_| PanelError::Transport("the panel host name does not resolve".into()))?
                 .collect();
-        let first = addrs
-            .iter()
-            .find(|a| crate::proxytest::allowed_with(&a.ip(), &self.allow_private))
-            .copied();
-        first.ok_or_else(|| {
-            PanelError::Refused("the panel address is private, loopback or forbidden; approve its range under Settings first".into())
-        })
+        let ok: Vec<SocketAddr> = addrs
+            .into_iter()
+            .filter(|a| crate::proxytest::allowed_with(&a.ip(), &self.allow_private))
+            .collect();
+        if ok.is_empty() {
+            return Err(PanelError::Refused("the panel address is private, loopback or forbidden; approve its range under Settings first".into()));
+        }
+        Ok(ok)
     }
 }
 

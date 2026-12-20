@@ -32,14 +32,21 @@ await p.waitForURL(base + '/', { timeout: 10000 });
 const csrf = (await (await p.request.get(base + '/api/v1/session')).json()).csrf;
 const H = { 'X-CSRF-Token': csrf, Origin: new URL(base).origin };
 await p.request.post(base + '/api/v1/settings/internal-ranges', { data: { cidrs: ['127.0.0.0/8'], approve: true }, headers: H });
+// An earlier suite step may have left panels behind (panels.mjs connects its
+// own "Main" against a fake that keeps answering). They are removed so this
+// story runs on its own panel only; a live read landing after the seed would
+// otherwise overwrite the seeded recent window and race the checks.
 const list0 = await (await p.request.get(base + '/api/v1/panels')).json();
-let pid = list0.panels.find((x) => x.panel.name === 'Main')?.panel.id;
-if (!pid) {
-  const r = await p.request.post(base + '/api/v1/panels', { headers: H, data: { kind: 'pasarguard', name: 'Main', url: `https://127.0.0.1:${fake.port}/`, auth: 'password', username: 'reader', password: 'synthetic-pass', interval_s: 60, ca_pem: fake.caPem, approve: true } });
-  const j = await r.json();
-  check('panel connects through the API', r.status() === 201 && j.nodes?.nodes_total === 7, JSON.stringify(j));
-  pid = j.id;
+for (const x of list0.panels) {
+  const d = await p.request.delete(`${base}/api/v1/panels/${x.panel.id}`, { headers: H });
+  check(`leftover panel "${x.panel.name}" removed before the story`, d.ok(), String(d.status()));
 }
+// The longest read interval keeps scheduled reads out of the seeded window;
+// the connect itself still performs the first live read.
+const r = await p.request.post(base + '/api/v1/panels', { headers: H, data: { kind: 'pasarguard', name: 'Main', url: `https://127.0.0.1:${fake.port}/`, auth: 'password', username: 'reader', password: 'synthetic-pass', interval_s: 3600, ca_pem: fake.caPem, approve: true } });
+const j = await r.json();
+check('panel connects through the API', r.status() === 201 && j.nodes?.nodes_total === 7, JSON.stringify(j));
+const pid = j.id;
 const seed = JSON.parse(execFileSync('python3', [path.join(here, '../fixtures/seed_history.py'), db, String(pid)], { encoding: 'utf8' }));
 check('fixture seeded', seed.samples > 50000, `${seed.samples} samples, incident at ${new Date(seed.anchor_ms).toISOString()}`);
 
@@ -156,6 +163,8 @@ check('Back returns to the nodes list', /\/nodes$/.test(p.url()));
 // Overview → the recent incident → that node and time range.
 await p.goto(base + '/#home');
 await p.waitForSelector('#attn a', { timeout: 15000 });
+// Sources answer independently; read once every source has answered.
+await p.waitForFunction(() => !document.querySelector('#view [aria-busy=true]'), null, { timeout: 15000 });
 const lead0 = await p.locator('#attn').innerText();
 check('history is collapsed behind "View all"', /View all \d+ incidents|View recent history/.test(await p.getAttribute('[data-ovtoggle]', 'aria-label')) && !/Germany 01 recovered/.test(lead0), lead0.slice(0, 160));
 await p.click('[data-ovtoggle]');

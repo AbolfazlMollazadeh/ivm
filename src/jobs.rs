@@ -80,6 +80,52 @@ pub fn maintenance_job(db: Arc<Mutex<Db>>) -> JobFn {
     })
 }
 
+/// Settings keys for GeoIP behaviour (both default on).
+pub const GEOIP_AUTO_UPDATE: &str = "geoip.auto_update";
+pub const GEOIP_RESOLVE: &str = "geoip.resolve_hostnames";
+
+/// Apply the stored GeoIP settings to the in-memory switches.
+pub fn load_geoip_settings(db: &Arc<Mutex<Db>>) {
+    let g = lock(db);
+    let r: Option<bool> = crate::settings::get(g.connection(), GEOIP_RESOLVE)
+        .ok()
+        .flatten();
+    crate::geoip::set_resolve_hostnames(r.unwrap_or(true));
+}
+
+/// Resolves queued node host names (DNS only) and, once a day when allowed,
+/// checks for a newer verified GeoIP table. The first check waits ten
+/// minutes after start; a failed check is retried after six hours.
+pub fn geoip_job(state_dir: std::path::PathBuf, db: Arc<Mutex<Db>>) -> JobFn {
+    let started = UnixMillis::now().0;
+    Arc::new(move |_ctx: JobCtx| {
+        let (state_dir, db) = (state_dir.clone(), db.clone());
+        Box::pin(async move {
+            crate::geoip::resolve_pending(16).await;
+            let auto: Option<bool> = {
+                let g = lock(&db);
+                crate::settings::get(g.connection(), GEOIP_AUTO_UPDATE)
+                    .ok()
+                    .flatten()
+            };
+            if !auto.unwrap_or(true) {
+                return Ok(());
+            }
+            let now = UnixMillis::now().0;
+            let st = crate::geoip::update::status();
+            let due = match st.last_check_ms {
+                None => now - started >= 10 * 60_000,
+                Some(t) if st.last_error.is_some() => now - t >= 6 * 3_600_000,
+                Some(t) => now - t >= crate::geoip::update::CHECK_EVERY_MS,
+            };
+            if due && !st.running {
+                tokio::spawn(async move { crate::geoip::update::run_and_record(&state_dir).await });
+            }
+            Ok(())
+        })
+    })
+}
+
 /// Dispatches due target checks with bounded concurrency. One run per
 /// target, family and slot; a check still running is never started again;
 /// a slot that could not start in time is missed (and shows as lost
@@ -117,7 +163,11 @@ impl TargetRunner {
             .map_err(|e| JobError(e.to_string()))?
             .map_err(|e| JobError(e.to_string()))?;
         let now = UnixMillis::now();
-        for t in list.into_iter().filter(|t| t.enabled) {
+        // Checks assigned to an agent run there and arrive with its heartbeat.
+        for t in list
+            .into_iter()
+            .filter(|t| t.enabled && t.agent_id.is_none())
+        {
             let slot = targets::slot_start(now, t.interval_s);
             for &fam in t.families.list() {
                 let key = (t.id, fam);

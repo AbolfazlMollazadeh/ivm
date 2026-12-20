@@ -39,7 +39,7 @@ pub struct Proposal {
 
 impl Proposal {
     fn into_new(self) -> Result<(NewPanel, bool), PanelError> {
-        let kind = PanelKind::parse(&self.kind)
+        let kind = PanelKind::parse_new(&self.kind)
             .ok_or_else(|| PanelError::InvalidUrl("choose a supported panel type".into()))?;
         let (url, _) = panels::normalize_url(kind, &self.url);
         let creds = match self.auth.as_str() {
@@ -65,6 +65,55 @@ impl Proposal {
     }
 }
 
+/// Where a connection attempt stopped, from the requests actually made:
+/// `connect` (no HTTP answer), `auth` (the sign-in request, or a token
+/// refused on the first read), `read` or `nodes`. The UI marks only the
+/// stages before it as done, so a 404 on the login route is never shown as a
+/// successful sign-in.
+pub fn failed_stage(e: &PanelError, ops: &[panels::http::OpRecord]) -> &'static str {
+    let Some(last) = ops.last() else {
+        return "connect";
+    };
+    if last.status.is_none() {
+        return if ops.len() > 1
+            && ops[..ops.len() - 1].iter().any(|o| is_signin(&o.path))
+            && !is_signin(&last.path)
+        {
+            "read"
+        } else {
+            "connect"
+        };
+    }
+    if is_signin(&last.path) {
+        return "auth";
+    }
+    if matches!(e, PanelError::BadCredentials | PanelError::SessionExpired) {
+        return "auth";
+    }
+    if last.path.contains("node") {
+        "nodes"
+    } else {
+        "read"
+    }
+}
+fn is_signin(path: &str) -> bool {
+    let p = path.to_ascii_lowercase();
+    p == "login" || p.ends_with("/login") || p.ends_with("/token") || p.contains("/auth/")
+}
+/// Why it stopped, in operator terms.
+pub fn failed_reason(e: &PanelError, ops: &[panels::http::OpRecord]) -> &'static str {
+    match e {
+        PanelError::BadCredentials | PanelError::SessionExpired => "auth",
+        PanelError::Forbidden(_) => "permission",
+        PanelError::Timeout => "timeout",
+        PanelError::Throttled => "rate_limited",
+        PanelError::Certificate(_) => "certificate",
+        _ if ops.last().and_then(|o| o.status) == Some(404) => "path",
+        PanelError::Unsupported(_) | PanelError::SchemaDrift(_) | PanelError::Redirect => "path",
+        _ => "transport",
+    }
+}
+
 fn failure(status: StatusCode, e: &PanelError, ops: &[panels::http::OpRecord]) -> Response {
     (
         status,
@@ -72,6 +121,8 @@ fn failure(status: StatusCode, e: &PanelError, ops: &[panels::http::OpRecord]) -
             "ok": false,
             "error": {
                 "kind": e.kind(),
+                "stage": failed_stage(e, ops),
+                "reason": failed_reason(e, ops),
                 "message": crate::redact::redact(&e.to_string()),
                 "action": e.action(),
             },
@@ -188,21 +239,20 @@ pub async fn create(
     let latency = out.latency_ms;
     let r = st
         .with_db(move |db| {
-            let id = panels::add(
-                db,
-                &key,
-                &np,
-                &origin,
-                version.as_deref(),
-                UnixMillis::now(),
-            )?;
             let first = panels::ReadOutcome {
                 result: Ok(snap),
                 ops,
                 latency_ms: latency,
             };
-            panels::record(db.connection(), id, UnixMillis::now(), &first)?;
-            Ok::<_, panels::StoreError>(id)
+            panels::add_with_first(
+                db,
+                &key,
+                &np,
+                &origin,
+                version.as_deref(),
+                &first,
+                UnixMillis::now(),
+            )
         })
         .await;
     match r {
@@ -216,7 +266,15 @@ pub async fn create(
             Json(json!({ "error": "duplicate", "message": format!("a panel named {n:?} already exists") })),
         )
             .into_response(),
-        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+        Some(Err(e)) => {
+            tracing::warn!(kind = "panel_store", "saving a verified panel failed: {}", crate::redact::redact(&e.to_string()));
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "persistence", "message": "The panel answered, but IVM could not save it. Nothing was stored; check free disk space and try again." })),
+            )
+                .into_response()
+        }
+        None => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
 }
 
@@ -263,6 +321,13 @@ pub(crate) fn summaries(
             };
             json!({ "kind": r.error_kind, "message": r.detail, "action": action, "at": r.ts_ms })
         });
+        // A reading that answered but could not be saved outranks the older
+        // stored error: the shown data is the last saved good reading.
+        let last_error = match panels::persist_error(p.id) {
+            Some((at, m)) => Some(json!({ "kind": "persistence", "message": m,
+                "action": "IVM could not save the newest reading. Check free disk space; the last saved data is shown.", "at": at })),
+            None => last_error,
+        };
         let avail: Option<f64> = conn.query_row(
             "SELECT AVG(ok) * 100.0 FROM panel_reads WHERE panel_id = ?1 AND ts_ms >= ?2",
             rusqlite::params![p.id, now - 86_400_000],
@@ -383,8 +448,16 @@ pub async fn normalize(
     let valid = panels::http::Origin::parse(&url)
         .err()
         .map(|e| e.to_string());
-    Json(json!({ "url": url, "changed": !notes.is_empty(), "notes": notes, "error": valid }))
-        .into_response()
+    let suggest = panels::suggest_base(kind, &url);
+    Json(json!({
+        "url": url,
+        "changed": !notes.is_empty(),
+        "notes": notes,
+        "error": valid,
+        "suggested": suggest.as_ref().map(|s| &s.0),
+        "suggest_note": suggest.as_ref().map(|s| s.1),
+    }))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -393,19 +466,74 @@ pub struct HistoryQ {
     range: Option<i64>,
 }
 
-/// Downsample to at most `n` points, keeping the last.
-fn thin<T: Clone>(v: &[T], n: usize) -> Vec<T> {
-    if v.len() <= n {
+/// Per-pair throughput (Mbit/s) from cumulative byte counters, computed at
+/// full resolution so thinning cannot hide a counter reset or a peak. A pair
+/// whose newer counter is lower is a reset: no rate, and the point says so.
+pub(crate) fn add_rates(v: &mut [serde_json::Value]) {
+    let mut prev: Option<(i64, Option<u64>, Option<u64>)> = None;
+    for p in v.iter_mut() {
+        let t = p["t"].as_i64().unwrap_or(0);
+        let up = p["up"].as_u64();
+        let down = p["down"].as_u64();
+        let mut reset = false;
+        let rate = |a: Option<u64>, b: Option<u64>, dt: f64, reset: &mut bool| match (a, b) {
+            (Some(a), Some(b)) if b < a => {
+                *reset = true;
+                None
+            }
+            (Some(a), Some(b)) if dt > 0.0 => Some((b - a) as f64 / dt * 8.0 / 1e6),
+            _ => None,
+        };
+        let (du, dd) = match prev {
+            Some((pt, pu, pd)) => {
+                let dt = (t - pt) as f64 / 1000.0;
+                (rate(pu, up, dt, &mut reset), rate(pd, down, dt, &mut reset))
+            }
+            None => (None, None),
+        };
+        p["up_mbps"] = json!(du);
+        p["down_mbps"] = json!(dd);
+        p["reset"] = json!(reset);
+        // A failed read keeps the previous counters, so the next pair spans
+        // the gap honestly instead of starting over.
+        if up.is_some() || down.is_some() {
+            prev = Some((t, up, down));
+        }
+    }
+}
+
+/// Reduce to at most `n` points by time buckets. Gauges come from the last
+/// point of each bucket; rates keep the bucket's peak; a reset or a failed
+/// read anywhere in the bucket stays visible.
+pub(crate) fn thin_series(v: &[serde_json::Value], n: usize) -> Vec<serde_json::Value> {
+    if v.len() <= n || n == 0 {
         return v.to_vec();
     }
     let step = v.len() as f64 / n as f64;
-    let mut out: Vec<T> = (0..n)
-        .map(|i| v[(i as f64 * step) as usize].clone())
-        .collect();
-    if let Some(l) = v.last() {
-        *out.last_mut().expect("n > 0") = l.clone();
-    }
-    out
+    (0..n)
+        .map(|i| {
+            let a = (i as f64 * step) as usize;
+            let b = if i + 1 == n {
+                v.len()
+            } else {
+                (((i + 1) as f64 * step) as usize).max(a + 1)
+            };
+            let bucket = &v[a..b];
+            let mut out = bucket[bucket.len() - 1].clone();
+            for k in ["up_mbps", "down_mbps"] {
+                let peak = bucket
+                    .iter()
+                    .filter_map(|p| p[k].as_f64())
+                    .fold(None, |m: Option<f64>, x| Some(m.map_or(x, |m| m.max(x))));
+                out[k] = json!(peak);
+            }
+            out["reset"] = json!(bucket.iter().any(|p| p["reset"] == json!(true)));
+            if bucket.iter().any(|p| p["ok"] == json!(false)) {
+                out["gap"] = json!(true);
+            }
+            out
+        })
+        .collect()
 }
 
 /// Panel detail: series from stored reads and per-node history.
@@ -432,7 +560,7 @@ pub async fn history(
     let Some(Ok((Some(p), pts, day))) = r else {
         return err(StatusCode::NOT_FOUND, "not_found");
     };
-    let series: Vec<serde_json::Value> = pts
+    let mut series: Vec<serde_json::Value> = pts
         .iter()
         .map(|h| {
             let s = h.snapshot.as_ref();
@@ -463,11 +591,12 @@ pub async fn history(
         .rev()
         .find(|h| h.ok)
         .and_then(|h| h.snapshot.clone());
+    add_rates(&mut series);
     Json(json!({
         "panel": p,
         "kind_label": p.kind.label(),
         "range": range_s,
-        "series": thin(&series, 360),
+        "series": thin_series(&series, 360),
         "reads": pts.len(),
         "availability_24h": avail_24h,
         "latest": latest,
@@ -519,6 +648,7 @@ pub async fn nodes(
                         "down_bps": n.down_bps,
                         "up_bps": n.up_bps,
                         "cpu_pct": n.cpu_pct,
+                        "location": panels::node_location(c, id, n)?,
                         "observed_ms": ts,
                         "trend": nodehist::trend(&s, from, now + 1, 48),
                         "availability_24h": stats.availability_pct,
@@ -584,7 +714,11 @@ pub async fn node_history(
             let reads = nodehist::panel_failures(c, id, from, to)?;
             let info = panels::last_good(c, id)?
                 .and_then(|(_, snap)| snap.node_list.into_iter().find(|n| n.id == node));
-            Ok::<_, rusqlite::Error>(Some((p, s, reads, info, node)))
+            let loc = match &info {
+                Some(n) => Some(panels::node_location(c, id, n)?),
+                None => None,
+            };
+            Ok::<_, rusqlite::Error>(Some((p, s, reads, info.map(|n| (n, loc)), node)))
         })
         .await;
     let (p, s, reads, info, node) = match r {
@@ -605,9 +739,9 @@ pub async fn node_history(
         .map(|x| json!({ "ts": x.ts, "state": x.state, "down_bps": x.down, "up_bps": x.up }));
     Json(json!({
         "panel": { "id": p.id, "name": p.name, "kind_label": p.kind.label() },
-        "node": info.map(|n| json!({ "id": n.id, "name": n.name, "state": n.state, "message": n.message,
+        "node": info.map(|(n, loc)| json!({ "id": n.id, "name": n.name, "state": n.state, "message": n.message,
             "core_version": n.core_version, "node_version": n.node_version, "cpu_pct": n.cpu_pct,
-            "mem_used": n.mem_used, "mem_total": n.mem_total, "uptime_s": n.uptime_s }))
+            "mem_used": n.mem_used, "mem_total": n.mem_total, "uptime_s": n.uptime_s, "location": loc }))
             .unwrap_or_else(|| json!({ "id": node, "name": node, "state": "unknown" })),
         "from": from,
         "to": to,
@@ -624,4 +758,175 @@ pub async fn node_history(
         },
     }))
     .into_response()
+}
+
+#[cfg(test)]
+mod series_tests {
+    use super::*;
+
+    #[test]
+    fn rates_are_computed_before_thinning_and_keep_resets_gaps_and_peaks() {
+        // 1000 reads, 60 s apart, 1 MB/min download; one hidden counter reset
+        // at 500, one failed read at 700 and one 50x burst at 801.
+        let mut down: u64 = 0;
+        let mut v: Vec<serde_json::Value> = (0..1000)
+            .map(|i| {
+                let ok = i != 700;
+                if i == 500 {
+                    down = 10;
+                } else if i == 801 {
+                    down += 50_000_000;
+                } else {
+                    down += 1_000_000;
+                }
+                json!({ "t": i64::from(i) * 60_000, "ok": ok, "up": ok.then_some(0u64),
+                        "down": ok.then_some(down) })
+            })
+            .collect();
+        add_rates(&mut v);
+        let steady = 1_000_000.0 * 8.0 / 1e6 / 60.0;
+        assert!((v[10]["down_mbps"].as_f64().unwrap() - steady).abs() < 1e-9);
+        assert_eq!(v[500]["reset"], json!(true));
+        assert!(
+            v[500]["down_mbps"].is_null(),
+            "no negative or fake rate at a reset"
+        );
+        assert!(v[700]["down_mbps"].is_null());
+        // After the failed read the next pair spans both minutes honestly.
+        let after_gap = v[701]["down_mbps"].as_f64().unwrap();
+        assert!((after_gap - steady).abs() < 1e-9, "{after_gap}");
+        let t = thin_series(&v, 360);
+        assert_eq!(t.len(), 360);
+        assert_eq!(t.last().unwrap()["t"], v[999]["t"]);
+        assert_eq!(t.iter().filter(|p| p["reset"] == json!(true)).count(), 1);
+        assert_eq!(t.iter().filter(|p| p["gap"] == json!(true)).count(), 1);
+        let peak = t
+            .iter()
+            .filter_map(|p| p["down_mbps"].as_f64())
+            .fold(0.0, f64::max);
+        assert!(
+            (peak - 50.0 * steady).abs() < 1e-9,
+            "the burst survives thinning: {peak}"
+        );
+        // No thinned rate is ever negative.
+        assert!(
+            t.iter()
+                .filter_map(|p| p["down_mbps"].as_f64())
+                .all(|r| r >= 0.0)
+        );
+    }
+}
+
+#[derive(Deserialize)]
+pub struct LocationBody {
+    /// ISO 3166 alpha-2 code, or null for automatic (node IP).
+    country: Option<String>,
+    /// Absent: keep. Null or "": clear. Otherwise the node's IP or host name,
+    /// used only when the panel does not report one. Never contacted.
+    #[serde(default, deserialize_with = "present")]
+    address: Option<Option<String>>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Ok(Some(Option::deserialize(d)?))
+}
+
+/// Set or clear the operator's country for one node. Local only: nothing is
+/// sent to the panel or the node.
+pub async fn set_location(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path((id, node)): Path<(i64, String)>,
+    Json(b): Json<LocationBody>,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    let cc = match b
+        .country
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+    {
+        None => None,
+        Some(c) if c.len() == 2 && c.chars().all(|x| x.is_ascii_alphabetic()) => {
+            Some(c.to_ascii_uppercase())
+        }
+        Some(_) => return err(StatusCode::BAD_REQUEST, "invalid_country"),
+    };
+    if node.is_empty() || node.len() > 200 {
+        return err(StatusCode::BAD_REQUEST, "invalid_node");
+    }
+    let address = match b.address {
+        None => None,
+        Some(a) => match a.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+            None => Some(None),
+            Some(a)
+                if a.len() <= 255
+                    && (crate::geoip::literal_ip(a).is_some()
+                        || crate::geoip::host_name(a).is_some()) =>
+            {
+                Some(Some(a.to_string()))
+            }
+            Some(_) => return err(StatusCode::BAD_REQUEST, "invalid_address"),
+        },
+    };
+    let r = st
+        .with_db(move |db| {
+            let c = db.connection();
+            if !panels::list(c)?.iter().any(|p| p.id == id) {
+                return Ok(false);
+            }
+            panels::set_node_location(
+                c,
+                id,
+                &node,
+                cc.as_deref(),
+                address.as_ref().map(|a| a.as_deref()),
+                UnixMillis::now(),
+            )?;
+            Ok::<_, rusqlite::Error>(true)
+        })
+        .await;
+    match r {
+        Some(Ok(true)) => Json(json!({ "ok": true })).into_response(),
+        Some(Ok(false)) => err(StatusCode::NOT_FOUND, "not_found"),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+/// "Sync now": the collector reads this panel within a few seconds, with the
+/// same read-only requests as a scheduled read. At most once per 30 s.
+pub async fn sync_now(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    let r = st
+        .with_db(move |db| {
+            Ok::<_, rusqlite::Error>(
+                panels::list(db.connection())?
+                    .into_iter()
+                    .find(|p| p.id == id)
+                    .map(|p| p.enabled),
+            )
+        })
+        .await;
+    match r {
+        Some(Ok(Some(true))) => match panels::request_sync(id, UnixMillis::now()) {
+            Ok(()) => (StatusCode::ACCEPTED, Json(json!({ "ok": true }))).into_response(),
+            Err(wait) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({ "error": "rate_limited", "retry_after_ms": wait,
+                    "message": format!("Synced moments ago. Try again in {} s.", (wait + 999) / 1000) })),
+            )
+                .into_response(),
+        },
+        Some(Ok(Some(false))) => err(StatusCode::CONFLICT, "paused"),
+        Some(Ok(None)) => err(StatusCode::NOT_FOUND, "not_found"),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
 }

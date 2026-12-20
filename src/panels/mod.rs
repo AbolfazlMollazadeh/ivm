@@ -130,11 +130,31 @@ pub enum PanelKind {
     SUi,
     #[serde(rename = "h-ui")]
     HUi,
+    #[serde(rename = "vpn-ui")]
+    VpnUi,
 }
 
-/// Every kind, in the order offered to operators.
+/// Kinds offered for new connections, in display order. Legacy X-UI 0.3.x
+/// is not offered any more; panels already stored with it keep working.
 pub const KINDS: &[PanelKind] = &[
     PanelKind::ThreeXui,
+    PanelKind::VpnUi,
+    PanelKind::AlirezaXui,
+    PanelKind::Marzban,
+    PanelKind::Rebecca,
+    PanelKind::Pasarguard,
+    PanelKind::Marzneshin,
+    PanelKind::Remnawave,
+    PanelKind::Hiddify,
+    PanelKind::SUi,
+    PanelKind::HUi,
+    PanelKind::Generic,
+];
+
+/// Every kind a stored panel may carry.
+pub const ALL_KINDS: &[PanelKind] = &[
+    PanelKind::ThreeXui,
+    PanelKind::VpnUi,
     PanelKind::XuiLegacy,
     PanelKind::AlirezaXui,
     PanelKind::Marzban,
@@ -163,9 +183,14 @@ impl PanelKind {
             Self::Hiddify => "hiddify",
             Self::SUi => "s-ui",
             Self::HUi => "h-ui",
+            Self::VpnUi => "vpn-ui",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
+        ALL_KINDS.iter().copied().find(|k| k.as_str() == s)
+    }
+    /// Only kinds that may be chosen for a new connection.
+    pub fn parse_new(s: &str) -> Option<Self> {
         KINDS.iter().copied().find(|k| k.as_str() == s)
     }
     pub fn label(self) -> &'static str {
@@ -182,11 +207,12 @@ impl PanelKind {
             Self::Hiddify => "Hiddify Manager",
             Self::SUi => "S-UI (alireza0/s-ui)",
             Self::HUi => "H-UI (jonssonyan/h-ui)",
+            Self::VpnUi => "VPN-UI (Sir-MmD/vpn-ui, 3X-UI based)",
         }
     }
     pub fn allowed(self) -> &'static [http::Allowed] {
         match self {
-            Self::ThreeXui => xui::ALLOWED,
+            Self::ThreeXui | Self::VpnUi => xui::ALLOWED,
             Self::Marzban => marzban::ALLOWED,
             Self::Generic => &[],
             Self::AlirezaXui => xui::ALLOWED_ALIREZA,
@@ -205,7 +231,7 @@ impl PanelKind {
             Self::ThreeXui => &[AuthMode::Password, AuthMode::Token],
             Self::Marzban => &[AuthMode::Password, AuthMode::Token],
             Self::Generic => &[AuthMode::Token],
-            Self::AlirezaXui | Self::XuiLegacy => &[AuthMode::Password],
+            Self::AlirezaXui | Self::XuiLegacy | Self::VpnUi => &[AuthMode::Password],
             Self::Rebecca | Self::Pasarguard | Self::Marzneshin | Self::HUi => {
                 &[AuthMode::Password, AuthMode::Token]
             }
@@ -222,19 +248,19 @@ impl PanelKind {
     }
 }
 
-pub const CATALOG: [CatalogEntry; 13] = [
+pub const CATALOG: [CatalogEntry; 14] = [
     CatalogEntry {
         id: "T01",
         name: "X-UI",
         kind: Some(PanelKind::XuiLegacy),
-        evidence: "Adapter for vaxilu/x-ui 0.3.x from the tagged 0.3.2 source: form login, POST xui/inbound/list, POST server/status. 0.3.x has no client accounts, so user counts stay unavailable. The 1.x rewrite (tags 1.0.0/1.0.1, December 2026) uses a different /api contract and is NOT covered. Controlled tests only.",
+        evidence: "Kept for panels already connected; not offered for new connections. Adapter for vaxilu/x-ui 0.3.x from the tagged 0.3.2 source: form login, POST xui/inbound/list, POST server/status. 0.3.x has no client accounts, so user counts stay unavailable. The 1.x rewrite (tags 1.0.0/1.0.1, December 2026) uses a different /api contract and is NOT covered. Controlled tests only.",
         next_action: "Confirm the installed line; a 1.x adapter needs a stable upstream API first.",
     },
     CatalogEntry {
         id: "T02",
         name: "3X-UI",
         kind: Some(PanelKind::ThreeXui),
-        evidence: "Adapter from documented contracts: 2.x session login + /panel/api/inbounds/list, onlines; v3 scoped Bearer token + /panel/api/server/status (docs.sanaei.dev). Fixture and controlled integration tests. No authorized live read.",
+        evidence: "Adapter from documented contracts: 2.x session login + /panel/api/inbounds/list, onlines; v3 scoped Bearer token + /panel/api/server/status (docs.sanaei.dev). Route check against main (internal/web/controller, 2026-12-20): v3 sign-in needs the public csrf-token first (sent as X-CSRF-Token) and the online list moved to POST panel/api/clients/onlines; both handled, older releases unchanged. Fixture and controlled integration tests. No authorized live read.",
         next_action: "Authorized read-only account on an owner panel for a live read per release line.",
     },
     CatalogEntry {
@@ -313,6 +339,13 @@ pub const CATALOG: [CatalogEntry; 13] = [
         kind: Some(PanelKind::Generic),
         evidence: "Implemented: reviewed declarative mapping (GET-only paths on the configured origin, JSON Pointer fields, type and size checks, token as bearer or named header). Controlled tests only.",
         next_action: "Write and review a mapping for the target panel, then run Test & Connect.",
+    },
+    CatalogEntry {
+        id: "T14",
+        name: "VPN-UI",
+        kind: Some(PanelKind::VpnUi),
+        evidence: "Upstream identified as Sir-MmD/vpn-ui (\"an enhanced version of 3X-UI 2.9.3\"), read from its source on 2026-12-20: form login (username, password, twoFactorCode), GET panel/api/inbounds/list, POST panel/api/inbounds/onlines, GET panel/api/server/status; the API answers 404 without a session. Session cookie only, so password sign-in only. Uses the 3X-UI adapter. Other projects named VPN UI (for example an OpenVPN panel) are not covered. Controlled tests only.",
+        next_action: "Authorized read-only account on an owner VPN-UI panel for a live read.",
     },
 ];
 
@@ -448,6 +481,139 @@ pub struct NodeInfo {
     pub down_bps: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uptime_s: Option<u64>,
+    /// ISO country code the panel itself reports for the node (Remnawave).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+}
+
+/// Where a node is, and how IVM knows: the operator's override, the country
+/// the panel itself reports, or offline GeoIP of the node's own literal IP.
+/// The panel's address is never used in place of a node's.
+pub fn node_location(
+    conn: &Connection,
+    panel: i64,
+    n: &NodeInfo,
+) -> Result<serde_json::Value, rusqlite::Error> {
+    let row: Option<(Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT country, address FROM node_locations WHERE panel_id = ?1 AND node_id = ?2",
+            params![panel, n.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let (manual, op_address) = row.unwrap_or_default();
+    // The panel's own report wins; the operator's address fills the gap.
+    let (address, address_source) = match (&n.address, &op_address) {
+        (Some(a), _) => (Some(a.clone()), "panel"),
+        (None, Some(a)) => (Some(a.clone()), "operator"),
+        _ => (None, "none"),
+    };
+    let literal = address.as_deref().and_then(crate::geoip::literal_ip);
+    let host = address.as_deref().and_then(crate::geoip::host_name);
+    let lookup = match (&literal, &host) {
+        (None, Some(h)) => Some(crate::geoip::lookup_host(h)),
+        _ => None,
+    };
+    let ip = literal.or(match lookup {
+        Some(crate::geoip::HostLookup::Resolved(a)) => Some(a),
+        _ => None,
+    });
+    let geo = ip.and_then(crate::geoip::country);
+    let (country, source) = match (&manual, &n.country, &geo) {
+        (Some(c), _, _) => (Some(c.clone()), "manual"),
+        (None, Some(c), _) => (Some(c.clone()), "panel"),
+        (None, None, Some(c)) => (Some(c.clone()), "geoip"),
+        _ => (None, "unknown"),
+    };
+    let ip_note = match (address.as_deref(), literal, &lookup) {
+        (None, _, _) => "not reported by the panel",
+        (Some(_), None, None) => "not a valid IP address or public host name",
+        (Some(_), None, Some(crate::geoip::HostLookup::Disabled)) => {
+            "host name; resolution is turned off in Settings"
+        }
+        (Some(_), None, Some(crate::geoip::HostLookup::Pending)) => "host name; resolving",
+        (Some(_), None, Some(crate::geoip::HostLookup::Failed(why))) => why,
+        (Some(_), _, _) if ip.is_some_and(|a| !crate::geoip::is_public(a)) => {
+            "private or reserved address"
+        }
+        (Some(_), _, _) if geo.is_none() => "no country in the offline table",
+        _ => "",
+    };
+    Ok(serde_json::json!({
+        "country": country,
+        "source": source,
+        "ip": ip.map(|a| a.to_string()),
+        "address": address,
+        "address_source": address_source,
+        "operator_address": op_address,
+        "resolved_from": if literal.is_none() { host } else { None },
+        "geoip": geo,
+        "panel_country": n.country,
+        "manual": manual,
+        "ip_note": ip_note,
+    }))
+}
+
+/// Set or clear (`None`) the operator's country and address for a node.
+/// `address` is `None` to keep the stored one, `Some(None)` to clear it.
+pub fn set_node_location(
+    conn: &Connection,
+    panel: i64,
+    node: &str,
+    country: Option<&str>,
+    address: Option<Option<&str>>,
+    now: UnixMillis,
+) -> Result<(), rusqlite::Error> {
+    let keep: Option<String> = conn
+        .query_row(
+            "SELECT address FROM node_locations WHERE panel_id = ?1 AND node_id = ?2",
+            params![panel, node],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    let address = match address {
+        None => keep,
+        Some(a) => a.map(str::to_string),
+    };
+    if country.is_none() && address.is_none() {
+        conn.execute(
+            "DELETE FROM node_locations WHERE panel_id = ?1 AND node_id = ?2",
+            params![panel, node],
+        )?;
+    } else {
+        conn.execute(
+            "INSERT INTO node_locations(panel_id, node_id, country, address, updated_ms) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(panel_id, node_id) DO UPDATE SET country = excluded.country, address = excluded.address, updated_ms = excluded.updated_ms",
+            params![panel, node, country, address, now.0],
+        )?;
+    }
+    Ok(())
+}
+
+/// Nodes counted as connected: exactly those whose state is `online`, so the
+/// summary total always agrees with the per-node list.
+pub fn online_count(nodes: &[NodeInfo]) -> u64 {
+    nodes.iter().filter(|n| n.state == "online").count() as u64
+}
+
+/// A stable node identifier when the panel gives no numeric id: the name, or
+/// the address, never the position in a list that can be reordered.
+pub(crate) fn stable_node_id(
+    id: Option<i64>,
+    name: Option<&str>,
+    address: Option<&str>,
+) -> Option<String> {
+    id.map(|v| v.to_string())
+        .or_else(|| {
+            name.filter(|n| !n.trim().is_empty())
+                .map(|n| format!("name:{}", n.trim()))
+        })
+        .or_else(|| {
+            address
+                .filter(|a| !a.trim().is_empty())
+                .map(|a| format!("addr:{}", a.trim()))
+        })
 }
 
 /// Map an upstream node status word to IVM's states.
@@ -542,6 +708,12 @@ pub async fn read(
     let mut result = Err(PanelError::SessionExpired);
     for attempt in 0..2 {
         let fresh = session.cookie.is_none() && session.bearer.is_none();
+        if fresh {
+            // Never replay an expired session's cookie or token into a new sign-in.
+            client.cookie = None;
+            client.bearer = None;
+            client.api_header = None;
+        }
         if fresh && let Err(e) = login(kind, &mut client, creds, session).await {
             result = Err(e);
             break;
@@ -554,7 +726,7 @@ pub async fn read(
             client.api_header = client.bearer.take().map(|t| (name.to_string(), t));
         }
         result = match (kind, spec) {
-            (PanelKind::ThreeXui, _) => xui::collect(&mut client).await,
+            (PanelKind::ThreeXui | PanelKind::VpnUi, _) => xui::collect(&mut client).await,
             (PanelKind::Marzban, _) => marzban::collect(&mut client).await,
             (PanelKind::Generic, Some(s)) => generic::collect(&mut client, s).await,
             (PanelKind::AlirezaXui, _) => {
@@ -600,7 +772,7 @@ async fn login(
             Ok(())
         }
         (
-            PanelKind::ThreeXui | PanelKind::AlirezaXui | PanelKind::XuiLegacy,
+            PanelKind::ThreeXui | PanelKind::AlirezaXui | PanelKind::XuiLegacy | PanelKind::VpnUi,
             Credentials::Password { username, password },
         ) => {
             session.cookie = Some(xui::login(client, username, password).await?);
@@ -637,6 +809,22 @@ async fn login(
 }
 
 /// Parse a JSON body, mapping malformed or unexpected shapes to schema drift.
+/// Parse an optional sub-read: malformed data marks that metric unavailable
+/// (the snapshot is then partial) instead of discarding the primary data.
+pub(crate) fn opt_json<T: serde::de::DeserializeOwned>(
+    body: &[u8],
+    what: &str,
+    unavailable: &mut Vec<String>,
+) -> Option<T> {
+    match json(body, what) {
+        Ok(v) => Some(v),
+        Err(e) => {
+            unavailable.push(format!("{what}: partial, {e}"));
+            None
+        }
+    }
+}
+
 pub(crate) fn json<T: serde::de::DeserializeOwned>(
     body: &[u8],
     what: &str,
@@ -749,8 +937,35 @@ pub enum StoreError {
 }
 
 /// Store a verified connection. Credentials are sealed before the row is
-/// written; the secret and the row are written in one transaction scope.
+/// written; the secret and the row commit together.
 pub fn add(
+    db: &mut Db,
+    key: &MasterKey,
+    p: &NewPanel,
+    origin: &http::Origin,
+    version: Option<&str>,
+    now: UnixMillis,
+) -> Result<i64, StoreError> {
+    atomic(db, |db| insert_panel(db, key, p, origin, version, now))
+}
+
+/// Run `f` inside a savepoint: everything it writes commits, or none of it.
+fn atomic<T>(
+    db: &mut Db,
+    f: impl FnOnce(&mut Db) -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
+    db.connection().execute_batch("SAVEPOINT panel_store")?;
+    let r = f(db);
+    let end = if r.is_ok() {
+        "RELEASE panel_store"
+    } else {
+        "ROLLBACK TO panel_store; RELEASE panel_store"
+    };
+    db.connection().execute_batch(end)?;
+    r
+}
+
+fn insert_panel(
     db: &mut Db,
     key: &MasterKey,
     p: &NewPanel,
@@ -853,6 +1068,24 @@ pub fn list(conn: &Connection) -> Result<Vec<Panel>, rusqlite::Error> {
     Ok(out)
 }
 
+/// Store a verified connection together with its first reading: the sealed
+/// secret, the panel row and the initial sample commit together or not at all.
+pub fn add_with_first(
+    db: &mut Db,
+    key: &MasterKey,
+    p: &NewPanel,
+    origin: &http::Origin,
+    version: Option<&str>,
+    first: &ReadOutcome,
+    now: UnixMillis,
+) -> Result<i64, StoreError> {
+    atomic(db, |db| {
+        let id = insert_panel(db, key, p, origin, version, now)?;
+        record(db.connection(), id, now, first)?;
+        Ok(id)
+    })
+}
+
 /// Remove the local connection and its sealed credentials. Nothing is sent
 /// to the panel.
 pub fn remove(db: &mut Db, id: i64) -> Result<bool, rusqlite::Error> {
@@ -865,6 +1098,7 @@ pub fn remove(db: &mut Db, id: i64) -> Result<bool, rusqlite::Error> {
     let Some(secret) = secret else {
         return Ok(false);
     };
+    tx.execute("DELETE FROM node_locations WHERE panel_id = ?1", [id])?;
     tx.execute("DELETE FROM panels WHERE id = ?1", [id])?;
     tx.execute("DELETE FROM secrets WHERE id = ?1", [secret])?;
     tx.commit()?;
@@ -971,11 +1205,14 @@ pub fn recent_reads(
 }
 
 /// Correct an address copied from the browser into the API base the
-/// adapter expects. Only the fragment, query and a trailing web-interface
-/// route are removed: the scheme, host, port and any proxy prefix stay, so
-/// credentials can never be sent to a different origin. Returns the address
-/// to use and the corrections made, for the operator to see.
-pub fn normalize_url(kind: PanelKind, url: &str) -> (String, Vec<&'static str>) {
+/// adapter expects. Only the fragment and query are removed: the scheme,
+/// host, port and the whole path stay, so credentials are never sent to a
+/// different origin or path. See `suggest_base` for web-interface pages.
+pub fn normalize_url(_kind: PanelKind, url: &str) -> (String, Vec<&'static str>) {
+    // Only changes that never alter which server path is addressed are made
+    // automatically: the browser route after `#` and the query string are
+    // never part of the API base. A path (even `/panel` or `/dashboard`) is
+    // kept as typed: it can be a legitimate web base path or proxy prefix.
     let mut out = url.trim().to_string();
     let mut notes = Vec::new();
     if let Some(i) = out.find('#') {
@@ -986,50 +1223,43 @@ pub fn normalize_url(kind: PanelKind, url: &str) -> (String, Vec<&'static str>) 
         out.truncate(i);
         notes.push("removed the query string");
     }
-    let Some(rest) = out.strip_prefix("https://") else {
-        return (out, notes);
-    };
-    let Some(slash) = rest.find('/') else {
-        return (out, notes);
-    };
-    let (authority, path) = (rest[..slash].to_string(), rest[slash..].to_string());
-    let trimmed = path.trim_end_matches('/');
-    let ui_routes: &[&str] = match kind {
-        PanelKind::Pasarguard | PanelKind::Marzban | PanelKind::Marzneshin | PanelKind::Rebecca => {
-            &["/dashboard"]
-        }
-        PanelKind::ThreeXui | PanelKind::AlirezaXui | PanelKind::XuiLegacy => &["/panel", "/xui"],
-        _ => &[],
-    };
-    let mut new_path = path.clone();
-    for r in ui_routes {
-        // The route segment and anything below it (e.g. /panel/inbounds).
-        if let Some(i) = find_segment(trimmed, r) {
-            new_path = format!("{}/", &trimmed[..i]);
-            notes.push(if *r == "/dashboard" {
-                "removed /dashboard/ (the web interface, not the API)"
-            } else {
-                "removed the web-interface page from the address"
-            });
-            break;
-        }
-    }
-    (format!("https://{authority}{new_path}"), notes)
+    (out, notes)
 }
 
-/// Byte index of the last occurrence of the whole path segment `seg`.
-fn find_segment(path: &str, seg: &str) -> Option<usize> {
-    let mut found = None;
-    let mut from = 0;
-    while let Some(i) = path[from..].find(seg) {
-        let at = from + i;
-        let end = at + seg.len();
-        if end == path.len() || path.as_bytes()[end] == b'/' {
-            found = Some(at);
+/// A suggested API base when the address ends with a known web-interface
+/// page of this panel type (only a trailing suffix; everything before it,
+/// such as a custom base path or proxy prefix, is kept). The caller must ask
+/// before using it: `/panel/` can also be an operator's own base path.
+pub fn suggest_base(kind: PanelKind, url: &str) -> Option<(String, &'static str)> {
+    let rest = url.strip_prefix("https://")?;
+    let slash = rest.find('/')?;
+    let (authority, path) = (&rest[..slash], rest[slash..].trim_end_matches('/'));
+    let suffixes: &[&str] = match kind {
+        PanelKind::Pasarguard | PanelKind::Marzban | PanelKind::Marzneshin | PanelKind::Rebecca => {
+            &["/dashboard", "/dashboard/login"]
         }
-        from = at + 1;
-    }
-    found
+        PanelKind::ThreeXui | PanelKind::AlirezaXui | PanelKind::VpnUi => &[
+            "/panel",
+            "/panel/inbounds",
+            "/panel/settings",
+            "/panel/xray",
+            "/panel/clients",
+        ],
+        PanelKind::XuiLegacy => &["/xui", "/xui/inbounds", "/xui/setting"],
+        _ => &[],
+    };
+    let lower = path.to_ascii_lowercase();
+    let s = suffixes
+        .iter()
+        .filter(|s| lower.ends_with(*s))
+        .max_by_key(|s| s.len())?;
+    let base = &path[..path.len() - s.len()];
+    let note = if s.starts_with("/dashboard") {
+        "ends with /dashboard (the web interface); the API is usually one level up"
+    } else {
+        "ends with a web-interface page; the API base is usually the part before it"
+    };
+    Some((format!("https://{authority}{base}/"), note))
 }
 
 /// One stored read with its snapshot, for history views.
@@ -1183,6 +1413,56 @@ pub fn backoff(interval_s: u32, failures: u32) -> Duration {
     Duration::from_secs((base << failures.min(6)).min(3600).max(base))
 }
 
+static PERSIST: Mutex<Option<HashMap<i64, (i64, String)>>> = Mutex::new(None);
+/// Operator "Sync now" requests: panel id -> time requested (ms).
+static SYNC: Mutex<Option<HashMap<i64, i64>>> = Mutex::new(None);
+/// One manual read per panel per this many milliseconds, at most.
+pub const SYNC_MIN_GAP_MS: i64 = 30_000;
+static LAST_SYNC: Mutex<Option<HashMap<i64, i64>>> = Mutex::new(None);
+
+/// Ask the collector to read `panel` at its next dispatch (within seconds).
+/// Returns the milliseconds to wait when a manual read happened too
+/// recently; a panel is never read more often than this on request.
+pub fn request_sync(panel: i64, now: UnixMillis) -> Result<(), i64> {
+    let mut last = lock(&LAST_SYNC);
+    let last = last.get_or_insert_with(HashMap::new);
+    if let Some(t) = last.get(&panel)
+        && now.0 - t < SYNC_MIN_GAP_MS
+    {
+        return Err(SYNC_MIN_GAP_MS - (now.0 - t));
+    }
+    last.insert(panel, now.0);
+    lock(&SYNC)
+        .get_or_insert_with(HashMap::new)
+        .insert(panel, now.0);
+    Ok(())
+}
+
+fn take_sync(panel: i64) -> bool {
+    lock(&SYNC)
+        .as_mut()
+        .is_some_and(|m| m.remove(&panel).is_some())
+}
+
+fn note_persist(panel: i64, err: Option<String>) {
+    let mut m = lock(&PERSIST);
+    let m = m.get_or_insert_with(HashMap::new);
+    match err {
+        Some(e) => {
+            m.insert(panel, (UnixMillis::now().0, e));
+        }
+        None => {
+            m.remove(&panel);
+        }
+    }
+}
+
+/// The last failure to save a reading of `panel`, if the newest attempt failed:
+/// (time in ms, sanitized message).
+pub fn persist_error(panel: i64) -> Option<(i64, String)> {
+    lock(&PERSIST).as_ref().and_then(|m| m.get(&panel).cloned())
+}
+
 #[derive(Default)]
 struct PanelState {
     session: Session,
@@ -1235,12 +1515,16 @@ impl PanelRunner {
             let Ok(mut g) = st.clone().try_lock_owned() else {
                 continue;
             };
-            if g.running || g.next_due.is_some_and(|d| Instant::now() < d) {
+            if g.running {
+                continue;
+            }
+            let forced = take_sync(p.id);
+            if !forced && g.next_due.is_some_and(|d| Instant::now() < d) {
                 continue;
             }
             // First sight of this panel (start-up or just added): respect the
             // interval from its last stored read instead of reading at once.
-            if g.next_due.is_none() {
+            if !forced && g.next_due.is_none() {
                 let db = self.db.clone();
                 let id = p.id;
                 let last = tokio::task::spawn_blocking(move || {
@@ -1291,10 +1575,23 @@ impl PanelRunner {
                     }
                     let db = me.db.clone();
                     let id = p.id;
-                    let _ = tokio::task::spawn_blocking(move || {
+                    let saved = tokio::task::spawn_blocking(move || {
                         record(lock(&db).connection(), id, UnixMillis::now(), &o)
                     })
                     .await;
+                    // A reading that could not be saved is not a success: the
+                    // previous good data stays, the error is shown, and the
+                    // next attempt backs off like any failure.
+                    let saved = match saved {
+                        Ok(Ok(())) => Ok(()),
+                        Ok(Err(e)) => Err(crate::redact::redact(&e.to_string()).into_owned()),
+                        Err(_) => Err("the storage task stopped".to_string()),
+                    };
+                    let ok = ok && saved.is_ok();
+                    note_persist(id, saved.as_ref().err().cloned());
+                    if let Err(e) = &saved {
+                        tracing::warn!(panel = %p.name, "saving a panel reading failed: {e}");
+                    }
                     g.failures = if ok { 0 } else { g.failures + 1 };
                     let wait = if ok {
                         Duration::from_secs(u64::from(p.interval_s))

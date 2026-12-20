@@ -4,6 +4,7 @@
 //! Licensed under the GNU Affero General Public License v3.0 only.
 
 pub mod acme;
+pub mod agents;
 pub mod analysis;
 pub mod app;
 pub mod auth;
@@ -13,6 +14,7 @@ pub mod cli_i18n;
 pub mod config;
 pub mod console;
 pub mod domain;
+pub mod geoip;
 pub mod history;
 pub mod incidents;
 pub mod jobs;
@@ -20,6 +22,7 @@ pub mod linux;
 pub mod logging;
 pub mod menu;
 pub mod netdetect;
+pub mod node;
 pub mod ops;
 pub mod panels;
 pub mod pem;

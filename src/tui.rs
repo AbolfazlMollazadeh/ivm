@@ -7,7 +7,6 @@
 //! are only cleared on an interactive terminal (`IVM_NO_CLEAR` disables it).
 
 use std::io::{BufRead, IsTerminal, Write};
-use std::path::{Path, PathBuf};
 
 use crate::cli_i18n::{Lang, normalize_answer};
 use crate::console::palette;
@@ -490,88 +489,6 @@ pub fn pause(lang: Lang) {
     ));
 }
 
-// ------------------------------------------------------------------ language
-
-/// Where the menu language is kept: next to the configuration file.
-pub fn lang_file(config_path: &Path) -> PathBuf {
-    config_path.with_file_name("language")
-}
-
-pub fn parse_lang(s: &str) -> Option<Lang> {
-    match s.trim().to_ascii_lowercase().as_str() {
-        "en" | "english" | "1" => Some(Lang::En),
-        "fa" | "persian" | "farsi" | "2" => Some(Lang::Fa),
-        _ => None,
-    }
-}
-
-pub fn saved_lang(config_path: &Path) -> Option<Lang> {
-    std::fs::read_to_string(lang_file(config_path))
-        .ok()
-        .and_then(|s| parse_lang(&s))
-}
-
-pub fn save_lang(config_path: &Path, lang: Lang) -> std::io::Result<()> {
-    let f = lang_file(config_path);
-    let tmp = f.with_extension("tmp");
-    std::fs::write(
-        &tmp,
-        match lang {
-            Lang::En => "en\n",
-            Lang::Fa => "fa\n",
-        },
-    )?;
-    std::fs::rename(&tmp, &f)
-}
-
-/// Explicit `--lang` wins, then the saved choice; the question is asked
-/// only when neither exists, and the answer is saved.
-pub fn resolve_lang(config_path: &Path, explicit: Option<Lang>) -> Lang {
-    if let Some(l) = explicit {
-        return l;
-    }
-    if let Some(l) = saved_lang(config_path) {
-        return l;
-    }
-    if !interactive() {
-        return Lang::En;
-    }
-    let l = ask_lang();
-    let _ = save_lang(config_path, l);
-    l
-}
-
-pub fn ask_lang() -> Lang {
-    let p = palette();
-    out(&format!(
-        "\n{}{}",
-        line(&format!("  {}1){} English", p.gold, p.reset)),
-        line(&format!(
-            "  {}2){} {}",
-            p.gold,
-            p.reset,
-            rtl(Lang::Fa, "فارسی")
-        ))
-    ));
-    loop {
-        let Some(a) = read_line(&format!(
-            "\n\u{200E}  {}Language{} / {}: ",
-            p.bright,
-            p.reset,
-            rtl(Lang::Fa, "زبان")
-        )) else {
-            return Lang::En;
-        };
-        if a.is_empty() {
-            return Lang::En;
-        }
-        if let Some(l) = parse_lang(&a) {
-            return l;
-        }
-        out(&notice(Tone::Warn, "1 / 2"));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -628,18 +545,5 @@ mod tests {
         assert_eq!(parse_yes_no("بله"), Some(true));
         assert_eq!(parse_yes_no("n"), Some(false));
         assert_eq!(parse_yes_no("203.0.113.1"), None);
-    }
-
-    #[test]
-    fn language_is_saved_and_explicit_wins() {
-        let d = std::env::temp_dir().join(format!("ivm-lang-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let cfg = d.join("config.toml");
-        assert_eq!(saved_lang(&cfg), None);
-        save_lang(&cfg, Lang::Fa).unwrap();
-        assert_eq!(saved_lang(&cfg), Some(Lang::Fa));
-        assert_eq!(resolve_lang(&cfg, Some(Lang::En)), Lang::En);
-        assert_eq!(resolve_lang(&cfg, None), Lang::Fa);
-        std::fs::remove_dir_all(&d).unwrap();
     }
 }
