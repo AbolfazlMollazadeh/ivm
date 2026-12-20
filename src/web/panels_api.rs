@@ -865,3 +865,39 @@ pub async fn set_location(
         _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
 }
+
+/// "Sync now": the collector reads this panel within a few seconds, with the
+/// same read-only requests as a scheduled read. At most once per 30 s.
+pub async fn sync_now(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    let r = st
+        .with_db(move |db| {
+            Ok::<_, rusqlite::Error>(
+                panels::list(db.connection())?
+                    .into_iter()
+                    .find(|p| p.id == id)
+                    .map(|p| p.enabled),
+            )
+        })
+        .await;
+    match r {
+        Some(Ok(Some(true))) => match panels::request_sync(id, UnixMillis::now()) {
+            Ok(()) => (StatusCode::ACCEPTED, Json(json!({ "ok": true }))).into_response(),
+            Err(wait) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({ "error": "rate_limited", "retry_after_ms": wait,
+                    "message": format!("Synced moments ago. Try again in {} s.", (wait + 999) / 1000) })),
+            )
+                .into_response(),
+        },
+        Some(Ok(Some(false))) => err(StatusCode::CONFLICT, "paused"),
+        Some(Ok(None)) => err(StatusCode::NOT_FOUND, "not_found"),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}

@@ -1850,3 +1850,69 @@ async fn generic_mapping_with_no_usable_metric_is_rejected() {
     .await;
     assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
 }
+
+#[tokio::test]
+async fn sync_now_reads_at_once_and_is_rate_limited() {
+    let (_dir, db, key) = test_db();
+    let good = start(Flavor::Xui2, "/").await;
+    let np = NewPanel {
+        kind: PanelKind::ThreeXui,
+        name: "sync".into(),
+        url: good.url.clone(),
+        ca_pem: Some(good.ca_pem.clone()),
+        interval_s: 900,
+        creds: pw(),
+        spec: None,
+    };
+    let o = np.validate().unwrap();
+    let first = ReadOutcome {
+        result: Ok(Snapshot::default()),
+        ops: vec![],
+        latency_ms: 1.0,
+    };
+    let id = add_with_first(
+        &mut lock(&db),
+        &key,
+        &np,
+        &o,
+        None,
+        &first,
+        UnixMillis::now(),
+    )
+    .unwrap();
+    crate::settings::put(
+        lock(&db).connection(),
+        crate::subs::SETTING_ALLOW_PRIVATE,
+        &lo(),
+    )
+    .unwrap();
+    let reads = || -> i64 {
+        lock(&db)
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM panel_reads WHERE panel_id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let runner = PanelRunner::new(db.clone(), key, tokio_util::sync::CancellationToken::new());
+    runner.clone().dispatch().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        reads(),
+        1,
+        "a fresh read is not repeated before its interval"
+    );
+    request_sync(id, UnixMillis::now()).unwrap();
+    assert!(
+        request_sync(id, UnixMillis::now()).is_err(),
+        "a second request within 30 s is refused"
+    );
+    runner.clone().dispatch().await.unwrap();
+    let t0 = Instant::now();
+    while reads() < 2 {
+        assert!(t0.elapsed() < Duration::from_secs(10), "sync did not read");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}

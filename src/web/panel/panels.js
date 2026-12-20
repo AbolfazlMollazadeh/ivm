@@ -176,9 +176,15 @@ function nodesTab(pid,s){
     <div class="rows nrows">${shown.map(n=>nodeRow(n,pid)).join('')||'<p class="note">No node needs attention.</p>'}</div>
     <p class="note">State comes from the panel. Throughput is the panel's per-node rate.</p></section>`;
 }
+// "Show on Overview" makes this panel the Overview's source (stored in this
+// browser, same setting as the Overview's source picker).
+const pinned=id=>{try{return localStorage.getItem('ivm-ov-scope')===String(id)}catch{return false}};
+let syncMsg='';
 function settingsTab(x){
   const p=x.panel;
   return `<section class="card pad full"><h2>Connection settings</h2>${kv([['Type',esc(x.kind_label)],['Address',esc(p.address)],['Sign-in',p.auth==='token'?'API token':'User name and password'],['Refresh',`every ${Math.round(p.interval_s/60)} min`],p.private_ca&&['Certificate','private CA']])}
+  <div class="controls">${p.enabled?`<button class="secondary" data-pact="sync" data-id="${p.id}">Sync now</button>`:''}<button class="secondary" data-pact="pin" data-id="${p.id}" aria-pressed="${pinned(p.id)}">${pinned(p.id)?'Shown on Overview':'Show on Overview'}</button></div>
+  <p class="small" id="psync" role="status">${esc(syncMsg)}</p>
   <div class="controls"><button class="secondary" data-pact="${p.enabled?'disable':'enable'}" data-id="${p.id}">${p.enabled?'Pause reads':'Resume reads'}</button><button class="secondary danger" data-pact="remove" data-id="${p.id}">Remove connection</button></div>
   <p class="note">Removing the connection deletes it from IVM only. The panel is not changed.</p></section>`;
 }
@@ -599,6 +605,15 @@ document.addEventListener('click',async e=>{
   if(act==='nodepage')return go('node:'+b.dataset.id+':'+v);
   if(act==='tab'){tab=v;replaceHash();draw();return load()}
   if(act==='nfilter'){filter=v;draw();return}
+  if(act==='pin'){const id=b.dataset.id;try{localStorage.setItem('ivm-ov-scope',pinned(id)?'host':String(id))}catch{}draw();return}
+  if(act==='sync'){const id=b.dataset.id;syncMsg='Reading the panel…';draw();
+    try{const r=await api('POST',`api/v1/panels/${id}/sync`);
+      if(r.status===202){const before=data?.panels.find(p=>p.panel.id===+id)?.recent?.at(-1)?.ts_ms||0;
+        for(let i=0;i<20;i++){await new Promise(ok=>setTimeout(ok,1000));const q=await api('GET','api/v1/panels');if(q.status===200){data=q.body;const x=data.panels.find(p=>p.panel.id===+id),t=x?.recent?.at(-1)?.ts_ms||0;if(t>before){syncMsg=x.recent.at(-1).ok?'Synced just now.':'The panel did not answer: '+(x.last_error?.message||'see Connection');break}}}
+        if(syncMsg==='Reading the panel…')syncMsg='Requested. The result appears with the next reading.'}
+      else syncMsg=r.body.message||`Not synced (HTTP ${r.status}).`}
+    catch(e){syncMsg='Not synced: '+(e.message||'network error')}
+    draw();load();return}
   if(act==='geo'){geoOpen=!geoOpen;geoMsg='';fillNode();if(geoOpen)by('nGeo')?.scrollIntoView({block:'nearest'});return}
   if(act==='geoclose'){geoOpen=false;fillNode();return}
   if(act==='retry'){detailErr='';draw();return load()}

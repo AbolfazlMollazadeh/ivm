@@ -128,9 +128,33 @@ await p.unrouteAll({ behavior: 'ignoreErrors' });
 await p.evaluate(() => { location.hash = '#settings'; });
 await p.waitForTimeout(200);
 await p.evaluate(() => document.querySelector('[data-act=home]').click());
-await p.waitForSelector('a.card.strip');
-const strip = await p.$eval('a.card.strip', (e) => ({ h: e.getBoundingClientRect().height, t: e.innerText }));
+await p.waitForSelector('.card.strip');
+const strip = await p.$eval('.card.strip', (e) => ({ h: e.getBoundingClientRect().height, t: e.innerText }));
 check('compact server strip 55–110 px on mobile with users and uptime', strip.h >= 55 && strip.h <= 110 && /online users/i.test(strip.t) && /Uptime/.test(strip.t), `${Math.round(strip.h)}px`);
+// Overview source picker: All panels sums only fresh panels; choice persists.
+{
+  const mk = (id, name, state, on, act, nOn, nAll) => ({ panel: { id, name, enabled: true }, kind_label: 'PasarGuard', state, snapshot: { users: { online: on, active: act }, nodes: { connected: nOn, total: nAll } }, recent: [] });
+  await p.route(/\/api\/v1\/panels$/, (r) => r.fulfill({ json: { panels: [mk(31, 'Synthetic A', 'ok', 10, 40, 3, 4), mk(32, 'Synthetic B', 'ok', 5, 20, 2, 2), mk(33, 'Synthetic C', 'stale', 99, 99, 9, 9)], catalog: [], catalog_total: 0 } }));
+  await p.route(/\/api\/v1\/panels\/3[1-3]\/nodes$/, (r) => r.fulfill({ json: { nodes: [], panel_ok: true } }));
+  await p.reload();
+  await p.waitForFunction(() => /Synthetic/.test(document.getElementById('ovServices')?.textContent + document.getElementById('attn')?.textContent + document.getElementById('ovNodes')?.textContent) || window.IVMOv?.panels().length === 3, null, { timeout: 10000 });
+  await p.click('.card.strip [data-act=scope]');
+  await p.waitForSelector('#sheet [data-act=scopepick][data-v=all]');
+  check('picker lists All panels, each panel and the mother server', (await p.locator('#sheet [data-act=scopepick]').count()) === 5, String(await p.locator('#sheet [data-act=scopepick]').count()));
+  await p.click('#sheet [data-act=scopepick][data-v=all]');
+  await p.waitForFunction(() => document.getElementById('p-online')?.textContent === '15', null, { timeout: 8000 }).catch(() => {});
+  const v = await p.$eval('.card.strip', (e) => ({ t: e.innerText, on: document.getElementById('p-online')?.textContent, nodes: document.getElementById('p-nodes')?.textContent, act: document.getElementById('p-active')?.textContent }));
+  check('All panels: online, nodes up and active from fresh panels only (stale excluded)', v.on === '15' && v.nodes === '5 / 6' && v.act === '60' && /All panels/.test(v.t) && /2 of 3 answering/.test(v.t), JSON.stringify(v));
+  await p.reload();
+  await p.waitForSelector('.card.strip');
+  check('source choice persists across reloads', /All panels/.test(await p.locator('.card.strip').innerText()));
+  await p.click('.card.strip [data-act=scope]');
+  await p.click('#sheet [data-act=scopepick][data-v=host]');
+  await p.waitForFunction(() => /Uptime/.test(document.querySelector('.card.strip')?.innerText || ''));
+  // (CPU / RAM is the fourth cell, hidden on phones by the strip layout.)
+  check('mother server source shows the server and its uptime again', /Mother server/.test(await p.locator('.card.strip').innerText()) && /Uptime/.test(await p.locator('.card.strip').innerText()) && await p.evaluate(() => localStorage.getItem('ivm-ov-scope')) === 'host');
+  await p.unrouteAll({ behavior: 'ignoreErrors' });
+}
 check('globe and hero removed', (await p.$$('#earth, .hero')).length === 0);
 await p.waitForSelector('#sponsorSlot .ad a', { timeout: 8000 });
 const inm = await p.$eval('#sponsorSlot .ad a', (a) => ({ href: a.href, rel: a.rel, target: a.target, h: a.getBoundingClientRect().height, tag: a.querySelector('.tag')?.textContent, logo: a.querySelector('img')?.src }));

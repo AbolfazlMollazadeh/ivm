@@ -183,8 +183,27 @@ function keep(prev,r){const at=Date.now();
   if(r.ok)return {...r,at};
   if(prev?.ok&&r.err!=='auth')return {...prev,failed:r.err};
   return {...r,at}}
+// Strip values for a panel source: only fresh, successful reads are summed.
+function scopeStrip(panels){
+  const st=by('ovStrip');if(!st)return;let sc='host';try{sc=localStorage.getItem('ivm-ov-scope')||'host'}catch{}
+  if(sc==='host')return;
+  const all=panels.ok?(panels.data.panels||[]).filter(x=>x.panel.enabled!==false):[];
+  const chosen=sc==='all'?all:all.filter(x=>String(x.panel.id)===sc);
+  const name=sc==='all'?'All panels':chosen[0]?.panel.name||'Panel removed';
+  const put=(id,v)=>{const e=by(id);if(e&&e.textContent!==v)e.textContent=v};
+  put('scopeName',name);
+  const fresh=chosen.filter(x=>x.state==='ok'&&x.snapshot),sum=f=>{const v=fresh.map(f).filter(n=>n!=null);return v.length?v.reduce((a,b)=>a+b,0):null};
+  const f=n=>n==null?'—':fmt(n),on=sum(x=>x.snapshot.nodes?.connected),tot=sum(x=>x.snapshot.nodes?.total);
+  put('p-online',panels.err==='pending'?'…':f(sum(x=>x.snapshot.users?.online)));
+  put('p-active',panels.err==='pending'?'…':f(sum(x=>x.snapshot.users?.active)));
+  put('p-nodes',tot==null?'—':`${f(on)} / ${f(tot)}`);
+  const s=by('scopeState');if(s){const h=!panels.ok?'':!chosen.length?U.chip(sc==='all'?'No panel connected':'Not found','muted'):fresh.length<chosen.length?U.chip(`${fresh.length} of ${chosen.length} answering`,'warn'):U.chip(sc==='all'&&chosen.length>1?'Combined':'Connected','mint');if(s._h!==h){s._h=h;s.innerHTML=h}}
+}
+window.IVMOv={panels:()=>{const p=R.panels;return p?.ok?(p.data.panels||[]).filter(x=>x.panel.enabled!==false).map(x=>({id:x.panel.id,name:x.panel.name,kind:x.kind_label})):[]}};
+document.addEventListener('ivm-scope',()=>repaint());
 function repaint(){if(paintT)return;paintT=requestAnimationFrame(()=>{paintT=0;if(!by('attn'))return;
   const panels=R.panels||PENDING,enabled=panels.ok?(panels.data.panels||[]).filter(x=>x.panel.enabled!==false):[];
+  scopeStrip(panels);
   const lists=enabled.map(x=>({x,l:x.state!=='ok'?null:R.lists.get(x.panel.id)||PENDING}));
   paint(model(panels,lists,R.subs||PENDING,R.inc||PENDING),R.tg||PENDING,lists)})}
 async function load(force){

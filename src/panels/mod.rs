@@ -1339,6 +1339,35 @@ pub fn backoff(interval_s: u32, failures: u32) -> Duration {
 }
 
 static PERSIST: Mutex<Option<HashMap<i64, (i64, String)>>> = Mutex::new(None);
+/// Operator "Sync now" requests: panel id -> time requested (ms).
+static SYNC: Mutex<Option<HashMap<i64, i64>>> = Mutex::new(None);
+/// One manual read per panel per this many milliseconds, at most.
+pub const SYNC_MIN_GAP_MS: i64 = 30_000;
+static LAST_SYNC: Mutex<Option<HashMap<i64, i64>>> = Mutex::new(None);
+
+/// Ask the collector to read `panel` at its next dispatch (within seconds).
+/// Returns the milliseconds to wait when a manual read happened too
+/// recently; a panel is never read more often than this on request.
+pub fn request_sync(panel: i64, now: UnixMillis) -> Result<(), i64> {
+    let mut last = lock(&LAST_SYNC);
+    let last = last.get_or_insert_with(HashMap::new);
+    if let Some(t) = last.get(&panel)
+        && now.0 - t < SYNC_MIN_GAP_MS
+    {
+        return Err(SYNC_MIN_GAP_MS - (now.0 - t));
+    }
+    last.insert(panel, now.0);
+    lock(&SYNC)
+        .get_or_insert_with(HashMap::new)
+        .insert(panel, now.0);
+    Ok(())
+}
+
+fn take_sync(panel: i64) -> bool {
+    lock(&SYNC)
+        .as_mut()
+        .is_some_and(|m| m.remove(&panel).is_some())
+}
 
 fn note_persist(panel: i64, err: Option<String>) {
     let mut m = lock(&PERSIST);
@@ -1411,12 +1440,16 @@ impl PanelRunner {
             let Ok(mut g) = st.clone().try_lock_owned() else {
                 continue;
             };
-            if g.running || g.next_due.is_some_and(|d| Instant::now() < d) {
+            if g.running {
+                continue;
+            }
+            let forced = take_sync(p.id);
+            if !forced && g.next_due.is_some_and(|d| Instant::now() < d) {
                 continue;
             }
             // First sight of this panel (start-up or just added): respect the
             // interval from its last stored read instead of reading at once.
-            if g.next_due.is_none() {
+            if !forced && g.next_due.is_none() {
                 let db = self.db.clone();
                 let id = p.id;
                 let last = tokio::task::spawn_blocking(move || {

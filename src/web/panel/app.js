@@ -25,7 +25,7 @@ const health={ok:['Healthy','mint'],warning:['Degraded','warn'],down:['Down','ba
 const decimals=v=>Number.isFinite(v)&&v>0&&v<.995?2:1;
 
 function mountFrame(){
- const root=document.documentElement;root.dataset.mode=prefs.mode;root.classList.toggle('noMotion',!prefs.motion);
+ prefs.motion=true;const root=document.documentElement;root.dataset.mode=prefs.mode;root.classList.toggle('noMotion',false);
  const tc=document.querySelector('[name=theme-color]');if(tc)tc.content=prefs.mode==='dark'?'#090b0e':'#f4f5f7';
  document.title='IVM • '+names[route];
  by('side').innerHTML=U.brand+'<nav aria-label="Main">'+NAV.map(([k,t],i)=>(i===0?'<div class="tag group">Monitor</div>':i===5?'<div class="tag group">Manage</div>':'')+'<a class="nav '+(k===route?'active':'')+'" href="#'+k+'" data-act="'+k+'"'+(k===route?' aria-current="page"':'')+'>'+U.ic(k)+t+(k==='alerts'?'<span class="right navnum" id="navAlerts" hidden></span>':'')+'</a>').join('')+'<span class="navind" aria-hidden="true"></span></nav><div class="bottom"><button type="button" class="nav" data-act="logout">'+U.ic('exit')+'Sign out</button><small class="sidever">IVM · Self-hosted monitoring</small></div>';
@@ -40,10 +40,30 @@ function navIndicator(animate){
  if(animate&&indAt&&motion())ind.animate([{transform:'translateY('+indAt.y+'px)'},{transform:'translateY('+to.y+'px)'}],{duration:260,easing:'cubic-bezier(.3,.7,.2,1)'});
  indAt=to;
 }
-function strip(){return '<a class="card strip" href="#server" data-act="server" aria-label="Mother server: open the Server page"><div><b>Mother server</b><span id="serverState"></span></div><div><small>Online users</small><span class="between"><b class="stat" id="v-online">—</b><span class="sparkslot" id="usersSpark"></span></span></div><div><small>Uptime</small><span class="stat" id="uptime">—</span></div><div><small>CPU / RAM</small><span class="stat"><span id="v-cpu">—</span> / <span id="v-ram">—</span><em>%</em></span></div></a>'}
+// Overview source (v1 design): the mother server, all panels or one panel.
+// Stored in this browser; panel values come from the Overview's panel reads.
+const scopeGet=()=>{try{return localStorage.getItem('ivm-ov-scope')||'host'}catch{return 'host'}};
+function strip(){const sc=scopeGet(),host=sc==='host';
+ const cell=(hl,hv,pl,pv)=>'<div><small><span data-sh'+(host?'':' hidden')+'>'+hl+'</span><span data-sp'+(host?' hidden':'')+'>'+pl+'</span></small><span data-sh'+(host?'':' hidden')+'>'+hv+'</span><span data-sp'+(host?' hidden':'')+'>'+pv+'</span></div>';
+ return '<section class="card strip" id="ovStrip"><div><button type="button" class="scope" data-act="scope" aria-label="Change overview source" aria-haspopup="dialog">'+U.ic(host?'server':'panels')+'<span class="clip" id="scopeName">'+(host?'Mother server':'Panels')+'</span>'+U.ic('next')+'</button><span id="serverState"'+(host?'':' hidden')+'></span><span id="scopeState"'+(host?' hidden':'')+'></span></div>'
+  +cell('Online users','<span class="between"><b class="stat" id="v-online">—</b><span class="sparkslot" id="usersSpark"></span></span>','Online users','<b class="stat" id="p-online">—</b>')
+  +cell('Uptime','<span class="stat" id="uptime">—</span>','Nodes up','<span class="stat" id="p-nodes">—</span>')
+  +cell('CPU / RAM','<span class="stat"><span id="v-cpu">—</span> / <span id="v-ram">—</span><em>%</em></span>','Active users','<span class="stat" id="p-active">—</span>')+'</section>'}
+function scopeSheet(){const list=window.IVMOv?.panels()||[],sc=scopeGet();
+ const opt=(v,ic,t,sub)=>'<button type="button" class="row" data-act="scopepick" data-v="'+esc(v)+'" aria-pressed="'+(sc===v)+'">'+U.ic(ic)+'<span class="grow"><b>'+t+'</b><small>'+sub+'</small></span>'+(sc===v?U.chip('Shown','mint'):'')+'</button>';
+ show('Overview source','<div class="rows">'+opt('all','panels','All panels',list.length?list.length+' connected':'No panel connected')+list.map(x=>opt(String(x.id),'panels',esc(x.name),esc(x.kind))).join('')+opt('host','server','Mother server','Uptime, CPU and memory of this server')+'</div><p class="note">Saved in this browser only.</p>')}
 const LIVE=[['1m',60],['5m',300],['1h',3600]],HIST=['6H','12H','24H','7D','30D'];
 function traffic(all){const opts=[...LIVE.map(x=>x[0]),...(all?HIST:['24H','7D','30D'])];
- return '<section class="card pad trafficcard">'+U.title('Network traffic',U.tabs(opts,trange,v=>'data-act="trange" data-v="'+v+'"'))+U.duo('—','—','Mbps',['v-rx','v-tx'])+'<div id="traffic" class="trafficplot"></div><p class="small" id="trafficNote" hidden></p></section>'}
+ return '<section class="card pad trafficcard">'+U.title('Network traffic',U.tabs(opts,trange,v=>'data-act="trange" data-v="'+v+'"'))+U.duo('—','—','Mbps',['v-rx','v-tx'])+'<div id="traffic" class="trafficplot"></div><p class="small" id="trafficNote" hidden></p><p class="newdata" id="trafficNew" aria-live="polite"></p></section>'}
+// Honest freshness line under the chart: when the newest sample was taken,
+// and how many samples in the shown range are missing (drawn as gaps).
+function trafficLine(times,vals){
+ const el=by('trafficNew');if(!el)return;const real=vals.filter(v=>v!=null).length;
+ if(real<2){el.textContent=real?'First reading saved. Waiting for the next sample to calculate throughput.':'';return}
+ let last=null;for(let i=vals.length-1;i>=0;i--)if(vals[i]!=null){last=times[i];break}
+ const miss=vals.length-real,age=last?Math.max(0,Math.round((Date.now()-last)/1000)):null;
+ el.textContent=(age==null?'':age<10?'Updated just now':'Updated '+(age<120?age+' s':Math.round(age/60)+' min')+' ago')+(miss?' · Gaps · '+miss+' sample'+(miss>1?'s':'')+' missing':'');
+}
 function render(animate=false){
  mountFrame();let out='';
  if(route==='home')out=U.stack('<div id="attn" aria-live="polite"></div>'+strip()+'<div class="cols homeCols">'+traffic(false)+'<section class="card pad service">'+U.title('Service health')+'<div class="rows" id="ovServices"></div></section></div><div class="cols homeCols"><section class="card pad nodecard">'+U.title('Node activity',U.go('All nodes','panels'))+'<div class="rows" id="ovNodes"></div></section><div class="stack"><div id="sponsorSlot" hidden></div><div id="ovRecovery"></div></div></div>');
@@ -67,7 +87,7 @@ function settingsPage(){
  const tz=(()=>{try{return localStorage.getItem('ivm-tz')||''}catch{return ''}})()||auto||'UTC';
  const disc=(id,t,v)=>'<details class="setrow"><summary class="row"><b class="grow">'+t+'</b><small>'+v+'</small>'+U.ic('next')+'</summary><div class="setbody" id="'+id+'"></div></details>';
  return '<div class="two">'+U.stack(
-   U.box(U.title('Appearance')+U.toggle('data-act="theme"','Dark mode','',prefs.mode==='dark')+U.toggle('data-act="motion"','Motion',media.matches?'Reduced by your system setting':'Transitions and chart animation',motion())+U.setting('data-act="zone"','Time zone',esc(tz)))
+   U.box(U.title('Appearance')+U.toggle('data-act="theme"','Dark mode','',prefs.mode==='dark')+U.setting('data-act="zone"','Time zone',esc(tz)))
   +U.box(U.title('Monitoring')+disc('thresholds','Alert thresholds','CPU, memory, disk, latency')+U.setting('data-act="subs-dest"','Test destination','<span id="destVal">Subscriptions</span>')+U.setting('data-act="maint"','Maintenance windows','Pause alerts'))
  )+U.stack(
    U.box(U.title('Access')+U.setting('data-act="code"','Access code','Change')+U.setting('data-act="logout"','Sign out','This browser')+U.setting('data-act="backup"','Backup','Create now'))
@@ -102,10 +122,10 @@ function numbers(k){for(const key of ['online','rx','tx','cpu','ram']){
 function drawTraffic(first){
  const el=by('traffic');if(!el||HIST.includes(trange))return;if(U.inspecting()&&!first)return;
  const h=d.history||[];
- if(!h.length){el.innerHTML='';const n=by('trafficNote');if(n){n.hidden=false;n.textContent=connected?'Waiting for the first traffic samples':'Traffic data unavailable'}return}
+ if(!h.length){el.innerHTML='';trafficLine([],[]);const n=by('trafficNote');if(n){n.hidden=false;n.textContent=connected?'Waiting for the first traffic samples':'Traffic data unavailable'}return}
  const n=by('trafficNote');if(n)n.hidden=true;
  el.innerHTML=U.plot('main',[h.map(p=>p.rx),h.map(p=>p.tx)],h.map(p=>p.at),'Mbps',{draw:first&&motion(),label:'Download and upload, last '+trange});
- U.hydrate(el);
+ U.hydrate(el);trafficLine(h.map(p=>p.at),h.map(p=>p.rx));
 }
 // Stored history (6H-30D): /api/v1/traffic; alerts in the window are marked.
 let histSeq=0,histData=null;
@@ -118,9 +138,9 @@ async function loadHist(){
   if(my!==histSeq||!by('traffic'))return;
   const reveal=histData?.r!==r;histData={r,j};const pts=j.points||[];
   const marks=(inc?.incidents||[]).map(x=>x.incident).filter(i=>(i.resolved_ms??j.to_ms)>=j.from_ms).map(i=>({from:i.opened_ms,to:i.resolved_ms,label:i.rule}));
-  if(!pts.some(p=>p.rx!=null||p.tx!=null)){el.innerHTML='<p class="small empty">No traffic history in this range yet.</p>';return}
+  if(!pts.some(p=>p.rx!=null||p.tx!=null)){el.innerHTML='<p class="small empty">No traffic history in this range yet.</p>';trafficLine([],[]);return}
   const D=U.dense(j,['rx','tx']);
-  el.innerHTML=U.plot('main',D.sets,D.times,'Mbps',{draw:reveal&&motion(),marks,label:'Download and upload, '+trange});
+  el.innerHTML=U.plot('main',D.sets,D.times,'Mbps',{draw:reveal&&motion(),marks,label:'Download and upload, '+trange});trafficLine(D.times,D.sets[0]);
   const last=[...pts].reverse().find(p=>p.rx!=null);put('v-rx',last?num(last.rx,decimals(last.rx)):'—');put('v-tx',last?num(last.tx,decimals(last.tx)):'—');
   U.hydrate(el);
  }catch{if(my===histSeq&&by('traffic'))by('traffic').innerHTML='<p class="small empty">Traffic history is unavailable right now. Live values are not affected.</p>'}
@@ -172,12 +192,15 @@ document.addEventListener('click',ev=>{
  if(k==='close'){by('sheet').close();return}
  if(ROUTES.includes(k)){ev.preventDefault();if(by('sheet').open)by('sheet').close();window.IVMNav?.save();route=k;const h='#'+k;
   const go=()=>{if(location.hash!==h)history.pushState(null,'',h);render(true);window.scrollTo(0,0)};go();return}
- if(k==='theme'||k==='motion'){if(k==='motion')prefs.motion=!prefs.motion;else prefs.mode=prefs.mode==='dark'?'light':'dark';save();
+ if(k==='theme'){prefs.mode=prefs.mode==='dark'?'light':'dark';save();
   const flip=()=>{render(false)};if(k==='theme'&&document.startViewTransition&&motion())document.startViewTransition(flip);else flip();return}
  if(k==='pause'){paused=!paused;if(!paused)refresh();update();return}
  if(k==='trange'){if(v===trange)return;trange=v;b.parentNode.querySelectorAll('button').forEach(x=>{const on=x===b;x.classList.toggle('active',on);x.setAttribute('aria-pressed',String(on))});
   const live=LIVE.find(x=>x[0]===v);if(live){histSeq++;if(range!==live[1]){range=live[1];d={...d,history:[]};connected=false;refresh()}drawTraffic(true)}else loadHist();return}
  if(k==='details'){show('Connection details',details());return}
+ if(k==='scope'){scopeSheet();return}
+ if(k==='scopepick'){try{localStorage.setItem('ivm-ov-scope',v)}catch{}by('sheet').close();if(route!=='home'){location.hash='home';return}
+  const st=by('ovStrip');if(st)st.outerHTML=strip();update();document.dispatchEvent(new CustomEvent('ivm-scope'));return}
  if(k==='zone'){zoneSheet();return}
  if(k==='code'){codeSheet();return}
  if(k==='backup'){backupSheet();return}

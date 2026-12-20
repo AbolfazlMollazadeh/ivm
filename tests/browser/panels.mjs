@@ -133,6 +133,22 @@ await p.waitForFunction(() => /automatic from the node IP/.test(document.querySe
 check('location can return to automatic', await p.$eval('#geoForm [name=cc]', (s) => s.value === ''));
 check('no request reached the node or panel for the location', !seen.some((s) => /location|1\.0\.0\.7/.test(s)), seen.slice(-5).join(','));
 await p.goBack();
+// Panel settings: Sync now reads at once; a second request is rate limited.
+await p.goto(base + '/#panels/panel/1/settings');
+await p.waitForSelector('#panelsView [data-pact=sync]', { timeout: 10000 });
+const readsBefore = seen.filter((x) => x === 'GET /api/system').length;
+await p.click('#panelsView [data-pact=sync]');
+await p.waitForFunction(() => /Synced just now|did not answer|Requested/.test(document.getElementById('psync')?.textContent || ''), null, { timeout: 25000 });
+check('Sync now reads the panel at once', /Synced just now/.test(await p.locator('#psync').innerText()) && seen.filter((x) => x === 'GET /api/system').length > readsBefore, await p.locator('#psync').innerText());
+await p.click('#panelsView [data-pact=sync]');
+await p.waitForFunction(() => /Try again in/.test(document.getElementById('psync')?.textContent || ''), null, { timeout: 8000 });
+check('a second Sync now within 30 s is refused with a wait time', true);
+await p.click('#panelsView [data-pact=pin]');
+check('Show on Overview makes this panel the Overview source', await p.evaluate(() => localStorage.getItem('ivm-ov-scope')) === '1' && /Shown on Overview/.test(await p.locator('#panelsView [data-pact=pin]').innerText()));
+await p.goto(base + '/#home');
+await p.waitForFunction(() => /Main/.test(document.getElementById('scopeName')?.textContent || ''), null, { timeout: 10000 });
+check('Overview strip follows the pinned panel', /Nodes up/.test(await p.locator('.card.strip').innerText()));
+await p.evaluate(() => localStorage.setItem('ivm-ov-scope', 'host'));
 await p.goto(base + '/#panels');
 await p.waitForSelector('#psum');
 const list = await p.locator('#panelsView').innerText();
