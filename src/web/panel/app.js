@@ -63,6 +63,15 @@ function mountFrame(){
  by('foot').innerHTML=`<button class="update" data-act="details">${ico('clock')}${'Last sample'} <bdi id="timeStamp"></bdi></button><button data-act="pause">${ico(paused?'play':'pause')}${paused?'Resume display':'Pause display'}</button>`;
  last='';
 }
+// Moving tab indicator: slides from the previous tab to the selected one.
+let indAt=null;
+function tabIndicator(animate){
+ const nav=document.querySelector('.topwrap nav'),t=nav?.querySelector('.tab.sel');if(!nav||!t||!nav.offsetWidth)return;
+ const ind=document.createElement('span');ind.className='tabind';nav.append(ind);
+ const to={x:t.offsetLeft,w:t.offsetWidth};ind.style.transform=`translateX(${to.x}px)`;ind.style.width=to.w+'px';
+ if(animate&&indAt&&motion())ind.animate([{transform:`translateX(${indAt.x}px)`,width:indAt.w+'px'},{transform:`translateX(${to.x}px)`,width:to.w+'px'}],{duration:220,easing:'cubic-bezier(.3,.7,.2,1)'});
+ indAt=to;
+}
 function hero(){return `<section class="hero card">
 <canvas id="earth" aria-hidden="true"></canvas>
 <div class="heroContent">
@@ -102,7 +111,8 @@ function render(animate=false){
  if(route==='alerts')out='<section class="card full ivmx" id="incList" aria-live="polite"></section>'+recent+'<section class="card half ivmx" id="deliv"></section><section class="card half ivmx" id="maint"></section>';
  if(route==='settings')out=settingsPage();
  by('view').dataset.page=route;by('view').innerHTML=(['home','panels','subs'].includes(route)?'':'<h1 class="full">'+n[route]+'</h1>')+out;
- if(animate&&motion())by('view').animate([{opacity:.4,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:270,easing:'ease-out'});
+ if(animate&&motion())by('view').animate([{opacity:.4,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:220,easing:'ease-out'});
+ tabIndicator(animate);
  painted={};originData=null;animationEnd=0;update();wireGraph();draw(1);drawGlobe();start();
  document.dispatchEvent(new CustomEvent('ivm-render',{detail:route}));
 }

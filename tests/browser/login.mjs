@@ -60,6 +60,7 @@ resetPin('01258947');
   check('session cookie is HttpOnly, Secure, SameSite=Strict', c && c.httpOnly && c.secure && c.sameSite === 'Strict');
   // Settings keep the access-recovery text.
   await p.click('#bar nav [data-act="settings"]');
+  await p.click('details.setrow:has(#sysinfo) summary');
   await p.waitForSelector('#sysinfo dl');
   check('settings show the access-recovery command', /ivm auth reset/.test(await p.locator('#sysinfo').innerText()));
   await shot(p, 'settings-desktop');

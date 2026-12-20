@@ -29,6 +29,8 @@ check('failing target added', t.status() === 201, String(t.status()));
 
 // Settings: thresholds, Telegram, sponsor.
 await p.click('#bar nav [data-act="settings"]');
+check('settings start as short grouped rows (nothing expanded)', (await p.locator('#view details.setrow[open]').count()) === 0 && (await p.locator('#view .setgroup').count()) === 3);
+await p.click('details.setrow:has(#thresholds) summary');
 await p.waitForSelector('#thform');
 await p.fill('#thform [name=cpu_recover_pct]', '95');
 await p.click('#thform button[type=submit]');
@@ -38,6 +40,10 @@ await p.fill('#thform [name=cpu_recover_pct]', '70');
 await p.click('#thform button[type=submit]');
 await p.waitForFunction(() => /Saved/.test(document.querySelector('#thres')?.innerText || ''));
 check('thresholds saved', true);
+// Telegram Bot page: manual setup path (no network to Telegram here).
+await p.click('#bar nav [data-act="bot"]');
+await p.waitForSelector('#tgpair');
+await p.click('#tgSetup details.ivm-more summary');
 await p.fill('#tgform [name=token]', '123456:SYNTHETIC-TOKEN-VALUE');
 await p.fill('#tgform [name=chat_id]', '424242');
 await p.click('#tgform button[type=submit]');
@@ -46,13 +52,25 @@ const tg = await p.locator('#tgres').innerText();
 check('Telegram setup reports the real failure (no network to Telegram here)', /unreachable|refused|rejected/i.test(tg), tg);
 check('token never echoed', !tg.includes('SYNTHETIC') && !(await (await p.request.get(base + '/api/v1/telegram')).text()).includes('SYNTHETIC'));
 check('nothing stored after a failed setup', (await (await p.request.get(base + '/api/v1/telegram')).json()).settings === null);
+// Pairing: the token is checked on the server before any code is issued.
+await p.fill('#tgpair [name=token]', '123456:SYNTHETIC-TOKEN-VALUE');
+await p.click('#tgpair button[type=submit]');
+await p.waitForFunction(() => /ivm-warn/.test(document.querySelector('#tgres')?.innerHTML || ''), null, { timeout: 40000 });
+check('pairing refuses to start when the token cannot be verified', /unreachable|refused|rejected/i.test(await p.locator('#tgres').innerText()) && (await (await p.request.get(base + '/api/v1/telegram/pair')).json()).state === 'none');
+check('pairing token never echoed', !(await p.locator('#tgSetup').innerText()).includes('SYNTHETIC'));
+await p.click('#bar nav [data-act="settings"]');
+await p.waitForSelector('.setgroup');
+await p.click('details.setrow:has(#sponsor) summary');
+await p.click('details.setrow:has(#sysinfo) summary');
 await p.waitForSelector('#spform');
-check('sponsor slot starts empty with the approved contact', /@aqabolbol[\s\S]*No sponsor configured/i.test(await p.locator('#sponsor').innerText()));
+check('sponsorship is off by default and only the switch is shown', !(await p.isChecked('#spform [name=enabled]')) && await p.locator('#spform [name=name]').isHidden());
 await p.waitForSelector('#sysinfo dl');
 const sys = await p.locator('#sysinfo').innerText();
+check('no outdated terminal menu references', !/sudo ivm<\/code> ›|› Settings ›/.test(await p.locator('#sysinfo').innerHTML()));
 check('system card shows version, sampling interval and retention', /IVM \d+\.\d+\.\d+[\s\S]*every \d+ s[\s\S]*raw samples: 7 days/.test(sys), sys.replace(/\s+/g, ' ').slice(0, 160));
 // Refused: a script link.
 await p.check('#spform [name=enabled]');
+check('editor appears once enabled, with the approved contact', await p.locator('#spform [name=name]').isVisible() && /@aqabolbol/.test(await p.locator('#sponsor').innerText()));
 await p.fill('#spform [name=name]', 'Example Hosting');
 await p.fill('#spform [name=url]', 'javascript:alert(1)');
 await p.click('#spform button[type=submit]');
@@ -99,9 +117,9 @@ check('maintenance window removed', true);
 check('delivery state shown as pending (Telegram not set up)', /Pending: 1/.test(await p.locator('#deliv').innerText()));
 await p.screenshot({ path: `${outDir}/alerts-1280.png`, fullPage: true });
 await p.click('#bar nav [data-act="home"]');
-await p.waitForFunction(() => /Open alerts\s*1/.test(document.querySelector('#services')?.innerText || ''), null, { timeout: 20000 });
+await p.waitForFunction(() => /Open alerts\s*1/.test(document.querySelector('#ovServices')?.innerText || ''), null, { timeout: 20000 });
 check('home shows the open alert count from real incidents', true);
-check('home shows the enabled sponsor card', await p.waitForFunction(() => /Sponsored[\s\S]*Example Hosting/i.test(document.querySelector('#sponsorSlot')?.innerText || ''), null, { timeout: 10000 }).then(() => true, () => false), await p.evaluate(() => (document.querySelector('#sponsorSlot')?.outerHTML || 'missing').slice(0, 300)));
+check('sponsor content stays off ordinary pages (saved data kept)', !(await p.evaluate(() => document.body.innerText)).includes('Example Hosting') && (await (await p.request.get(base + '/api/v1/sponsor')).json()).name === 'Example Hosting');
 check('no page errors (CSP-clean)', errors.length === 0, errors.join(' | '));
 await p.setViewportSize({ width: 390, height: 860 });
 await p.click('#bar nav [data-act="alerts"], #drop [data-act="alerts"]').catch(() => {});

@@ -122,7 +122,7 @@ check('API never returns feed URL or credentials', !/SECRET123|synthetic-trojan/
 await p.screenshot({ path: `${outDir}/subs-1280.png`, fullPage: true });
 // Home shows configuration health.
 await p.click('#bar nav [data-act="home"]');
-await p.waitForFunction(() => /1\s*\/\s*2/.test(document.querySelector('#services')?.innerText || ''), null, { timeout: 20000 });
+await p.waitForFunction(() => /1\s*of\s*2/.test(document.querySelector('#ovServices')?.innerText || ''), null, { timeout: 20000 });
 check('home service health counts verified configurations', true);
 // Broken feed keeps membership; feed health is separate.
 feedLines.length = 0;

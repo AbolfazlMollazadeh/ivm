@@ -646,3 +646,7 @@ a.row{color:inherit;text-decoration:none}
 .kpis.flat .kpi+.kpi{border-inline-start:1px solid var(--line)}
 .kpis.flat .kpi b{font-size:1.25rem;font-variant-numeric:tabular-nums}
 @media (max-width:700px){.kpis.flat{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:10px}.kpis.flat .kpi:nth-child(odd){border-inline-start:0;padding-inline-start:0}}
+.topwrap nav{position:relative}
+.topwrap nav .tab.sel:after{display:none}
+.tabind{position:absolute;left:0;bottom:-1px;height:2px;background:var(--gold);border-radius:2px;pointer-events:none}
+#drop .tab.sel:after{display:block}

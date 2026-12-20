@@ -4,10 +4,16 @@
 // checks with the form (approval required), wait for real results, inspect.
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import dgram from 'node:dgram';
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright'); // resolved via NODE_PATH
 
 const [base, outDir, httpPort, waitS = '75'] = process.argv.slice(2);
+// Local UDP echo service (synthetic): replies with what it receives.
+const echo = dgram.createSocket('udp4');
+echo.on('message', (m, r) => echo.send(m, r.port, r.address));
+await new Promise((r) => echo.bind(0, '127.0.0.1', r));
+const udpPort = echo.address().port;
 fs.mkdirSync(outDir, { recursive: true });
 const results = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + detail : ''}`); };
@@ -48,16 +54,28 @@ async function addMonitor(fields) {
   await p.waitForFunction((n) => document.querySelectorAll('#netMonitors .mrow').length > n, before, { timeout: 8000 });
 }
 
-await addMonitor({ host: '127.0.0.1', protocol: 'http', port: httpPort, name: 'Local web service', interval_s: 30, group: 'domestic', families: 'v4', timeout_ms: 2000 });
-check('port field shown only for port protocols', true);
-await addMonitor({ host: '127.0.0.1', protocol: 'tcp', port: '9', name: 'Closed local port', interval_s: 30, families: 'v4', timeout_ms: 2000 });
-await addMonitor({ host: '127.0.0.1', protocol: 'icmp', name: 'Loopback ICMP', interval_s: 30, families: 'v4', timeout_ms: 2000 });
 await p.click('#netMonitors [data-nact=add]');
-await p.selectOption('#nform [name=protocol]', 'icmp');
-check('ICMP form hides the port', await p.locator('#nform [data-port]').isHidden());
+await p.waitForSelector('#nform');
+const exOf = async (proto) => { await p.selectOption('#nform [name=protocol]', proto); return p.locator('#nform [name=host]').getAttribute('data-examples'); };
+const ex = {};
+for (const k of ['icmp', 'tcp', 'udp', 'dns', 'http', 'https']) ex[k] = await exOf(k);
+check('protocol examples (display only)', ex.icmp === '192.0.2.10' && ex.tcp === 'example.com:443' && ex.udp === 'echo.example.com:9000' && ex.dns === 'example.com' && ex.http === 'http://example.com/health' && ex.https === 'https://example.com/health', JSON.stringify(ex));
+await p.selectOption('#nform [name=protocol]', 'dns');
+check('DNS shows resolver (1.1.1.1 example) and record fields', await p.locator('#nform [name=resolver]').isVisible() && (await p.locator('#nform [name=resolver]').getAttribute('data-examples')) === '1.1.1.1' && await p.locator('#nform [name=record]').isVisible());
+await p.selectOption('#nform [name=protocol]', 'udp');
+check('UDP explains that a reply service is required', /reply service/.test(await p.locator('#nform').innerText()));
+await p.fill('#nform [name=host]', 'echo.example.com');
+await p.click('#nform button[type="submit"]');
+check('missing UDP port explained before anything is sent', /Add the port/.test(await p.locator('#nresult').innerText()));
 await p.click('#nform [data-nact=cancel]');
-await p.waitForFunction(() => document.querySelectorAll('#netMonitors .mrow').length === 3, null, { timeout: 8000 }).catch(() => {});
-check('three monitors added through the form', (await p.locator('#netMonitors .mrow').count()) === 3);
+await addMonitor({ host: `http://127.0.0.1:${httpPort}/`, protocol: 'http', name: 'Local web service', interval_s: 30, group: 'domestic', families: 'v4', timeout_ms: 2000 });
+check('HTTP URL parsed into host, port and path', true);
+await addMonitor({ host: '127.0.0.1:9', protocol: 'tcp', name: 'Closed local port', interval_s: 30, families: 'v4', timeout_ms: 2000 });
+await addMonitor({ host: '127.0.0.1', protocol: 'icmp', name: 'Loopback ICMP', interval_s: 30, families: 'v4', timeout_ms: 2000 });
+await addMonitor({ host: `127.0.0.1:${udpPort}`, protocol: 'udp', name: 'Local UDP echo', interval_s: 30, families: 'v4', timeout_ms: 2000 });
+check('four monitors added through the form', (await p.locator('#netMonitors .mrow').count()) === 4);
+check('Add Monitor and Run Test share one toolbar', (await p.locator('#netMonitors .cardHead [data-nact=add]').count()) === 1 && (await p.locator('#netMonitors .cardHead [data-nact=runall]').count()) === 1);
+check('no CPU/RAM duplicate on Network', (await p.locator('#view .stats').count()) === 0 && !/Browser connection test/.test(await p.locator('#view').innerText()));
 
 // Run Test measures at once instead of waiting for the interval.
 await p.click('#netMonitors [data-nact=runall]');
@@ -79,12 +97,15 @@ check('closed port is failing with a refusal reason', /Failing/.test(closed) && 
 const icmp = await rowText('Loopback ICMP');
 check('ICMP shows a result or a reason', /Working|Inconclusive/.test(icmp), icmp);
 check('availability shown', /% available/.test(local), local);
+const udp = await rowText('Local UDP echo');
+check('UDP echo verified by its reply', /Working/.test(udp) && /\d+ ms/.test(udp), udp);
 await p.goto(base + '/#server');
 await p.waitForSelector('#serverRes .kpi');
+check('server page: no nested summary boxes, raw values behind Details', (await p.locator('#serverRes .kpis.flat').count()) === 1 && await p.locator('#serverRes details.ivm-more dl').isHidden());
 const res = await p.locator('#serverRes').innerText();
-check('server resources show absolute values', /CPU[\s\S]*%/.test(res) && /Memory[\s\S]*(GB|MB) \/ /.test(res) && /Disk[\s\S]*(GB|TB) \/ /.test(res), res.replace(/\s+/g, ' ').slice(0, 200));
+check('server resources show absolute values', /CPU[\s\S]*%/.test(res) && /Memory[\s\S]*(GB|MB) of /.test(res) && /Disk[\s\S]*(GB|TB) of /.test(res), res.replace(/\s+/g, ' ').slice(0, 200));
 const homeDisk = await p.evaluate(async () => (await (await fetch('api/v1/overview?range=300')).json()).disk);
-const diskPct = Number((res.match(/Disk \(\/\)[\s\S]*?([\d.]+)% used/) || [])[1]);
+const diskPct = Number((res.match(/Disk \(\/\)\s*([\d.]+)%/) || [])[1]);
 check('disk percentage matches the overview (root file system)', homeDisk != null && Math.abs(diskPct - homeDisk) < 0.15, `${diskPct} vs ${homeDisk}`);
 check('no page errors', errors.length === 0, errors.join(' | '));
 await p.screenshot({ path: `${outDir}/server-desktop.png`, fullPage: true });
@@ -104,6 +125,7 @@ await m.p.screenshot({ path: `${outDir}/server-phone.png`, fullPage: true });
 await m.ctx.close();
 
 await browser.close();
+echo.close();
 fs.writeFileSync(`${outDir}/server-results.json`, JSON.stringify({ base, browser: 'Chrome (Playwright, headless)', results }, null, 2));
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);

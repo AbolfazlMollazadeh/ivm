@@ -13,8 +13,8 @@ html[data-theme="dark"] {
   --cell: #0d0e12;
 }
 html[data-theme="light"] {
-  --bg: #eef2f7; --bg2: #e3e9f1; --card: #ffffff; --line: #cfd8e3; --text: #142031; --muted: #5a6b80;
-  --accent: #127f93; --accent2: #2f62c9; --glow: rgba(18, 127, 147, .30); --bad: #c43c3a; --warn: #9a6a12; --ok: #1e8a57;
+  --bg: #f4f4f5; --bg2: #ececee; --card: #ffffff; --line: #e1e2e7; --text: #13151a; --muted: #595f6a;
+  --accent: #935900; --accent2: #b06d00; --glow: rgba(173, 114, 0, .28); --bad: #c43c3a; --warn: #9a6a12; --ok: #1e8a57;
   --cell: #f3f6fa;
 }
 * { box-sizing: border-box; }
@@ -93,7 +93,7 @@ body {
 @media (max-height: 560px) and (orientation: landscape) {
   .login-view { place-items: start center; }
   .card { display: grid; grid-template-columns: 1fr 1fr; column-gap: 1.2rem; width: min(100%, 680px); }
-  .card > .wordmark, .card > .pin-label, .card > .pin-wrap, .card > .hint, .card > .status, .card > .row { grid-column: 1; }
+  .card > .intro, .card > .wordmark, .card > .pin-label, .card > .pin-wrap, .card > .hint, .card > .status, .card > .row { grid-column: 1; }
   .keypad { grid-column: 2; grid-row: 1 / span 6; margin-top: 0; }
   .keypad button { height: 2.5rem; }
 }
@@ -160,3 +160,28 @@ details summary { cursor: pointer; color: var(--accent); margin-top: .8rem; }
 .form .row { grid-column: 1 / -1; justify-content: flex-start; }
 .form .status { grid-column: 1 / -1; text-align: start; }
 button.primary { background: var(--accent); color: #090a0d; border: 0; border-radius: 8px; padding: .55rem 1rem; font: inherit; font-weight: 600; cursor: pointer; }
+
+/* Login intro (~1.4 s, once per page load): a gold signal travels between
+   points, traces a waveform and resolves into the three bars. Decorative;
+   the form is usable from the first frame. */
+.intro { display: flex; justify-content: center; height: 48px; }
+.intro svg { overflow: visible; }
+.intro .wave { fill: none; stroke: #ffbf24; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 200; stroke-dashoffset: 200; animation: iwave .9s cubic-bezier(.5,0,.3,1) forwards, ifade .3s .95s ease-out forwards; }
+.intro .sig { fill: #ffe08a; offset-path: path('M4 36 H42 L52 14 L64 42 L74 22 L82 30 H164'); offset-rotate: 0deg;
+  animation: isig .9s cubic-bezier(.5,0,.3,1) forwards, ifade .2s .9s forwards; filter: drop-shadow(0 0 4px #ffbf24); }
+.intro .bars path { transform-box: fill-box; transform-origin: 50% 100%; transform: scaleY(0); opacity: 0;
+  animation: ibar .38s cubic-bezier(.2,.9,.3,1.2) forwards; }
+.intro .b1 { fill: #ffb400; animation-delay: .9s !important; }
+.intro .b2 { fill: #ffc630; animation-delay: .98s !important; }
+.intro .b3 { fill: #ffdb69; animation-delay: 1.06s !important; }
+.intro .itext { font-family: inherit; font-weight: 800; font-size: 25px; letter-spacing: .14em; fill: var(--text); opacity: 0; animation: ifadein .3s 1.12s forwards; }
+@keyframes iwave { to { stroke-dashoffset: 0; } }
+@keyframes isig { from { offset-distance: 0%; } to { offset-distance: 100%; } }
+@keyframes ifade { to { opacity: 0; } }
+@keyframes ifadein { to { opacity: 1; } }
+@keyframes ibar { to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .intro .wave, .intro .sig { display: none; }
+  .intro .bars path, .intro .itext { animation: none; transform: none; opacity: 1; }
+}
