@@ -268,3 +268,85 @@ pub async fn heartbeat(
         None => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
 }
+
+// ------------------------------------------------------------------ GeoIP
+
+#[derive(Deserialize)]
+pub struct GeoipBody {
+    auto_update: Option<bool>,
+    resolve_hostnames: Option<bool>,
+}
+
+fn geoip_state(auto: bool) -> serde_json::Value {
+    let st = crate::geoip::update::status();
+    let version = crate::geoip::version();
+    json!({
+        "version": version,
+        "source": if version == crate::geoip::EMBEDDED_VERSION { "embedded" } else { "updated" },
+        "package": crate::geoip::update::PACKAGE,
+        "auto_update": auto,
+        "resolve_hostnames": crate::geoip::resolve_hostnames(),
+        "last_check_ms": st.last_check_ms,
+        "last_result": st.last_result,
+        "last_error": st.last_error,
+        "running": st.running,
+    })
+}
+
+/// GeoIP table version, update status and the two privacy switches.
+pub async fn geoip(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    let auto = st
+        .with_db(|db| crate::settings::get::<bool>(db.connection(), crate::jobs::GEOIP_AUTO_UPDATE))
+        .await;
+    match auto {
+        Some(Ok(a)) => Json(geoip_state(a.unwrap_or(true))).into_response(),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+pub async fn geoip_set(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(b): Json<GeoipBody>,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    let r = st
+        .with_db(move |db| {
+            let c = db.connection();
+            if let Some(v) = b.auto_update {
+                crate::settings::put(c, crate::jobs::GEOIP_AUTO_UPDATE, &v)?;
+            }
+            if let Some(v) = b.resolve_hostnames {
+                crate::settings::put(c, crate::jobs::GEOIP_RESOLVE, &v)?;
+                crate::geoip::set_resolve_hostnames(v);
+            }
+            crate::settings::get::<bool>(c, crate::jobs::GEOIP_AUTO_UPDATE)
+        })
+        .await;
+    match r {
+        Some(Ok(a)) => Json(geoip_state(a.unwrap_or(true))).into_response(),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+/// "Check now": one verified update check in the background.
+pub async fn geoip_check(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    if crate::geoip::update::status().running {
+        return (
+            StatusCode::ACCEPTED,
+            Json(json!({ "queued": false, "running": true })),
+        )
+            .into_response();
+    }
+    let dir = st.cfg().paths.state_dir.clone();
+    tokio::spawn(async move { crate::geoip::update::run_and_record(&dir).await });
+    (StatusCode::ACCEPTED, Json(json!({ "queued": true }))).into_response()
+}

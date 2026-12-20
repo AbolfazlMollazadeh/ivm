@@ -18,7 +18,7 @@ live-verified yet.
 | T02 | 3X-UI | `3x-ui` | form session (2.x) or scoped API token (v3) | users by status, online, inbound traffic, host, Xray | connected now (online list) | Controlled |
 | T03 | MHSanaei / Sanaei | `3x-ui` | as T02 | as T02 | as T02 | Alias of T02 |
 | T04 | Rebecca | `rebecca` (Marzban path) | OAuth2 form or token | users by status, online, bandwidth, host, core, nodes | Rebecca online window | Controlled (Go source) |
-| T05 | PasarGuard | `pasarguard` | OAuth2 form or token | users by status, online, bandwidth, host, nodes (names/status only) | last 2 minutes | Controlled |
+| T05 | PasarGuard | `pasarguard` | OAuth2 form or token | users by status, online, bandwidth, host, nodes (names/status only; node addresses are entered by the operator, see note) | last 2 minutes | Controlled |
 | T06 | Marzneshin | `marzneshin` | OAuth2 form or token | total, active, on hold, expired, limited, online, node health (sudo) | last 30 seconds | Controlled |
 | T07 | Marzban | `marzban` | OAuth2 form or token | users by status, online (newer releases), bandwidth, host, core, nodes (sudo) | Marzban online window | Controlled |
 | T08 | Hiddify Manager | `hiddify` | `Hiddify-API-Key` (admin UUID); address includes the admin proxy path | total users, online, host (super admin) | last 5 minutes | Controlled |
@@ -28,6 +28,12 @@ live-verified yet.
 | T12 | H-UI | `h-ui` | JSON sign-in or token | online now, Hysteria2 state/version, host CPU/memory | users online now | Controlled |
 | T14 | VPN-UI (Sir-MmD/vpn-ui) | `vpn-ui` (3X-UI dialect) | form session only (API answers 404 without a session) | as T02 | connected now | Controlled (source read 2026-12-20; upstream identity inferred, see note) |
 | T13 | Generic REST | `generic` | token (Bearer or named header) | reviewed JSON Pointer mapping over ≤4 GET paths | as declared | Controlled |
+
+PasarGuard node addresses: `api/nodes/simple` returns id, name, status and
+core only. The endpoints that include `address` (`api/nodes`, `api/node/{id}`)
+also return each node's `api_key` and `server_ca`, so IVM does not call them.
+Operators can enter a node's address on its page (Node location); IVM uses it
+only for the offline country lookup and never connects to it.
 
 VPN-UI note: several projects use the name. IVM's adapter targets Sir-MmD/vpn-ui,
 which describes itself as an enhanced 3X-UI 2.9.3 and keeps its `panel/api`

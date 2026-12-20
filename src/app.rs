@@ -243,6 +243,13 @@ impl Engine {
             )
             .job(),
         });
+        s.add(JobSpec {
+            id: TaskId::new("geoip.maintain").expect("static id"),
+            interval: Duration::from_secs(20),
+            offset: Duration::from_secs(3),
+            deadline: Duration::from_secs(15),
+            run: crate::jobs::geoip_job(self.cfg.paths.state_dir.clone(), self.db.clone()),
+        });
         #[cfg(feature = "test-hooks")]
         crate::test_hooks::add_jobs(&mut s);
         s
@@ -257,6 +264,8 @@ impl Engine {
             version = env!("CARGO_PKG_VERSION"),
             "engine started"
         );
+        crate::geoip::update::load_installed(&self.cfg.paths.state_dir);
+        crate::jobs::load_geoip_settings(&self.db);
         let scheduler = self.build_scheduler(shutdown.clone());
         // The optional web listener. A failure here is reported and leaves
         // the engine running (I02): monitoring never depends on the panel.

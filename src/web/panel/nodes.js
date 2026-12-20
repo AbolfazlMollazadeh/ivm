@@ -104,6 +104,26 @@ document.addEventListener('click',async e=>{
 window.addEventListener('hashchange',()=>{if(sub()!==undefined){const el=root();if(el)el._h='';refresh();window.scrollTo(0,0)}});
 document.addEventListener('ivm-render',e=>{if(e.detail!=='agents'){clearTimeout(timer);return}refresh()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&root())refresh()});
+// Settings → Location data: GeoIP table version, verified automatic updates
+// and DNS resolution of node host names (both switchable).
+async function renderGeo(msg){
+  const el=by('geoip');if(!el)return;
+  const r=await api('GET','api/v1/geoip');if(r.status!==200)return;const g=r.body;
+  const last=g.last_check_ms?ago(g.last_check_ms)+' · '+esc(g.last_error?'failed: '+g.last_error:g.last_result||''):'not checked yet';
+  el.innerHTML=`<dl class="ivm-kv"><dt>Table</dt><dd>${esc(g.package)} ${esc(g.version)} · ${g.source==='embedded'?'built in':'updated'}</dd>
+    <dt>Last check</dt><dd id="geoLast">${g.running?'checking…':last}</dd></dl>
+    ${U.toggle('data-nact="geo-auto"','Update automatically','Daily; installs only releases signed by the npm registry (SHA-512 verified)',g.auto_update)}
+    ${U.toggle('data-nact="geo-dns"','Resolve node host names','A DNS lookup for the country; IVM never connects to the address',g.resolve_hostnames)}
+    <div class="controls"><button type="button" class="secondary" data-nact="geo-check">Check now</button></div>
+    <p class="small" role="status">${esc(msg||'')}</p>`;
+}
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-nact]');if(!b||!by('geoip')?.contains(b))return;
+  const a=b.dataset.nact;
+  if(a==='geo-check'){const r=await api('POST','api/v1/geoip/check');renderGeo(r.status===202?'Checking the registry…':'Could not start the check');setTimeout(()=>renderGeo(),4000);return}
+  const on=b.getAttribute('aria-checked')!=='true',key=a==='geo-auto'?'auto_update':'resolve_hostnames';
+  const r=await api('PUT','api/v1/geoip',{[key]:on});renderGeo(r.status===200?'Saved':'Not saved (HTTP '+r.status+')')});
+document.addEventListener('ivm-render',e=>{if(e.detail==='settings')renderGeo().catch(()=>{})});
 window.IVMNodes={list:async()=>{const r=await api('GET','api/v1/agents');return r.status===200?r.body.agents||[]:null}};
 if(root())refresh();
 })();

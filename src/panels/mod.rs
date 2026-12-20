@@ -494,14 +494,30 @@ pub fn node_location(
     panel: i64,
     n: &NodeInfo,
 ) -> Result<serde_json::Value, rusqlite::Error> {
-    let manual: Option<String> = conn
+    let row: Option<(Option<String>, Option<String>)> = conn
         .query_row(
-            "SELECT country FROM node_locations WHERE panel_id = ?1 AND node_id = ?2",
+            "SELECT country, address FROM node_locations WHERE panel_id = ?1 AND node_id = ?2",
             params![panel, n.id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    let ip = n.address.as_deref().and_then(crate::geoip::literal_ip);
+    let (manual, op_address) = row.unwrap_or_default();
+    // The panel's own report wins; the operator's address fills the gap.
+    let (address, address_source) = match (&n.address, &op_address) {
+        (Some(a), _) => (Some(a.clone()), "panel"),
+        (None, Some(a)) => (Some(a.clone()), "operator"),
+        _ => (None, "none"),
+    };
+    let literal = address.as_deref().and_then(crate::geoip::literal_ip);
+    let host = address.as_deref().and_then(crate::geoip::host_name);
+    let lookup = match (&literal, &host) {
+        (None, Some(h)) => Some(crate::geoip::lookup_host(h)),
+        _ => None,
+    };
+    let ip = literal.or(match lookup {
+        Some(crate::geoip::HostLookup::Resolved(a)) => Some(a),
+        _ => None,
+    });
     let geo = ip.and_then(crate::geoip::country);
     let (country, source) = match (&manual, &n.country, &geo) {
         (Some(c), _, _) => (Some(c.clone()), "manual"),
@@ -509,17 +525,28 @@ pub fn node_location(
         (None, None, Some(c)) => (Some(c.clone()), "geoip"),
         _ => (None, "unknown"),
     };
-    let ip_note = match (n.address.as_deref(), ip) {
-        (None, _) => "not reported by the panel",
-        (Some(_), None) => "host name; not resolved for location",
-        (Some(_), Some(a)) if !crate::geoip::is_public(a) => "private or reserved address",
-        (Some(_), Some(_)) if geo.is_none() => "no country in the offline table",
+    let ip_note = match (address.as_deref(), literal, &lookup) {
+        (None, _, _) => "not reported by the panel",
+        (Some(_), None, None) => "not a valid IP address or public host name",
+        (Some(_), None, Some(crate::geoip::HostLookup::Disabled)) => {
+            "host name; resolution is turned off in Settings"
+        }
+        (Some(_), None, Some(crate::geoip::HostLookup::Pending)) => "host name; resolving",
+        (Some(_), None, Some(crate::geoip::HostLookup::Failed(why))) => why,
+        (Some(_), _, _) if ip.is_some_and(|a| !crate::geoip::is_public(a)) => {
+            "private or reserved address"
+        }
+        (Some(_), _, _) if geo.is_none() => "no country in the offline table",
         _ => "",
     };
     Ok(serde_json::json!({
         "country": country,
         "source": source,
         "ip": ip.map(|a| a.to_string()),
+        "address": address,
+        "address_source": address_source,
+        "operator_address": op_address,
+        "resolved_from": if literal.is_none() { host } else { None },
         "geoip": geo,
         "panel_country": n.country,
         "manual": manual,
@@ -527,25 +554,40 @@ pub fn node_location(
     }))
 }
 
-/// Set or clear (`None`) the operator's country for a node.
+/// Set or clear (`None`) the operator's country and address for a node.
+/// `address` is `None` to keep the stored one, `Some(None)` to clear it.
 pub fn set_node_location(
     conn: &Connection,
     panel: i64,
     node: &str,
     country: Option<&str>,
+    address: Option<Option<&str>>,
     now: UnixMillis,
 ) -> Result<(), rusqlite::Error> {
-    match country {
-        Some(c) => conn.execute(
-            "INSERT INTO node_locations(panel_id, node_id, country, updated_ms) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(panel_id, node_id) DO UPDATE SET country = excluded.country, updated_ms = excluded.updated_ms",
-            params![panel, node, c, now.0],
-        )?,
-        None => conn.execute(
+    let keep: Option<String> = conn
+        .query_row(
+            "SELECT address FROM node_locations WHERE panel_id = ?1 AND node_id = ?2",
+            params![panel, node],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    let address = match address {
+        None => keep,
+        Some(a) => a.map(str::to_string),
+    };
+    if country.is_none() && address.is_none() {
+        conn.execute(
             "DELETE FROM node_locations WHERE panel_id = ?1 AND node_id = ?2",
             params![panel, node],
-        )?,
-    };
+        )?;
+    } else {
+        conn.execute(
+            "INSERT INTO node_locations(panel_id, node_id, country, address, updated_ms) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(panel_id, node_id) DO UPDATE SET country = excluded.country, address = excluded.address, updated_ms = excluded.updated_ms",
+            params![panel, node, country, address, now.0],
+        )?;
+    }
     Ok(())
 }
 

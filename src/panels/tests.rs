@@ -1942,3 +1942,86 @@ async fn sync_now_reads_at_once_and_is_rate_limited() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
+
+#[test]
+fn operator_addresses_and_resolved_host_names_locate_nodes() {
+    let (dir, db, key) = test_db();
+    let np = NewPanel {
+        kind: PanelKind::Pasarguard,
+        name: "PG".into(),
+        url: "https://10.0.0.6/".into(),
+        ca_pem: None,
+        interval_s: 60,
+        creds: pw(),
+        spec: None,
+    };
+    let origin = np.validate().unwrap();
+    let id = add(&mut lock(&db), &key, &np, &origin, None, UnixMillis(1)).unwrap();
+    let g = lock(&db);
+    let c = g.connection();
+    // PasarGuard's simple list carries no address.
+    let n = NodeInfo {
+        id: "7".into(),
+        name: "n7".into(),
+        ..NodeInfo::default()
+    };
+    let l = node_location(c, id, &n).unwrap();
+    assert_eq!(l["address_source"], "none");
+    assert_eq!(l["source"], "unknown");
+    // The operator gives a literal public IP (1.0.0.7 is US in the table).
+    set_node_location(c, id, "7", None, Some(Some("1.0.0.7")), UnixMillis(2)).unwrap();
+    let l = node_location(c, id, &n).unwrap();
+    assert_eq!(
+        (
+            l["address_source"].as_str(),
+            l["geoip"].as_str(),
+            l["source"].as_str()
+        ),
+        (Some("operator"), Some("US"), Some("geoip"))
+    );
+    // A manual country keeps the stored address; clearing the country keeps it too.
+    set_node_location(c, id, "7", Some("DE"), None, UnixMillis(3)).unwrap();
+    assert_eq!(node_location(c, id, &n).unwrap()["source"], "manual");
+    set_node_location(c, id, "7", None, None, UnixMillis(4)).unwrap();
+    assert_eq!(
+        node_location(c, id, &n).unwrap()["operator_address"],
+        "1.0.0.7"
+    );
+    // A host name is resolved in the background; a cached answer is used.
+    set_node_location(
+        c,
+        id,
+        "7",
+        None,
+        Some(Some("n7.example.net")),
+        UnixMillis(5),
+    )
+    .unwrap();
+    crate::geoip::seed_resolution("n7.example.net", "1.0.5.1".parse().unwrap());
+    let l = node_location(c, id, &n).unwrap();
+    assert_eq!(
+        (
+            l["ip"].as_str(),
+            l["geoip"].as_str(),
+            l["resolved_from"].as_str()
+        ),
+        (Some("1.0.5.1"), Some("AU"), Some("n7.example.net"))
+    );
+    // The panel's own address wins over the operator's.
+    let reported = NodeInfo {
+        address: Some("203.0.113.9".into()),
+        ..n.clone()
+    };
+    let l = node_location(c, id, &reported).unwrap();
+    assert_eq!(
+        (l["address_source"].as_str(), l["ip_note"].as_str()),
+        (Some("panel"), Some("private or reserved address"))
+    );
+    // Clearing both removes the row.
+    set_node_location(c, id, "7", None, Some(None), UnixMillis(6)).unwrap();
+    let rows: i64 = c
+        .query_row("SELECT count(*) FROM node_locations", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 0);
+    drop(dir);
+}

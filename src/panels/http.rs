@@ -168,6 +168,10 @@ pub struct Client {
     pub bearer: Option<SecretString>,
     /// `Origin` header for POSTs to an IVM Mother server (its CSRF guard).
     pub origin_header: Option<String>,
+    /// Response size cap; panels use `BODY_LIMIT`.
+    pub body_limit: usize,
+    /// Whole-request timeout; panels use `REQUEST_TIMEOUT`.
+    pub timeout: Duration,
     pub log: Vec<OpRecord>,
 }
 
@@ -219,6 +223,8 @@ impl Client {
             cookie: None,
             bearer: None,
             origin_header: None,
+            body_limit: BODY_LIMIT,
+            timeout: REQUEST_TIMEOUT,
             log: Vec::new(),
         }
     }
@@ -249,7 +255,7 @@ impl Client {
             path: path.into(),
             status: None,
         });
-        let r = tokio::time::timeout(REQUEST_TIMEOUT, self.exchange(method, path, body))
+        let r = tokio::time::timeout(self.timeout, self.exchange(method, path, body))
             .await
             .unwrap_or(Err(PanelError::Timeout))?;
         self.log[rec].status = Some(r.status.as_u16());
@@ -268,7 +274,8 @@ impl Client {
         // TLS name and Host stay those of the configured origin, and the
         // whole exchange stays inside the one request timeout.
         let addrs = self.resolve().await?;
-        let per = REQUEST_TIMEOUT / u32::try_from(addrs.len().clamp(1, 4)).unwrap_or(1);
+        let per =
+            self.timeout.min(REQUEST_TIMEOUT) / u32::try_from(addrs.len().clamp(1, 4)).unwrap_or(1);
         let mut last = PanelError::Transport("connect: no address".into());
         let mut tcp = None;
         for addr in addrs.iter().take(4) {
@@ -374,12 +381,15 @@ impl Client {
             .map(|v| v.trim().to_string())
             .filter(|v| v.contains('='))
             .collect();
-        let body = Limited::new(body, BODY_LIMIT)
+        let body = Limited::new(body, self.body_limit)
             .collect()
             .await
             .map_err(|e| {
                 if e.to_string().contains("length limit") {
-                    PanelError::SchemaDrift(format!("response larger than {BODY_LIMIT} bytes"))
+                    PanelError::SchemaDrift(format!(
+                        "response larger than {} bytes",
+                        self.body_limit
+                    ))
                 } else {
                     PanelError::Transport(e.to_string())
                 }

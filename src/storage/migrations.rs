@@ -487,4 +487,26 @@ CREATE TABLE agent_samples (
 ALTER TABLE targets ADD COLUMN agent_id INTEGER REFERENCES agents(id) ON DELETE CASCADE;
 "#,
     },
+    Migration {
+        version: 13,
+        name: "node_addresses",
+        sql: r#"
+-- 1.0: an operator may give a node's address when the panel does not report
+-- one (PasarGuard lists addresses only next to node API keys, which IVM never
+-- reads). The row may now carry an address, a country, or both.
+CREATE TABLE node_locations_new (
+    panel_id INTEGER NOT NULL REFERENCES panels(id) ON DELETE CASCADE,
+    node_id TEXT NOT NULL,
+    country TEXT CHECK (country IS NULL OR (length(country) = 2 AND country = upper(country))),
+    address TEXT CHECK (address IS NULL OR (length(address) BETWEEN 1 AND 255)),
+    updated_ms INTEGER NOT NULL,
+    PRIMARY KEY (panel_id, node_id),
+    CHECK (country IS NOT NULL OR address IS NOT NULL)
+) STRICT;
+INSERT INTO node_locations_new(panel_id, node_id, country, updated_ms)
+    SELECT panel_id, node_id, country, updated_ms FROM node_locations;
+DROP TABLE node_locations;
+ALTER TABLE node_locations_new RENAME TO node_locations;
+"#,
+    },
 ];

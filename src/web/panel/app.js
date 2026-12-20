@@ -29,7 +29,7 @@ function mountFrame(){
  const tc=document.querySelector('[name=theme-color]');if(tc)tc.content=prefs.mode==='dark'?'#090b0e':'#f4f5f7';
  document.title='IVM • '+names[route];
  by('side').innerHTML=U.brand+'<nav aria-label="Main">'+NAV.map(([k,t],i)=>(i===0?'<div class="tag group">Monitor</div>':i===5?'<div class="tag group">Manage</div>':'')+'<a class="nav '+(k===route?'active':'')+'" href="#'+k+'" data-act="'+k+'"'+(k===route?' aria-current="page"':'')+'>'+U.ic(k)+t+(k==='alerts'?'<span class="right navnum" id="navAlerts" hidden></span>':'')+'</a>').join('')+'<span class="navind" aria-hidden="true"></span></nav><div class="bottom"><button type="button" class="nav" data-act="logout">'+U.ic('exit')+'Sign out</button><small class="sidever">IVM · Self-hosted monitoring</small></div>';
- by('bar').innerHTML='<div class="top"><div class="mobile">'+U.brand+'</div><h1>'+names[route]+'</h1><div class="flex"><span class="small clock" id="clock"></span><button type="button" id="mode" data-act="pause"></button>'+U.sq('data-act="theme"','theme','Switch theme')+'<div class="mobile">'+U.sq('data-act="menu" aria-expanded="false" aria-controls="side"','menu','Navigation')+'</div></div></div>';
+ by('bar').innerHTML='<div class="top"><div class="mobile">'+U.brand+'</div><h1>'+names[route]+'</h1><div class="flex"><span class="small clock" id="clock"></span><span id="mode" role="status"></span>'+U.sq('data-act="theme"','theme','Switch theme')+'<div class="mobile">'+U.sq('data-act="menu" aria-expanded="false" aria-controls="side"','menu','Navigation')+'</div></div></div>';
  last='';
 }
 // Sliding navigation indicator between the previous and the new page.
@@ -92,7 +92,7 @@ function settingsPage(){
   +U.box(U.title('Monitoring')+disc('thresholds','Alert thresholds','CPU, memory, disk, latency')+U.setting('data-act="subs-dest"','Test destination','<span id="destVal">Subscriptions</span>')+U.setting('data-act="maint"','Maintenance windows','Pause alerts'))
  )+U.stack(
    U.box(U.title('Access')+U.setting('data-act="code"','Access code','Change')+U.setting('data-act="logout"','Sign out','This browser')+U.setting('data-act="backup"','Backup','Create now'))
-  +U.box(U.title('System')+disc('sysinfo','About this server','Version, certificate, retention')+disc('sponsor','Sponsorship','INMAPP banner or your own card')+U.setting('data-act="details"','Connection details','Dashboard data'))
+  +U.box(U.title('System')+disc('sysinfo','About this server','Version, certificate, retention')+disc('geoip','Location data','GeoIP table, host names')+disc('sponsor','Sponsorship','Your own sponsor card')+U.setting('data-act="details"','Connection details','Dashboard data'))
  )+'</div>';
 }
 function put(id,v){const el=by(id);if(el&&el.textContent!==String(v))el.textContent=String(v)}
@@ -101,8 +101,8 @@ function update(){
  const s=state(),[ct,cc]=CHIP[s];
  const mode=by('mode');
  if(mode){const age=d.at&&s!=='live'&&s!=='paused'?' · '+Math.max(0,Math.round((Date.now()-d.at)/1000))+' s':'';
-  mode.className='chip '+cc;mode.title=(d.at?'Last update '+U.time(d.at,false,true):'No update yet')+' · '+(paused?'click to resume':'click to pause');
-  mode.setAttribute('aria-label',ct+(d.at?', last update '+U.time(d.at,false,true):'')+'. '+(paused?'Resume':'Pause')+' live updates');
+  mode.className='chip '+cc;mode.title=d.at?'Last update '+U.time(d.at,false,true):'No update yet';
+  mode.setAttribute('aria-label',ct+(d.at?', last update '+U.time(d.at,false,true):''));
   const h='<i class="pulse"></i>'+ct+age;if(mode._h!==h){mode._h=h;mode.innerHTML=h}}
  put('clock',U.time()+' · '+U.zone());
  const na=by('navAlerts');if(na){na.hidden=!(d.alerts>0);put('navAlerts',num(d.alerts))}
@@ -195,7 +195,6 @@ document.addEventListener('click',ev=>{
   const go=()=>{if(location.hash!==h)history.pushState(null,'',h);render(true);window.scrollTo(0,0)};go();return}
  if(k==='theme'){prefs.mode=prefs.mode==='dark'?'light':'dark';save();
   const flip=()=>{render(false)};if(k==='theme'&&document.startViewTransition&&motion())document.startViewTransition(flip);else flip();return}
- if(k==='pause'){paused=!paused;if(!paused)refresh();update();return}
  if(k==='trange'){if(v===trange)return;trange=v;b.parentNode.querySelectorAll('button').forEach(x=>{const on=x===b;x.classList.toggle('active',on);x.setAttribute('aria-pressed',String(on))});
   const live=LIVE.find(x=>x[0]===v);if(live){histSeq++;if(range!==live[1]){range=live[1];d={...d,history:[]};connected=false;refresh()}drawTraffic(true)}else loadHist();return}
  if(k==='details'){show('Connection details',details());return}

@@ -83,6 +83,17 @@ p.once('dialog', (d) => d.accept());
 await p.click('#agentsView [data-nd=remove]');
 await p.waitForFunction(() => /No server node is paired yet/.test(document.getElementById('agentsView')?.textContent || ''), null, { timeout: 10000 });
 check('removing the node empties the list', true);
+// Settings → Location data: table version, both switches (default on), save.
+await p.evaluate(() => { location.hash = '#settings'; });
+await p.click('details.setrow:has(#geoip) summary');
+await p.waitForSelector('#geoip [data-nact=geo-dns]');
+const geo = await p.locator('#geoip').innerText();
+check('location data shows the table and both switches on', /iptoasn-country 2\.3\.\d+ · built in/.test(geo) && (await p.getAttribute('#geoip [data-nact=geo-auto]', 'aria-checked')) === 'true' && (await p.getAttribute('#geoip [data-nact=geo-dns]', 'aria-checked')) === 'true', geo.replace(/\s+/g, ' ').slice(0, 160));
+await p.click('#geoip [data-nact=geo-dns]');
+await p.waitForFunction(() => document.querySelector('#geoip [data-nact=geo-dns]')?.getAttribute('aria-checked') === 'false', null, { timeout: 5000 }).catch(() => {});
+const g2 = await (await p.request.get(base + '/api/v1/geoip')).json();
+check('turning host-name resolution off is saved', g2.resolve_hostnames === false && g2.auto_update === true);
+await p.click('#geoip [data-nact=geo-dns]');
 check('no page or console errors', errors.length === 0, errors.join(' | '));
 fs.rmSync(w, { recursive: true, force: true });
 await browser.close();

@@ -57,7 +57,7 @@ async function signedIn(viewport) {
   check('no separate bot card in the header', (await p.locator('#bar [data-act="bot"]').count()) === 0);
   await p.screenshot({ path: `${outDir}/dashboard-bot-1440.png` });
   // Sign out from the header menu.
-  check('header navigation lists every page in order', (await p.locator('#side nav [data-act]').evaluateAll((a) => a.map((x) => x.dataset.act).join(','))) === 'home,server,network,panels,subs,alerts,bot,settings');
+  check('header navigation lists every page in order', (await p.locator('#side nav [data-act]').evaluateAll((a) => a.map((x) => x.dataset.act).join(','))) === 'home,server,agents,network,panels,subs,alerts,bot,settings');
   await p.click('#side [data-act="logout"]');
   await p.waitForURL(base + '/login', { timeout: 8000 });
   check('sign out from the header menu returns to sign-in', true);

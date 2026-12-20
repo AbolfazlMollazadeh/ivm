@@ -821,6 +821,14 @@ mod series_tests {
 pub struct LocationBody {
     /// ISO 3166 alpha-2 code, or null for automatic (node IP).
     country: Option<String>,
+    /// Absent: keep. Null or "": clear. Otherwise the node's IP or host name,
+    /// used only when the panel does not report one. Never contacted.
+    #[serde(default, deserialize_with = "present")]
+    address: Option<Option<String>>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Ok(Some(Option::deserialize(d)?))
 }
 
 /// Set or clear the operator's country for one node. Local only: nothing is
@@ -849,13 +857,34 @@ pub async fn set_location(
     if node.is_empty() || node.len() > 200 {
         return err(StatusCode::BAD_REQUEST, "invalid_node");
     }
+    let address = match b.address {
+        None => None,
+        Some(a) => match a.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+            None => Some(None),
+            Some(a)
+                if a.len() <= 255
+                    && (crate::geoip::literal_ip(a).is_some()
+                        || crate::geoip::host_name(a).is_some()) =>
+            {
+                Some(Some(a.to_string()))
+            }
+            Some(_) => return err(StatusCode::BAD_REQUEST, "invalid_address"),
+        },
+    };
     let r = st
         .with_db(move |db| {
             let c = db.connection();
             if !panels::list(c)?.iter().any(|p| p.id == id) {
                 return Ok(false);
             }
-            panels::set_node_location(c, id, &node, cc.as_deref(), UnixMillis::now())?;
+            panels::set_node_location(
+                c,
+                id,
+                &node,
+                cc.as_deref(),
+                address.as_ref().map(|a| a.as_deref()),
+                UnixMillis::now(),
+            )?;
             Ok::<_, rusqlite::Error>(true)
         })
         .await;

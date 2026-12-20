@@ -364,12 +364,14 @@ function geoForm(n){
   const el=by('nGeo');if(!el)return;el.hidden=!geoOpen;if(!geoOpen)return;
   const L=n?.location;
   if(!L){set('nGeo',`${U.title('Node location')}<p class="note">The location appears after the panel reports this node.</p>`);return}
-  const ipLine=L.ip?`Node IP · ${esc(L.ip)}`:`Node IP · unavailable${L.ip_note?' · '+esc(L.ip_note):''}`;
+  const addrLine=L.address?`Address · ${esc(L.address)} (${L.address_source==='operator'?'entered here':'from the panel'})`:'Address · not reported by the panel';
+  const ipLine=L.ip?`Node IP · ${esc(L.ip)}${L.resolved_from?' (DNS of '+esc(L.resolved_from)+')':''}`:`Node IP · unavailable${L.ip_note?' · '+esc(L.ip_note):''}`;
   const geoLine=L.geoip?`GeoIP · ${esc(cname(L.geoip))} (offline table)`:L.panel_country?`Panel · ${esc(cname(L.panel_country))}`:`GeoIP · ${L.ip?esc(L.ip_note||'no country'):'needs a public node IP'}`;
   const opts=ISO.map(c=>[c,cname(c)]).sort((a,b)=>a[1].localeCompare(b[1])).map(([c,t])=>`<option value="${c}" ${L.manual===c?'selected':''}>${esc(t)}</option>`).join('');
   set('nGeo',`${U.title('Node location',L.country?U.flag(L.country.toLowerCase()):'')}
-    <div class="method small">${ipLine}<br>${geoLine}</div>
+    <div class="method small">${addrLine}<br>${ipLine}<br>${geoLine}</div>
     <form id="geoForm" class="ivm-form"><label>Country<select name="cc"><option value="">Automatic · Node IP</option>${opts}</select></label>
+    <label>Node address<input name="addr" maxlength="255" spellcheck="false" autocapitalize="off" autocomplete="off" value="${esc(L.operator_address||'')}" placeholder="203.0.113.10 or node.example.com"><small>Used only when the panel does not report one. IVM never connects to it; a host name is looked up in DNS for its country.</small></label>
     <div class="controls"><button type="submit" class="primary">Save</button><button type="button" class="secondary" data-pact="geoclose">Close</button></div>
     <p class="small" role="status">${esc(geoMsg)}</p></form>
     <p class="note">Stored on this server only. Nothing is sent to the panel or the node.</p>`);
@@ -606,9 +608,9 @@ document.addEventListener('input',e=>{if(e.target.form?.id==='pform'&&['url','ba
 document.addEventListener('submit',e=>{if(e.target.id==='pform'){e.preventDefault();connect(e.target)}
   if(e.target.id==='geoForm'){e.preventDefault();saveGeo(e.target)}});
 async function saveGeo(f){
-  const [pid,nid]=nodeIds(),cc=f.cc.value||null;geoMsg='Saving…';fillNode();
-  try{const r=await api('PUT',`api/v1/panels/${pid}/nodes/${encodeURIComponent(nid)}/location`,{country:cc});
-    geoMsg=r.status===200?(cc?`Saved · ${cname(cc)} (manual)`:'Saved · automatic from the node IP'):`Not saved (HTTP ${r.status}).`;
+  const [pid,nid]=nodeIds(),cc=f.cc.value||null,addr=f.addr.value.trim()||null;geoMsg='Saving…';fillNode();
+  try{const r=await api('PUT',`api/v1/panels/${pid}/nodes/${encodeURIComponent(nid)}/location`,{country:cc,address:addr});
+    geoMsg=r.status===200?(cc?`Saved · ${cname(cc)} (manual)`:'Saved · automatic from the node IP'):r.status===400?'Not saved: enter an IP address or a public host name.':`Not saved (HTTP ${r.status}).`;
     if(r.status===200){await loadNodes(pid);await loadNode()}}
   catch(e){geoMsg='Not saved: '+(e.message||'network error')}
   fillNode()}

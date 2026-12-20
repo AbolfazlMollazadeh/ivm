@@ -63,7 +63,7 @@ await p.waitForSelector('details.setrow');
 await p.click('details.setrow:has(#sponsor) summary');
 await p.click('details.setrow:has(#sysinfo) summary');
 await p.waitForSelector('#spform');
-check('own sponsor card off by default (INMAPP banner switch on), editor collapsed', !(await p.isChecked('#spform [name=enabled]')) && await p.locator('#spform [name=name]').isHidden() && (await p.getAttribute('[data-aact=inmapp]', 'aria-pressed')) === 'true');
+check('own sponsor card off by default, editor collapsed, no INMAPP on/off switch', !(await p.isChecked('#spform [name=enabled]')) && await p.locator('#spform [name=name]').isHidden() && (await p.$$('[data-aact=inmapp]')).length === 0);
 await p.waitForSelector('#sysinfo dl');
 const sys = await p.locator('#sysinfo').innerText();
 check('no outdated terminal menu references', !/sudo ivm<\/code> ›|› Settings ›/.test(await p.locator('#sysinfo').innerHTML()));

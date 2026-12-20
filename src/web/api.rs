@@ -406,6 +406,11 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/panels/{id}",
             axum::routing::delete(super::panels_api::delete),
         )
+        .route(
+            "/api/v1/geoip",
+            get(super::agents_api::geoip).put(super::agents_api::geoip_set),
+        )
+        .route("/api/v1/geoip/check", post(super::agents_api::geoip_check))
         .route("/api/v1/agents", get(super::agents_api::list))
         .route("/api/v1/agents/pair", post(super::agents_api::pair))
         .route(

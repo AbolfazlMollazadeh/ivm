@@ -149,6 +149,11 @@ check('compact server strip 55–110 px on mobile with users and uptime', strip.
   await p.waitForSelector('.card.strip');
   check('source choice persists across reloads', /All panels/.test(await p.locator('.card.strip').innerText()));
   await p.click('.card.strip [data-act=scope]');
+  await p.click('#sheet [data-act=scopepick][data-v="32"]');
+  await p.waitForFunction(() => document.getElementById('p-online')?.textContent === '5', null, { timeout: 8000 }).catch(() => {});
+  const one = await p.$eval('.card.strip', (e) => ({ t: e.innerText, on: document.getElementById('p-online')?.textContent, nodes: document.getElementById('p-nodes')?.textContent, act: document.getElementById('p-active')?.textContent }));
+  check('one panel: only that panel is counted', one.on === '5' && one.nodes === '2 / 2' && one.act === '20' && /Synthetic B/.test(one.t) , JSON.stringify(one));
+  await p.click('.card.strip [data-act=scope]');
   await p.click('#sheet [data-act=scopepick][data-v=host]');
   await p.waitForFunction(() => /Uptime/.test(document.querySelector('.card.strip')?.innerText || ''));
   // (CPU / RAM is the fourth cell, hidden on phones by the strip layout.)
@@ -160,9 +165,7 @@ await p.waitForSelector('#sponsorSlot .ad a', { timeout: 8000 });
 const inm = await p.$eval('#sponsorSlot .ad a', (a) => ({ href: a.href, rel: a.rel, target: a.target, h: a.getBoundingClientRect().height, tag: a.querySelector('.tag')?.textContent, logo: a.querySelector('img')?.src }));
 check('INMAPP banner on by default, links to https://t.me/inmapp in a new tab', inm.href === 'https://t.me/inmapp' && inm.target === '_blank' && /noopener/.test(inm.rel) && /sponsored/.test(inm.rel), JSON.stringify(inm));
 check('banner height 120–155 px on mobile, labelled Sponsored, local logo', inm.h >= 120 && inm.h <= 155 && /Sponsored/i.test(inm.tag) && inm.logo.startsWith(base), `${Math.round(inm.h)}px`);
-await p.click('[data-adpause]');
-check('pause control stops the animation', await p.$eval('#inmWrap', (w) => w.classList.contains('paused') && getComputedStyle(w.querySelector('.signal')).animationPlayState === 'paused'));
-await p.click('[data-adpause]');
+check('no pause buttons (banner or live header)', (await p.$$('[data-adpause], [data-act=pause], button#mode')).length === 0 && (await p.getAttribute('#mode', 'role')) === 'status');
 await p.setViewportSize({ width: 390, height: 320 });
 await p.evaluate(() => scrollTo(0, 5000));
 await p.waitForTimeout(500);
