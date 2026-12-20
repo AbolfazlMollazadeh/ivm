@@ -59,7 +59,6 @@ pub fn run(config_path: &Path) -> u8 {
     loop {
         let cfg = load(config_path).ok();
         tui::clear();
-        out(&home_header(cfg.as_ref(), lang));
         let items = [
             item(
                 "1",
@@ -106,7 +105,7 @@ pub fn run(config_path: &Path) -> u8 {
             item("7", "Uninstall", "Remove IVM", "حذف نصب", "حذف IVM"),
             item("0", "Exit", "", "خروج", ""),
         ];
-        out(&tui::menu(lang, tui::width(), &items));
+        out(&home_screen(cfg.as_ref(), lang, &items));
         let keys: Vec<&str> = items.iter().map(|i| i.key).collect();
         let code = match tui::choose(lang, &keys).as_str() {
             "0" => {
@@ -238,6 +237,166 @@ pub fn run(config_path: &Path) -> u8 {
         }
         tui::pause(lang);
     }
+}
+
+/// Gold styling is local to the root screen. Keep the compact fallback
+/// for small SSH windows and leave all input and action handling to tui.
+fn home_screen(cfg: Option<&Config>, lang: Lang, items: &[tui::Item]) -> String {
+    let width = tui::width().min(80);
+    if width < 40 {
+        return home_header(cfg, lang) + &tui::menu(lang, width, items);
+    }
+    let snapshot = crate::console::snapshot(cfg);
+    let web = cfg.map(|c| c.web.enabled);
+    let color = !crate::console::palette().reset.is_empty();
+    gold_home(&snapshot, web, width, items, color, tui::unicode())
+}
+
+fn gold_home(
+    s: &crate::console::Snapshot,
+    web: Option<bool>,
+    width: usize,
+    items: &[tui::Item],
+    color: bool,
+    unicode: bool,
+) -> String {
+    let n = width.saturating_sub(4);
+    let paint = |code: &str, text: &str| {
+        if color {
+            format!("\x1b[{code}m{text}\x1b[0m")
+        } else {
+            text.to_owned()
+        }
+    };
+    let white = "1;38;5;255";
+    let gray = "38;5;247";
+    let amber = "1;38;5;221";
+    let red = "1;38;5;210";
+    let pair = |left: &str, right: &str| {
+        let used = tui::visible_len(left) + tui::visible_len(right);
+        if used < n {
+            format!("  {left}{}{right}\n", " ".repeat(n - used))
+        } else {
+            format!("  {left}\n  {right}\n")
+        }
+    };
+    let stroke = if unicode { "─" } else { "-" };
+    let rule = format!("  {}\n", paint("38;5;239", &stroke.repeat(n)));
+    let mark = if unicode { "██" } else { "##" };
+    let a = paint("38;5;214", mark);
+    let b = paint("38;5;221", mark);
+    let c = paint("38;5;229", mark);
+    let mut out = format!("        {c}\n");
+    let version = concat!("v", env!("CARGO_PKG_VERSION"));
+    out.push_str(&pair(
+        &format!("   {b} {c}   {}", paint(white, "IVM")),
+        &paint(amber, version),
+    ));
+    let title = paint(gray, "Intelligent VPN Monitor");
+    out.push_str(&format!("  {a} {b} {c}   {title}\n"));
+    out.push_str(&rule);
+    let status = match s.service.as_deref() {
+        Some("active") => paint("1;38;5;79", if unicode { "● Running" } else { "* Running" }),
+        Some("inactive" | "failed") => paint(red, "Stopped"),
+        Some(_) => paint(amber, "Check service"),
+        None => paint(gray, "Unknown"),
+    };
+    let uptime = s.uptime_s.map(crate::console::human_uptime);
+    let up = format!("Up {}", uptime.as_deref().unwrap_or("--"));
+    out.push_str(&pair(&status, &paint(gray, &up)));
+    let tls_days = s
+        .tls
+        .as_deref()
+        .and_then(|v| v.split_once(", valid "))
+        .and_then(|(_, v)| v.split_whitespace().next()?.parse::<i64>().ok());
+    let sep = if unicode { "·" } else { "/" };
+    let panel = match (web, tls_days) {
+        (None, _) => paint(gray, "--"),
+        (Some(false), _) => paint(gray, "Disabled"),
+        (Some(true), Some(d)) if d > 0 => paint(white, &format!("Enabled {sep} TLS {d}d")),
+        (Some(true), Some(d)) if d < 0 => paint(red, "Enabled / TLS expired"),
+        (Some(true), _) => paint(amber, "Enabled / Check TLS"),
+    };
+    out.push_str(&pair(&paint("38;5;254", "Web Panel"), &panel));
+    let blocks = n.saturating_sub(11);
+    for (name, value) in [("CPU", s.cpu_pct), ("RAM", s.mem_pct)] {
+        let valid = value.filter(|v| (0.0..=100.0).contains(v));
+        let filled = (valid.unwrap_or_default() * blocks as f64 / 100.0).round() as usize;
+        let mut bar = paint(gray, name);
+        bar.push(' ');
+        let shades = ["38;5;214", "38;5;215", "38;5;221", "38;5;222", "38;5;229"];
+        for i in 0..filled {
+            let shade = shades[i * shades.len() / filled];
+            bar.push_str(&paint(shade, if unicode { "▮" } else { "#" }));
+        }
+        let empty = if unicode { "▯" } else { "-" };
+        bar.push_str(&paint("38;5;239", &empty.repeat(blocks - filled)));
+        let pct = valid.map_or_else(|| "--".to_owned(), |v| format!("{v:.0}%"));
+        out.push_str(&pair(&bar, &paint(white, &pct)));
+    }
+    out.push_str(&rule);
+    let count = |v: Option<i64>| v.map_or_else(|| "--".to_owned(), |v| v.to_string());
+    let panels = count(s.panels);
+    let targets = count(s.targets);
+    let incidents = count(s.incidents);
+    let alert = if s.incidents.is_some_and(|v| v > 0) {
+        amber
+    } else {
+        white
+    };
+    let col = n.saturating_sub(14) / 2;
+    if panels.len() < col && targets.len() < col && incidents.len() <= 14 {
+        let labels = format!("{:<col$}{:<col$}Open incidents", "Panels", "Targets");
+        let values = format!("{panels:<col$}{targets:<col$}");
+        out.push_str(&format!("  {}\n", paint(gray, &labels)));
+        out.push_str(&format!(
+            "  {}{}\n",
+            paint(white, &values),
+            paint(alert, &incidents)
+        ));
+    } else {
+        out.push_str(&pair("Panels", &panels));
+        out.push_str(&pair("Targets", &targets));
+        out.push_str(&pair("Open incidents", &paint(alert, &incidents)));
+    }
+    out.push_str(&rule);
+    for item in items {
+        match item.key {
+            "1" => out.push_str(&format!("  {}\n", paint(gray, "C O N T R O L"))),
+            "4" => out.push_str(&format!("  {}\n", paint(gray, "M A I N T E N A N C E"))),
+            _ => {}
+        }
+        let primary = item.key == "1";
+        let key = if item.key == "0" { gray } else { amber };
+        let name = if item.key == "7" { red } else { white };
+        let arrow = if unicode { "›" } else { ">" };
+        let right = match item.key {
+            "0" | "7" => "",
+            _ => arrow,
+        };
+        let key_text = format!("[{}]", item.key);
+        let gap = n.saturating_sub(key_text.len() + 2 + item.en.len() + right.len());
+        let pad = " ".repeat(gap);
+        if primary && color {
+            let key_cell = paint("1;38;5;221;48;5;235", &format!(" {key_text}  "));
+            let label = paint("1;38;5;255;48;5;235", &format!("{}{pad}", item.en));
+            let suffix = paint("1;38;5;221;48;5;235", right);
+            let edge = if unicode { "┃" } else { "|" };
+            let edge = paint(amber, edge);
+            out.push_str(&format!("{edge}{key_cell}{label}{suffix}\n"));
+        } else {
+            out.push_str(&format!(
+                "  {}  {}{pad}{}\n",
+                paint(key, &key_text),
+                paint(name, item.en),
+                paint(gray, right)
+            ));
+        }
+    }
+    out.push_str(&rule);
+    let credit = paint(gray, "github.com/AbolfazlMollazadeh");
+    out.push_str(&format!("  {credit}\n"));
+    out
 }
 
 /// Compact live status under the logo.
