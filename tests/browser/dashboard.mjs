@@ -43,7 +43,7 @@ async function signedIn(viewport) {
   await p.screenshot({ path: `${outDir}/dashboard-1440.png` });
   // Overview leads with attention or a truthful summary, then services.
   await p.waitForSelector('#attn .attnlead', { timeout: 15000 });
-  check('overview starts with an attention line', /Nothing to report yet|Everything monitored is working|Needs attention|problems/i.test(await p.locator('#attn').innerText()));
+  check('overview starts with an attention line', /Nothing monitored yet|All monitored services working|not confirmed|Needs attention|active incidents|unavailable/i.test(await p.locator('#attn').innerText()));
   check('no CPU/RAM duplicate on the overview', (await p.locator('#view .stats').count()) === 0);
   // Telegram Bot is one page in the navigation; the preview shows real bot text.
   await p.click('#bar .topwrap nav [data-act="bot"]');

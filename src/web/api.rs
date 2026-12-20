@@ -220,6 +220,10 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/v1/targets/{id}/run", post(super::monitor::run_target))
         .route(
+            "/api/v1/targets/{id}/first",
+            post(super::monitor::first_check),
+        )
+        .route(
             "/api/v1/targets/{id}",
             axum::routing::delete(super::monitor::delete_target),
         )

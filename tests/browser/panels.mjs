@@ -78,13 +78,17 @@ await p.click('#pform details summary');
 await p.fill('#pform [name=ca_pem]', caPem);
 await p.screenshot({ path: path.join(outDir, 'panels-connect-iphone.png'), fullPage: true });
 await p.click('#pform button[type=submit]');
-// Success only after the backend confirmed the panel.
-await p.waitForSelector('#panelsView .okanim', { timeout: 15000 });
-const okText = await p.locator('#panelsView .okanim').innerText();
-check('success animation after backend confirmation: name and node count', /Panel connected/.test(okText) && /Main/.test(okText) && /7 nodes/.test(okText), okText.replace(/\n/g, ' '));
+// The connection animation runs while the request is in flight, without
+// claiming success; success only after the backend confirmed the panel.
+await p.waitForSelector('#panelsView .fxlink', { timeout: 5000 });
+const running = await p.$eval('#panelsView .fxlink', (e) => e.dataset.state);
+await p.waitForSelector('#panelsView .fxlink[data-state=ok] [data-v^="panel:"]', { timeout: 15000 });
+const okText = await p.locator('#panelsView .fxlink').innerText();
+check('connection animation: running first, then success with name and node count', ['run', 'ok'].includes(running) && /Connection successful/.test(okText) && /Main/.test(okText) && /7 nodes discovered/.test(okText) && /Monitoring started/.test(okText), okText.replace(/\n/g, ' '));
+check('all four stages confirmed', (await p.$$('#panelsView .fxsteps li.ok')).length === 4);
 check('the sign-in went to the API base, not /dashboard/', seen.includes('POST /api/admin/token'), seen.join(','));
 check('node keys are never requested', !seen.some((s) => s === 'GET /api/nodes' || /\/api\/node\/\d/.test(s)));
-await p.click('#panelsView .okanim [data-v^="panel:"]');
+await p.click('#panelsView .fxlink [data-v^="panel:"]');
 await p.waitForSelector('#panelsView .nrow', { timeout: 15000 });
 check('"View nodes" opens the panel\u2019s nodes', /#panels\/panel\/\d+\/nodes/.test(p.url()), p.url());
 const rows = await p.locator('#panelsView .nrow').count();

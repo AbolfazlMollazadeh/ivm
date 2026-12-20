@@ -156,8 +156,12 @@ check('Back returns to the nodes list', /\/nodes$/.test(p.url()));
 // Overview → the recent incident → that node and time range.
 await p.goto(base + '/#home');
 await p.waitForSelector('#attn a', { timeout: 15000 });
+const lead0 = await p.locator('#attn').innerText();
+check('history is collapsed behind "View all"', /View all \d+ incidents|View recent history/.test(lead0) && !/Germany 01 recovered/.test(lead0), lead0.slice(0, 160));
+await p.click('[data-ovtoggle]');
+await p.waitForTimeout(400);
 const attn = await p.locator('#attn').innerText();
-check('overview leads with an active problem, not a green summary', /PROBLEMS · MOST IMPORTANT|NEEDS ATTENTION/i.test(attn) && /offline/.test(attn.split('\n').slice(0, 3).join(' ')), attn.slice(0, 120));
+check('overview leads with an active problem, not a green summary', /ACTIVE INCIDENTS · MOST IMPORTANT|NEEDS ATTENTION/i.test(attn) && /offline/.test(attn.split('\n').slice(0, 3).join(' ')), attn.slice(0, 120));
 check('overview lists the recent Germany 01 incident', /Germany 01 recovered\s*at (Sat \d+ · )?03:24 after 12 min observed offline/.test(attn), attn);
 await p.locator('#attn a', { hasText: 'Germany 01 recovered' }).click();
 await p.waitForSelector('#nChart svg', { timeout: 15000 });

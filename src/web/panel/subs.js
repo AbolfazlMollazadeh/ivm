@@ -68,10 +68,9 @@ let morph=false;
 function go(v,shared){window.IVMNav?.save();
   const before=IVMFx.depth(location.hash);
   const apply=()=>{view=v;q={r:'24h',end:null,ev:null};hist=null;feed=null;reveal=!shared;morph=!!shared;
-    const h=hashFor();if(location.hash!==h)history.pushState(null,'',h);if(root())root().innerHTML='';draw(true);morph=false;window.scrollTo(0,0)};
+    const h=hashFor();if(location.hash!==h)history.pushState(null,'',h);if(root())root().innerHTML='';draw(true);morph=false;window.scrollTo(0,0);load()};
   const dir=Math.sign(IVMFx.depth(hashFor0(v))-before);
-  if(shared&&document.startViewTransition&&!IVMFx.reduced())IVMFx.swap(apply,{shared,dir});else{apply();IVMFx.enter(root(),dir)}
-  load()}
+  if(shared&&document.startViewTransition&&!IVMFx.reduced())IVMFx.swap(apply,{shared,dir});else{apply();IVMFx.enter(root(),dir)}}
 function hashFor0(v){const was=view;view=v;const h=hashFor();view=was;return h}
 function replaceHash(){const h=hashFor();if(location.hash!==h)history.replaceState(history.state,'',h)}
 
@@ -389,10 +388,9 @@ document.addEventListener('focusout',()=>setTimeout(()=>{if(pending&&!document.a
 window.addEventListener('popstate',()=>{if(!root()||!location.hash.startsWith('#subs'))return;
   const prev=view,next=fromHash(),chart=by('cChart');
   const apply=()=>{view=next;hist=null;feed=null;reveal=!chart;root().innerHTML='';draw(true);
-    if(chart&&prev.startsWith('config:'))document.querySelector(`.ccard2[data-v="${CSS.escape(prev.slice(7))}"] .cspark`)?.classList.add('vtshared')};
+    if(chart&&prev.startsWith('config:'))document.querySelector(`.ccard2[data-v="${CSS.escape(prev.slice(7))}"] .cspark`)?.classList.add('vtshared');load()};
   const dir=prev.startsWith('config:')||prev.startsWith('feed:')||prev==='add'?-1:next==='board'?0:1;
-  if(chart&&next==='board'&&document.startViewTransition&&!IVMFx.reduced())IVMFx.swap(apply,{shared:chart,dir});else{apply();IVMFx.enter(root(),dir)}
-  load()});
+  if(chart&&next==='board'&&document.startViewTransition&&!IVMFx.reduced())IVMFx.swap(apply,{shared:chart,dir});else{apply();IVMFx.enter(root(),dir)}});
 let rz=0;window.addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(()=>{cfgChart();feedChart()},120)});
 document.addEventListener('ivm-render',e=>{if(e.detail!=='subs'){clearTimeout(timer);return}destOpen=false;view=fromHash();draw(true);refresh()});
 if(root()){view=fromHash();draw(true);refresh()}

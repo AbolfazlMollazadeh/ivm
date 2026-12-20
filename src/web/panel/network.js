@@ -130,9 +130,10 @@ document.addEventListener('submit',async e=>{
   b.disabled=false;
   if(r.status===201){
     L.step('Saving monitor…',true).step('First check…');
-    const q=await api('POST',`api/v1/targets/${r.body.id}/run`).catch(()=>null);
+    const q=await api('POST',`api/v1/targets/${r.body.id}/first`).catch(()=>null);
     const res=q?.body?.results||[],ok=res.find(z=>z.outcome==='ok'),lab=`${String(p).toUpperCase()}${x.port?' · '+x.port:''}`;
-    if(ok){L.step('First check…',true).ok({back:true,title:'Monitor added',lines:[esc(lab),ok.latency_ms!=null?`First response · <b>${Math.round(ok.latency_ms)} ms</b>`:'First response received']})}
+    if(q?.status===409){L.step('First check…',true).ok({title:'Monitor added',lines:[esc(lab),'Already checked by the scheduler · result in the list']})}
+    else if(ok){L.step('First check…',true).ok({back:true,title:'Monitor added',lines:[esc(lab),ok.latency_ms!=null?`First response · <b>${Math.round(ok.latency_ms)} ms</b>`:'First response received']})}
     else{const f0=res[0];L.step('First check…',false).fail({title:'Monitor added',lines:[esc(lab),f0?`${f0.outcome==='unknown'?'Result unknown':'Connection failed'}${f0.reason?' · '+esc(String(f0.reason).replace(/_/g,' ')):''}`:'First check not run','Retry scheduled at the next interval']})}
     setTimeout(()=>{formOpen=false;by('netMonitors').innerHTML='';refresh()},2600)}
   else L.step('Saving monitor…',false).fail({title:'Not added',lines:[esc(r.body.message||r.body.error||'Check the details and try again.')]});

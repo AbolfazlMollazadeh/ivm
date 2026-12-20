@@ -269,6 +269,38 @@ pub async fn run_target(
         m.retain(|_, t| now.duration_since(*t) < std::time::Duration::from_secs(60));
         m.insert(id, now);
     }
+    run_checks(&st, id).await
+}
+
+/// First check of a monitor that has never been checked (the "Monitor
+/// added · First response" confirmation). Not rate-limited like Run now,
+/// but refused once any result exists, so it cannot be used to generate
+/// traffic on demand.
+pub async fn first_check(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    let checked = st
+        .with_db(move |db| {
+            db.connection().query_row(
+                "SELECT EXISTS(SELECT 1 FROM check_results WHERE target_id = ?1)",
+                [id],
+                |r| r.get::<_, bool>(0),
+            )
+        })
+        .await;
+    match checked {
+        Some(Ok(false)) => run_checks(&st, id).await,
+        Some(Ok(true)) => err(StatusCode::CONFLICT, "already_checked"),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+async fn run_checks(st: &AppState, id: i64) -> Response {
     let Some(Ok(list)) = st.with_db(|db| targets::list(db.connection())).await else {
         return err(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
     };
