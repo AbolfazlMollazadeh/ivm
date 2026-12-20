@@ -5,6 +5,31 @@ All notable changes to IVM (Intelligent VPN Monitor). Versions follow
 
 ## [Unreleased]
 
+### Changed (approved IVM-UI design, v1.0.0-rc.3)
+- The dashboard is rebuilt on the owner-approved IVM-UI design: palette,
+  typography, cards, desktop sidebar, mobile header menu, light/dark themes,
+  two-column subscription tiles (also on iPhone widths), INMAPP banner on the
+  Overview only, and the approved sign-in page ("Welcome back", one masked
+  access-code field). All demo logic, labels and artificial delays from the
+  prototype are excluded; every value comes from the IVM API.
+- Detail pages for monitors (`#network/<id>`) and server resources
+  (`#server/<cpu|memory|disk|swap>`) with 6H/12H/24H/7D/30D ranges; gaps stay
+  gaps and failing buckets are marked, never smoothed away.
+
+### Added
+- `GET /api/v1/targets/{id}/history` and `GET /api/v1/server/history` (stored
+  results only; empty buckets are omitted).
+- `POST /api/v1/auth/code` (change the access code; current code required,
+  CSRF, rate limited, signs out every session) and `POST /api/v1/backup`
+  (local backup, once per minute) with "Access code changed" and "Backup
+  completed" confirmations shown only after the server confirms.
+
+### Fixed
+- Connect Panel form had zero width on phones (legacy grid span).
+- Subscription filters could be swapped by a live refresh while in use.
+- Chart overlay error when the pointer left a chart without an overlay.
+
+
 ### Added (v1.0 product polish)
 - Shared motion system: directional page transitions, card → detail
   shared-element morph (reversed on Back), press feedback, bottom sheets on

@@ -332,3 +332,16 @@ only (documentation address ranges, lab CA, throw-away access code).
 Simulated, not live: VPN panel (loopback PasarGuard-compatible fake), Telegram Bot API (loopback
 fake, test-hooks build), subscription feeds (synthetic). Not verified here: WebKit/Safari, real
 phones, systemd hosts, public ACME, live Telegram, live panels.
+
+## Approved IVM-UI integration (v1.0.0-rc.3)
+
+| Requirement | Result |
+|---|---|
+| Design matches IVM-UI.html at 320–1440 px, both themes | Side-by-side sheets in `docs/evidence/v1.0-ui/compare/` |
+| No demo data, labels or artificial delays | Verified in dashboard.mjs ("no demo or sample content") and by review |
+| Motion only after backend confirmation; reduced motion respected | Recordings in `docs/evidence/v1.0-ui/recordings/`; login and fx tests |
+| Charts: ranges 6H–30D, gaps kept, spikes kept | monitor/resource/node history tests; `history_tests` |
+| Overview bugs (false-healthy states) stay fixed | overview.mjs 27/27 |
+| Browser suite | 248 checks, all passing (dashboard, overview, perf 300 cards, panels, monitoring, alerts, subs, login, server/network) |
+| Rust | fmt, clippy `-D warnings`, 193 + 10 + 15 tests passing |
+| Not verified here | Open Telegram on a physical iPhone Safari, live Telegram/panels, install on a real Ubuntu 22.04 host, owner signing |

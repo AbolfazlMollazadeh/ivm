@@ -315,8 +315,8 @@ synthetic users. No real customer data.
 
 <table>
 <tr>
-<td><img src="assets/screenshots/overview.png" alt="Overview page: top incident, server strip, sponsor banner, network traffic chart and service health"></td>
-<td><img src="assets/screenshots/network.png" alt="Network page: resource charts, traffic and host health"></td>
+<td><img src="assets/screenshots/overview.png" alt="Overview page: top incident, server strip, network traffic chart, INMAPP banner, service health and node activity"></td>
+<td><img src="assets/screenshots/network.png" alt="Network page: monitors with protocol, interval, latency and trend"></td>
 </tr>
 <tr>
 <td><img src="assets/screenshots/panels.png" alt="Panels page: a connected 3X-UI panel with total, active, online, disabled and expired users"></td>
@@ -324,14 +324,14 @@ synthetic users. No real customer data.
 </tr>
 <tr>
 <td><img src="assets/screenshots/alerts.png" alt="Alerts page: incidents, delivery history and maintenance windows"></td>
-<td><img src="assets/screenshots/settings.png" alt="Settings page: Telegram, alert thresholds, sponsor and system information"></td>
+<td><img src="assets/screenshots/settings.png" alt="Settings page: appearance, monitoring, access and system groups"></td>
 </tr>
 <tr>
 <td><img src="assets/screenshots/terminal.png" alt="sudo ivm terminal menu with the live status header"></td>
 <td><img src="assets/screenshots/installation.png" alt="One-line installer output: detection, signature and checksum verification"></td>
 </tr>
 <tr>
-<td><img src="assets/screenshots/login.png" alt="Sign-in page with the login code keypad"></td>
+<td><img src="assets/screenshots/login.png" alt="Sign-in page: Welcome back, masked access code field and Sign in button"></td>
 <td align="center"><img src="assets/screenshots/mobile.png" alt="Overview on a phone" width="45%"></td>
 </tr>
 </table>

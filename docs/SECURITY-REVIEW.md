@@ -46,6 +46,18 @@ the installer. Method: code review of trust boundaries, automated
 
 No new high or critical findings.
 
+## Addendum: approved IVM-UI integration (2026-12-20)
+
+| Change | Review |
+|---|---|
+| `GET /api/v1/targets/{id}/history`, `GET /api/v1/server/history` | Session required; read-only; `range` and `res` are allow-listed enums; unknown target id → 404; return stored aggregates only (no hosts beyond what the monitor list already shows). |
+| `POST /api/v1/auth/code` | Session + CSRF; `deny_unknown_fields`; current code verified (401 `invalid_pin`) under the login rate limiter (429); weak codes refused (422); success revokes every session; codes are never logged or echoed. |
+| `POST /api/v1/backup` | Session + CSRF; writes only to the configured backup directory; returns the file name and directory, never contents; one per 60 s (429). |
+| Sign-in | Access code field is `type=password` (no digits shown); same login endpoint, limiter and cookie flags. |
+| Prototype code | Demo data, "Live demo" labels, the demo code hint and artificial delays were not imported; CSP stays `script-src 'self'; style-src 'self'` (no inline styles). |
+
+No new high or critical findings.
+
 ## Not covered
 No external penetration test, no fuzzing campaign beyond the bounded
 truncation tests, no live panel/feed/Telegram endpoints (see ACCEPTANCE.md).
