@@ -201,7 +201,7 @@ function detailView(){
     if(tab==='overview')body=overviewTab(x,s);
     if(tab==='traffic')body=s?.traffic?chartBox('c-traffic','Panel throughput','<span class="dim">Mbps, all nodes</span>')+'<p class="note">Computed from the change in the panel’s cumulative counters between reads; a counter reset is skipped. This is the whole panel, not one node.</p>':'<section class="card pad full"><p class="note">This panel does not report traffic counters.</p></section>';
     if(tab==='users')body=chartBox('c-online','Online users')+chartBox('c-active','Active users');
-    if(tab==='history')body=chartBox('c-lat','API response time','<span class="dim">ms</span>')+chartBox('c-res','Panel host CPU and memory','<span class="dim">%</span>')+`<p class="note">${fmt(detail.reads)} reads in this range.</p>`;
+    if(tab==='history')body=chartBox('c-lat','API response time','<span class="dim">ms</span>')+chartBox('c-res','Panel host CPU and memory','<span class="dim">%</span>')+eventsBox(x);
   }
   const nodeBad=nc&&nc.on<nc.all&&x.state==='ok';
   return `<div class="stack"><a class="flex mini backlink" href="#panels" data-pact="go" data-v="list">${U.ic('back')}VPN Panels</a>${U.title(esc(x.panel.name),pill(STATE[x.state]||STATE.pending,'bg'))}<small>${esc(x.kind_label)}${s?.version?' '+esc(s.version):''} · synced ${ago(x.last_ok_ms)}</small>
@@ -211,6 +211,15 @@ function detailView(){
   ${detail&&detailErr?`<p class="small ivm-warn">${esc(detailErr)} Showing the previous result.</p>`:''}
   ${detail&&['traffic','users','history'].includes(tab)?`<p class="small dim newdata">${firstReading(x)}</p>`:''}
   <div class="two pagegrid">${body}</div></div>`;
+}
+// Connection events in the range: each change between answering and not
+// answering, from stored reads (newest first).
+function eventsBox(x){
+  const ser=detail?.series||[],ev=[];let prev=null;
+  for(const p of ser){if(prev!==null&&p.ok!==prev)ev.push({t:p.t,ok:p.ok,err:p.err});prev=p.ok}
+  const last=x.recent?.at(-1);
+  const rows=ev.slice(-8).reverse().map(e=>`<div class="row"><span class="grow"><b>${e.ok?'Answering again':'Stopped answering'}</b><small>${esc(T.when(e.t))}${e.err?' · '+esc(String(e.err).replace(/_/g,' ')):''}</small></span>${U.chip(e.ok?'Recovered':'Failed',e.ok?'mint':'bad')}</div>`).join('');
+  return `<section class="card pad full">${U.title('Events')}${kv([['Latest sync',x.last_ok_ms?ago(x.last_ok_ms):'never'],['Session',last?(last.ok?'Connected':'Not connected'):'—'],['Reads in range',fmt(detail.reads)]])}${rows?`<div class="rows">${rows}</div>`:'<p class="note">No connection changes in this range.</p>'}</section>`;
 }
 // Honest sample status: the first reading cannot produce a rate yet.
 function firstReading(x){
@@ -452,6 +461,7 @@ function connectView(){
     <label>Panel type<select name="kind">${KINDS.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></label>
     <label>Name<input name="name" maxlength="48" required placeholder="Main"></label>
     <label>Panel address<input name="url" inputmode="url" spellcheck="false" autocapitalize="off" autocomplete="off" required data-examples="${URL_EXAMPLES}"><small>HTTPS uses port 443 automatically. Add a port only if yours is different.</small><small data-kindhint class="dim"></small><small data-urlnote role="status"></small></label>
+    <label>Web base path<input name="basepath" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="/your-path/"><small>Include the configured login prefix. Leave empty for root.</small></label>
     <fieldset data-authset><legend>Sign in with</legend><div class="seg radios"><label><input type="radio" name="auth" value="password" checked><span>Password</span></label><label><input type="radio" name="auth" value="token"><span>API token</span></label></div></fieldset>
     <div data-auth="password"><label>User name<input name="username" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label>Password<input name="password" type="password" autocomplete="new-password"></label></div>
     <div data-auth="token" hidden><label>API token<input name="token" type="password" autocomplete="off" spellcheck="false"></label></div>
@@ -484,9 +494,16 @@ function applyKind(f){
   f.querySelector('[data-kindhint]').textContent=k[3];
   for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==f.auth.value;
 }
+// Address + optional base path field → the one URL IVM uses. A path in both
+// places that disagrees is never guessed.
+function fullUrl(f){const u=f.url.value.trim(),bp=(f.basepath?.value||'').trim().replace(/^\/+|\/+$/g,'');if(!bp||!u)return u;
+  try{const x=new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(u)?u:'https://'+u),cur=x.pathname.replace(/\/+$/,'');
+    if(cur&&cur!=='/'+bp)return {conflict:`The address already has the path ${cur}/ and the base path field says /${bp}/. Keep one of them.`};
+    x.pathname='/'+bp+'/';x.hash='';x.search='';return x.toString()}catch{return u}}
 let normTimer=0;
 async function normalize(f){
-  const note=f.querySelector('[data-urlnote]'),url=f.url.value.trim();
+  const note=f.querySelector('[data-urlnote]'),url=fullUrl(f);
+  if(url?.conflict){note.innerHTML=`<span class="ivm-warn">${esc(url.conflict)}</span>`;return {error:url.conflict}}
   if(!url){note.textContent='';return null}
   try{const r=await api('POST','api/v1/panels/normalize',{kind:f.kind.value,url});
     if(r.status!==200)return null;
@@ -510,7 +527,7 @@ async function connect(f){
   if(nb?.suggested&&f.dataset.keep!==nb.url){
     out.innerHTML=`<div class="notice nwarn"><span class="mark">${U.ic('warn')}</span><div class="grow"><b>Which address is the panel’s API base?</b><small>${esc(nb.url)} ${esc(nb.suggest_note)}. Nothing has been sent yet.</small><span class="controls"><button type="button" class="primary" data-pact="usebase" data-v="${esc(nb.suggested)}">Use ${esc(nb.suggested)}</button><button type="button" class="link" data-pact="keepbase" data-v="${esc(nb.url)}">Keep ${esc(nb.url)}</button></span></div></div>`;
     busy=false;btn.disabled=false;return}
-  const b={kind:f.kind.value,name:f.name.value.trim(),url:f.url.value.trim(),auth:f.auth.value,interval_s:+f.interval_s.value,ca_pem:f.ca_pem.value.trim()||null,spec:f.kind.value==='generic'?f.spec.value.trim():null,approve:true};
+  const b={kind:f.kind.value,name:f.name.value.trim(),url:nb?.url||fullUrl(f),auth:f.auth.value,interval_s:+f.interval_s.value,ca_pem:f.ca_pem.value.trim()||null,spec:f.kind.value==='generic'?f.spec.value.trim():null,approve:true};
   if(b.auth==='password'){b.username=f.username.value.trim();b.password=f.password.value}else b.token=f.token.value.trim();
   let host=by('plink');if(!host){host=document.createElement('div');host.id='plink';f.before(host)}
   f.hidden=true;host.scrollIntoView({block:'center',behavior:IVMFx.reduced()?'auto':'smooth'});
@@ -585,7 +602,7 @@ document.addEventListener('change',e=>{
   if(e.target.name==='kind'){applyKind(f);normalize(f)}
   if(e.target.name==='auth'){for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==f.auth.value;
     if(f.auth.value==='token')f.password.value='';else f.token.value=''}});
-document.addEventListener('input',e=>{if(e.target.form?.id==='pform'&&e.target.name==='url'){clearTimeout(normTimer);normTimer=setTimeout(()=>normalize(e.target.form),450)}});
+document.addEventListener('input',e=>{if(e.target.form?.id==='pform'&&['url','basepath'].includes(e.target.name)){clearTimeout(normTimer);normTimer=setTimeout(()=>normalize(e.target.form),450)}});
 document.addEventListener('submit',e=>{if(e.target.id==='pform'){e.preventDefault();connect(e.target)}
   if(e.target.id==='geoForm'){e.preventDefault();saveGeo(e.target)}});
 async function saveGeo(f){
@@ -600,7 +617,7 @@ document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-pact]');if(!b||!root()?.contains(b))return;
   const act=b.dataset.pact,v=b.dataset.v;if(b.tagName==='A')e.preventDefault();
   if(act==='go')return go(v,b.dataset.t);
-  if(act==='usebase'||act==='keepbase'){const f=by('pform');if(!f)return;if(act==='usebase')f.url.value=v;f.dataset.keep=act==='keepbase'?v:'';by('presult').innerHTML='';return connect(f)}
+  if(act==='usebase'||act==='keepbase'){const f=by('pform');if(!f)return;if(act==='usebase'){f.url.value=v;if(f.basepath)f.basepath.value=''}f.dataset.keep=act==='keepbase'?v:'';by('presult').innerHTML='';return connect(f)}
   if(act==='open')return go('panel:'+b.dataset.id);
   if(act==='nodepage')return go('node:'+b.dataset.id+':'+v);
   if(act==='tab'){tab=v;replaceHash();draw();return load()}

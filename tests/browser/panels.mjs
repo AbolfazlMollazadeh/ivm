@@ -153,6 +153,8 @@ await p.goto(base + '/#panels');
 await p.waitForSelector('#psum');
 const list = await p.locator('#panelsView').innerText();
 check('summary never hides a node outage behind a green badge', /5 of 7 nodes online/.test(list) && /2 nodes offline/.test(list), list.slice(0, 300));
+// Measure the settled page, not a view transition in flight.
+await p.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'), null, { timeout: 5000 }).catch(() => {});
 const overflow = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 check('no horizontal overflow on iPhone', overflow <= 0, String(overflow));
 await p.screenshot({ path: path.join(outDir, 'panels-list-iphone.png'), fullPage: true });
