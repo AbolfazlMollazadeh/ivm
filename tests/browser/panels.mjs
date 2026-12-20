@@ -67,6 +67,15 @@ await p.screenshot({ path: path.join(outDir, 'panels-empty-iphone.png') });
 await p.locator('#panelsView [data-v=connect]').first().click();
 await p.waitForSelector('#pform');
 check('advanced settings start collapsed', !(await p.locator('#pform details').getAttribute('open')));
+// Auth controls follow the backend's capabilities: a token typed for a
+// token-only panel must not survive a switch to the password-only Alireza X-UI.
+await p.selectOption('#pform [name=kind]', 's-ui');
+check('token-only S-UI offers only an API token', await p.locator('#pform [data-auth=token]').isVisible() && !(await p.locator('#pform [data-auth=password]').isVisible()));
+await p.fill('#pform [name=token]', 'synthetic-sui-token');
+await p.selectOption('#pform [name=kind]', 'alireza-x-ui');
+const az = await p.$eval('#pform', (f) => ({ tok: f.token.value, auth: f.auth.value, tokDisabled: f.querySelector('input[name=auth][value=token]').disabled, setHidden: f.querySelector('[data-authset]').hidden, pwVisible: !f.querySelector('[data-auth=password]').hidden }));
+check('switching S-UI -> Alireza: password only, token cleared and not selectable', az.tok === '' && az.auth === 'password' && az.tokDisabled && az.setHidden && az.pwVisible, JSON.stringify(az));
+await p.selectOption('#pform [name=kind]', 'pasarguard');
 await p.fill('#pform [name=name]', 'Main');
 await p.fill('#pform [name=url]', `https://127.0.0.1:${port}/dashboard/#/admins`);
 await p.waitForFunction(() => /will use/.test(document.querySelector('[data-urlnote]')?.textContent || ''), null, { timeout: 5000 });
@@ -78,6 +87,10 @@ await p.click('#pform details summary');
 await p.fill('#pform [name=ca_pem]', caPem);
 await p.screenshot({ path: path.join(outDir, 'panels-connect-iphone.png'), fullPage: true });
 await p.click('#pform button[type=submit]');
+// /dashboard/ may be a legitimate base path: IVM asks before sending anything.
+await p.waitForSelector('#pcard [data-pact=usebase]', { timeout: 5000 });
+check('ambiguous base path is confirmed before credentials are sent', seen.length === 0, seen.join(','));
+await p.click('#pcard [data-pact=usebase]');
 // The connection animation runs while the request is in flight, without
 // claiming success; success only after the backend confirmed the panel.
 await p.waitForSelector('#panelsView .fxlink', { timeout: 5000 });

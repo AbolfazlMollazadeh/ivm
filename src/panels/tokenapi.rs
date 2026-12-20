@@ -382,6 +382,20 @@ const HUI_OK: i64 = 20000;
 const HUI_UNAUTHORIZED: i64 = 50401;
 const HUI_FORBIDDEN: i64 = 50403;
 
+/// H-UI answers HTTP 200 with an envelope code, but a reverse proxy or an
+/// expired JWT filter can answer with a plain HTTP status first.
+fn hui_http(status: u16, what: &str) -> Result<(), PanelError> {
+    match status {
+        200 => Ok(()),
+        401 => Err(PanelError::SessionExpired),
+        403 => Err(PanelError::Forbidden(what.into())),
+        404 => Err(PanelError::Unsupported(format!(
+            "{what}: not found at this address; check the web context path"
+        ))),
+        s => Err(PanelError::Transport(format!("{what} answered HTTP {s}"))),
+    }
+}
+
 fn hui_code(code: i64, what: &str) -> Result<(), PanelError> {
     match code {
         HUI_OK => Ok(()),
@@ -431,12 +445,7 @@ pub async fn collect_hui(c: &mut Client) -> Result<Snapshot, PanelError> {
     let r = c
         .send("GET", "hui/monitor/monitorSystem", Body::Empty)
         .await?;
-    if r.status.as_u16() != 200 {
-        return Err(PanelError::Transport(format!(
-            "system monitor answered HTTP {}",
-            r.status.as_u16()
-        )));
-    }
+    hui_http(r.status.as_u16(), "system monitor")?;
     let res: HuiResult<HuiSystem> = json(&r.body, "system monitor")?;
     hui_code(res.code, "system monitor")?;
     let sys = res
@@ -455,16 +464,21 @@ pub async fn collect_hui(c: &mut Client) -> Result<Snapshot, PanelError> {
     let r = c
         .send("GET", "hui/monitor/monitorHysteria2", Body::Empty)
         .await?;
-    if r.status.as_u16() != 200 {
-        return Err(PanelError::Transport(format!(
-            "Hysteria2 monitor answered HTTP {}",
-            r.status.as_u16()
-        )));
-    }
-    let res: HuiResult<HuiHy2> = json(&r.body, "Hysteria2 monitor")?;
-    match hui_code(res.code, "Hysteria2 monitor") {
-        Ok(()) => {
-            if let Some(h) = res.data {
+    let hy2 = match r.status.as_u16() {
+        // An older H-UI without the Hysteria2 monitor: the field is
+        // unavailable, the panel itself answered.
+        404 | 405 => Err(PanelError::SchemaDrift(
+            "route not exposed by this release".into(),
+        )),
+        st => {
+            hui_http(st, "Hysteria2 monitor")?;
+            let res: HuiResult<HuiHy2> = json(&r.body, "Hysteria2 monitor")?;
+            hui_code(res.code, "Hysteria2 monitor").map(|()| res.data)
+        }
+    };
+    match hy2 {
+        Ok(data) => {
+            if let Some(h) = data {
                 snap.users.online = h.user_total;
                 snap.core_version = h.version.filter(|v| !v.is_empty());
                 snap.core_running = h.running;
@@ -475,7 +489,7 @@ pub async fn collect_hui(c: &mut Client) -> Result<Snapshot, PanelError> {
             }
         }
         // The Hysteria2 stats API may be off or the core stopped: the field
-        // is unavailable, the panel itself answered.
+        // is unavailable, the panel itself answered. Auth errors still fail.
         Err(PanelError::SchemaDrift(m)) => snap
             .unavailable
             .push(format!("online, core: {m} (Hysteria2 stats unavailable)")),
@@ -484,4 +498,35 @@ pub async fn collect_hui(c: &mut Client) -> Result<Snapshot, PanelError> {
     snap.unavailable
         .push("user totals and status counts, traffic, nodes: not read".into());
     Ok(snap)
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+
+    #[test]
+    fn hui_http_status_and_envelope_codes_are_distinct() {
+        assert_eq!(hui_http(401, "x"), Err(PanelError::SessionExpired));
+        assert!(matches!(hui_http(403, "x"), Err(PanelError::Forbidden(_))));
+        assert!(matches!(
+            hui_http(404, "x"),
+            Err(PanelError::Unsupported(_))
+        ));
+        assert!(matches!(hui_http(502, "x"), Err(PanelError::Transport(_))));
+        assert_eq!(hui_http(200, "x"), Ok(()));
+        assert_eq!(
+            hui_code(HUI_UNAUTHORIZED, "x"),
+            Err(PanelError::SessionExpired)
+        );
+        assert!(matches!(
+            hui_code(HUI_FORBIDDEN, "x"),
+            Err(PanelError::Forbidden(_))
+        ));
+        // A token API: invalid token (401) vs missing endpoint (404).
+        assert_eq!(first_status(401, "x"), Err(PanelError::BadCredentials));
+        assert!(matches!(
+            first_status(404, "x"),
+            Err(PanelError::Unsupported(_))
+        ));
+    }
 }

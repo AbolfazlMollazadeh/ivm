@@ -9,7 +9,7 @@ const media=window.matchMedia('(prefers-reduced-motion: reduce)');
 let prefs={mode:'dark',motion:true};
 try{Object.assign(prefs,JSON.parse(localStorage.getItem('ivm-visual-v1'))||{})}catch{}
 let prevRoute='home',route='home',range=300,trange='5m',paused=false,locked=false,open='';
-let connected=false,last='',d={},painted={},animFrom=null,animEnd=0,users=[],lastOk=0;
+let connected=false,last='',d={},painted={},animFrom=null,animEnd=0,users=[],lastOk=0,resuming=false;
 const motion=()=>prefs.motion&&!media.matches&&!paused;
 const esc=U.esc;
 const NAV=[['home','Overview'],['server','Server'],['network','Network'],['panels','VPN Panels'],['subs','Subscriptions'],['alerts','Alerts'],['bot','Telegram Bot'],['settings','Settings']];
@@ -18,7 +18,7 @@ const num=(n,k=0)=>Number.isFinite(n)?n.toLocaleString('en-US',{minimumFractionD
 const p2=v=>String(v).padStart(2,'0');
 // Uptime as in the approved design: "7d 03h", "5h 12m", "42m".
 function uptime(v){if(!Number.isFinite(v))return '—';const dd=Math.floor(v/86400),h=Math.floor(v/3600)%24,m=Math.floor(v/60)%60;return dd?dd+'d '+p2(h)+'h':h?h+'h '+p2(m)+'m':m+'m'}
-const state=()=>locked?'unauth':paused?'paused':!connected?(d.at&&Date.now()-d.at<120000?'reconnecting':'offline'):!d.at?'waiting':Date.now()-d.at>Math.max(10000,d.interval*3000||0)?'stale':'live';
+const state=()=>locked?'unauth':paused?'paused':resuming?'reconnecting':!connected?(d.at&&Date.now()-d.at<120000?'reconnecting':'offline'):!d.at?'waiting':Date.now()-d.at>Math.max(10000,d.interval*3000||0)?'stale':'live';
 const fresh=()=>state()==='live';
 const CHIP={live:['Live','mint'],paused:['Paused','muted'],reconnecting:['Reconnecting','warn'],offline:['Offline','bad'],stale:['Stale','warn'],waiting:['Waiting','muted'],unauth:['Sign in','bad']};
 const health={ok:['Healthy','mint'],warning:['Degraded','warn'],down:['Down','bad'],unknown:['Unknown','muted'],stale:['Stale','muted']};
@@ -191,14 +191,30 @@ document.addEventListener('click',ev=>{
 });
 function receive(x){
  if(paused||!x||x.range!==range||!Number.isFinite(x.at)||d.at>x.at)return;
- const prev=d;connected=true;d=x;lastOk=Date.now();
+ const prev=d;connected=true;resuming=false;d=x;lastOk=Date.now();
  if(Number.isFinite(x.online)&&x.at!==prev.at){users.push(x.online);if(users.length>30)users.shift()}
  if(motion()&&Object.keys(painted).length){animFrom={...painted};animEnd=performance.now()+490;tick()}else painted={};
  update();drawTraffic(false);
 }
 function tick(){const run=now=>{if(!animEnd)return;const k=1-Math.pow(Math.min(1,Math.max(0,animEnd-now)/490),3);painted=animFrom;numbers(k);if(k>=1){animEnd=0;numbers(1)}else requestAnimationFrame(run)};requestAnimationFrame(run)}
 function refresh(){window.IVMFeed?.refresh(range)}
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+// One revalidation for pageshow, visibility and online (coalesced): after a
+// long background or a BFCache restore the session is checked before the
+// earlier data is shown again; the old retry delay is skipped.
+let hiddenAt=0,resumeT=0;
+function resume(fromCache){
+ if(fromCache&&!hiddenAt)hiddenAt=1;
+ clearTimeout(resumeT);resumeT=setTimeout(async()=>{
+  if(document.hidden)return;
+  const long=hiddenAt&&Date.now()-hiddenAt>5*60e3;hiddenAt=0;resuming=true;update();
+  if(long){const root=document.documentElement;root.classList.add('resuming');
+   try{const r=await fetch('api/v1/session',{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
+    if(r.status===401||r.status===403){location.replace('login');return}}catch{}
+   root.classList.remove('resuming')}
+  window.IVMFeed?.refresh(range,true);document.dispatchEvent(new CustomEvent('ivm-resume'))},40)}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)hiddenAt=Date.now();else resume()});
+window.addEventListener('pageshow',e=>{if(e.persisted)resume(true)});
+window.addEventListener('online',()=>resume());
 {const h=location.hash.slice(1).split(/[/?]/)[0];if(ROUTES.includes(h))route=h}
 window.addEventListener('popstate',()=>{const h=location.hash.slice(1).split(/[/?]/)[0]||'home';if(ROUTES.includes(h)&&h!==route){route=h;render(true)}});
 window.addEventListener('resize',()=>navIndicator(false));

@@ -274,6 +274,7 @@ pub async fn collect_routes(c: &mut Client, routes: &Routes) -> Result<Snapshot,
                     .push("online: the panel refused the online list".into());
             }
         }
+        401 => return Err(PanelError::SessionExpired),
         403 => snap
             .unavailable
             .push("online: insufficient permission".into()),
@@ -312,6 +313,7 @@ pub async fn collect_routes(c: &mut Client, routes: &Routes) -> Result<Snapshot,
                 }
             }
         }
+        401 => return Err(PanelError::SessionExpired),
         403 => snap
             .unavailable
             .push("host status: insufficient permission".into()),

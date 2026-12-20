@@ -249,10 +249,25 @@ impl Client {
     }
 
     async fn exchange(&self, method: &str, path: &str, body: Body) -> Result<Response, PanelError> {
-        let addr = self.resolve().await?;
-        let tcp = tokio::net::TcpStream::connect(addr)
-            .await
-            .map_err(|e| PanelError::Transport(format!("connect: {}", e.kind())))?;
+        // Every permitted address is tried in turn, but only for the TCP
+        // connect: nothing has been sent yet, so no request is replayed. The
+        // TLS name and Host stay those of the configured origin, and the
+        // whole exchange stays inside the one request timeout.
+        let addrs = self.resolve().await?;
+        let per = REQUEST_TIMEOUT / u32::try_from(addrs.len().clamp(1, 4)).unwrap_or(1);
+        let mut last = PanelError::Transport("connect: no address".into());
+        let mut tcp = None;
+        for addr in addrs.iter().take(4) {
+            match tokio::time::timeout(per, tokio::net::TcpStream::connect(*addr)).await {
+                Ok(Ok(t)) => {
+                    tcp = Some(t);
+                    break;
+                }
+                Ok(Err(e)) => last = PanelError::Transport(format!("connect: {}", e.kind())),
+                Err(_) => last = PanelError::Timeout,
+            }
+        }
+        let Some(tcp) = tcp else { return Err(last) };
         let name = rustls::pki_types::ServerName::try_from(self.origin.host.clone())
             .map_err(|_| PanelError::InvalidUrl("invalid host name".into()))?;
         let tls = tokio_rustls::TlsConnector::from(self.tls.clone())
@@ -356,19 +371,20 @@ impl Client {
         })
     }
 
-    async fn resolve(&self) -> Result<SocketAddr, PanelError> {
+    async fn resolve(&self) -> Result<Vec<SocketAddr>, PanelError> {
         let addrs: Vec<SocketAddr> =
             tokio::net::lookup_host((self.origin.host.as_str(), self.origin.port))
                 .await
                 .map_err(|_| PanelError::Transport("the panel host name does not resolve".into()))?
                 .collect();
-        let first = addrs
-            .iter()
-            .find(|a| crate::proxytest::allowed_with(&a.ip(), &self.allow_private))
-            .copied();
-        first.ok_or_else(|| {
-            PanelError::Refused("the panel address is private, loopback or forbidden; approve its range under Settings first".into())
-        })
+        let ok: Vec<SocketAddr> = addrs
+            .into_iter()
+            .filter(|a| crate::proxytest::allowed_with(&a.ip(), &self.allow_private))
+            .collect();
+        if ok.is_empty() {
+            return Err(PanelError::Refused("the panel address is private, loopback or forbidden; approve its range under Settings first".into()));
+        }
+        Ok(ok)
     }
 }
 

@@ -103,6 +103,26 @@ for (const [name, v] of [['HTTP 500', 500], ['invalid JSON', 'invalid'], ['timeo
   await p.waitForTimeout(400);
   check('collapsing hides the list again', !(await p.isVisible('#attnAll')));
 }
+// P0: four panels, one node endpoint hangs. Unrelated cards and the other
+// panels' nodes must appear at once, without waiting for the slow one.
+{
+  const four = { panels: [21, 22, 23, 24].map((id) => ({ panel: { id, name: 'Synthetic ' + id, enabled: true }, state: 'ok' })) };
+  const nodeOf = (id) => ({ panel_ok: true, nodes: [{ id: 'n' + id, name: 'Node ' + id, state: 'online', down_bps: 1e6, trend: [] }] });
+  await p.route(/\/api\/v1\/panels\/2[1-4]\/nodes$/, (r) => { const id = Number(r.request().url().match(/panels\/(\d+)/)[1]); if (id === 22) return; return r.fulfill(json(nodeOf(id))); });
+  cfg = { panels: four, subs: sub('verified') };
+  await p.evaluate(() => { location.hash = '#settings'; });
+  await p.waitForTimeout(150);
+  const t0 = Date.now();
+  await p.evaluate(() => { location.hash = ''; document.querySelector('[data-act=home]').click(); });
+  await p.waitForFunction(() => /Node 21/.test(document.querySelector('#ovNodes')?.innerText || '') && /1\s*\/\s*1/.test(document.querySelector('#ovServices')?.innerText || ''), null, { timeout: 6000 }).catch(() => {});
+  const ms = Date.now() - t0;
+  const svc = await p.locator('#ovServices').innerText();
+  check('hanging node endpoint: other cards and nodes appear without waiting', ms < 3000 && /Configurations[\s\S]*1\s*\/\s*1/.test(svc) && /Node 2[134]/.test(await p.locator('#ovNodes').innerText()), `${ms} ms`);
+  check('no empty card while one source is still loading', (await p.locator('#ovNodes').innerText()).trim().length > 0 && (await p.locator('#attn').innerText()).trim().length > 0);
+  await p.waitForTimeout(9000);
+  check('the hanging panel is reported unavailable after its timeout', /Synthetic 22 nodes unavailable/.test(await p.locator('#attn').innerText() + await p.evaluate(() => document.querySelector('#attnAll')?.textContent || '')));
+  await p.unroute(/\/api\/v1\/panels\/2[1-4]\/nodes$/);
+}
 // Server strip and sponsor banner (real API for sponsor).
 await p.unrouteAll({ behavior: 'ignoreErrors' });
 await p.evaluate(() => { location.hash = '#settings'; });

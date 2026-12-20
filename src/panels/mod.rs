@@ -542,6 +542,12 @@ pub async fn read(
     let mut result = Err(PanelError::SessionExpired);
     for attempt in 0..2 {
         let fresh = session.cookie.is_none() && session.bearer.is_none();
+        if fresh {
+            // Never replay an expired session's cookie or token into a new sign-in.
+            client.cookie = None;
+            client.bearer = None;
+            client.api_header = None;
+        }
         if fresh && let Err(e) = login(kind, &mut client, creds, session).await {
             result = Err(e);
             break;
@@ -749,8 +755,35 @@ pub enum StoreError {
 }
 
 /// Store a verified connection. Credentials are sealed before the row is
-/// written; the secret and the row are written in one transaction scope.
+/// written; the secret and the row commit together.
 pub fn add(
+    db: &mut Db,
+    key: &MasterKey,
+    p: &NewPanel,
+    origin: &http::Origin,
+    version: Option<&str>,
+    now: UnixMillis,
+) -> Result<i64, StoreError> {
+    atomic(db, |db| insert_panel(db, key, p, origin, version, now))
+}
+
+/// Run `f` inside a savepoint: everything it writes commits, or none of it.
+fn atomic<T>(
+    db: &mut Db,
+    f: impl FnOnce(&mut Db) -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
+    db.connection().execute_batch("SAVEPOINT panel_store")?;
+    let r = f(db);
+    let end = if r.is_ok() {
+        "RELEASE panel_store"
+    } else {
+        "ROLLBACK TO panel_store; RELEASE panel_store"
+    };
+    db.connection().execute_batch(end)?;
+    r
+}
+
+fn insert_panel(
     db: &mut Db,
     key: &MasterKey,
     p: &NewPanel,
@@ -851,6 +884,24 @@ pub fn list(conn: &Connection) -> Result<Vec<Panel>, rusqlite::Error> {
         });
     }
     Ok(out)
+}
+
+/// Store a verified connection together with its first reading: the sealed
+/// secret, the panel row and the initial sample commit together or not at all.
+pub fn add_with_first(
+    db: &mut Db,
+    key: &MasterKey,
+    p: &NewPanel,
+    origin: &http::Origin,
+    version: Option<&str>,
+    first: &ReadOutcome,
+    now: UnixMillis,
+) -> Result<i64, StoreError> {
+    atomic(db, |db| {
+        let id = insert_panel(db, key, p, origin, version, now)?;
+        record(db.connection(), id, now, first)?;
+        Ok(id)
+    })
 }
 
 /// Remove the local connection and its sealed credentials. Nothing is sent
@@ -971,11 +1022,14 @@ pub fn recent_reads(
 }
 
 /// Correct an address copied from the browser into the API base the
-/// adapter expects. Only the fragment, query and a trailing web-interface
-/// route are removed: the scheme, host, port and any proxy prefix stay, so
-/// credentials can never be sent to a different origin. Returns the address
-/// to use and the corrections made, for the operator to see.
-pub fn normalize_url(kind: PanelKind, url: &str) -> (String, Vec<&'static str>) {
+/// adapter expects. Only the fragment and query are removed: the scheme,
+/// host, port and the whole path stay, so credentials are never sent to a
+/// different origin or path. See `suggest_base` for web-interface pages.
+pub fn normalize_url(_kind: PanelKind, url: &str) -> (String, Vec<&'static str>) {
+    // Only changes that never alter which server path is addressed are made
+    // automatically: the browser route after `#` and the query string are
+    // never part of the API base. A path (even `/panel` or `/dashboard`) is
+    // kept as typed: it can be a legitimate web base path or proxy prefix.
     let mut out = url.trim().to_string();
     let mut notes = Vec::new();
     if let Some(i) = out.find('#') {
@@ -986,50 +1040,43 @@ pub fn normalize_url(kind: PanelKind, url: &str) -> (String, Vec<&'static str>) 
         out.truncate(i);
         notes.push("removed the query string");
     }
-    let Some(rest) = out.strip_prefix("https://") else {
-        return (out, notes);
-    };
-    let Some(slash) = rest.find('/') else {
-        return (out, notes);
-    };
-    let (authority, path) = (rest[..slash].to_string(), rest[slash..].to_string());
-    let trimmed = path.trim_end_matches('/');
-    let ui_routes: &[&str] = match kind {
-        PanelKind::Pasarguard | PanelKind::Marzban | PanelKind::Marzneshin | PanelKind::Rebecca => {
-            &["/dashboard"]
-        }
-        PanelKind::ThreeXui | PanelKind::AlirezaXui | PanelKind::XuiLegacy => &["/panel", "/xui"],
-        _ => &[],
-    };
-    let mut new_path = path.clone();
-    for r in ui_routes {
-        // The route segment and anything below it (e.g. /panel/inbounds).
-        if let Some(i) = find_segment(trimmed, r) {
-            new_path = format!("{}/", &trimmed[..i]);
-            notes.push(if *r == "/dashboard" {
-                "removed /dashboard/ (the web interface, not the API)"
-            } else {
-                "removed the web-interface page from the address"
-            });
-            break;
-        }
-    }
-    (format!("https://{authority}{new_path}"), notes)
+    (out, notes)
 }
 
-/// Byte index of the last occurrence of the whole path segment `seg`.
-fn find_segment(path: &str, seg: &str) -> Option<usize> {
-    let mut found = None;
-    let mut from = 0;
-    while let Some(i) = path[from..].find(seg) {
-        let at = from + i;
-        let end = at + seg.len();
-        if end == path.len() || path.as_bytes()[end] == b'/' {
-            found = Some(at);
+/// A suggested API base when the address ends with a known web-interface
+/// page of this panel type (only a trailing suffix; everything before it,
+/// such as a custom base path or proxy prefix, is kept). The caller must ask
+/// before using it: `/panel/` can also be an operator's own base path.
+pub fn suggest_base(kind: PanelKind, url: &str) -> Option<(String, &'static str)> {
+    let rest = url.strip_prefix("https://")?;
+    let slash = rest.find('/')?;
+    let (authority, path) = (&rest[..slash], rest[slash..].trim_end_matches('/'));
+    let suffixes: &[&str] = match kind {
+        PanelKind::Pasarguard | PanelKind::Marzban | PanelKind::Marzneshin | PanelKind::Rebecca => {
+            &["/dashboard", "/dashboard/login"]
         }
-        from = at + 1;
-    }
-    found
+        PanelKind::ThreeXui | PanelKind::AlirezaXui => &[
+            "/panel",
+            "/panel/inbounds",
+            "/panel/settings",
+            "/panel/xray",
+            "/panel/clients",
+        ],
+        PanelKind::XuiLegacy => &["/xui", "/xui/inbounds", "/xui/setting"],
+        _ => &[],
+    };
+    let lower = path.to_ascii_lowercase();
+    let s = suffixes
+        .iter()
+        .filter(|s| lower.ends_with(*s))
+        .max_by_key(|s| s.len())?;
+    let base = &path[..path.len() - s.len()];
+    let note = if s.starts_with("/dashboard") {
+        "ends with /dashboard (the web interface); the API is usually one level up"
+    } else {
+        "ends with a web-interface page; the API base is usually the part before it"
+    };
+    Some((format!("https://{authority}{base}/"), note))
 }
 
 /// One stored read with its snapshot, for history views.
@@ -1183,6 +1230,27 @@ pub fn backoff(interval_s: u32, failures: u32) -> Duration {
     Duration::from_secs((base << failures.min(6)).min(3600).max(base))
 }
 
+static PERSIST: Mutex<Option<HashMap<i64, (i64, String)>>> = Mutex::new(None);
+
+fn note_persist(panel: i64, err: Option<String>) {
+    let mut m = lock(&PERSIST);
+    let m = m.get_or_insert_with(HashMap::new);
+    match err {
+        Some(e) => {
+            m.insert(panel, (UnixMillis::now().0, e));
+        }
+        None => {
+            m.remove(&panel);
+        }
+    }
+}
+
+/// The last failure to save a reading of `panel`, if the newest attempt failed:
+/// (time in ms, sanitized message).
+pub fn persist_error(panel: i64) -> Option<(i64, String)> {
+    lock(&PERSIST).as_ref().and_then(|m| m.get(&panel).cloned())
+}
+
 #[derive(Default)]
 struct PanelState {
     session: Session,
@@ -1291,10 +1359,23 @@ impl PanelRunner {
                     }
                     let db = me.db.clone();
                     let id = p.id;
-                    let _ = tokio::task::spawn_blocking(move || {
+                    let saved = tokio::task::spawn_blocking(move || {
                         record(lock(&db).connection(), id, UnixMillis::now(), &o)
                     })
                     .await;
+                    // A reading that could not be saved is not a success: the
+                    // previous good data stays, the error is shown, and the
+                    // next attempt backs off like any failure.
+                    let saved = match saved {
+                        Ok(Ok(())) => Ok(()),
+                        Ok(Err(e)) => Err(crate::redact::redact(&e.to_string()).into_owned()),
+                        Err(_) => Err("the storage task stopped".to_string()),
+                    };
+                    let ok = ok && saved.is_ok();
+                    note_persist(id, saved.as_ref().err().cloned());
+                    if let Err(e) = &saved {
+                        tracing::warn!(panel = %p.name, "saving a panel reading failed: {e}");
+                    }
                     g.failures = if ok { 0 } else { g.failures + 1 };
                     let wait = if ok {
                         Duration::from_secs(u64::from(p.interval_s))

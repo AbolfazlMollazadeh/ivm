@@ -94,7 +94,7 @@ function card(x){
     <small>${esc(x.kind_label)} · API ${last?.latency_ms!=null?Math.round(last.latency_ms)+' ms':'—'} · synced ${ago(x.last_ok_ms)}</small>
     ${s?`<div class="between"><div><small>Online</small>${U.stat(fmt(u.online))}</div><div><small>Active</small>${U.stat(fmt(u.active))}</div><div><small>Nodes up</small>${U.stat(nc?fmt(nc.on)+' / '+fmt(nc.all):'—')}</div></div>`:'<p>Collecting history</p>'}
     ${tr&&tr.filter(v=>v!=null).length>1?U.spark(tr):''}
-    ${x.last_error&&x.state!=='ok'?`<p class="small bad">${esc(x.last_error.message||x.last_error.kind)}</p>`:''}
+    ${x.last_error&&(x.state!=='ok'||x.last_error.kind==='persistence')?`<p class="small bad">${esc(x.last_error.message||x.last_error.kind)}</p>`:''}
     <div class="between mini">View panel ${U.ic('next')}</div></a>`;
 }
 // Online-users trend per panel from stored reads, refreshed every 5 minutes.
@@ -123,7 +123,7 @@ function overviewTab(x,s){
     if(h.mem_pct!=null)res.push(['Memory',pct(h.mem_pct)+(h.mem_total?` · ${bytes(h.mem_used)} / ${bytes(h.mem_total)}`:'')]);
     if(h.disk_total)res.push(['Disk',pct(h.disk_used/h.disk_total*100)+` · ${bytes(h.disk_used)} / ${bytes(h.disk_total)}`]);
     if(h.uptime_s!=null)res.push(['Uptime',dur(h.uptime_s)])}
-  return `<section class="card pad half"><h2>Connection</h2>${kv([['Status',pill(STATE[x.state]||STATE.pending)],['API response',last?.lat!=null?Math.round(last.lat)+' ms':'—'],['Last sync',ago(x.last_ok_ms)],['24 h availability',detail.reads>=12?pct(detail.availability_24h):`collecting · ${fmt(detail.reads)} reads`],s?.version&&['Panel version',esc(s.version)],(s?.core_version||s?.core_running!=null)&&['Core',esc(s.core_version||'')+(s.core_running==null?'':s.core_running?' · running':' · stopped')]])}${x.last_error&&x.state!=='ok'?`<p class="note ivm-warn"><b>${esc(x.last_error.message||'')}</b><br>${esc(x.last_error.action||'')}</p>`:''}</section>
+  return `<section class="card pad half"><h2>Connection</h2>${kv([['Status',pill(STATE[x.state]||STATE.pending)],['API response',last?.lat!=null?Math.round(last.lat)+' ms':'—'],['Last sync',ago(x.last_ok_ms)],['24 h availability',detail.reads>=12?pct(detail.availability_24h):`collecting · ${fmt(detail.reads)} reads`],s?.version&&['Panel version',esc(s.version)],(s?.core_version||s?.core_running!=null)&&['Core',esc(s.core_version||'')+(s.core_running==null?'':s.core_running?' · running':' · stopped')]])}${x.last_error&&(x.state!=='ok'||x.last_error.kind==='persistence')?`<p class="note ivm-warn"><b>${esc(x.last_error.message||'')}</b><br>${esc(x.last_error.action||'')}</p>`:''}</section>
   <section class="card pad half"><h2>Users</h2>${users.length?kv(users.map(([k,v])=>[k,fmt(v)])):'<p class="note">No user counts reported.</p>'}${s?.online_window?`<p class="note">Online means ${esc(s.online_window)}.</p>`:''}</section>
   <section class="card pad half"><h2>Traffic volume</h2>${s?.traffic?kv([['Upload',bytes(s.traffic.up_bytes)],['Download',bytes(s.traffic.down_bytes)],['Total',bytes(s.traffic.up_bytes+s.traffic.down_bytes)]])+`<p class="note">${esc(s.traffic.scope)}. Panel-wide totals, not per node.</p>`:'<p class="note">This panel does not report traffic totals.</p>'}</section>
   <section class="card pad half"><h2>Panel host</h2>${res.length?kv(res)+`<p class="note">The panel's server, not this IVM server.</p>`:'<p class="note">This panel does not report its own host resources.</p>'}</section>
@@ -412,11 +412,23 @@ function connectView(){
     <div class="controls"><button class="primary" type="submit">Test &amp; Connect</button><button type="button" class="link" data-pact="go" data-v="compat">Supported panels</button></div>
   </form><div id="presult" role="status" aria-live="polite"></div></section>`;
 }
+// Sign-in methods come from the backend catalog (auth_modes per adapter);
+// the KINDS flag is only a fallback before the list has loaded. Switching
+// to an adapter that does not accept a method clears that method's fields,
+// so a token typed for S-UI is never kept (or sent) for Alireza X-UI.
+function authModes(kind){
+  const c=(data?.catalog||[]).find(x=>x.adapter===kind&&Array.isArray(x.auth));
+  if(c)return c.auth;
+  const k=KINDS.find(x=>x[0]===kind);return k?.[2]?['token']:['password','token'];
+}
 function applyKind(f){
-  const k=KINDS.find(x=>x[0]===f.kind.value)||KINDS[0],tokenOnly=!!k[2];
+  const k=KINDS.find(x=>x[0]===f.kind.value)||KINDS[0],modes=authModes(k[0]);
   f.querySelector('[data-generic]').hidden=k[0]!=='generic';
-  f.querySelector('[data-authset]').hidden=tokenOnly;
-  if(tokenOnly)f.auth.value='token';
+  f.querySelector('[data-authset]').hidden=modes.length<2;
+  for(const r of f.querySelectorAll('input[name=auth]')){const ok=modes.includes(r.value);r.disabled=!ok;r.closest('label').hidden=!ok}
+  if(!modes.includes(f.auth.value))f.auth.value=modes[0];
+  if(!modes.includes('token'))f.token.value='';
+  if(!modes.includes('password')){f.username.value='';f.password.value=''}
   f.querySelector('[data-kindhint]').textContent=k[3];
   for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==f.auth.value;
 }
@@ -426,7 +438,7 @@ async function normalize(f){
   if(!url){note.textContent='';return null}
   try{const r=await api('POST','api/v1/panels/normalize',{kind:f.kind.value,url});
     if(r.status!==200)return null;
-    note.innerHTML=r.body.error?`<span class="ivm-warn">${esc(r.body.error)}</span>`:r.body.changed?`IVM will use <b>${esc(r.body.url)}</b> (${esc(r.body.notes.join('; '))}). Same server, so credentials stay on it.`:'';
+    note.innerHTML=r.body.error?`<span class="ivm-warn">${esc(r.body.error)}</span>`:[r.body.changed?`IVM will use <b>${esc(r.body.url)}</b> (${esc(r.body.notes.join('; '))}). Same server and path, so credentials stay on it.`:'',r.body.suggested?`This address ${esc(r.body.suggest_note)}: <b>${esc(r.body.suggested)}</b>? You will be asked before anything is sent.`:''].filter(Boolean).join('<br>');
     return r.body;
   }catch{return null}
 }
@@ -442,6 +454,10 @@ async function connect(f){
   // The corrected address is shown before any credential is sent.
   const nb=await normalize(f);
   if(nb?.error){out.innerHTML=`<p class="note ivm-warn"><b>${esc(nb.error)}</b><br>${esc(HINT.invalid_url)}</p>`;busy=false;btn.disabled=false;return}
+  // Ambiguous path: never guess. Ask before any credential is sent.
+  if(nb?.suggested&&f.dataset.keep!==nb.url){
+    out.innerHTML=`<div class="notice nwarn"><span class="mark">${U.ic('warn')}</span><div class="grow"><b>Which address is the panel’s API base?</b><small>${esc(nb.url)} ${esc(nb.suggest_note)}. Nothing has been sent yet.</small><span class="controls"><button type="button" class="primary" data-pact="usebase" data-v="${esc(nb.suggested)}">Use ${esc(nb.suggested)}</button><button type="button" class="link" data-pact="keepbase" data-v="${esc(nb.url)}">Keep ${esc(nb.url)}</button></span></div></div>`;
+    busy=false;btn.disabled=false;return}
   const b={kind:f.kind.value,name:f.name.value.trim(),url:f.url.value.trim(),auth:f.auth.value,interval_s:+f.interval_s.value,ca_pem:f.ca_pem.value.trim()||null,spec:f.kind.value==='generic'?f.spec.value.trim():null,approve:true};
   if(b.auth==='password'){b.username=f.username.value.trim();b.password=f.password.value}else b.token=f.token.value.trim();
   let host=by('plink');if(!host){host=document.createElement('div');host.id='plink';f.before(host)}
@@ -456,10 +472,11 @@ async function connect(f){
       f.reset();data=null;refresh();return}
     const er=r.body.error||{};
     const msg=typeof er==='object'?er.message:r.body.message||er;
-    const at=FAILED_AT[er.kind]??0;
+    const at={connect:0,auth:1,read:2,nodes:3}[er.stage]??FAILED_AT[er.kind]??0;
     for(let i=0;i<at;i++)L.step(STAGES[i]+'…',true);
     L.step(STAGES[at]+'…',false);
-    L.fail({title:'Not connected',lines:[`<b>${esc(msg||'The panel did not accept the connection.')}</b>`,esc(HINT[er.kind]||er.action||'Check the details and try again.')]});
+    const why={path:'The address answered, but this API path was not found (HTTP 404 or an unexpected page). Check the panel type and the web base path. Authentication has not been confirmed.',permission:HINT.insufficient_scope,rate_limited:'The panel is limiting requests (HTTP 429). Wait a minute and try again.',timeout:HINT.timeout}[er.reason];
+    L.fail({title:'Not connected',lines:[`<b>${esc(msg||'The panel did not accept the connection.')}</b>`,esc(why||HINT[er.kind]||er.action||'Check the details and try again.')]});
     out.innerHTML=r.body.operations?.length?`<details class="ivm-more"><summary>Requests sent (${r.body.operations.length})</summary><ul>${r.body.operations.map(o=>`<li><code>${esc(o.method)} ${esc(o.path)}</code> → ${o.status??'no answer'}</li>`).join('')}</ul></details>`:'';
     f.hidden=false;
   }catch(e){L.step(STAGES[0]+'…',false);L.fail({title:'Not connected',lines:[esc(e.message)]});f.hidden=false}
@@ -495,7 +512,7 @@ async function load(){
 async function refresh(){
   clearTimeout(timer);if(!root())return;
   if(document.hidden){timer=setTimeout(refresh,30000);return}
-  try{const r=await api('GET','api/v1/panels');if(r.status===200){data=r.body;
+  try{const r=await api('GET','api/v1/panels');if(r.status===200){data=r.body;if(view==='connect'&&by('pform'))applyKind(by('pform'));
     if(view==='list'||view==='compat'||view.startsWith('panel:'))draw();
     if(view==='list')loadTrends();
     if(view.startsWith('node:')){const [pid]=nodeIds();await loadNodes(pid);if(!nq.end)await loadNode();else fillNode()}
@@ -509,7 +526,8 @@ document.addEventListener('change',e=>{
     nq.end=w.span<=864e5?start+w.span:start+864e5;if(nq.end>=Date.now()-6e4)nq.end=null;nq.ev=null;replaceHash();fillNode();loadNode();return}
   const f=e.target.form;if(f?.id!=='pform')return;
   if(e.target.name==='kind'){applyKind(f);normalize(f)}
-  if(e.target.name==='auth')for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==f.auth.value});
+  if(e.target.name==='auth'){for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==f.auth.value;
+    if(f.auth.value==='token')f.password.value='';else f.token.value=''}});
 document.addEventListener('input',e=>{if(e.target.form?.id==='pform'&&e.target.name==='url'){clearTimeout(normTimer);normTimer=setTimeout(()=>normalize(e.target.form),450)}});
 document.addEventListener('submit',e=>{if(e.target.id==='pform'){e.preventDefault();connect(e.target)}});
 document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset?.ev){d.open?openEv.add(d.dataset.ev):openEv.delete(d.dataset.ev)}},true);
@@ -517,6 +535,7 @@ document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-pact]');if(!b||!root()?.contains(b))return;
   const act=b.dataset.pact,v=b.dataset.v;if(b.tagName==='A')e.preventDefault();
   if(act==='go')return go(v,b.dataset.t);
+  if(act==='usebase'||act==='keepbase'){const f=by('pform');if(!f)return;if(act==='usebase')f.url.value=v;f.dataset.keep=act==='keepbase'?v:'';by('presult').innerHTML='';return connect(f)}
   if(act==='open')return go('panel:'+b.dataset.id);
   if(act==='nodepage')return go('node:'+b.dataset.id+':'+v);
   if(act==='tab'){tab=v;replaceHash();draw();return load()}

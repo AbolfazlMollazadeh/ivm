@@ -65,6 +65,55 @@ impl Proposal {
     }
 }
 
+/// Where a connection attempt stopped, from the requests actually made:
+/// `connect` (no HTTP answer), `auth` (the sign-in request, or a token
+/// refused on the first read), `read` or `nodes`. The UI marks only the
+/// stages before it as done, so a 404 on the login route is never shown as a
+/// successful sign-in.
+pub fn failed_stage(e: &PanelError, ops: &[panels::http::OpRecord]) -> &'static str {
+    let Some(last) = ops.last() else {
+        return "connect";
+    };
+    if last.status.is_none() {
+        return if ops.len() > 1
+            && ops[..ops.len() - 1].iter().any(|o| is_signin(&o.path))
+            && !is_signin(&last.path)
+        {
+            "read"
+        } else {
+            "connect"
+        };
+    }
+    if is_signin(&last.path) {
+        return "auth";
+    }
+    if matches!(e, PanelError::BadCredentials | PanelError::SessionExpired) {
+        return "auth";
+    }
+    if last.path.contains("node") {
+        "nodes"
+    } else {
+        "read"
+    }
+}
+fn is_signin(path: &str) -> bool {
+    let p = path.to_ascii_lowercase();
+    p == "login" || p.ends_with("/login") || p.ends_with("/token") || p.contains("/auth/")
+}
+/// Why it stopped, in operator terms.
+pub fn failed_reason(e: &PanelError, ops: &[panels::http::OpRecord]) -> &'static str {
+    match e {
+        PanelError::BadCredentials | PanelError::SessionExpired => "auth",
+        PanelError::Forbidden(_) => "permission",
+        PanelError::Timeout => "timeout",
+        PanelError::Throttled => "rate_limited",
+        PanelError::Certificate(_) => "certificate",
+        _ if ops.last().and_then(|o| o.status) == Some(404) => "path",
+        PanelError::Unsupported(_) | PanelError::SchemaDrift(_) | PanelError::Redirect => "path",
+        _ => "transport",
+    }
+}
+
 fn failure(status: StatusCode, e: &PanelError, ops: &[panels::http::OpRecord]) -> Response {
     (
         status,
@@ -72,6 +121,8 @@ fn failure(status: StatusCode, e: &PanelError, ops: &[panels::http::OpRecord]) -
             "ok": false,
             "error": {
                 "kind": e.kind(),
+                "stage": failed_stage(e, ops),
+                "reason": failed_reason(e, ops),
                 "message": crate::redact::redact(&e.to_string()),
                 "action": e.action(),
             },
@@ -188,21 +239,20 @@ pub async fn create(
     let latency = out.latency_ms;
     let r = st
         .with_db(move |db| {
-            let id = panels::add(
-                db,
-                &key,
-                &np,
-                &origin,
-                version.as_deref(),
-                UnixMillis::now(),
-            )?;
             let first = panels::ReadOutcome {
                 result: Ok(snap),
                 ops,
                 latency_ms: latency,
             };
-            panels::record(db.connection(), id, UnixMillis::now(), &first)?;
-            Ok::<_, panels::StoreError>(id)
+            panels::add_with_first(
+                db,
+                &key,
+                &np,
+                &origin,
+                version.as_deref(),
+                &first,
+                UnixMillis::now(),
+            )
         })
         .await;
     match r {
@@ -216,7 +266,15 @@ pub async fn create(
             Json(json!({ "error": "duplicate", "message": format!("a panel named {n:?} already exists") })),
         )
             .into_response(),
-        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+        Some(Err(e)) => {
+            tracing::warn!(kind = "panel_store", "saving a verified panel failed: {}", crate::redact::redact(&e.to_string()));
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "persistence", "message": "The panel answered, but IVM could not save it. Nothing was stored; check free disk space and try again." })),
+            )
+                .into_response()
+        }
+        None => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
 }
 
@@ -263,6 +321,13 @@ pub(crate) fn summaries(
             };
             json!({ "kind": r.error_kind, "message": r.detail, "action": action, "at": r.ts_ms })
         });
+        // A reading that answered but could not be saved outranks the older
+        // stored error: the shown data is the last saved good reading.
+        let last_error = match panels::persist_error(p.id) {
+            Some((at, m)) => Some(json!({ "kind": "persistence", "message": m,
+                "action": "IVM could not save the newest reading. Check free disk space; the last saved data is shown.", "at": at })),
+            None => last_error,
+        };
         let avail: Option<f64> = conn.query_row(
             "SELECT AVG(ok) * 100.0 FROM panel_reads WHERE panel_id = ?1 AND ts_ms >= ?2",
             rusqlite::params![p.id, now - 86_400_000],
@@ -383,8 +448,16 @@ pub async fn normalize(
     let valid = panels::http::Origin::parse(&url)
         .err()
         .map(|e| e.to_string());
-    Json(json!({ "url": url, "changed": !notes.is_empty(), "notes": notes, "error": valid }))
-        .into_response()
+    let suggest = panels::suggest_base(kind, &url);
+    Json(json!({
+        "url": url,
+        "changed": !notes.is_empty(),
+        "notes": notes,
+        "error": valid,
+        "suggested": suggest.as_ref().map(|s| &s.0),
+        "suggest_note": suggest.as_ref().map(|s| s.1),
+    }))
+    .into_response()
 }
 
 #[derive(Deserialize)]

@@ -1475,31 +1475,60 @@ fn every_kind_round_trips_and_declares_operations() {
 }
 
 #[test]
-fn dashboard_addresses_become_the_api_base() {
-    use super::{PanelKind, normalize_url};
+fn addresses_keep_their_base_path_and_ui_pages_are_only_suggested() {
+    use super::{PanelKind, normalize_url, suggest_base};
+    // Fragment and query are removed automatically; the path never is.
     let (u, n) = normalize_url(
         PanelKind::Pasarguard,
         "https://example.com/dashboard/#/admins",
     );
-    assert_eq!(u, "https://example.com/");
-    assert_eq!(n.len(), 2);
-    let (u, _) = normalize_url(
-        PanelKind::Pasarguard,
-        "https://example.com:8443/proxy/dashboard/",
+    assert_eq!(u, "https://example.com/dashboard/");
+    assert_eq!(n.len(), 1);
+    let (u, n) = normalize_url(PanelKind::ThreeXui, "https://h.example:2053/panel/?x=1");
+    assert_eq!(
+        u, "https://h.example:2053/panel/",
+        "a /panel/ base path is kept"
     );
-    assert_eq!(u, "https://example.com:8443/proxy/");
-    // A custom base path that merely contains the word stays.
-    let (u, n) = normalize_url(PanelKind::Pasarguard, "https://example.com/mydashboard/");
-    assert_eq!(u, "https://example.com/mydashboard/");
-    assert!(n.is_empty());
-    let (u, _) = normalize_url(
-        PanelKind::ThreeXui,
-        "https://h.example:2053/secret/panel/inbounds",
+    assert_eq!(n.len(), 1);
+    // A trailing web-interface page is only suggested, prefix kept.
+    assert_eq!(
+        suggest_base(
+            PanelKind::Pasarguard,
+            "https://example.com:8443/proxy/dashboard/"
+        )
+        .unwrap()
+        .0,
+        "https://example.com:8443/proxy/"
     );
-    assert_eq!(u, "https://h.example:2053/secret/");
-    let (u, n) = normalize_url(PanelKind::Remnawave, "https://r.example/");
-    assert_eq!(u, "https://r.example/");
-    assert!(n.is_empty());
+    assert_eq!(
+        suggest_base(
+            PanelKind::ThreeXui,
+            "https://h.example:2053/secret/panel/inbounds"
+        )
+        .unwrap()
+        .0,
+        "https://h.example:2053/secret/"
+    );
+    // /panel inside a longer base path is not a suffix: no suggestion.
+    assert!(suggest_base(PanelKind::ThreeXui, "https://h.example/panel/secret/").is_none());
+    assert!(suggest_base(PanelKind::Pasarguard, "https://example.com/mydashboard/").is_none());
+    assert!(suggest_base(PanelKind::Remnawave, "https://r.example/dashboard/").is_none());
+    // IPv6 and IP addresses with ports keep their authority.
+    assert_eq!(
+        suggest_base(
+            PanelKind::AlirezaXui,
+            "https://[2001:db8::1]:54321/xyz/panel/"
+        )
+        .unwrap()
+        .0,
+        "https://[2001:db8::1]:54321/xyz/"
+    );
+    assert_eq!(
+        suggest_base(PanelKind::XuiLegacy, "https://192.0.2.4:54321/xui/inbounds")
+            .unwrap()
+            .0,
+        "https://192.0.2.4:54321/"
+    );
 }
 
 #[test]
@@ -1540,4 +1569,136 @@ fn node_history_ignores_failed_panel_reads() {
     assert!(n1.down_since_ms.is_none());
     assert!(!h[1].present);
     assert_eq!(h[1].availability, Some(100.0));
+}
+
+#[tokio::test]
+async fn a_failed_first_sample_write_stores_nothing() {
+    let (_dir, db, key) = test_db();
+    let np = NewPanel {
+        kind: PanelKind::ThreeXui,
+        name: "Atomic".into(),
+        url: "https://10.0.0.5:2053/".into(),
+        ca_pem: None,
+        interval_s: 60,
+        creds: pw(),
+        spec: None,
+    };
+    let origin = np.validate().unwrap();
+    let first = ReadOutcome {
+        result: Ok(Snapshot::default()),
+        ops: vec![],
+        latency_ms: 1.0,
+    };
+    // Injected write failure: the first sample cannot be inserted.
+    lock(&db)
+        .connection()
+        .execute_batch(
+            "CREATE TEMP TRIGGER fail_reads BEFORE INSERT ON panel_reads
+             BEGIN SELECT RAISE(ABORT, 'disk full (injected)'); END;",
+        )
+        .unwrap();
+    let r = add_with_first(
+        &mut lock(&db),
+        &key,
+        &np,
+        &origin,
+        None,
+        &first,
+        UnixMillis(5),
+    );
+    assert!(matches!(r, Err(StoreError::Sql(_))), "{r:?}");
+    let count = |sql: &str| -> i64 {
+        lock(&db)
+            .connection()
+            .query_row(sql, [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(count("SELECT COUNT(*) FROM panels"), 0);
+    assert_eq!(
+        count("SELECT COUNT(*) FROM secrets WHERE purpose = 'panel-credentials'"),
+        0
+    );
+    // After recovery the same connection saves completely.
+    lock(&db)
+        .connection()
+        .execute_batch("DROP TRIGGER fail_reads")
+        .unwrap();
+    let id = add_with_first(
+        &mut lock(&db),
+        &key,
+        &np,
+        &origin,
+        None,
+        &first,
+        UnixMillis(6),
+    )
+    .unwrap();
+    assert_eq!(count("SELECT COUNT(*) FROM panels"), 1);
+    assert_eq!(count("SELECT COUNT(*) FROM panel_reads"), 1);
+    assert!(last_good(lock(&db).connection(), id).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_reading_that_cannot_be_saved_is_reported_and_not_scheduled_as_success() {
+    let (_dir, db, key) = test_db();
+    let good = start(Flavor::Xui2, "/").await;
+    let np = NewPanel {
+        kind: PanelKind::ThreeXui,
+        name: "persist".into(),
+        url: good.url.clone(),
+        ca_pem: Some(good.ca_pem.clone()),
+        interval_s: 60,
+        creds: pw(),
+        spec: None,
+    };
+    let o = np.validate().unwrap();
+    let id = add(&mut lock(&db), &key, &np, &o, None, UnixMillis(1)).unwrap();
+    crate::settings::put(
+        lock(&db).connection(),
+        crate::subs::SETTING_ALLOW_PRIVATE,
+        &lo(),
+    )
+    .unwrap();
+    lock(&db)
+        .connection()
+        .execute_batch(
+            "CREATE TEMP TRIGGER fail_reads BEFORE INSERT ON panel_reads
+             BEGIN SELECT RAISE(ABORT, 'disk full (injected)'); END;",
+        )
+        .unwrap();
+    let runner = PanelRunner::new(db.clone(), key, tokio_util::sync::CancellationToken::new());
+    runner.clone().dispatch().await.unwrap();
+    let t0 = Instant::now();
+    while persist_error(id).is_none() {
+        assert!(
+            t0.elapsed() < Duration::from_secs(10),
+            "no persistence error"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let (_, msg) = persist_error(id).unwrap();
+    assert!(msg.contains("injected"), "{msg}");
+    assert!(!msg.contains("s3cret"), "{msg}");
+    let st = runner.state.lock().unwrap().get(&id).cloned().unwrap();
+    loop {
+        let g = st.lock().await;
+        if !g.running {
+            assert_eq!(g.failures, 1, "a failed save must count as a failure");
+            break;
+        }
+        drop(g);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // Recovery clears the error on the next saved reading.
+    lock(&db)
+        .connection()
+        .execute_batch("DROP TRIGGER fail_reads")
+        .unwrap();
+    st.lock().await.next_due = None;
+    runner.clone().dispatch().await.unwrap();
+    let t0 = Instant::now();
+    while persist_error(id).is_some() {
+        assert!(t0.elapsed() < Duration::from_secs(10), "error not cleared");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
