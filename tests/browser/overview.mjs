@@ -161,25 +161,22 @@ check('compact server strip 55–110 px on mobile with users and uptime', strip.
   await p.unrouteAll({ behavior: 'ignoreErrors' });
 }
 check('globe and hero removed', (await p.$$('#earth, .hero')).length === 0);
-await p.waitForSelector('#sponsorSlot .ad a', { timeout: 8000 });
-const inm = await p.$eval('#sponsorSlot .ad a', (a) => ({ href: a.href, rel: a.rel, target: a.target, h: a.getBoundingClientRect().height, tag: a.querySelector('.tag')?.textContent, logo: a.querySelector('img')?.src }));
-check('INMAPP banner on by default, links to https://t.me/inmapp in a new tab', inm.href === 'https://t.me/inmapp' && inm.target === '_blank' && /noopener/.test(inm.rel) && /sponsored/.test(inm.rel), JSON.stringify(inm));
-check('banner height 120–155 px on mobile, labelled Sponsored, local logo', inm.h >= 120 && inm.h <= 155 && /Sponsored/i.test(inm.tag) && inm.logo.startsWith(base), `${Math.round(inm.h)}px`);
+const noBanner = async () => (await p.$$('#sponsorSlot, #inmWrap, .homeCols .ad, a[href="https://t.me/inmapp"]')).length === 0;
+check('Overview has no sponsor slot or banner', await noBanner());
+check('service health immediately follows traffic', await p.locator('.homeCols > .trafficcard + .service #ovServices').count() === 1);
 check('no pause buttons (banner or live header)', (await p.$$('[data-adpause], [data-act=pause], button#mode')).length === 0 && (await p.getAttribute('#mode', 'role')) === 'status');
 await p.setViewportSize({ width: 390, height: 320 });
 await p.evaluate(() => scrollTo(0, 5000));
 await p.waitForTimeout(500);
-const off = await p.$eval('#inmWrap', (w) => w.getBoundingClientRect().bottom < 0 && w.classList.contains('paused'));
+check('short screens have no sponsor animation', await noBanner());
 await p.evaluate(() => scrollTo(0, 0));
 await p.setViewportSize({ width: 390, height: 844 });
-check('animation pauses when the banner is off screen', off);
-// Exactly one banner: own sponsor card replaces INMAPP.
 const csrf = (await (await p.request.get(base + '/api/v1/session')).json()).csrf;
 const H = { 'X-CSRF-Token': csrf, Origin: new URL(base).origin };
-await p.request.post(base + '/api/v1/sponsor', { data: { enabled: true, name: 'Synthetic sponsor', description: 'Test card', url: 'https://example.com/' }, headers: H });
+const ownResponse = await p.request.post(base + '/api/v1/sponsor', { data: { enabled: true, name: 'Synthetic sponsor', description: 'Test card', url: 'https://example.com/' }, headers: H });
 await p.evaluate(() => document.dispatchEvent(new CustomEvent('ivm-sponsor-changed')));
 await p.waitForTimeout(800);
-check('own sponsor card shown instead of INMAPP (never two)', (await p.$$('#sponsorSlot .ad a')).length === 1 && (await p.$$('#sponsorSlot .ad.own')).length === 1);
+check('saved custom sponsor leaves Overview clear', ownResponse.ok() && await noBanner());
 await p.request.post(base + '/api/v1/sponsor', { data: { enabled: false, name: 'Synthetic sponsor', description: 'Test card', url: 'https://example.com/' }, headers: H });
 const off2 = await p.request.post(base + '/api/v1/sponsor/inmapp', { data: { enabled: false }, headers: H });
 await p.evaluate(() => document.dispatchEvent(new CustomEvent('ivm-sponsor-changed')));
