@@ -37,6 +37,7 @@ asset!(subs_js, "subs.js", "text/javascript; charset=utf-8");
 asset!(network_js, "network.js", "text/javascript; charset=utf-8");
 asset!(alerts_js, "alerts.js", "text/javascript; charset=utf-8");
 asset!(timeline_js, "timeline.js", "text/javascript; charset=utf-8");
+asset!(overview_js, "overview.js", "text/javascript; charset=utf-8");
 asset!(motion_js, "motion.js", "text/javascript; charset=utf-8");
 asset!(font, "en.woff", "font/woff");
 asset!(font_bold, "en-bold.woff", "font/woff");

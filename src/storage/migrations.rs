@@ -403,4 +403,32 @@ CREATE TABLE sub_fetches (
 ) STRICT, WITHOUT ROWID;
 "#,
     },
+    Migration {
+        version: 10,
+        name: "udp_monitors",
+        sql: r#"
+-- rc.3: UDP monitors (validated request/reply). SQLite cannot alter a CHECK
+-- constraint, so the table is rebuilt (foreign keys are off during
+-- migrations and verified with foreign_key_check before commit).
+CREATE TABLE targets_new (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    grp TEXT NOT NULL CHECK (grp IN ('domestic', 'international', 'custom')),
+    protocol TEXT NOT NULL CHECK (protocol IN ('icmp', 'tcp', 'udp', 'dns', 'http', 'https')),
+    host TEXT NOT NULL,
+    port INTEGER,
+    path TEXT,
+    expect TEXT,
+    families TEXT NOT NULL CHECK (families IN ('v4', 'v6', 'both')),
+    interval_s INTEGER NOT NULL CHECK (interval_s BETWEEN 10 AND 3600),
+    timeout_ms INTEGER NOT NULL CHECK (timeout_ms BETWEEN 100 AND 30000),
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    approved_at_ms INTEGER NOT NULL,
+    created_ms INTEGER NOT NULL
+) STRICT;
+INSERT INTO targets_new SELECT id, name, grp, protocol, host, port, path, expect, families, interval_s, timeout_ms, enabled, approved_at_ms, created_ms FROM targets;
+DROP TABLE targets;
+ALTER TABLE targets_new RENAME TO targets;
+"#,
+    },
 ];

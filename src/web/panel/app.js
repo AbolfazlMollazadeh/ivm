@@ -4,7 +4,7 @@ const by=id=>document.getElementById(id);
 const preview=null,media=window.matchMedia('(prefers-reduced-motion: reduce)');
 let prefs={mode:'dark',motion:true};
 try{Object.assign(prefs,JSON.parse(localStorage.getItem('ivm-visual-v1'))||{})}catch{}
-let route='home',range=300,paused=false,open='',cmd='status',hover=null,lines=[true,true],locked=false;
+let route='home',range=300,paused=false,open='',hover=null,lines=[true,true],locked=false;
 let connected=false,last='',d={},originData=null,animationEnd=0,tickAt=0,painted={},hoverAt=0;
 
 const motion=()=>prefs.motion&&!media.matches&&!paused;
@@ -34,20 +34,20 @@ check:'M4 12l5 5L20 6',info:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 11v5m0-9v.
 users:'M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2 M12.5 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M17 4q6 3.5 0 7m1 4q4 1 4 6',
 exit:'M10 3H4v18h6M10 12h12m-5-5 5 5-5 5'
 };
+glyphs.bot=glyphs.telegram;
 const ico=(k,cl='')=>`<svg aria-hidden="true" class="i ${cl}" viewBox="0 0 24 24"><path d="${glyphs[k]||glyphs.info}"/></svg>`;
-const botLogo=`<svg class="botLogo" viewBox="0 0 32 32" stroke="currentColor" stroke-width="2.1" fill="none" stroke-linecap="round" aria-hidden="true"><rect x="4" y="8" width="24" height="19" rx="7"/><path d="M16 8V4M2 16v4m28-4v4"/><circle cx="16" cy="3" r="1" fill="currentColor"/><path class="eye" d="M11 15v4m10-4v4" stroke-width="3"/><path d="M14 23q2 1 4 0" stroke-width="1.5"/></svg>`;
 const brand=`<div class="brand"><svg viewBox="0 0 40 36" aria-hidden="true"><path fill="#ffb400" d="M1 31 6 17h8L9 31z"/><path fill="#ffc630" d="M12 31 20 9h8l-8 22z"/><path fill="#ffdb69" d="M23 31 34 1h6L31 31z"/></svg>IVM</div>`;
 const names=()=>({home:'Overview',server:'Server',network:'Network',panels:'VPN Panels',subs:'Subscriptions',alerts:'Alerts',settings:'Settings',bot:'Telegram Bot',more:'Menu',cpu:'CPU',ram:'Memory',ping:'Latency',loss:'Loss'});
 const num=(n,k=0)=>Number.isFinite(n)?n.toLocaleString('en-US',{minimumFractionDigits:k,maximumFractionDigits:k}):'—';
 const p2=v=>String(v).padStart(2,'0');
-const time=(at,sec=false)=>{if(!Number.isFinite(at))return '—';const z=new Date(at);return [p2(z.getHours()),p2(z.getMinutes()),...(sec?[p2(z.getSeconds())]:[])].join(':')};
+const time=(at,sec=false)=>{if(!Number.isFinite(at))return '—';if(window.Timeline)return sec?Timeline.hms(at):Timeline.hm(at);const z=new Date(at);return [p2(z.getHours()),p2(z.getMinutes()),...(sec?[p2(z.getSeconds())]:[])].join(':')};
 function uptime(v){if(!Number.isFinite(v))return '—';return (v>=86400?Math.floor(v/86400)+'d  ':'')+[p2(Math.floor(v/3600)%24),p2(Math.floor(v/60)%60),p2(Math.floor(v)%60)].join(':')}
 const state=()=>locked?'unauth':paused?'paused':!connected?'offline':!d.at?'waiting':Date.now()-d.at>Math.max(10000,d.interval*3000||0)?'stale':'live';
 const fresh=()=>['demo','live'].includes(state());
 const statuses=()=>({ok:'Healthy',warning:'Degraded',down:'Down',unknown:'Unknown',stale:'Stale',paused:'Paused',offline:'Offline',unauth:'Sign in',waiting:'Waiting',live:'Live'});
 function pill(s,txt){return `<span class="pill ${['ok','live'].includes(s)?'isok':['down','offline','unauth'].includes(s)?'isbad':['unknown','paused','waiting'].includes(s)?'unknown':''}"><i class="dot ${['ok','live','demo'].includes(s)&&fresh()?'go':''}"></i>${txt||statuses()[s]||statuses().unknown}</span>`}
 const tool=(id,cont,lab)=>`<button class="icon" data-act="${id}" title="${lab}" aria-label="${lab}">${cont}</button>`;
-const ROUTES=['home','server','network','panels','subs','alerts','settings'];
+const ROUTES=['home','server','network','panels','subs','alerts','bot','settings'];
 const nav=(k,lbl)=>`<button data-act="${k}" class="tab ${route===k?'sel':''}" ${route===k?'aria-current="page"':''}>${ico(k)}${lbl||names()[k]}</button>`;
 const metricKey=['cpu','ram','ping','loss'],kUnit=k=>k==='ping'?'ms':'%', decimals=k=>k==='ping'?0:1;
 const keyVal=k=>k==='online'?d.online:k==='rx'||k==='tx'?d.history?.at(-1)?.[k]:d[k]?.at(-1);
@@ -58,7 +58,7 @@ function mountFrame(){
  root.classList.toggle('noMotion',!prefs.motion);
  document.querySelector('[name=theme-color]').content=prefs.mode==='dark'?'#090a0c':'#f4f4f5';
  document.title='IVM | '+names()[route];
- by('bar').innerHTML=`<div class="topwrap"><button data-act="home" aria-label="IVM home">${brand}</button><nav aria-label="Main">${ROUTES.map(k=>nav(k)).join('')}</nav><div class="flex tools"><button id="mode" data-act="details">${pill(state())}</button>${tool('bot',botLogo,'Telegram Bot')}${tool('theme',ico(prefs.mode==='dark'?'sun':'moon'),'Switch theme')}${tool('logout',ico('exit'),'Sign out')}${tool('more',ico('menu'),'Menu')}</div></div><div id="drop" hidden><nav aria-label="Main menu">${ROUTES.slice(0,6).map(k=>nav(k)).join('')}<button class="tab" data-act="bot">${ico('telegram')}Telegram Bot</button>${nav('settings')}<button class="tab" data-act="logout">${ico('exit')}Sign out</button></nav></div>`;
+ by('bar').innerHTML=`<div class="topwrap"><button data-act="home" aria-label="IVM home">${brand}</button><nav aria-label="Main">${ROUTES.map(k=>nav(k)).join('')}</nav><div class="flex tools"><button id="mode" data-act="details">${pill(state())}</button>${tool('theme',ico(prefs.mode==='dark'?'sun':'moon'),'Switch theme')}${tool('logout',ico('exit'),'Sign out')}${tool('more',ico('menu'),'Menu')}</div></div><div id="drop" hidden><nav aria-label="Main menu">${ROUTES.map(k=>nav(k)).join('')}<button class="tab" data-act="logout">${ico('exit')}Sign out</button></nav></div>`;
  by('bar').querySelector('[data-act=more]').setAttribute('aria-expanded','false');
  by('foot').innerHTML=`<button class="update" data-act="details">${ico('clock')}${'Last sample'} <bdi id="timeStamp"></bdi></button><button data-act="pause">${ico(paused?'play':'pause')}${paused?'Resume display':'Pause display'}</button>`;
  last='';
@@ -69,7 +69,6 @@ function hero(){return `<section class="hero card">
 <button data-act="details" class="host flex">${ico('server')}<bdi class="ell" id="host"></bdi><span id="serverState"></span></button>
 <div><div class="cap">${'Online users'}</div><bdi id="v-online" class="heroCount">${num(d.online)}</bdi></div>
 <div class="flex heroSub">${ico('clock')}${'Uptime'}<bdi id="uptime"></bdi></div></div></section>`}
-function stats(){return '<div class="stats">'+metricKey.map(k=>`<button class="card stat" data-act="${k}"><span class="flex">${ico(k)}${names()[k]}</span>${value(k)}<canvas aria-hidden="true" id="s-${k}"></canvas></button>`).join('')+'</div>'}
 function chart(){return `<section class="card graph eight"><div class="between cardHead"><h2>${'Network traffic'}</h2><div class="range">${[60,300,3600].map((r,i)=>`<button data-act="range" data-v="${r}" aria-pressed="${r===range}" class="${r===range?'sel':''}">${['1m','5m','1h'][i]}</button>`).join('')}</div></div>
 <div class="legend">${['rx','tx'].map((k,i)=>`<button data-act="line" data-v="${i}" aria-pressed="${lines[i]}"><span class="${i?'cool':'gold'}">${ico(i?'out':'in')}</span>${i?'Upload':'Download'}${value(k,k,'Mbps')}</button>`).join('')}</div><canvas class="chart" id="traffic" role="img" aria-label="${'Download and upload history'}" tabindex="0"></canvas><div id="nohistory" class="note" hidden></div></section>`}
 function card(title,id,cols='half',extra=''){return `<section class="card ${cols}"><div class="between cardHead"><h2>${title}</h2>${extra}</div><div class="lineList" id="${id}"></div></section>`}
@@ -79,20 +78,30 @@ const noData=()=>`<p class="note">${'No data received'}</p>`;
 function serviceRate(arr){if(!arr?.length||!fresh())return '—';let n=arr.filter(x=>x.status==='ok').length;return `<bdi class="rate ${n===arr.length?'mint':'gold'}">${n} <span class="dim">/ ${arr.length}</span></bdi>`}
 const toggled=val=>`<span class="sw ${val?'on':''}" aria-hidden="true"></span>`;
 function config(){return `<section class="card half"><h2>${names().settings}</h2>${row('theme','sun','Dark mode','',toggled(prefs.mode==='dark'))}${row('motion','ping','Motion',media.matches?'System reduced motion enabled':'',toggled(motion()))}${row('details','info','Connection details','')}</section>`}
-function probeCard(){return `<section class="card half"><h2>${'Browser connection test'}</h2><p class="note">${'HTTP round trip from this browser to this page’s host. Separate from server probes.'}</p><div class="controls"><button class="primary" data-act="probe">${'Test connection'}</button><bdi id="result" role="status">—</bdi></div></section>`}
+const ZONES=['Asia/Tehran','UTC','Asia/Dubai','Europe/Istanbul','Asia/Kabul','Europe/Berlin','Europe/London','America/New_York'];
+function settingsPage(){
+ const cur=(()=>{try{return localStorage.getItem('ivm-tz')||''}catch{return ''}})();let auto='';try{auto=Intl.DateTimeFormat().resolvedOptions().timeZone}catch{}
+ const zs=[...new Set([...(cur?[cur]:[]),...ZONES])];
+ const tzSel=`<label class="row setsel"><span class="activeIcon">${ico('clock')}</span><span class="grow"><b>Time zone</b><small>Charts and event times</small></span><select id="tzsel" aria-label="Time zone"><option value="">Browser (${esc(auto||'local')})</option>${zs.map(z=>`<option value="${esc(z)}" ${z===cur?'selected':''}>${esc(z)}</option>`).join('')}</select></label>`;
+ const disc=(id,icon,title,sub)=>`<details class="setrow"><summary class="row"><span class="activeIcon">${ico(icon)}</span><span class="grow"><b>${title}</b>${sub?`<small>${sub}</small>`:''}</span>${ico('caret','caret')}</summary><div class="setbody ivmx" id="${id}"></div></details>`;
+ return `<section class="card full setgroup"><h2>Appearance</h2>${row('theme','sun','Dark mode','',toggled(prefs.mode==='dark'))}${row('motion','ping','Motion',media.matches?'Reduced by your system setting':'',toggled(motion()))}${tzSel}</section>
+ <section class="card full setgroup"><h2>Alerts</h2>${disc('thresholds','alerts','Alert thresholds','When an alert opens and closes')}${row('alerts','clock','Maintenance windows','Pause new alerts during planned work')}${row('bot','telegram','Telegram Bot','Notifications and read-only commands')}</section>
+ <section class="card full setgroup"><h2>Advanced</h2>${disc('sponsor','users','Sponsorship','Off unless you turn it on')}${disc('sysinfo','info','About this server','Version, certificate, session, retention, recovery')}${row('details','server','Connection details','')}</section>`;
+}
 function render(animate=false){
  mountFrame();const n=names();const recent=card('Events','eventList','half'),services=card('Service health','services','four services');
  
  const scenario='';
  let out='';
- if(route==='home')out=hero()+stats()+chart()+services+'<section class="card full ivmx" id="sponsorSlot" hidden></section>';
- if(route==='server')out=stats()+'<section class="card full ivmx" id="serverRes"></section>'+chart()+card('Host','resources','four');
- if(route==='network')out=stats()+'<section class="card full ivmx" id="netMonitors" aria-live="polite"></section>'+chart()+recent+probeCard();
+ if(route==='home')out='<div class="full attn" id="attn" aria-live="polite"></div>'+hero()+chart()+'<section class="card four services"><div class="between cardHead"><h2>Services</h2></div><div class="lineList" id="ovServices"></div></section>';
+ if(route==='server')out='<section class="card full ivmx" id="serverRes"></section>'+chart()+card('Host','resources','four');
+ if(route==='network')out='<section class="card full ivmx" id="netMonitors" aria-live="polite"></section>'+recent;
+ if(route==='bot')out='<div class="full stack" id="tgSetup"></div>';
  if(route==='panels')out='<div class="full" id="panelsView"></div>';
  if(route==='subs')out='<div class="full" id="subsView"></div>';
  if(route==='alerts')out='<section class="card full ivmx" id="incList" aria-live="polite"></section>'+recent+'<section class="card half ivmx" id="deliv"></section><section class="card half ivmx" id="maint"></section>';
- if(route==='settings')out=config()+'<section class="card half ivmx" id="tgSetup"></section><section class="card half ivmx" id="thresholds"></section><section class="card half ivmx" id="sponsor"></section><section class="card half ivmx" id="sysinfo"></section>';
- by('view').dataset.page=route;by('view').innerHTML=(['home','panels','subs'].includes(route)?'':'<h1>'+n[route]+'</h1>')+out;
+ if(route==='settings')out=settingsPage();
+ by('view').dataset.page=route;by('view').innerHTML=(['home','panels','subs'].includes(route)?'':'<h1 class="full">'+n[route]+'</h1>')+out;
  if(animate&&motion())by('view').animate([{opacity:.4,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:270,easing:'ease-out'});
  painted={};originData=null;animationEnd=0;update();wireGraph();draw(1);drawGlobe();start();
  document.dispatchEvent(new CustomEvent('ivm-render',{detail:route}));
@@ -114,11 +123,10 @@ function update(){
  if(by('services'))html('services',summary());
  if(by('panelList'))html('panelList',dataRows(d.panels,'panel','panels'));
  if(by('feedList'))html('feedList',dataRows(d.feeds,'feed','subs'));
- if(by('eventList'))html('eventList',eventRows());
- if(by('resources'))html('resources',row('details','server',esc(d.host||'—'),'',pill(ok?d.status:s))+row('details','clock','Uptime','',`<bdi id="uptime">${uptime(d.uptime)}</bdi>`)+row('details','ram','Disk usage','',num(d.disk,1)+'%')+row('capacity','ping','Capacity','',pill(ok?d.capacity:s)));
+ if(by('eventList')){html('eventList',eventRows());by('eventList').closest('section').hidden=!d.events?.length}
+ if(by('resources'))html('resources',row('details','server',esc(d.host||'—'),'',pill(ok?d.status:s))+row('details','clock','Uptime','',`<bdi id="uptime">${uptime(d.uptime)}</bdi>`)+row('capacity','ping','Capacity','',pill(ok?d.capacity:s)));
  void 0;
  if(by('nohistory')){by('nohistory').hidden=!!d.history?.length;put('nohistory','History unavailable')}
- if(open==='bot')botText(false);
  if(open&&['panel','feed','event','details',...metricKey].includes(open)&&by('sheetBody'))html('sheetBody',details(open,selected));
  if(s!==last){last=s;draw(1);drawGlobe()}
  numbers(1);
@@ -140,7 +148,7 @@ function draw(k){
  if(by('traffic')){
  let history=d.history||[];
  const ss=['rx','tx'].map((key,j)=>history.map((p,i)=>lines[j]?mix(originData?.history?.[i]?.[key],p[key]):null));
- Graphics.plot(by('traffic'),ss,[gold,other],history.map(p=>time(p.at,range===60)),hover,fresh())
+ Graphics.plot(by('traffic'),ss,[gold,other],history.map(p=>time(p.at,range<=300)),hover,fresh())
  }
 }
 function drawGlobe(){const earth=by('earth');if(earth)Graphics.globe(earth,motion()?tickAt*.001:0,fresh(),false)}
@@ -149,32 +157,6 @@ function wireGraph(){
  const marker=e=>{hover=e.clientX-cv.getBoundingClientRect().left;draw(1)};
  cv.onpointermove=marker;cv.onpointerdown=marker;cv.onpointerleave=cv.onblur=()=>{hover=null;draw(1)};
  cv.onkeydown=e=>{if(['ArrowLeft','ArrowRight','Escape'].includes(e.key)){e.preventDefault();hover=e.key==='Escape'?null:Math.min(cv.clientWidth-9,Math.max(43,(hover??cv.clientWidth-9)+(e.key==='ArrowLeft'?-1:1)*(cv.clientWidth-52)/Math.max(1,(d.history?.length||2)-1)));draw(1)}}
-}
-const cmds=['start','help','status','server','network','panels','subs','alerts','capacity'];
-const cmdIcons=['play','info','home','server','globe','panels','subs','alerts','ping'];
-const cmdNames=()=>['Start','Help','Status','Server','Network','Panels','Subs','Alerts','Capacity'];
-function botAnswer(c){
- const read=k=>num(keyVal(k),decimals(k))+' '+kUnit(k);
- const st=k=>statuses()[k]||statuses().unknown;
- const safe=v=>'<bdi>'+esc(v)+'</bdi>';
- const sum=list=>list?.map(p=>safe(p.name)+' · '+st(p.status)).join('<br>')||'—';
- const answer={
- start:'Welcome to IVM. Select any command below.',
- help:'Use the commands to check usage, connectivity, panel health, configuration tests and incidents.',
- status:safe(d.host)+' · '+st(d.status)+'<br>'+'Online users'+' '+safe(num(d.online))+' · '+'Open alerts'+' '+num(d.alerts),
- server:'<bdi>CPU '+read('cpu')+' · RAM '+read('ram')+'</bdi><br>'+'Uptime'+' '+safe(uptime(d.uptime)),
- network:'Latency'+' '+safe(read('ping'))+' · '+'Loss'+' '+safe(read('loss'))+'<br><bdi>RX '+num(keyVal('rx'),1)+' · TX '+num(keyVal('tx'),1)+' Mbps</bdi>',
- panels:sum(d.panels),subs:sum(d.feeds),
- alerts:'Open alerts'+' '+num(d.alerts)+'<br>'+ (d.events||[]).slice(0,3).map(e=>safe(e.name)+' · '+(e.kind==='down'?'Down':'Restored')+' · '+safe(time(e.at,true))).join('<br>'),
- capacity:st(d.capacity)+' · '+'RAM used'+' '+safe(read('ram'))+'<br>'+'Disk used'+' '+safe(num(d.disk,1)+'%')
- };
- return answer[c]
-}
-function botText(anim){
- if(!by('reply'))return;
- html('reply',`<header dir="ltr">${ico(cmdIcons[cmds.indexOf(cmd)])}/${cmd}</header>${botAnswer(cmd)}<div class="small">${statuses()[state()]} · <bdi>${time(d.at,true)}</bdi></div>`);
- by('sheetBody').querySelectorAll('[data-act=cmd]').forEach(x=>{x.classList.toggle('sel',x.dataset.v===cmd);x.setAttribute('aria-pressed',String(x.dataset.v===cmd))});
- if(anim&&motion())by('reply').animate([{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:225})
 }
 let selected=0;
 function detailGrid(entries){return '<div class="detail">'+entries.map(([a,b])=>`<div><small>${a}</small><b>${b}</b></div>`).join('')+'</div>'}
@@ -193,10 +175,8 @@ function show(k,i=0){
  const n=names();open=k;selected=i;
  const title=n[k]||({details:'Monitor details',panel:n.panels,feed:n.subs,event:'Event details'})[k];
  let content='';
- if(k==='bot')content=`<div class="answer" id="reply"></div><div class="commands">${cmds.map((v,j)=>`<button data-act="cmd" data-v="${v}" title="/${v}">${ico(cmdIcons[j])}${cmdNames()[j]}</button>`).join('')}</div><p class="small note">${'Replies use this dashboard’s data. No message is sent to Telegram.'}</p>`;
- else content=details(k,i);
- by('sheet').innerHTML=`<div class="between cardHead"><div class="flex">${k==='bot'?botLogo:''}<h2 id="sheetTitle">${title}</h2></div>${tool('close',ico('close'),'Close')}</div><div id="sheetBody">${content}</div>`;
- if(k==='bot')botText(true);
+ content=details(k,i);
+ by('sheet').innerHTML=`<div class="between cardHead"><div class="flex"><h2 id="sheetTitle">${title}</h2></div>${tool('close',ico('close'),'Close')}</div><div id="sheetBody">${content}</div>`;
  if(!by('sheet').open)by('sheet').showModal();
  if(metricKey.includes(k)){
  const trend=document.createElement('canvas');trend.id='detailTrend';trend.setAttribute('aria-label',n[k]+' history');by('sheetBody').before(trend);draw(1)}
@@ -206,13 +186,7 @@ by('sheet').onclick=e=>{if(e.target===by('sheet')){const b=e.target.getBoundingC
 function save(){try{localStorage.setItem('ivm-visual-v1',JSON.stringify(prefs))}catch{}}
 let toastId;
 function toast(message){put('toast',message);by('toast').classList.add('visible');clearTimeout(toastId);toastId=setTimeout(()=>by('toast').classList.remove('visible'),2700)}
-async function probe(btn){
- btn.disabled=true;const x=by('result');let results=[];
- for(let i=0;i<3;i++){x.textContent=(i+1)+' / 3';const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),4200);
- try{const t0=performance.now();const res=await fetch('./probe.txt?ts='+Date.now(),{cache:'no-store',signal:ac.signal,redirect:'error',mode:'same-origin'});if(res.ok&&(await res.text()).trim()==='IVM:OK')results.push(performance.now()-t0)}catch{}finally{clearTimeout(timer)}
- if(!btn.isConnected)return}
- x.textContent=results.length?num(results.reduce((a,v)=>a+v,0)/results.length)+' ms · '+results.length+'/3':'No reply';btn.disabled=false;
-}
+document.addEventListener('change',e=>{if(e.target.id==='tzsel'){window.Timeline?.setTz(e.target.value);update();toast('Times now shown in '+(e.target.value||'the browser time zone'))}});
 function hideNav(){if(by('drop'))by('drop').hidden=true;document.querySelector('[data-act=more]')?.setAttribute('aria-expanded','false')}
 document.addEventListener('keydown',e=>{if(e.key==='Escape')hideNav()});
 document.addEventListener('click',ev=>{
@@ -222,12 +196,11 @@ document.addEventListener('click',ev=>{
  if(k==='more'){
    const menu=by('drop');menu.hidden=!menu.hidden;b.setAttribute('aria-expanded',String(!menu.hidden));return;
  }
- if(k==='cmd'){cmd=v;botText(true);return}
  if(by('sheet').open)by('sheet').close();
  if(k==='close')return;
- if(ROUTES.includes(k)){route=k;hover=null;const h='#'+k;if(!location.hash.startsWith(h)||k==='panels'&&location.hash!==h)history.pushState(null,'',h);render(true);window.scrollTo(0,0);return}
- if(['details','panel','event','bot','feed',...metricKey].includes(k)){show(k,Number(v)||0);return}
- if(k==='capacity'){cmd='capacity';show('bot');return}
+ if(ROUTES.includes(k)){window.IVMNav?.save();route=k;hover=null;const h='#'+k;if(location.hash!==h)history.pushState(null,'',h);render(true);window.scrollTo(0,0);return}
+ if(['details','panel','event','feed',...metricKey].includes(k)){show(k,Number(v)||0);return}
+ if(k==='capacity'){show('details');return}
  if(k==='theme'||k==='motion'){
  if(k==='motion')prefs.motion=!prefs.motion;
  if(k==='theme')prefs.mode=prefs.mode==='dark'?'light':'dark';
@@ -235,13 +208,11 @@ document.addEventListener('click',ev=>{
  if(k==='pause'){paused=!paused;mountFrame();if(!paused)refresh();update();draw(1);return}
  if(k==='line'){const i=+v;if(!lines[1-i]&&lines[i])return;lines[i]=!lines[i];b.setAttribute('aria-pressed',String(lines[i]));draw(1);return}
  if(k==='range'){range=+v;hover=null;paused=false;d={...d,history:[]};if(!preview)connected=false;refresh();render();return}
- if(k==='probe')probe(b);
 });
 function receive(x){
  if(paused||!x||x.range!==range||!Number.isFinite(x.at)||d.at>x.at)return;
  connected=true;originData=d;d=x;animationEnd=motion()?performance.now()+490:0;
- const source=painted;painted={};update();if(animationEnd){painted=source;numbers(0)}else draw(1);
- if(open==='bot')botText(false)
+ const source=painted;painted={};update();if(animationEnd){painted=source;numbers(0)}else draw(1)
 }
 function refresh(){if(preview)receive(preview.snapshot(range));else window.IVMFeed?.refresh(range)}
 let frame=0;
@@ -258,8 +229,8 @@ document.addEventListener('visibilitychange',()=>{cancelAnimationFrame(frame);fr
 window.addEventListener('resize',()=>{draw(1);drawGlobe()});
 document.fonts.ready.then(()=>{draw(1);drawGlobe()});
 if(preview){d=preview.snapshot(range);connected=true}
-{const h=location.hash.slice(1).split('/')[0];if(ROUTES.includes(h))route=h}
-window.addEventListener('popstate',()=>{const h=location.hash.slice(1).split('/')[0]||'home';if(ROUTES.includes(h)&&h!==route){route=h;render()}});
+{const h=location.hash.slice(1).split(/[/?]/)[0];if(ROUTES.includes(h))route=h}
+window.addEventListener('popstate',()=>{const h=location.hash.slice(1).split(/[/?]/)[0]||'home';if(ROUTES.includes(h)&&h!==route){route=h;render()}});
 render();start();
 if(preview)setInterval(()=>{if(!document.hidden&&!paused){refresh();start()}},2000);
 else window.IVMFeed?.init(x=>{receive(x);start()},s=>{
@@ -271,3 +242,4 @@ setInterval(()=>{if(document.hidden)return;
  if(state()!==last)update();updateClock();
 },1000);
 })();
+

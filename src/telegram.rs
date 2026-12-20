@@ -295,6 +295,55 @@ pub async fn setup(
     })
 }
 
+/// Pairing: does this update carry the one-time code, sent by a person in
+/// a private chat (not forwarded, recent)? Returns the chat id and a display
+/// name for the owner to confirm. Accepts "/start CODE" (from the bot link)
+/// or the bare code.
+pub fn pair_match(update: &Value, code: &str, now_s: i64) -> Option<(i64, String)> {
+    let m = update.get("message")?;
+    let chat = &m["chat"];
+    let id = chat["id"].as_i64()?;
+    if chat["type"] != "private"
+        || m["from"]["id"].as_i64() != Some(id)
+        || m["from"]["is_bot"] == true
+    {
+        return None;
+    }
+    if m.get("forward_origin").is_some()
+        || m.get("forward_from").is_some()
+        || m.get("forward_date").is_some()
+    {
+        return None;
+    }
+    if now_s - m["date"].as_i64().unwrap_or(0) > 15 * 60 {
+        return None;
+    }
+    let text = m["text"].as_str()?.trim();
+    let got = text.strip_prefix("/start").map(str::trim).unwrap_or(text);
+    if code.is_empty() || got != code {
+        return None;
+    }
+    let first = m["from"]["first_name"].as_str().unwrap_or("").trim();
+    let user = m["from"]["username"].as_str().map(|u| format!("@{u}"));
+    let name: String = [Some(first.to_string()).filter(|x| !x.is_empty()), user]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect();
+    Some((
+        id,
+        if name.is_empty() {
+            "Telegram user".into()
+        } else {
+            name
+        },
+    ))
+}
+
 /// Is this update an authorized, fresh, private, non-forwarded command?
 pub fn authorized(update: &Value, chat_id: i64, now_s: i64) -> Option<String> {
     let m = update.get("message")?;

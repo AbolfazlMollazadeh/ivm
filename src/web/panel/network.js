@@ -1,5 +1,5 @@
 "use strict";
-// Network monitors (ICMP, TCP, DNS, HTTP, HTTPS) and server resources in the
+// Network monitors (ICMP, TCP, UDP, DNS, HTTP, HTTPS) and server resources in the
 // unified dashboard. Monitors are destinations the operator adds; IVM never
 // scans or discovers targets by itself.
 (()=>{
@@ -8,8 +8,11 @@ const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const bytes=n=>{if(n==null)return '—';const u=['B','KB','MB','GB','TB'];let i=0,v=Number(n);while(v>=1024&&i<u.length-1){v/=1024;i++}return v.toFixed(i?1:0)+' '+u[i]};
 const ago=ms=>{if(!ms)return 'never';const s=Math.max(0,Math.round((Date.now()-ms)/1000));return s<60?s+' s ago':s<3600?Math.round(s/60)+' min ago':Math.round(s/3600)+' h ago'};
 const OUT={ok:['isok','Working'],failed:['isbad','Failing'],unknown:['unknown','Inconclusive']};
-const PROTO={icmp:['ICMP ping',false],tcp:['TCP connect',true],dns:['DNS',false],http:['HTTP',true],https:['HTTPS',true]};
-const DEFPORT={tcp:443,http:80,https:443};
+const PROTO={icmp:['ICMP ping',false],tcp:['TCP connect',true],udp:['UDP request/reply',true],dns:['DNS query',false],http:['HTTP',false],https:['HTTPS',false]};
+const DEFPORT={tcp:443,udp:9000,http:80,https:443};
+// Display-only examples per protocol (documentation addresses only).
+const EX={icmp:['192.0.2.10','IP address or domain'],tcp:['example.com:443','Host and port'],udp:['echo.example.com:9000','Host and port of a reply service'],dns:['example.com','Name to query'],http:['http://example.com/health','URL'],https:['https://example.com/health','URL']};
+const HINT={icmp:'Measures latency, loss and jitter with ping. No port needed.',tcp:'Opens a TCP connection; no data is sent.',udp:'Sends one small datagram with a random code. Only a reply that echoes it counts, so the destination must run an echo or reply service.',dns:'Asks the resolver for the name and checks that it answers.',http:'Requests the URL and checks the status code.',https:'Requests the URL over verified HTTPS and checks the status code.'};
 let csrf='',timer=0,formOpen=false,running=false,lastList=[];
 async function token(){if(csrf)return csrf;const r=await fetch('api/v1/session',{credentials:'same-origin',cache:'no-store'});if(r.status===401){document.dispatchEvent(new CustomEvent('ivm-session-expired'));throw new Error('signed out')}csrf=(await r.json()).csrf||'';return csrf}
 async function api(method,path,body){
@@ -41,24 +44,38 @@ function groups(list){
 }
 function form(){
   return `<form id="nform" class="ivm-form" autocomplete="off" novalidate>
-    <label>IP address or domain<input name="host" required spellcheck="false" autocapitalize="off" placeholder="example.com"></label>
     <label>Protocol<select name="protocol">${Object.entries(PROTO).map(([k,[l]])=>`<option value="${k}"${k==='tcp'?' selected':''}>${l}</option>`).join('')}</select></label>
-    <label data-port>Port<input name="port" inputmode="numeric" value="443"></label>
+    <label><span data-hostlabel>Host and port</span><input name="host" required spellcheck="false" autocapitalize="off" inputmode="url" data-examples="example.com:443"><small data-hint></small></label>
+    <label data-dns hidden>Resolver<input name="resolver" spellcheck="false" inputmode="decimal" data-examples="1.1.1.1"><small>Leave empty to use this server's resolver.</small></label>
+    <label data-dns hidden>Record<select name="record"><option value="v4">A (IPv4)</option><option value="v6">AAAA (IPv6)</option></select></label>
     <label>Name (optional)<input name="name" maxlength="48"></label>
     <label>Check every<select name="interval_s"><option value="30">30 seconds</option><option value="60" selected>1 minute</option><option value="300">5 minutes</option></select></label>
     <details class="ivm-more"><summary>Advanced settings</summary>
       <label>Group<select name="group"><option value="international">International</option><option value="domestic">Domestic</option><option value="custom">Custom</option></select></label>
-      <label data-path hidden>Path<input name="path" value="/"></label>
-      <label>Expected (HTTP status, text, or DNS address)<input name="expect"></label>
-      <label>Address family<select name="families"><option value="both">IPv4 and IPv6</option><option value="v4">IPv4</option><option value="v6">IPv6</option></select></label>
+      <label data-expect>Expected (HTTP status or text, or DNS address)<input name="expect"></label>
+      <label data-fam>Address family<select name="families"><option value="both">IPv4 and IPv6</option><option value="v4">IPv4</option><option value="v6">IPv6</option></select></label>
       <label>Timeout<select name="timeout_ms"><option value="2000">2 s</option><option value="5000" selected>5 s</option><option value="10000">10 s</option></select></label>
     </details>
-    <p class="note">Only add destinations you are allowed to test. Checks run from this server.</p>
+    <p class="note">Only add destinations you are allowed to test. Checks run from this server, within its rate limits.</p>
     <div class="controls"><button class="primary" type="submit">Add Monitor</button><button type="button" class="link" data-nact="cancel">Cancel</button></div>
     <div id="nresult" role="status"></div></form>`;
 }
-function applyProto(f){const p=f.protocol.value;f.querySelector('[data-port]').hidden=!PROTO[p][1];f.querySelector('[data-path]').hidden=!['http','https'].includes(p);if(DEFPORT[p])f.port.value=DEFPORT[p]}
-
+function applyProto(f){const p=f.protocol.value,dns=p==='dns';
+  f.host.dataset.examples=EX[p][0];f.querySelector('[data-hostlabel]').textContent=EX[p][1];f.querySelector('[data-hint]').textContent=HINT[p];
+  for(const el of f.querySelectorAll('[data-dns]'))el.hidden=!dns;f.querySelector('[data-fam]').hidden=dns;
+  document.dispatchEvent(new CustomEvent('ivm-examples'))}
+// "host:port", "[v6]:port" or a URL → parts; nothing is resolved here.
+function parseHost(p,v){
+  v=v.trim();
+  if(p==='http'||p==='https'){let u;try{u=new URL(/^[a-z]+:\/\//i.test(v)?v:p+'://'+v)}catch{return {err:'Enter a URL such as '+EX[p][0]+'.'}}
+    if(u.protocol!==p+':')return {err:`This URL uses ${u.protocol.slice(0,-1).toUpperCase()}; choose that protocol or change the URL.`};
+    if(u.username||u.password)return {err:'Remove the user name or password from the URL.'};
+    return {host:u.hostname.replace(/^\[|\]$/g,''),port:u.port?+u.port:DEFPORT[p],path:(u.pathname||'/')+u.search}}
+  if(p==='tcp'||p==='udp'){const m=v.match(/^\[([^\]]+)\]:(\d+)$/)||v.match(/^([^:\s]+):(\d+)$/);
+    if(!m)return {err:`Add the port, for example ${EX[p][0]}.`};const port=+m[2];if(!(port>=1&&port<=65535))return {err:'Ports range from 1 to 65535.'};return {host:m[1],port}}
+  if(/[\s/:]/.test(v)&&!/^[0-9a-f:]+$/i.test(v))return {err:p==='dns'?'Enter only the name to query, such as example.com.':'Enter only an IP address or domain; ping uses no port.'};
+  return {host:v,port:null};
+}
 async function renderMonitors(){
   const el=by('netMonitors');if(!el)return;
   const r=await api('GET','api/v1/targets?range=1d');if(r.status!==200||!by('netMonitors'))return;
@@ -79,15 +96,19 @@ async function renderServer(){
   const pc=(a,b)=>a!=null&&b?(a/b*100).toFixed(1)+'% used':'';
   const load=[v('host.load.1m'),v('host.load.5m'),v('host.load.15m')];
   const warn=(r.body.capacity||[]).filter(c=>c.severity==='warning');
-  el.innerHTML=`<div class="between cardHead"><h2>Resources</h2><span class="dim">${esc(r.body.observer?.label||'')}</span></div><div class="kpis">
-    ${box('CPU',v('host.cpu.util')!=null?v('host.cpu.util').toFixed(1)+'%':'—',v('host.cpu.count')?v('host.cpu.count')+' cores':'')}
-    ${box('Memory',memT?`${bytes(memT-memA)} / ${bytes(memT)}`:'—',memT?`${pc(memT-memA,memT)} · ${bytes(memA)} available`:'')}
-    ${box('Swap',swT?`${bytes(swU)} / ${bytes(swT)}`:'none',swT?pc(swU,swT):'')}
-    ${box('Disk (/)',fsS?`${bytes(fsU)} / ${bytes(fsS)}`:'—',fsS?`${pc(fsU,fsU+fsF)} · ${bytes(fsF)} free`:'')}
-    ${box('Disk I/O',v('host.disk.read_bps')!=null?`${bytes(v('host.disk.read_bps'))}/s read`:'—',v('host.disk.write_bps')!=null?`${bytes(v('host.disk.write_bps'))}/s write`:'')}
-    ${box('Network',v('host.net.rx_bps')!=null?`↓ ${(v('host.net.rx_bps')*8/1e6).toFixed(1)} Mbps`:'—',v('host.net.tx_bps')!=null?`↑ ${(v('host.net.tx_bps')*8/1e6).toFixed(1)} Mbps`:'')}
-    ${box('Load average',load.every(x=>x!=null)?load.map(x=>x.toFixed(2)).join(' · '):'—','1 · 5 · 15 min')}
-  </div>${warn.length?'<h3>Warnings</h3>'+warn.map(c=>`<p class="note ivm-warn"><b>${esc(c.subject)}</b>: ${esc(c.finding)}<br>${esc(c.next_check)}</p>`).join(''):'<p class="note">No sustained resource pressure.</p>'}`;
+  const cpu=v('host.cpu.util');
+  el.innerHTML=`<div class="between cardHead"><h2>Resources</h2><span class="dim">${esc(r.body.observer?.label||'')}</span></div><div class="kpis flat">
+    ${box('CPU',cpu!=null?cpu.toFixed(1)+'%':'—',v('host.cpu.count')?v('host.cpu.count')+' cores':'')}
+    ${box('Memory',memT?pc(memT-memA,memT).replace(' used',''):'—',memT?`${bytes(memT-memA)} of ${bytes(memT)}`:'')}
+    ${box('Disk (/)',fsS?pc(fsU,fsU+fsF).replace(' used',''):'—',fsS?`${bytes(fsU)} of ${bytes(fsU+fsF)} usable`:'')}
+    ${box('Network',v('host.net.rx_bps')!=null?`↓ ${(v('host.net.rx_bps')*8/1e6).toFixed(1)}`:'—',v('host.net.tx_bps')!=null?`↑ ${(v('host.net.tx_bps')*8/1e6).toFixed(1)} Mbps`:'Mbps')}
+  </div>${warn.length?warn.map(c=>`<p class="note ivm-warn"><b>${esc(c.subject)}</b>: ${esc(c.finding)}<br>${esc(c.next_check)}</p>`).join(''):'<p class="note">No sustained resource pressure.</p>'}
+  <details class="ivm-more"><summary>Details</summary><dl class="ivm-kv">
+    <dt>Swap</dt><dd>${swT?`${bytes(swU)} of ${bytes(swT)} (${pc(swU,swT)})`:'none'}</dd>
+    <dt>Disk I/O</dt><dd>${v('host.disk.read_bps')!=null?`${bytes(v('host.disk.read_bps'))}/s read · ${bytes(v('host.disk.write_bps'))}/s write`:'not measured yet'}</dd>
+    <dt>Load average</dt><dd>${load.every(x=>x!=null)?load.map(x=>x.toFixed(2)).join(' · ')+' (1 · 5 · 15 min)':'—'}</dd>
+    <dt>Disk basis</dt><dd>Root file system: used and free as the file system reports them; "usable" excludes reserved blocks.</dd>
+    <dt>Collected</dt><dd>${(r.body.latest||[]).length} readings from this server</dd></dl></details>`;
 }
 async function refresh(){
   clearTimeout(timer);if(!by('netMonitors')&&!by('serverRes'))return;
@@ -97,11 +118,12 @@ async function refresh(){
 document.addEventListener('change',e=>{if(e.target.form?.id==='nform'&&e.target.name==='protocol')applyProto(e.target.form)});
 document.addEventListener('submit',async e=>{
   if(e.target.id!=='nform')return;e.preventDefault();const f=e.target,b=f.querySelector('button[type=submit]');
-  const host=f.host.value.trim();if(!host){by('nresult').innerHTML='<p class="note ivm-warn">Enter an IP address or domain.</p>';return}
-  const p=f.protocol.value,port=PROTO[p][1]?+f.port.value:null;
-  if(PROTO[p][1]&&!(port>=1&&port<=65535)){by('nresult').innerHTML='<p class="note ivm-warn">Enter a port from 1 to 65535.</p>';return}
+  const p=f.protocol.value;if(!f.host.value.trim()){by('nresult').innerHTML=`<p class="note ivm-warn">Enter ${EX[p][1].toLowerCase()}, for example ${EX[p][0]}.</p>`;return}
+  const x=parseHost(p,f.host.value);if(x.err){by('nresult').innerHTML=`<p class="note ivm-warn">${esc(x.err)}</p>`;return}
+  const res=f.resolver.value.trim();if(p==='dns'&&res&&!/^[0-9a-f.:]+$/i.test(res)){by('nresult').innerHTML='<p class="note ivm-warn">The resolver must be an IP address, such as 1.1.1.1.</p>';return}
+  const host=p==='dns'&&res?`${x.host}@${res}`:x.host;
   b.disabled=true;
-  const r=await api('POST','api/v1/targets',{name:f.name.value.trim()||host,group:f.group.value,protocol:p,host,port,path:['http','https'].includes(p)?f.path.value.trim()||'/':null,expect:f.expect.value.trim()||null,families:f.families.value,interval_s:+f.interval_s.value,timeout_ms:+f.timeout_ms.value,approved:true});
+  const r=await api('POST','api/v1/targets',{name:f.name.value.trim()||x.host,group:f.group.value,protocol:p,host,port:x.port,path:x.path||null,expect:f.expect.value.trim()||null,families:p==='dns'?f.record.value:f.families.value,interval_s:+f.interval_s.value,timeout_ms:+f.timeout_ms.value,approved:true});
   b.disabled=false;
   if(r.status===201){formOpen=false;by('netMonitors').innerHTML='';refresh()}
   else by('nresult').innerHTML=`<p class="note ivm-warn">${esc(r.body.message||r.body.error||'Not added.')}</p>`;

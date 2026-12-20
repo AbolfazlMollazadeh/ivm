@@ -385,3 +385,39 @@ fn callbacks_only_from_the_owner_chat() {
     assert_eq!(crate::incidents::messages::tz_offset("+05:30"), Some(330));
     assert_eq!(crate::incidents::messages::tz_offset("Europe/Berlin"), None);
 }
+
+#[test]
+fn pairing_code_matches_only_a_fresh_private_message() {
+    let now = 1_800_000_000;
+    let msg = |text: &str, chat_type: &str, from: i64, age: i64| {
+        serde_json::json!({ "message": {
+            "chat": { "id": 42, "type": chat_type },
+            "from": { "id": from, "is_bot": false, "first_name": "Ops", "username": "ops_user" },
+            "date": now - age, "text": text }})
+    };
+    assert_eq!(
+        super::pair_match(&msg("/start 48213907", "private", 42, 5), "48213907", now),
+        Some((42, "Ops @ops_user".into()))
+    );
+    assert_eq!(
+        super::pair_match(&msg("48213907", "private", 42, 5), "48213907", now).map(|x| x.0),
+        Some(42)
+    );
+    assert!(
+        super::pair_match(&msg("/start 11111111", "private", 42, 5), "48213907", now).is_none()
+    );
+    assert!(super::pair_match(&msg("/start 48213907", "group", 42, 5), "48213907", now).is_none());
+    assert!(super::pair_match(&msg("/start 48213907", "private", 7, 5), "48213907", now).is_none());
+    assert!(
+        super::pair_match(
+            &msg("/start 48213907", "private", 42, 3600),
+            "48213907",
+            now
+        )
+        .is_none()
+    );
+    let mut fwd = msg("48213907", "private", 42, 5);
+    fwd["message"]["forward_date"] = serde_json::json!(now);
+    assert!(super::pair_match(&fwd, "48213907", now).is_none());
+    assert!(super::pair_match(&msg("", "private", 42, 5), "", now).is_none());
+}

@@ -32,31 +32,72 @@ async function renderIncidents(){
     (rows.length?'<ul>'+rows.map(o=>`<li>${esc(o.kind)}${o.incident_id?' · INC-'+o.incident_id:''} — ${esc(DSTATE[o.state]||o.state)} ${o.delivered_ms?ago(o.delivered_ms):ago(o.created_ms)}${o.last_error?' · '+esc(o.last_error):''}</li>`).join('')+'</ul>':'')}
 }
 
-async function renderTelegram(){
-  const el=by('tgSetup');if(!el)return;
-  const r=await api('GET','api/v1/telegram');if(r.status!==200)return;
-  const s=r.body.settings,st=r.body.status;
-  el.innerHTML=`<h2>Telegram notifications</h2>
-  ${s?`<p class="note"><span class="pill ${st?.state==='ok'?'isok':st?.state?'isbad':'unknown'}"><i class="dot ${st?.state==='ok'?'go':''}"></i>${st?.state==='ok'?'Connected':st?.state==='conflict'?'Conflict':st?.state==='error'?'Delivery problem':'Waiting'}</span> @${esc(s.bot_username)} · chat ${esc(s.chat_id)}${st?.detail&&st.state!=='ok'?'<br>'+esc(st.detail):''}${st?.last_delivery_ms?'<br>Last delivery '+ago(st.last_delivery_ms):''}</p>`:'<p class="note">Two fields: the bot token from @BotFather and your numeric Telegram ID (send any message to @MyIDBot or a similar bot to see it). Then open your bot and send /start once.</p>'}
-  <form id="tgform" class="ivm-form" autocomplete="off" novalidate>
-    <label>Bot token<input name="token" type="password" spellcheck="false" placeholder="${r.body.token_stored?'Stored — leave empty to keep':'123456:ABC…'}"><small>Stored encrypted; never shown again.</small></label>
-    <label>Your numeric Telegram ID<input name="chat_id" inputmode="numeric" value="${s?esc(s.chat_id):''}"></label>
+// ------------------------------------------------------- Telegram Bot
+// One page: status, pairing (token verified on the server, an expiring
+// one-time code, owner confirms the chat), preferences, test message and a
+// preview of the bot's real menu screens. The token is never shown again.
+const BOTNAME=/^[A-Za-z0-9_]{5,32}$/;
+let tg=null,pair=null,pairTimer=0,prevScreen='m:home';
+const tz=[['','Automatic (Tehran for Persian, UTC for English)'],['Asia/Tehran','Asia/Tehran (UTC+03:30)'],['UTC','UTC'],['Asia/Dubai','Asia/Dubai (UTC+04:00)'],['Europe/Istanbul','Europe/Istanbul (UTC+03:00)'],['Asia/Kabul','Asia/Kabul (UTC+04:30)']];
+function prefsForm(s){return `<form id="tgprefs" class="ivm-form" novalidate>
     <label>Message language<select name="language"><option value="en" ${s?.language!=='fa'?'selected':''}>English</option><option value="fa" ${s?.language==='fa'?'selected':''}>Persian</option></select></label>
-    <label class="inline"><input type="checkbox" name="humor" ${s?.humor?'checked':''}> Persian Humor Mode (adds one light line after the facts)</label>
+    <label>Time zone for message times<select name="timezone">${tz.map(([v,l])=>`<option value="${v}" ${(s?.timezone||'')===v?'selected':''}>${l}</option>`).join('')}</select></label>
     <label class="inline"><input type="checkbox" name="milestones" ${s?.milestones!==false?'checked':''}> Healthy milestones (1 h … 30 days without incidents)</label>
     <label class="inline"><input type="checkbox" name="digest" ${s?.daily_digest?'checked':''}> Daily summary</label>
-    <label>Time zone for message times<select name="timezone">${[['','Automatic (Tehran for Persian, UTC for English)'],['Asia/Tehran','Asia/Tehran (UTC+03:30)'],['UTC','UTC'],['Asia/Dubai','Asia/Dubai (UTC+04:00)'],['Europe/Istanbul','Europe/Istanbul (UTC+03:00)'],['Asia/Kabul','Asia/Kabul (UTC+04:30)']].map(([v,l])=>`<option value="${v}" ${(s?.timezone||'')===v?'selected':''}>${l}</option>`).join('')}</select></label>
-    <label>Send the daily summary after (UTC)<select name="digest_hour">${Array.from({length:24},(_,h)=>`<option value="${h}" ${(s?.digest_hour_utc??5)===h?'selected':''}>${String(h).padStart(2,'0')}:00 UTC</option>`).join('')}</select></label>
-    <div class="controls"><button class="primary" type="submit">${s?'Save and send test':'Connect and send test'}</button>${s?'<button type="button" data-aact="tgtest">Queue test</button><button type="button" data-aact="tgoff">Turn off</button>':''}</div>
-  </form><div id="tgres" role="status" aria-live="polite"></div>
-  <p class="note">The bot answers only your private chat, read-only: /menu /status /server /network /panels /nodes /subs /alerts /today /help. Menus use buttons, updated in place.</p>`;
+    <label>Daily summary after<select name="digest_hour">${Array.from({length:24},(_,h)=>`<option value="${h}" ${(s?.digest_hour_utc??5)===h?'selected':''}>${String(h).padStart(2,'0')}:00 UTC</option>`).join('')}</select></label>
+    <label class="inline"><input type="checkbox" name="humor" ${s?.humor?'checked':''}> Persian humor line after the facts</label>
+    ${s?'<div class="controls"><button class="secondary" type="submit">Save preferences</button></div>':''}</form>`}
+const prefsOf=f=>({language:f.language.value,humor:f.humor.checked,milestones:f.milestones.checked,daily_digest:f.digest.checked,digest_hour_utc:+f.digest_hour.value,timezone:f.timezone.value});
+function botLink(name){return BOTNAME.test(name||'')?`https://t.me/${name}`:null}
+function linkRow(url,label){return url?`<div class="controls"><a class="primary btnlink" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a><button type="button" class="secondary" data-aact="copy" data-v="${esc(url)}">Copy link</button></div>`:'<p class="note ivm-warn">The bot has no valid username, so no link can be offered.</p>'}
+function pairHtml(){
+  const p=pair;
+  if(!p||p.state==='none')return `<form id="tgpair" class="ivm-form" autocomplete="off" novalidate>
+    <label>Bot token<input name="token" type="password" data-secret spellcheck="false" autocomplete="off" placeholder="${tg?.token_stored?'Stored — leave empty to use it':'From @BotFather'}"><small>Checked by this server with Telegram, then stored encrypted. Never shown again.</small></label>
+    <div class="controls"><button class="primary" type="submit">Verify bot</button></div></form>`;
+  if(p.state==='expired')return `<p class="note ivm-warn">The pairing code expired. Nothing was saved.</p><div class="controls"><button class="primary" data-aact="pairagain">Start again</button></div>`;
+  const left=Math.max(0,Math.round((p.expires_ms-Date.now())/60000));
+  if(p.state==='waiting')return `<ol class="tgsteps"><li><b>Bot verified:</b> @${esc(p.bot)}</li><li>Open the bot from the phone you want alerts on and press <b>Start</b>${linkRow(p.link,'Open @'+p.bot)}<small>Or send this code to the bot: <b class="tnum">${esc(p.code)}</b> · expires in ${left} min</small></li><li class="dim"><span class="busyline"></span>Waiting for the code…</li></ol><div class="controls"><button class="link" data-aact="paircancel">Cancel</button></div>`;
+  return `<div class="tgfound"><p><b>Message received from ${esc(p.chat?.name)}</b><br><span class="dim">Only this private chat will receive alerts and can use the bot.</span></p>
+    <details class="ivm-more"><summary>Message preferences</summary>${prefsForm(null)}</details>
+    <div class="controls"><button class="primary" data-aact="pairok">Yes, this is me — connect</button><button class="secondary" data-aact="paircancel">Not me</button></div></div>`;
 }
+async function renderTelegram(){
+  const el=by('tgSetup');if(!el)return;
+  const r=await api('GET','api/v1/telegram');if(r.status!==200)return;tg=r.body;
+  if(!pair){const q=await api('GET','api/v1/telegram/pair');pair=q.status===200?q.body:null}
+  const s=tg.settings,st=tg.status;
+  const pillCls=st?.state==='ok'?'isok':st?.state?'isbad':'unknown',pillTxt=st?.state==='ok'?'Connected':st?.state==='conflict'?'Conflict':st?.state==='error'?'Delivery problem':'Waiting';
+  el.innerHTML=s?`<section class="card full"><div class="between cardHead"><h2>@${esc(s.bot_username)}</h2><span class="pill ${pillCls}"><i class="dot ${pillCls==='isok'?'go':''}"></i>${pillTxt}</span></div>
+      <dl class="ivm-kv"><dt>Paired chat</dt><dd>Private chat ${'•'.repeat(4)}${esc(String(s.chat_id).slice(-3))}</dd><dt>Token</dt><dd>Stored encrypted · <span class="tnum">••••••••</span></dd>${st?.last_delivery_ms?`<dt>Last delivery</dt><dd>${ago(st.last_delivery_ms)}</dd>`:''}</dl>
+      ${st?.detail&&st.state!=='ok'?`<p class="note ivm-warn">${esc(st.detail)}</p>`:''}
+      ${linkRow(botLink(s.bot_username),'Open bot')}
+      <div class="controls"><button class="secondary" data-aact="tgtest">Send Test Message</button><button class="link danger" data-aact="tgoff">Disconnect</button></div><div id="tgres" role="status" aria-live="polite"></div></section>
+    <section class="card full"><details class="ivm-more"><summary>Message preferences</summary>${prefsForm(s)}<div id="tgpres" role="status"></div></details></section>`
+    :`<section class="card full"><h2>Connect a bot</h2><div id="tgpairbox">${pairHtml()}</div><div id="tgres" role="status" aria-live="polite"></div>
+      <details class="ivm-more"><summary>Enter the chat ID manually instead</summary><form id="tgform" class="ivm-form" autocomplete="off" novalidate>
+      <label>Bot token<input name="token" type="password" data-secret spellcheck="false" autocomplete="off"></label><label>Numeric Telegram ID of your private chat<input name="chat_id" inputmode="numeric"></label>
+      <div class="controls"><button class="secondary" type="submit">Connect and send test</button></div></form></details></section>`;
+  el.innerHTML+=`<section class="card full"><div class="between cardHead"><h2>Command preview</h2><span class="small">Real bot text · nothing is sent</span></div><div class="tgprev" id="tgprev" aria-live="polite"></div><p class="note">The bot answers only the paired private chat, read-only. Tokens, passwords, panel paths and subscription links never appear in messages.</p></section>`;
+  preview(prevScreen);
+  if(pair?.state==='waiting')pollPair();
+}
+async function preview(screen){
+  const el=by('tgprev');if(!el)return;prevScreen=screen;
+  const lang=tg?.settings?.language==='fa'?'fa':'en';
+  const r=await api('GET','api/v1/telegram/preview?screen='+encodeURIComponent(screen)+'&lang='+lang);if(r.status!==200||!by('tgprev'))return;
+  el.innerHTML=`<div class="tgmsg" dir="auto"><small class="tglabel">Bot · ${esc(screen==='m:home'?'/menu':screen)}</small><pre>${esc(r.body.text)}</pre></div><div class="tgkb">${r.body.buttons.map(row=>`<div>${row.map(b=>`<button type="button" data-aact="tgscreen" data-v="${esc(b.data)}">${esc(b.text)}</button>`).join('')}</div>`).join('')}</div>`;
+}
+function pollPair(){clearTimeout(pairTimer);pairTimer=setTimeout(async()=>{if(!by('tgpairbox')||document.hidden){if(by('tgpairbox'))pollPair();return}
+  const q=await api('GET','api/v1/telegram/pair');if(q.status!==200)return;const was=pair?.state;pair=q.body;
+  if(pair.state!==was)by('tgpairbox').innerHTML=pairHtml();if(pair.state==='waiting')pollPair()},3000)}
+function okAnim(title,sub){return `<div class="okanim" role="status"><svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true"><path class="okpath" d="M6 40 L20 40 L26 24 L34 52 L40 32 L58 32"/><circle class="okring" cx="32" cy="32" r="18"/><path class="okcheck" d="M24 32l6 6 11-12"/></svg><b>${esc(title)}</b><span class="dim">${esc(sub)}</span></div>`}
 
 const PF=[['cpu_open_pct','CPU opens at (%)'],['cpu_recover_pct','CPU recovers below (%)'],['mem_open_available_pct','Memory opens at available (%)'],['mem_recover_available_pct','Memory recovers above available (%)'],['disk_open_pct','Disk opens at used (%)'],['disk_recover_pct','Disk recovers below (%)'],['loss_open_pct','Packet loss opens at (%)'],['loss_recover_pct','Packet loss recovers below (%)'],['check_failures_to_open','Failed checks to open'],['config_failures_to_open','Failed configuration tests to open'],['panel_failures_to_open','Failed panel reads to open']];
 async function renderThresholds(){
   const el=by('thresholds');if(!el)return;
   const r=await api('GET','api/v1/settings/alerts');if(r.status!==200)return;const p=r.body.profile;
-  el.innerHTML=`<h2>Alert thresholds</h2><p class="note">Sustained windows need at least 80% coverage and 3 observations. Recovery uses its own lower threshold to avoid flapping. Policy version ${esc(r.body.policy_version)}.</p>
+  el.innerHTML=`<p class="note">An alert opens only after a sustained window with enough observations, and closes at its own lower threshold, so it does not flap. Policy ${esc(r.body.policy_version)}.</p>
   <form id="thform" class="ivm-form" novalidate>${PF.map(([k,l])=>`<label>${l}<input name="${k}" inputmode="decimal" value="${esc(p[k])}"></label>`).join('')}
   <div class="controls"><button class="primary" type="submit">Save thresholds</button><button type="button" data-aact="thdefault">Restore defaults</button></div></form><div id="thres" role="status"></div>`;
   el._defaults=r.body.defaults;el._profile=p;
@@ -78,36 +119,32 @@ function sponsorCard(s,bust){
   return `<div class="sp-card">${logo}<div><small>Sponsored</small><b>${name}</b>${s.description?`<p class="note">${esc(s.description)}</p>`:''}</div></div>`;
 }
 let spBust=0;
-async function renderSponsorSlot(){
-  const el=by('sponsorSlot');if(!el)return;
-  const r=await api('GET','api/v1/sponsor');if(r.status!==200||!r.body.enabled){el.hidden=true;return}
-  el.innerHTML=sponsorCard(r.body,spBust);el.hidden=false;
-}
 async function renderSponsor(){
   const el=by('sponsor');if(!el)return;
   const r=await api('GET','api/v1/sponsor');if(r.status!==200)return;const s=r.body;
-  el.innerHTML=`<h2>Sponsorship</h2>
-  <p class="note">Optional card on the Overview page. Nothing is loaded from or sent to sponsors: the logo is stored on this server, there is no script and no tracking. Sponsorship contact: <a href="https://t.me/aqabolbol" rel="noopener noreferrer nofollow" target="_blank">@aqabolbol</a>.</p>
-  <form id="spform" class="ivm-form" autocomplete="off" novalidate>
-    <label class="inline"><input type="checkbox" name="enabled" ${s.enabled?'checked':''}> Show the sponsor card</label>
+  el.innerHTML=`<form id="spform" class="ivm-form" autocomplete="off" novalidate>
+    <label class="inline"><input type="checkbox" name="enabled" ${s.enabled?'checked':''}> Show a sponsor card</label>
+    <div data-spfields ${s.enabled?'':'hidden'}>
+    <p class="note">The card appears only in this section. The logo is stored on this server; nothing is loaded from or sent to sponsors. Contact: <a href="https://t.me/aqabolbol" rel="noopener noreferrer nofollow" target="_blank">@aqabolbol</a>.</p>
     <label>Name<input name="name" maxlength="48" value="${esc(s.name)}"></label>
     <label>Description<input name="description" maxlength="160" value="${esc(s.description)}"></label>
-    <label>Link (https only, optional)<input name="url" inputmode="url" spellcheck="false" value="${esc(s.url)}" placeholder="https://example.com"></label>
+    <label>Link (https only, optional)<input name="url" inputmode="url" spellcheck="false" value="${esc(s.url)}"></label>
     <label>Logo (PNG, JPEG or WebP, up to 64 KiB)<input name="logo" type="file" accept="image/png,image/jpeg,image/webp"></label>
     ${s.has_logo?'<label class="inline"><input type="checkbox" name="droplogo"> Remove the current logo</label>':''}
-    <div class="controls"><button class="primary" type="submit">Save</button></div>
-  </form><div id="spres" role="status" aria-live="polite"></div>
-  <h3>Preview</h3><div id="sppreview">${s.name?sponsorCard(s,spBust):'<p class="note">No sponsor configured.</p>'}</div>`;
+    <div id="sppreview">${s.name?sponsorCard(s,spBust):''}</div></div>
+    <div class="controls"><button class="secondary" type="submit">Save</button></div>
+  </form><div id="spres" role="status" aria-live="polite"></div>`;
 }
+document.addEventListener('change',e=>{if(e.target.name==='enabled'&&e.target.form?.id==='spform')e.target.form.querySelector('[data-spfields]').hidden=!e.target.checked});
 async function renderSysinfo(){
   const el=by('sysinfo');if(!el)return;
   const r=await api('GET','api/v1/settings');if(r.status!==200)return;const s=r.body,c=s.web?.certificate;
-  el.innerHTML=`<h2>System</h2><dl class="ivm-kv">
+  el.innerHTML=`<dl class="ivm-kv">
   <dt>Version</dt><dd>IVM ${esc(s.version)}</dd>
   <dt>Dashboard</dt><dd><bdi>${esc(s.web?.origin||'')}</bdi> · TLS ${esc(s.web?.tls_mode||'')}</dd>
-  ${c?`<dt>Certificate</dt><dd>${esc((c.subject_alt_names||[]).join(', '))} · issuer ${esc(c.issuer)} · expires ${esc(c.not_after)}</dd>`:''}
-  <dt>Session</dt><dd>idle expiry ${esc(s.session?.idle_expires_at||'')}</dd>
-  <dt>Server refresh interval</dt><dd>every ${esc(String(s.monitoring?.host_interval_secs??'—'))} s (change with <code>sudo ivm</code> › Settings › Server Refresh Interval)</dd>
+  ${c?`<dt>Certificate</dt><dd>${esc((c.subject_alt_names||[]).join(', '))} · issuer ${esc(c.issuer)} · expires ${esc(String(c.not_after).slice(0,10))}</dd>`:''}
+  <dt>Session</dt><dd>signs out after inactivity · now until ${esc(String(s.session?.idle_expires_at||'').replace('T',' ').slice(0,16))} UTC</dd>
+  <dt>Server sampling</dt><dd>every ${esc(String(s.monitoring?.host_interval_secs??'—'))} s</dd>
   <dt>Retention</dt><dd>${(s.retention||[]).map(x=>esc(x.what)+': '+esc(x.keep)).join(' · ')}</dd>
   <dt>Access recovery</dt><dd><code>${esc(s.recovery||'')}</code></dd>
   <dt>Diagnostics</dt><dd><code>sudo ivm diagnose</code></dd></dl>`;
@@ -115,10 +152,16 @@ async function renderSysinfo(){
 
 document.addEventListener('submit',async e=>{
   const f=e.target;
-  if(f.id==='tgform'){e.preventDefault();const b=f.querySelector('button[type=submit]');b.disabled=true;by('tgres').innerHTML='<p class="note">Verifying the bot and sending a test message…</p>';
-    try{const r=await api('POST','api/v1/telegram',{token:f.token.value.trim()||null,chat_id:Number(f.chat_id.value),language:f.language.value,humor:f.humor.checked,milestones:f.milestones.checked,daily_digest:f.digest.checked,digest_hour_utc:+f.digest_hour.value,timezone:f.timezone.value,approve:true});
-      by('tgres').innerHTML=r.status===200?`<p class="note"><span class="pill isok"><i class="dot go"></i>Delivered</span> Test message ${esc(r.body.test_message_id)} sent by @${esc(r.body.bot)}.</p>`:`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`;
-      if(r.status===200)setTimeout(renderTelegram,600)}finally{b.disabled=false}}
+  if(f.id==='tgform'){e.preventDefault();const b=f.querySelector('button[type=submit]');b.disabled=true;by('tgres').innerHTML='<p class="note busyline">Verifying the bot and sending a test message…</p>';
+    try{const r=await api('POST','api/v1/telegram',{token:f.token.value.trim()||null,chat_id:Number(f.chat_id.value),approve:true});
+      if(r.status===200){by('tgSetup').innerHTML=`<section class="card full">${okAnim('Telegram connected','@'+r.body.bot+' · test message delivered')}</section>`;setTimeout(renderTelegram,1800)}
+      else by('tgres').innerHTML=`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}. Check the token and the ID, then try again.</p>`}finally{if(b.isConnected)b.disabled=false}}
+  if(f.id==='tgpair'){e.preventDefault();const b=f.querySelector('button[type=submit]');b.disabled=true;by('tgres').innerHTML='<p class="note busyline">Checking the token with Telegram…</p>';
+    try{const r=await api('POST','api/v1/telegram/pair',{token:f.token.value.trim()||null,approve:true});f.token.value='';
+      if(r.status===200){pair=r.body;by('tgres').innerHTML='';by('tgpairbox').innerHTML=pairHtml();pollPair()}
+      else by('tgres').innerHTML=`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}. Copy the token again from @BotFather and retry.</p>`}finally{if(b.isConnected)b.disabled=false}}
+  if(f.id==='tgprefs'){e.preventDefault();const r=await api('POST','api/v1/telegram',{...prefsOf(f),chat_id:tg.settings.chat_id,approve:true});
+    by('tgpres').innerHTML=r.status===200?'<p class="note">Saved. A test message confirmed delivery.</p>':`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`}
   if(f.id==='mform'){e.preventDefault();const r=await api('POST','api/v1/maintenance',{start_ms:new Date(f.start.value).getTime(),end_ms:new Date(f.end.value).getTime(),note:f.note.value.trim()});
     if(r.status===201)renderMaint();else by('mres').innerHTML=`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`}
   if(f.id==='spform'){e.preventDefault();const b=f.querySelector('button[type=submit]');b.disabled=true;
@@ -135,8 +178,15 @@ document.addEventListener('submit',async e=>{
 });
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-aact]');if(!b)return;const a=b.dataset.aact;
-  if(a==='tgtest'){await api('POST','api/v1/telegram/test');by('tgres').innerHTML='<p class="note">Queued. See Alerts › Notification delivery for the result.</p>';return}
-  if(a==='tgoff'){if(!confirm('Turn off Telegram notifications and delete the stored token?'))return;await api('DELETE','api/v1/telegram');return renderTelegram()}
+  if(a==='tgtest'){b.disabled=true;const r=await api('POST','api/v1/telegram/test');b.disabled=false;by('tgres').innerHTML=r.status<300?'<p class="note">Test message queued. Its delivery appears under Alerts › Notification delivery.</p>':`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`;return}
+  if(a==='copy'){const v=b.dataset.v;try{await navigator.clipboard.writeText(v);b.textContent='Copied'}catch{const i=document.createElement('input');i.value=v;i.readOnly=true;b.replaceWith(i);i.select()}setTimeout(()=>{if(b.isConnected)b.textContent='Copy link'},1600);return}
+  if(a==='tgscreen'){preview(b.dataset.v);return}
+  if(a==='paircancel'||a==='pairagain'){clearTimeout(pairTimer);if(a==='paircancel')await api('DELETE','api/v1/telegram/pair');pair={state:'none'};by('tgpairbox').innerHTML=pairHtml();return}
+  if(a==='pairok'){b.disabled=true;const f=by('tgSetup').querySelector('#tgprefs');by('tgres').innerHTML='<p class="note busyline">Sending a test message to this chat…</p>';
+    const r=await api('POST','api/v1/telegram/pair/confirm',{...(f?prefsOf(f):{}),chat_id:0,approve:true});
+    if(r.status===200){clearTimeout(pairTimer);pair=null;by('tgSetup').innerHTML=`<section class="card full">${okAnim('Telegram connected','@'+r.body.bot+' · test message delivered')}</section>`;setTimeout(renderTelegram,1800)}
+    else{b.disabled=false;by('tgres').innerHTML=`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`}return}
+  if(a==='tgoff'){if(!confirm('Disconnect the bot and delete the stored token?'))return;await api('DELETE','api/v1/telegram');pair=null;return renderTelegram()}
   if(a==='thdefault'){const d=by('thresholds')._defaults;const r=await api('POST','api/v1/settings/alerts',d);if(r.status===200)renderThresholds();return}
   if(a==='wdel'){const w=b.closest('[data-wid]')?.dataset.wid;if(w){await api('DELETE','api/v1/maintenance/'+encodeURIComponent(w));renderMaint()}return}
   const id=b.closest('[data-iid]')?.dataset.iid;if(!id)return;
@@ -147,7 +197,7 @@ document.addEventListener('click',async e=>{
 document.addEventListener('ivm-render',e=>{
   clearTimeout(timer);
   if(e.detail==='alerts'){renderMaint().catch(()=>{});const loop=()=>{renderIncidents().catch(()=>{});timer=setTimeout(loop,15000)};loop()}
-  if(e.detail==='settings'){renderTelegram().catch(()=>{});renderThresholds().catch(()=>{});renderSponsor().catch(()=>{});renderSysinfo().catch(()=>{})}
-  if(e.detail==='home')renderSponsorSlot().catch(()=>{});
+  if(e.detail==='bot')renderTelegram().catch(()=>{});
+  if(e.detail==='settings'){renderThresholds().catch(()=>{});renderSponsor().catch(()=>{});renderSysinfo().catch(()=>{})}
 });
 })();

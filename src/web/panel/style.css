@@ -600,3 +600,49 @@ main{padding-inline:max(env(safe-area-inset-left),0px) max(env(safe-area-inset-r
 .bar i.w0{width:0%}.bar i.w5{width:5%}.bar i.w10{width:10%}.bar i.w15{width:15%}.bar i.w20{width:20%}.bar i.w25{width:25%}.bar i.w30{width:30%}.bar i.w35{width:35%}.bar i.w40{width:40%}.bar i.w45{width:45%}.bar i.w50{width:50%}.bar i.w55{width:55%}.bar i.w60{width:60%}.bar i.w65{width:65%}.bar i.w70{width:70%}.bar i.w75{width:75%}.bar i.w80{width:80%}.bar i.w85{width:85%}.bar i.w90{width:90%}.bar i.w95{width:95%}.bar i.w100{width:100%}
 .sbanner .imported{flex-basis:100%;font-size:.78rem}
 .cspark .a{opacity:.08}
+/* ---- 1.0.0-rc.3 overview attention, settings groups, Telegram Bot page ---- */
+.attn{display:grid;gap:8px}
+.attnlead{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:16px;border:1px solid var(--line);background:var(--sur);color:inherit;text-decoration:none;min-width:0}
+.attnlead>div{display:grid;gap:2px;min-width:0;flex:1}
+.attnlead b{font-size:1.05rem;font-weight:650}
+.attnlead small{font-size:.82rem;overflow-wrap:anywhere}
+.attnlead .attnk{font-size:.7rem;letter-spacing:.06em;text-transform:uppercase}
+.attnlead.bad{border-color:color-mix(in srgb,var(--bad) 45%,var(--line));background:color-mix(in srgb,var(--bad) 6%,var(--sur))}
+.attnlead.warn{border-color:color-mix(in srgb,var(--warn) 45%,var(--line));background:color-mix(in srgb,var(--warn) 6%,var(--sur))}
+.attnlead.ok .sico,.attnlead .sico.s-ok{flex-shrink:0}
+.sico.s-warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+.attnact{color:var(--gold);font-weight:600;font-size:.85rem;white-space:nowrap}
+a.attnlead:hover{border-color:var(--gl)}
+.attnmore{list-style:none;margin:0;padding:0 4px;border:1px solid var(--line);border-radius:14px;background:var(--sur)}
+.attnmore li+li{border-top:1px solid var(--line)}
+.attnmore a{display:flex;align-items:center;gap:10px;padding:10px 10px;color:inherit;text-decoration:none;min-width:0}
+.attnmore .grow{display:grid;min-width:0}.attnmore b{font-weight:600;font-size:.9rem}.attnmore small{font-size:.78rem}
+.dot.bad{background:var(--bad)}.dot.warn{background:var(--warn)}.dot.ok{background:var(--ok)}
+a.row{color:inherit;text-decoration:none}
+.rate.warn{color:var(--warn)}
+@media (max-width:520px){.attnlead{flex-wrap:wrap}.attnact{flex-basis:100%;padding-left:40px}}
+.setgroup{padding:16px 18px}.setgroup h2{font-size:.78rem;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}
+.setrow>summary{list-style:none;cursor:pointer}.setrow>summary::-webkit-details-marker{display:none}
+.setrow[open]>summary .caret{transform:rotate(90deg)}
+.setgroup .row+.row,.setgroup .row+.setrow,.setgroup .setrow+.row,.setgroup .setrow+.setrow{border-top:1px solid var(--line)}
+.setbody{padding:4px 0 14px}
+.setsel select{max-width:48%;min-height:38px;font-size:.88rem}
+.stack{display:grid;gap:var(--gap);min-width:0}
+.btnlink{display:inline-flex;align-items:center;text-decoration:none}
+.tgsteps{display:grid;gap:12px;padding-left:20px;margin:6px 0}
+.tgsteps li small{display:block;margin-top:6px}
+.tnum{font-variant-numeric:tabular-nums;letter-spacing:.08em}
+.tgfound{display:grid;gap:10px}
+.tgprev{display:grid;gap:6px;max-width:440px}
+.tgmsg{background:var(--lift);border-radius:14px 14px 14px 4px;padding:10px 12px}
+.tgmsg pre{margin:4px 0 0;white-space:pre-wrap;font:inherit;font-size:.88rem;line-height:1.5;overflow-wrap:anywhere}
+.tglabel{font-size:.7rem;letter-spacing:.05em;text-transform:uppercase}
+.tgkb{display:grid;gap:6px}.tgkb div{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px}
+.tgkb button{border:1px solid var(--line);border-radius:10px;padding:8px 6px;font-size:.82rem;background:var(--sur);min-height:38px}
+.tgkb button:hover{border-color:var(--gl);color:var(--gold)}
+.setsel select{background:var(--lift);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:0 8px}
+.kpis.flat{gap:0;grid-template-columns:repeat(4,minmax(0,1fr))}
+.kpis.flat .kpi{border:0;border-radius:0;padding:6px 12px}
+.kpis.flat .kpi+.kpi{border-inline-start:1px solid var(--line)}
+.kpis.flat .kpi b{font-size:1.25rem;font-variant-numeric:tabular-nums}
+@media (max-width:700px){.kpis.flat{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:10px}.kpis.flat .kpi:nth-child(odd){border-inline-start:0;padding-inline-start:0}}

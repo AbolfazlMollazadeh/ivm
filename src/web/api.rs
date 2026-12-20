@@ -183,6 +183,7 @@ pub fn router(state: AppState) -> Router {
         .route("/network.js", get(super::panel::network_js))
         .route("/alerts.js", get(super::panel::alerts_js))
         .route("/timeline.js", get(super::panel::timeline_js))
+        .route("/overview.js", get(super::panel::overview_js))
         .route("/motion.js", get(super::panel::motion_js))
         .route("/en.woff", get(super::panel::font))
         .route("/en-bold.woff", get(super::panel::font_bold))
@@ -290,6 +291,20 @@ pub fn router(state: AppState) -> Router {
             get(super::alerts_api::telegram_get)
                 .post(super::alerts_api::telegram_set)
                 .delete(super::alerts_api::telegram_delete),
+        )
+        .route(
+            "/api/v1/telegram/pair",
+            get(super::alerts_api::telegram_pair_get)
+                .post(super::alerts_api::telegram_pair_start)
+                .delete(super::alerts_api::telegram_pair_cancel),
+        )
+        .route(
+            "/api/v1/telegram/preview",
+            get(super::alerts_api::telegram_preview),
+        )
+        .route(
+            "/api/v1/telegram/pair/confirm",
+            post(super::alerts_api::telegram_pair_confirm),
         )
         .route(
             "/api/v1/telegram/test",

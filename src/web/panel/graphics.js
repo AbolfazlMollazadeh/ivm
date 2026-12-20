@@ -77,7 +77,7 @@ function plot(cv,series,colors,labels,hover,focus){
  c.font='12px IV,sans-serif';c.fillStyle=muted;c.textBaseline='middle';c.textAlign='right';
  for(let j=0;j<5;j++){let v=hi*j/4;c.fillText(v>=10000?(v/1000).toFixed(0)+"k":String(v),left-7,y(v));c.strokeStyle=line;c.setLineDash([3,5]);c.beginPath();c.moveTo(left,y(v));c.lineTo(right,y(v));c.stroke()}c.setLineDash([]);
  let div=Math.max(2,Math.min(5,Math.floor((right-left)/(labels[0]?.length>5?81:59))));
- for(let j=0;j<=div;j++){let i=Math.round(j*(n-1)/div);c.textAlign=j===0?'left':j===div?'right':'center';c.fillText(labels[i],x(i),h-7)}
+ let prevL=null;for(let j=0;j<=div;j++){let i=Math.round(j*(n-1)/div);if(labels[i]===prevL)continue;prevL=labels[i];c.textAlign=j===0?'left':j===div?'right':'center';c.fillText(labels[i],x(i),h-7)}
  }
  if(!vals.length||!Number.isFinite(lo))return;
  for(let k=series.length-1;k>=0;k--){

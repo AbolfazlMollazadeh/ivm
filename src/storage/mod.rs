@@ -149,9 +149,29 @@ impl Db {
             ) STRICT;",
         )?;
         let current = self.schema_version()?;
+        // Table rebuilds must not trigger ON DELETE CASCADE: foreign keys are
+        // off while migrating and checked before each commit.
+        self.conn.pragma_update(None, "foreign_keys", "OFF")?;
+        let r = self.migrate_steps(migrations, current);
+        self.conn.pragma_update(None, "foreign_keys", "ON")?;
+        r
+    }
+
+    fn migrate_steps(
+        &mut self,
+        migrations: &[Migration],
+        current: i64,
+    ) -> Result<(), StorageError> {
         for m in migrations.iter().filter(|m| m.version > current) {
             let tx = self.conn.transaction()?;
             let result = tx.execute_batch(m.sql).and_then(|()| {
+                let broken: i64 = tx.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| r.get(0))?;
+                if broken > 0 {
+                    return Err(rusqlite::Error::SqliteFailure(
+                        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY),
+                        Some(format!("{broken} foreign key violations")),
+                    ));
+                }
                 tx.execute(
                     "INSERT INTO schema_migrations(version, name, applied_at_ms) VALUES (?1, ?2, ?3)",
                     params![m.version, m.name, UnixMillis::now().0],

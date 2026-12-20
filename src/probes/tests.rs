@@ -293,3 +293,44 @@ async fn icmp_reports_missing_permission_instead_of_failing() {
         }
     }
 }
+
+#[tokio::test]
+async fn udp_needs_a_validated_reply() {
+    // Echo service: replies with the request (nonce included).
+    let echo = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let echo_port = echo.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut b = [0u8; 512];
+        while let Ok((n, a)) = echo.recv_from(&mut b).await {
+            let _ = echo.send_to(&b[..n], a).await;
+        }
+    });
+    // Replies, but without the nonce.
+    let liar = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let liar_port = liar.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut b = [0u8; 512];
+        while let Ok((_, a)) = liar.recv_from(&mut b).await {
+            let _ = liar.send_to(b"OK", a).await;
+        }
+    });
+    // Silent: bound, never answers.
+    let silent = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let silent_port = silent.local_addr().unwrap().port();
+    let mut s = spec(Protocol::Udp, "127.0.0.1", Some(echo_port));
+    s.timeout = Duration::from_millis(600);
+    assert_eq!(check(&s, Family::V4).await.outcome, CheckOutcome::Ok);
+    s.port = Some(liar_port);
+    let r = check(&s, Family::V4).await;
+    assert_eq!(
+        (r.outcome, r.reason),
+        (CheckOutcome::Failed, Some("unexpected_reply"))
+    );
+    s.port = Some(silent_port);
+    let r = check(&s, Family::V4).await;
+    assert_eq!(r.outcome, CheckOutcome::Failed);
+    assert!(matches!(r.reason, Some("no_reply" | "refused")));
+    drop(silent);
+    s.port = None;
+    assert_eq!(check(&s, Family::V4).await.reason, Some("port_missing"));
+}
