@@ -52,6 +52,7 @@ struct Inner {
     sessions: SessionPolicy,
     cert: OnceLock<Arc<ReloadableCert>>,
     secret_key: OnceLock<Arc<MasterKey>>,
+    config_path: OnceLock<std::path::PathBuf>,
 }
 
 impl AppState {
@@ -82,6 +83,7 @@ impl AppState {
                 sessions,
                 cert: OnceLock::new(),
                 secret_key: OnceLock::new(),
+                config_path: OnceLock::new(),
             }),
         }
     }
@@ -96,6 +98,26 @@ impl AppState {
 
     pub(super) fn secret_key(&self) -> Option<Arc<MasterKey>> {
         self.inner.secret_key.get().cloned()
+    }
+
+    pub fn set_config_path(&self, p: std::path::PathBuf) {
+        let _ = self.inner.config_path.set(p);
+    }
+
+    pub(super) fn config_path(&self) -> Option<&std::path::Path> {
+        self.inner.config_path.get().map(|p| p.as_path())
+    }
+
+    pub(super) fn limits(&self) -> Limits {
+        self.inner.limits
+    }
+
+    pub(super) fn pepper(&self) -> Arc<MasterKey> {
+        self.inner.pepper.clone()
+    }
+
+    pub(super) fn hash_gate(&self) -> &Semaphore {
+        &self.inner.hash_gate
     }
 
     pub fn set_cert(&self, c: Arc<ReloadableCert>) {
@@ -174,6 +196,8 @@ pub fn router(state: AppState) -> Router {
             get(|| async { axum::response::Redirect::to("./#network") }),
         )
         .route("/style.css", get(super::panel::style))
+        .route("/ui.css", get(super::panel::ui_css))
+        .route("/ui.js", get(super::panel::ui_js))
         .route("/graphics.js", get(super::panel::graphics))
         .route("/live.js", get(super::panel::live))
         .route("/app.js", get(super::panel::app))
@@ -206,6 +230,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/server", get(super::monitor::server))
         .route("/api/v1/metrics", get(super::monitor::metrics))
         .route("/api/v1/traffic", get(super::monitor::traffic_history))
+        .route(
+            "/api/v1/server/history",
+            get(super::monitor::server_history),
+        )
+        .route(
+            "/api/v1/targets/{id}/history",
+            get(super::monitor::target_history),
+        )
         .route(
             "/api/v1/targets",
             get(super::monitor::list_targets).post(super::monitor::add_target),
@@ -325,6 +357,14 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/maintenance/{id}",
             axum::routing::delete(super::alerts_api::windows_delete),
+        )
+        .route(
+            "/api/v1/auth/code",
+            axum::routing::post(super::account_api::change_code),
+        )
+        .route(
+            "/api/v1/backup",
+            axum::routing::post(super::account_api::backup),
         )
         .route(
             "/api/v1/sponsor/inmapp",

@@ -100,51 +100,77 @@ function model(panels,lists,subs,inc,now=Date.now()){
     availability:subs.ok?subs.data.availability_30d:null};
 }
 
-function paint(m){
-  const lead=m.active[0];
+const U=window.UI;
+// Monitors: a target counts as working only with a fresh successful result.
+function monState(x){const f=(x.families||[]).find(f=>f.latest)||{},o=f.latest?.outcome;return !x.target.enabled?'paused':o==='ok'?'ok':o==='failed'?'bad':'unconfirmed'}
+function paint(m,tg,lists){
+  const lead=m.active[0],n=m.active.length,hist=m.recent.length;
   const total=[m.nAll?`${fmt(m.nOn)} of ${fmt(m.nAll)} nodes online`:'',m.cAll?`${fmt(m.cOn)} of ${fmt(m.cAll)} configurations working`:''].filter(Boolean).join(' · ');
+  const rest=[...m.active.slice(lead?1:0),...m.recent];
+  const label=rest.length?(n>1?`View all ${n} incidents`:`View recent history (${hist})`):'';
+  const short=n>1?`${n} alerts`:`Recent (${hist})`;
+  const toggle=label?`<button type="button" class="chip ${lead?.cls==='bad'?'bad':lead?'warn':'muted'} attntoggle" data-ovtoggle data-label="${esc(short)}" aria-label="${esc(label)}" aria-expanded="${expanded}" aria-controls="attnAll"><span>${expanded?'Hide':short}</span>${U.ic('next')}</button>`:'';
   let head;
   if(lead){
-    head=`<a class="attnlead ${lead.cls}" href="${lead.href}" ${lead.retry?'data-ovretry':''}><i class="sico s-${lead.cls}" aria-hidden="true">!</i><div><small class="attnk">${m.active.length>1?`${m.active.length} active incidents · most important`:'Needs attention'}</small><b>${lead.title}</b><small>${lead.text}</small></div><span class="attnact">${lead.act} ›</span></a>`;
+    head=`<div class="notice ${lead.cls==='bad'?'':'nwarn'} attnlead ${lead.cls}"><span class="mark">${U.ic('warn')}</span><a class="grow" href="${lead.href}" ${lead.retry?'data-ovretry':''}><b>${String(lead.title).replace(/[\u{1F1E6}-\u{1F1FF}]{2}\s*/gu,"")}</b><small>${lead.text}</small></a>${toggle||`<a class="chip ${lead.cls==='bad'?'bad':'warn'}" href="${lead.href}">${lead.act} ${U.ic('next')}</a>`}</div>`;
   }else if(m.healthy){
-    head=`<div class="attnlead ok slim"><i class="sico s-ok" aria-hidden="true">✓</i><div><b>All monitored services working</b><small>${total}</small></div></div>`;
+    head=`<div class="notice nok attnlead ok slim"><span class="mark">${U.ic('check')}</span><div class="grow"><b>All monitored services working</b><small>${total}</small></div>${toggle}</div>`;
   }else if(m.cUn){
-    head=`<div class="attnlead unk slim"><i class="sico s-unk" aria-hidden="true">·</i><div><b>No active incident · ${fmt(m.cUn)} result${m.cUn>1?'s':''} not confirmed yet</b><small>${total||'Waiting for the first verified test.'}</small></div></div>`;
+    head=`<div class="notice nunk attnlead unk slim"><span class="mark">${U.ic('clock')}</span><div class="grow"><b>No active incident · ${fmt(m.cUn)} result${m.cUn>1?'s':''} not confirmed yet</b><small>${total||'Waiting for the first verified test.'}</small></div>${toggle}</div>`;
   }else{
-    head=`<div class="attnlead unk slim"><i class="sico s-unk" aria-hidden="true">·</i><div><b>Nothing monitored yet</b><small>Connect a VPN panel or add a subscription to start monitoring.</small></div></div>`;
+    head=`<div class="notice nunk attnlead unk slim"><span class="mark">${U.ic('info')}</span><div class="grow"><b>Nothing monitored yet</b><small>Connect a VPN panel or add a subscription to start monitoring.</small></div>${toggle}</div>`;
   }
-  const rest=[...m.active.slice(lead?1:0),...m.recent];
-  const n=m.active.length,hist=m.recent.length;
-  const label=rest.length?(n>1?`View all ${n} incidents`:`View recent history (${hist})`):'';
-  const list=rest.length?`<div class="attnwrap" ${expanded?'':'hidden'} id="attnAll"><ul class="attnmore">${rest.map(i=>`<li><a href="${i.href}" ${i.retry?'data-ovretry':''}><i class="dot ${i.cls}" aria-hidden="true"></i><span class="grow"><b>${i.title}</b><small>${i.text}</small></span><span aria-hidden="true">›</span></a></li>`).join('')}</ul></div>`:'';
-  const btn=label?`<button class="attntoggle" data-ovtoggle data-label="${esc(label)}" aria-expanded="${expanded}" aria-controls="attnAll"><span>${expanded?'Hide incidents':label}</span> <i aria-hidden="true">›</i></button>`:'';
-  const html=head+btn+list;
+  const list=rest.length?`<div class="attnwrap card" ${expanded?'':'hidden'} id="attnAll"><div class="rows">${rest.map(i=>`<a class="row" href="${i.href}" ${i.retry?'data-ovretry':''}><span class="grow"><b class="clip">${i.title}</b><small class="clip">${i.text}</small></span>${U.chip(i.cls==='ok'?'Recovered':i.cls==='bad'?'Down':'Attention',i.cls==='ok'?'mint':i.cls==='bad'?'bad':'warn')}${U.ic('next')}</a>`).join('')}</div></div>`:'';
+  const html=head+list;
   const el=by('attn');if(el._last!==html){el._last=html;el.innerHTML=html}
   const svc=by('ovServices');
   if(svc){
-    const rowH=(href,title,val,cls,sub)=>`<a class="row" href="${href}"><span class="grow"><b>${title}</b>${sub?`<small>${sub}</small>`:''}</span><bdi class="rate ${cls}">${val}</bdi><span class="caret" aria-hidden="true">›</span></a>`;
-    const nodesSub=!m.panelsOk?'Panel data unavailable':m.pBad?`${m.pBad} panel${m.pBad>1?'s':''} not answering`:m.panelCount?`${m.panelCount} panel${m.panelCount>1?'s':''}`:'No panel connected';
-    const cfgSub=!m.subsOk?'Subscription data unavailable':[m.availability!=null?`30-day availability ${T.pct(m.availability,2)}`:'',m.cUn?`${fmt(m.cUn)} not confirmed`:''].filter(Boolean).join(' · ');
-    const h=rowH('#panels','VPN nodes',m.nAll?`${fmt(m.nOn)} <span class="dim">of ${fmt(m.nAll)}</span>`:'—',m.pBad||!m.panelsOk?'red':m.nAll&&m.nOn<m.nAll?'warn':m.nAll?'mint':'',nodesSub)
-      +rowH('#subs','Configurations',m.cAll?`${fmt(m.cOn)} <span class="dim">of ${fmt(m.cAll)}</span>`:'—',m.cBad.length||!m.subsOk?'red':m.cAll&&m.cOn===m.cAll?'mint':m.cAll?'warn':'',cfgSub)
-      +rowH('#alerts','Open alerts',m.incOk?fmt(m.openInc.length):'—',!m.incOk?'warn':m.openInc.length?'red':'mint',m.incOk?'':'Alert data unavailable');
+    const nodesSub=!m.panelsOk?'Panel data unavailable':m.pBad?`${m.pBad} panel${m.pBad>1?'s':''} not answering`:m.nAll?[m.nAll-m.nOn?`${m.nAll-m.nOn} offline`:'All online'].join(''):m.panelCount?'No nodes reported yet':'No panel connected';
+    const cfgSub=!m.subsOk?'Subscription data unavailable':!m.cAll?'No configuration yet':[m.cBad.length?`${m.cBad.length} down`:'',m.cUn?`${fmt(m.cUn)} not confirmed`:'',m.availability!=null?`30d ${T.pct(m.availability,2)}`:''].filter(Boolean).join(' · ')||'All working';
+    const panelSub=!m.panelsOk?'Panel data unavailable':m.panelCount?(m.pBad?`${m.pBad} not answering`:'Reading panel APIs'):'No panel connected';
+    let mon='—',monCls='muted',monSub='Monitor data unavailable';
+    if(tg.ok){const ts=(tg.data.targets||[]);const st=ts.map(monState),on=st.filter(x=>x==='ok').length,bad=st.filter(x=>x==='bad').length,un=st.filter(x=>x==='unconfirmed').length,act=ts.filter(x=>x.target.enabled).length;
+      mon=act?`${fmt(on)} / ${fmt(act)}`:'—';monCls=!act?'muted':bad?'bad':un?'warn':'mint';monSub=!ts.length?'No monitor yet':[bad?`${bad} failing`:'',un?`${un} not confirmed`:''].filter(Boolean).join(' · ')||'All checks passing'}
+    const cnt=(v,c)=>U.chip(v,c);
+    const h=U.row('panels','panels','VPN panels',panelSub,m.panelsOk&&m.panelCount!=null?cnt(m.pBad?`${fmt(m.panelCount-m.pBad)} / ${fmt(m.panelCount)}`:`${fmt(m.panelCount)} connected`,!m.panelsOk||m.pBad?'bad':m.panelCount?'mint':'muted'):cnt('—','muted'))
+      +U.row('panels','network','VPN nodes',nodesSub,cnt(m.nAll?`${fmt(m.nOn)} / ${fmt(m.nAll)}`:'—',m.pBad||!m.panelsOk?'bad':m.nAll&&m.nOn<m.nAll?'warn':m.nAll?'mint':'muted'))
+      +U.row('subs','subs','Configurations',cfgSub,cnt(m.cAll?`${fmt(m.cOn)} / ${fmt(m.cAll)}`:'—',m.cBad.length||!m.subsOk?'bad':m.cAll&&m.cOn===m.cAll?'mint':m.cAll?'warn':'muted'))
+      +U.row('network','trend','Monitors',monSub,cnt(mon,monCls))
+      +U.row('alerts','alerts','Open alerts',m.incOk?(m.openInc.length?'Needs attention':'No open alert'):'Alert data unavailable',cnt(m.incOk?fmt(m.openInc.length):'—',!m.incOk?'warn':m.openInc.length?'bad':'mint'));
     if(svc._last!==h){svc._last=h;svc.innerHTML=h}
   }
+  const nb=by('ovNodes');
+  if(nb){
+    const all=[];for(const {x,l} of lists)if(l?.ok)for(const nd of l.data.nodes||[])all.push({p:x.panel,n:nd});
+    const rank=z=>z.n.state!=='online'?0:z.n.open_event==='traffic_drop'?1:2;
+    all.sort((a,b)=>rank(a)-rank(b)||(b.n.down_bps||0)-(a.n.down_bps||0));
+    const h=!all.length?`<p class="small empty">${m.panelsOk?(m.panelCount?'No node reported by the connected panels yet.':'Connect a VPN panel to see its nodes here.'):'Node data unavailable.'}</p>`:all.slice(0,3).map(({p,n})=>{
+      const off=n.state!=='online',slow=!off&&n.open_event==='traffic_drop',name=T.stripFlag(n.name)||n.name;
+      const since=off?(n.latest_event&&n.latest_event.end_ms==null?n.latest_event.start_ms:n.last_online_ms):null;
+      const sub=off?(since?`Offline for ${T.dur(Date.now()-since)}`:'Reported offline'):n.down_bps!=null?`${T.mbps(n.down_bps)} ↓`:'No traffic reading';
+      const tr=(n.trend||[]).map(v=>v==null?null:Number(v));
+      return U.row(nodeLink(p.id,n),'',esc(name),sub,U.chip(off?'Offline':slow?'Slow':'Online',off?'bad':slow?'warn':'mint'),tr.some(v=>v!=null)?U.spark(tr,off?'var(--red)':slow?'var(--orange)':'var(--chart)'):'',U.flagOf(n.name)).replace('href="#'+'#','href="#')}).join('');
+    if(nb._last!==h){nb._last=h;nb.innerHTML=h}
+  }
+  const rb=by('ovRecovery');
+  if(rb){const r=m.recent[0];
+    const h=r?`<a class="card pad between recovery" href="${r.href}"><div><small>Latest recovery</small><b>${r.title.replace(/ recovered$/,'').replace(/[\u{1F1E6}-\u{1F1FF}]{2}\s*/gu,"")} · ${esc(r.text)}</b></div>${U.ic('next')}</a>`:'';
+    if(rb._last!==h){rb._last=h;rb.innerHTML=h}}
 }
 async function load(){
   const my=++seq;ctrl?.abort();const ac=ctrl=new AbortController();
-  const [panels,subs,inc]=await Promise.all([get('api/v1/panels',ac.signal),get('api/v1/subscriptions',ac.signal),get('api/v1/incidents',ac.signal)]);
+  const [panels,subs,inc,tg]=await Promise.all([get('api/v1/panels',ac.signal),get('api/v1/subscriptions',ac.signal),get('api/v1/incidents',ac.signal),get('api/v1/targets?range=1d',ac.signal)]);
   const enabled=panels.ok?(panels.data.panels||[]).filter(x=>x.panel.enabled!==false):[];
   const lists=await Promise.all(enabled.map(x=>x.state!=='ok'?{x,l:null}:get(`api/v1/panels/${x.panel.id}/nodes`,ac.signal).then(l=>({x,l}))));
   if(my!==seq||!by('attn'))return;
-  if([panels,subs,inc,...lists.map(z=>z.l||{})].some(r=>r.err==='cancel'))return;
-  paint(model(panels,lists,subs,inc));
+  if([panels,subs,inc,tg,...lists.map(z=>z.l||{})].some(r=>r.err==='cancel'))return;
+  paint(model(panels,lists,subs,inc),tg,lists);
 }
 function loop(){clearTimeout(timer);if(!by('attn'))return;if(!document.hidden)load().catch(()=>{});timer=setTimeout(loop,15000)}
 document.addEventListener('click',e=>{
   const t=e.target.closest('[data-ovtoggle]');
   if(t){expanded=!expanded;const w=by('attnAll');if(!w)return;t.setAttribute('aria-expanded',String(expanded));
-    t.firstElementChild.textContent=expanded?'Hide incidents':t.dataset.label;
+    t.firstElementChild.textContent=expanded?'Hide':t.dataset.label;t.classList.toggle('open',expanded);
     const fx=window.IVMFx,still=fx?.reduced();
     if(expanded){w.hidden=false;if(!still)w.animate([{height:'0px',opacity:0},{height:w.scrollHeight+'px',opacity:1}],{duration:260,easing:'cubic-bezier(.2,.75,.25,1)'})}
     else if(still)w.hidden=true;else w.animate([{height:w.scrollHeight+'px',opacity:1},{height:'0px',opacity:0}],{duration:200,easing:'ease-in'}).finished.then(()=>{if(!expanded)w.hidden=true});

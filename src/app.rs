@@ -144,6 +144,8 @@ pub struct Engine {
     pub _key: Arc<MasterKey>,
     pub pepper: Arc<MasterKey>,
     pub scope: Scope,
+    /// The configuration file, for web backups (None in tests).
+    pub config_path: Option<std::path::PathBuf>,
 }
 
 impl Engine {
@@ -165,6 +167,7 @@ impl Engine {
             _key: Arc::new(key),
             pepper: Arc::new(pepper),
             scope,
+            config_path: None,
         })
     }
 
@@ -264,6 +267,9 @@ impl Engine {
                 Ok(server) => {
                     state.set_cert(server.cert());
                     state.set_secret_key(self._key.clone());
+                    if let Some(p) = &self.config_path {
+                        state.set_config_path(p.clone());
+                    }
                     Some(tokio::spawn(server.serve(shutdown.clone())))
                 }
                 Err(e) => {

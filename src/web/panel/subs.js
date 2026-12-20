@@ -4,7 +4,7 @@
 // its history and outages, and a page per subscription link with its feed
 // health. Subscription URLs and configuration secrets never reach the page.
 (()=>{
-const by=id=>document.getElementById(id);
+const by=id=>document.getElementById(id),U=window.UI;
 const T=window.Timeline;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=n=>n==null?'—':Number(n).toLocaleString('en-US');
@@ -26,7 +26,9 @@ function status(h,paused,testing){
   if(o==='traffic_failed')return ['isbad','No traffic','failed'];
   return ['isbad','Failed','failed'];
 }
-const pill=([c,l])=>`<span class="pill ${c}"><i class="dot ${c==='isok'?'go':''}"></i>${esc(l)}</span>`;
+const CC={isok:'mint',iswarn:'warn',isbad:'bad'};
+const pill=([c,l],bg='')=>U.chip(esc(l),CC[c]||'muted',bg);
+const BAR={up:'ok',ok:'ok',degraded:'slow',partial:'slow',down:'down',failed:'down'};
 const mini=([c,l])=>`<span class="mstate ${c}"><i aria-hidden="true"></i>${esc(l)}</span>`;
 let csrf='',data=null,timer=0,busy=false,destOpen=false,showFilters=false,showSources=false;
 let view='board',hist=null,q={r:'24h',end:null,ev:null},reveal=true,feed=null;
@@ -95,33 +97,32 @@ function shown(){
 }
 const nameOf=c=>c.name||c.label;
 function banner(all){
-  const work=all.filter(r=>r.h?.last_outcome==='verified'&&r.st[2]!=='paused').length;
-  const failed=all.filter(r=>r.st[2]==='failed').length,waiting=all.filter(r=>['waiting','testing'].includes(r.st[2])).length;
-  const tested=work+failed;
-  const cls=!tested?'unknown':failed===0?'isok':work===0?'isbad':'iswarn';
-  const head=!tested?(waiting?`Testing ${fmt(all.length)} configurations`:'No configuration tested yet'):failed===0?'All tested configurations working':work===0?'No configuration working':`${failed} configuration${failed>1?'s':''} failing`;
+  const work=all.filter(r=>r.h?.last_outcome==='verified'&&r.st[2]!=='paused').length,slow=all.filter(r=>r.st[0]==='iswarn'||r.st[2]==='degraded').length;
+  const failed=all.filter(r=>r.st[2]==='failed').length,other=Math.max(0,all.length-work-failed-(slow-all.filter(r=>r.st[0]==='iswarn').length));
+  const tested=work+failed,waiting=all.filter(r=>['waiting','testing'].includes(r.st[2])).length;
+  const fast=work-all.filter(r=>r.st[0]==='iswarn').length,inc=slow-all.filter(r=>r.st[0]==='iswarn').length;
+  const head=!tested?(waiting?`Testing ${fmt(all.length)} configurations`:'No configuration tested yet'):`${fmt(work)} of ${fmt(all.length)} working`;
+  const sub=[all.filter(r=>r.st[0]==='iswarn').length&&`${all.filter(r=>r.st[0]==='iswarn').length} slow`,failed&&`${failed} down`,inc&&`${inc} unclear`].filter(Boolean).join(' · ')||(tested&&!failed?'All tested configurations working':'');
   const a=data.availability_30d;
-  return `<div class="sbanner ${cls}" role="status"><span class="flex"><i class="sico" aria-hidden="true">${cls==='isok'?'✓':cls==='unknown'?'·':'!'}</i><span><b>${head}</b><br class="mbr"> <span class="dim">${fmt(work)} of ${fmt(all.length)} working</span></span></span>${a!=null?`<span class="b30"><small>30-day availability</small><b>${T.pct(a,2)}</b></span>`:''}</div>`;
+  return `<button type="button" class="card pad between summary sbanner" data-sact="filters" aria-label="Filter configurations" role="status"><div class="flex">${U.donut([fast,all.filter(r=>r.st[0]==='iswarn').length,failed,Math.max(0,all.length-fast-all.filter(r=>r.st[0]==='iswarn').length-failed)],fmt(work))}<div><b>${head}</b><span class="small">${esc(sub)}</span></div></div>${a!=null?`<div class="end"><span class="tag">30d uptime</span>${U.stat(T.pct(a,2))}</div>`:''}</button>`;
 }
 function card(r){
-  const c=r.cfg,k=r.card,h=r.h||{},nm=nameOf(c),fl=ccFlag(c.country)||T.flag(nm),clean=T.stripFlag(nm)||nm;
-  const ok=h.last_outcome==='verified'&&r.st[2]!=='paused';
-  const big=ok&&h.latency_ms!=null?`<b class="lat">${Math.round(h.latency_ms)}<small> ms</small></b>`:(r.st[2]==='failed'?'<b class="lat red">Offline</b>':'<b class="lat dim">—</b>');
-  const sub=ok?`avg ${ms(k.avg_ms_24h)}`:h.last_success_ms?`last ok ${T.ago(h.last_success_ms)}`:'no success yet';
-  const enough=(k.known_24h||0)>=3;
-  return `<button class="ccard2" data-sact="config" data-v="${esc(c.id)}" aria-label="${esc(clean)}: ${esc(r.st[1])}${ok&&h.latency_ms!=null?', '+Math.round(h.latency_ms)+' ms':''}">
-    <span class="ctop">${fl?`<span class="cflag" aria-hidden="true">${fl}</span>`:''}<b class="ell" title="${esc(clean)}">${esc(clean)}</b></span>
-    ${mini(r.st)}
-    <span class="cmid">${big}<small>${esc(sub)}</small></span>
-    ${T.spark(k.spark,{w:140,h:40,cls:'spark cspark',states:k.strip})}
-    ${T.strip(k.strip,{label:'Availability, last 24 hours'})}
-    <span class="cfoot"><small>Uptime 24h</small><b>${enough?T.pct(k.uptime_24h):'—'}</b></span>
-  </button>`;
+  const c=r.cfg,k=r.card,h=r.h||{},nm=nameOf(c),clean=T.stripFlag(nm)||nm;
+  const ok=h.last_outcome==='verified'&&r.st[2]!=='paused',bad=r.st[2]==='failed',col=bad?'var(--red)':r.st[0]==='iswarn'?'var(--orange)':r.st[0]==='isok'?'var(--chart)':'var(--dim)';
+  const big=ok&&h.latency_ms!=null?U.stat(Math.round(h.latency_ms),'ms'):bad?U.stat('<span class="bad">Offline</span>'):U.stat('—');
+  const sub=ok?`Avg ${ms(k.avg_ms_24h)}`:h.last_success_ms?`Last OK ${T.ago(h.last_success_ms)}`:'No success yet';
+  const enough=(k.known_24h||0)>=3,sp=(k.spark||[]).map(v=>v==null?null:Number(v));
+  return `<a class="card tile ccard2" href="#subs/config/${encodeURIComponent(c.id)}" data-sact="config" data-v="${esc(c.id)}" aria-label="${esc(clean)}: ${esc(r.st[1])}${ok&&h.latency_ms!=null?', '+Math.round(h.latency_ms)+' ms':''}">
+    <div class="between"><div class="flex">${c.country?U.flag(c.country.toLowerCase()):U.flagOf(nm)}<b class="clip" title="${esc(clean)}">${esc(clean)}</b></div>${U.ic('next')}</div>
+    ${pill(r.st)}${big}<small>${esc(sub)}</small>
+    ${sp.some(v=>v!=null)?U.spark(sp,col):U.graph([[]],[col])}
+    ${U.bars((k.strip||[]).map(x=>BAR[x]||'none'))}
+    <div class="between small">Uptime 24h<b class="ink">${enough?T.pct(k.uptime_24h):'—'}</b></div></a>`;
 }
 function destLine(){
   const d=data.destination,m=data.destination_mode,pre=(data.destination_presets||[]).find(p=>p.id===m);
   const label=m==='automatic'?'Automatic (lightweight HTTPS check)':pre?pre.label:'Custom';
-  return `<div class="destline"><div class="between"><span class="small"><span class="dim">Test destination</span> <b>${esc(label)}</b>${m==='custom'?` <span class="dim">${esc(d.url)}</span>`:''}</span><button class="link" data-sact="dest" aria-expanded="${destOpen}">${destOpen?'Close':'Change test destination'}</button></div>
+  return `<div class="destline"><div class="between small"><span>Test destination · ${esc(label)}${m==='custom'?` · ${esc(d.url)}`:''}</span><button type="button" class="mini" data-sact="dest" aria-expanded="${destOpen}">${destOpen?'Close':'Change destination'}</button></div>
   ${destOpen?`<form id="dform" class="ivm-form" novalidate>
     <fieldset><legend>Destination</legend>
     <label class="inline"><input type="radio" name="mode" value="auto" ${m==='automatic'?'checked':''}> Automatic (default)</label>
@@ -143,9 +144,9 @@ function filters(all){
     <select name="sort" aria-label="Sort">${opts([['failed','Problems first'],['default','Feed order'],['fast','Fastest first'],['slow','Slowest first']],filt.sort)}</select></div>`;
 }
 function sources(){
-  return '<div class="nrows">'+data.subscriptions.map(x=>{const s=x.subscription,n=x.configs.filter(c=>c.config.removed_ms==null).length;
+  return '<div class="rows">'+data.subscriptions.map(x=>{const s=x.subscription,n=x.configs.filter(c=>c.config.removed_ms==null).length;
     const st=!s.enabled?['unknown','Paused']:s.last_error?['isbad','Refresh failing']:['isok','Active'];
-    return `<button class="nrow" data-sact="feed" data-v="${s.id}"><span class="grow"><b class="ell">${esc(s.name)}</b><small class="ell">${fmt(n)} configuration${n===1?'':'s'} · refreshed ${T.ago(s.last_ok_ms)}${s.parse_issues?` · ${s.parse_issues} unreadable`:''}</small></span>${pill(st)}</button>`}).join('')+'</div>';
+    return `<button type="button" class="row" data-sact="feed" data-v="${s.id}"><span class="mark">${U.ic('subs')}</span><span class="grow"><b class="clip">${esc(s.name)}</b><small class="clip">${fmt(n)} configuration${n===1?'':'s'} · refreshed ${T.ago(s.last_ok_ms)}${s.parse_issues?` · ${s.parse_issues} unreadable`:''}</small></span>${pill(st)}${U.ic('next')}</button>`}).join('')+'</div>';
 }
 function progressHtml(){
   const p=progress;if(!p)return '';
@@ -159,21 +160,21 @@ const ICO_L='<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 
 function boardView(){
   const all=rows(),list=shown();
   const nf=['sub','proto','cc','st'].filter(k=>filt[k]).length+(filt.q?1:0)+(filt.sort!=='failed'?1:0);
-  const head='<div class="between pagehead"><h1>Subscriptions</h1></div>';
-  const tb=`<div class="toolbar"><button class="primary" data-sact="add">+ Add Subscription</button>${all.length?`<button class="secondary" data-sact="testall" ${busy?'disabled':''}>${busy?'Testing…':'Test All'}</button>`:''}<span class="grow"></span>${all.length?`<button class="icon sm tbtn ${nf?'on':''}" data-sact="filters" aria-expanded="${showFilters}" aria-label="Filter and sort${nf?` (${nf} active)`:''}">${nf?`<span class="badge2">${nf}</span>`:''}${ICO_F}</button><button class="icon sm tbtn" data-sact="sources" aria-expanded="${showSources}" aria-label="Subscription links">${ICO_L}</button>`:''}</div>`;
-  if(!data.subscriptions.length)return head+tb+progressHtml()+`<section class="card full empty"><h2>No subscription yet</h2><p class="note">Add a subscription link or paste configurations. IVM tests each one through its own connection and shows which work.</p>${destLine()}</section>`;
-  return head+banner(all)+tb+progressHtml()
-    +(showFilters?`<section class="card full fcard">${filters(all)}</section>`:'')
-    +(showSources?`<section class="card full"><div class="between cardHead"><h2>Subscription links</h2></div>${sources()}</section>`:'')
-    +`<div class="cgrid" data-keyed>${list.map(card).join('')}</div>`
-    +(!list.length?'<p class="note">No configuration matches. <button class="link" data-sact="clearf">Clear filters</button></p>':list.length<all.length?`<p class="note">Showing ${list.length} of ${all.length}. <button class="link" data-sact="clearf">Clear filters</button></p>`:'')
-    +`<section class="card full">${destLine()}${!data.engine.installed?'<p class="note ivm-warn">The test engine is not installed, so VLESS, VMess, Trojan, Shadowsocks, SOCKS5 and HTTP configurations cannot be tested.</p>':''}</section>`;
+  const tb=`<div class="flex wrap toolbar">${U.btn('data-sact="add"','Add Subscription','add','primary')}${all.length?U.btn(`data-sact="testall" ${busy?'disabled':''}`,busy?'Testing…':'Test All','refresh'):''}${all.length?`<div class="right flex"><button type="button" class="btn square tbtn ${nf?'on':''}" data-sact="filters" aria-expanded="${showFilters}" title="Filter and sort" aria-label="Filter and sort${nf?` (${nf} active)`:''}">${U.ic('filter')}${nf?`<span class="badge2">${nf}</span>`:''}</button><button type="button" class="btn square tbtn" data-sact="sources" aria-expanded="${showSources}" title="Manage sources" aria-label="Subscription links">${U.ic('subs')}</button></div>`:''}</div>`;
+  if(!data.subscriptions.length)return U.stack(tb+progressHtml()+U.box(U.title('No subscription yet')+'<p class="small">Add a subscription link or paste configurations. IVM tests each one through its own connection and shows which work.</p>'+destLine()));
+  return U.stack(banner(all)+tb+progressHtml()
+    +(showFilters?`<section class="card pad fcard">${filters(all)}</section>`:'')
+    +(showSources?U.box(U.title('Subscription links')+sources()):'')
+    +(nf&&list.length<all.length?U.btn('data-sact="clearf"',`Showing ${list.length} of ${all.length} · Clear filter`,'close'):'')
+    +`<div class="cards cgrid" data-keyed>${list.map(card).join('')}</div>`
+    +(!list.length?`<p class="small">No configuration matches. <button type="button" class="link" data-sact="clearf">Clear filters</button></p>`:'')
+    +destLine()+(!data.engine.installed?'<div class="notice nwarn"><span class="mark">'+U.ic('warn')+'</span><span class="grow">The test engine is not installed, so VLESS, VMess, Trojan, Shadowsocks, SOCKS5 and HTTP configurations cannot be tested.</span></div>':''));
 }
 
 // ---------------------------------------------------------------- add
 function addView(){
-  return `<div class="pagehead"><button class="link back" data-sact="go" data-v="board">‹ Subscriptions</button><h1>Add Subscription</h1></div>
-  <section class="card full narrow"><form id="sform" class="ivm-form" autocomplete="off" novalidate>
+  return `<div class="pagehead"><a class="flex mini backlink" href="#subs" data-sact="go" data-v="board">${U.ic('back')}Subscriptions</a><h1>Add Subscription</h1></div>
+  <section class="card pad full narrow"><form id="sform" class="ivm-form" autocomplete="off" novalidate>
     <fieldset><legend>Source</legend><div class="seg radios"><label><input type="radio" name="src" value="url" checked><span>Subscription link</span></label><label><input type="radio" name="src" value="paste"><span>Paste configurations</span></label></div></fieldset>
     <label data-src="url">Subscription link<input name="url" inputmode="url" spellcheck="false" autocapitalize="off" autocomplete="off" data-examples="https://sub.example.com/sub/your-token"><small>Stored encrypted. Never shown again or logged.</small></label>
     <label data-src="paste" hidden>Configurations<textarea name="content" rows="5" spellcheck="false" autocomplete="off" placeholder="One share link per line, or sing-box / Xray JSON, Clash YAML, WireGuard .conf"></textarea></label>
@@ -190,7 +191,7 @@ function addView(){
 function windowOf(){const r=RANGES.find(x=>x[0]===q.r)||RANGES[2];const to=q.end||Date.now();return {span:r[1],from:to-r[1],to,live:!q.end}}
 function rangeBar(){
   const w=windowOf(),today=new Date(T.localDayStart(Date.now())+12*36e5),dv=new Date(T.localDayStart(w.to-1)+12*36e5),iso=d=>d.toISOString().slice(0,10);
-  return `<div class="ctrl"><div class="seg ranges" role="group" aria-label="Time range">${RANGES.map(([k,,l])=>`<button data-sact="range" data-v="${k}" aria-pressed="${q.r===k}">${l}</button>`).join('')}</div>
+  return `<div class="ctrl"><div class="tabs ranges" role="group" aria-label="Time range">${RANGES.map(([k,,l])=>`<button type="button" data-sact="range" data-v="${k}" aria-pressed="${q.r===k}" class="${q.r===k?'active':''}">${l}</button>`).join('')}</div>
   <div class="ctrlrow"><div class="flex winnav"><div class="seg win"><button data-sact="shift" data-v="-1" aria-label="Previous window">‹</button><label class="datepick"><input type="date" class="sdate" max="${iso(today)}" value="${iso(dv)}" aria-label="Show the window on this date"><span aria-hidden="true">${esc(w.live?'Live':T.day(w.to-1)+' '+T.hm(w.to))}</span></label><button data-sact="shift" data-v="1" aria-label="Next window" ${w.live?'disabled':''}>›</button></div>${w.live?'':'<button class="link live" data-sact="live">Back to live</button>'}</div></div></div>`;
 }
 function findCfg(id){for(const x of data?.subscriptions||[])for(const c of x.configs)if(c.config.id===id)return {x,c};return null}
@@ -216,25 +217,25 @@ function outageList(h){
 }
 function configView(){
   const id=view.slice(7),f=findCfg(id),h=hist?.history;
-  if(!data||(!f&&!hist))return `<div class="pagehead"><button class="link back" data-sact="go" data-v="board">‹ Subscriptions</button></div><section class="card full"><p class="note">${data&&!f?'This configuration is no longer in its subscription.':'Loading…'}</p></section>`;
+  if(!data||(!f&&!hist))return `<div class="pagehead"><a class="flex mini backlink" href="#subs" data-sact="go" data-v="board">${U.ic('back')}Subscriptions</a></div><section class="card pad full"><p class="note">${data&&!f?'This configuration is no longer in its subscription.':'Loading…'}</p></section>`;
   const c=f?.c.config||hist.config,sub=f?.x.subscription,st=status(f?.c.health,sub&&!sub.enabled,testing.has(id));
   const nm=nameOf(c),fl=ccFlag(c.country)||T.flag(nm),clean=T.stripFlag(nm)||nm;
   const [cls,text]=h?cfgHeadline(h,st):['unknown','Loading…'];
   const s=h?.stats||{},enough=(s.known||0)>=3;
   return `<div class="nodepage" id="cfgPage">
-  <div class="pagehead"><button class="link back" data-sact="go" data-v="board">‹ Subscriptions</button>
-  <div class="between"><h1 class="ell" title="${esc(clean)}">${fl?`<span class="nflag" aria-hidden="true">${fl}</span>`:''}${esc(clean)}</h1>${pill(st)}</div>
+  <div class="pagehead"><a class="flex mini backlink" href="#subs" data-sact="go" data-v="board">${U.ic('back')}Subscriptions</a>
+  <div class="between"><h2 class="ell flex" title="${esc(clean)}">${fl?`<span class="nflag" aria-hidden="true">${fl}</span>`:''}${esc(clean)}</h2>${pill(st)}</div>
   <small class="dim">${esc(protoOf(c.family))} · ${esc(c.transport)} · <button class="link inl" data-sact="feed" data-v="${c.sub_id}">${esc(sub?.name||hist?.subscription?.name||'subscription')}</button></small></div>
-  <section class="card full nodemain">
-    <p class="headline h-${cls}" role="status"><i class="sico s-${cls}" aria-hidden="true">${cls==='ok'?'✓':cls==='bad'?'!':'·'}</i><span>${esc(text)}</span></p>
+  <section class="card pad full nodemain">
+    <p class="notice headline h-${cls}" role="status"><i class="sico s-${cls}" aria-hidden="true">${cls==='ok'?'✓':cls==='bad'?'!':'·'}</i><span>${esc(text)}</span></p>
     ${destLine()}
     ${rangeBar()}
     <div class="tlegend"><span class="lg gold"><span><i></i>Latency <b>${ms(s.latency_now)}</b></span><small>avg ${ms(s.latency_avg)} · P95 ${ms(s.latency_p95)}</small></span></div>
     <div id="cChart" data-keep class="tlwrap${morph?' vtshared':''}">${h?'':'<div class="tlskel" aria-hidden="true"></div>'}</div>
     <div class="kfacts"><span><small>Availability</small><b>${enough?T.pct(s.availability_pct):'—'}</b><small>${fmt(s.known)} completed tests</small></span><span><small>Last success</small><b>${s.last_success_ms?T.when(s.last_success_ms):'—'}</b><small>${s.last_success_ms?T.ago(s.last_success_ms):''}</small></span><span><small>Failures</small><b>${fmt(s.failures)}</b>${s.inconclusive?`<small>${fmt(s.inconclusive)} inconclusive</small>`:''}</span><span><small>Longest outage</small><b>${s.longest_outage_ms?T.dur(s.longest_outage_ms):(h?.outages||[]).some(o=>!o.end_ms)?'ongoing':h?'none':'—'}</b>${s.last_recovery_ms?`<small>recovered ${T.when(s.last_recovery_ms)}</small>`:''}</span></div>
   </section>
-  <section class="card full"><div class="between cardHead"><h2>Outages</h2><button class="secondary" data-sact="test" data-v="${esc(id)}" ${testing.has(id)?'disabled':''}>${testing.has(id)?'Testing…':'Test now'}</button></div>${h?outageList(h):'<p class="note">Loading…</p>'}</section>
-  <section class="card full"><details class="ivm-more"><summary>Details</summary><dl class="ivm-kv"><dt>Protocol</dt><dd>${esc(protoOf(c.family))}</dd><dt>Transport</dt><dd>${esc(c.transport)}</dd><dt>Label</dt><dd>${esc(c.label)}</dd><dt>Test interval</dt><dd>${s.precision_ms?'every '+T.dur(s.precision_ms):'—'}</dd><dt>Coverage</dt><dd>${T.pct(s.coverage_pct)}</dd>${s.last_reason?`<dt>Last result</dt><dd>${esc(s.last_reason)}</dd>`:''}${f?.c.health?.cert_unverified?'<dt>Note</dt><dd class="ivm-warn">This configuration does not verify the server certificate.</dd>':''}<dt>Traffic</dt><dd>Not measured per configuration</dd></dl></details></section></div>`;
+  <section class="card pad full"><div class="between cardHead"><h2>Outages</h2><button class="secondary" data-sact="test" data-v="${esc(id)}" ${testing.has(id)?'disabled':''}>${testing.has(id)?'Testing…':'Test now'}</button></div>${h?outageList(h):'<p class="note">Loading…</p>'}</section>
+  <section class="card pad full"><details class="ivm-more"><summary>Details</summary><dl class="ivm-kv"><dt>Protocol</dt><dd>${esc(protoOf(c.family))}</dd><dt>Transport</dt><dd>${esc(c.transport)}</dd><dt>Label</dt><dd>${esc(c.label)}</dd><dt>Test interval</dt><dd>${s.precision_ms?'every '+T.dur(s.precision_ms):'—'}</dd><dt>Coverage</dt><dd>${T.pct(s.coverage_pct)}</dd>${s.last_reason?`<dt>Last result</dt><dd>${esc(s.last_reason)}</dd>`:''}${f?.c.health?.cert_unverified?'<dt>Note</dt><dd class="ivm-warn">This configuration does not verify the server certificate.</dd>':''}<dt>Traffic</dt><dd>Not measured per configuration</dd></dl></details></section></div>`;
 }
 function cfgChart(){
   const el=by('cChart'),h=hist?.history;if(!el||!h)return;
@@ -252,22 +253,22 @@ function cfgChart(){
 // ----------------------------------------------------------- feed page
 function feedView(){
   const id=+view.slice(5),x=data?.subscriptions.find(s=>s.subscription.id===id);
-  if(!x)return `<div class="pagehead"><button class="link back" data-sact="go" data-v="board">‹ Subscriptions</button></div><section class="card full"><p class="note">${data?'This subscription was removed.':'Loading…'}</p></section>`;
+  if(!x)return `<div class="pagehead"><a class="flex mini backlink" href="#subs" data-sact="go" data-v="board">${U.ic('back')}Subscriptions</a></div><section class="card pad full"><p class="note">${data?'This subscription was removed.':'Loading…'}</p></section>`;
   const s=x.subscription,f=feed,st=f?.stats||{},n=x.configs.filter(c=>c.config.removed_ms==null).length;
   const work=x.configs.filter(c=>c.config.removed_ms==null&&c.health?.last_outcome==='verified').length;
   const state=!s.enabled?['unknown','Paused']:s.last_error?['isbad','Refresh failing']:['isok','Refreshing'];
   const fails=(f?.fetches||[]).filter(r=>!r.ok).slice(-6).reverse();
   return `<div class="nodepage">
-  <div class="pagehead"><button class="link back" data-sact="go" data-v="board">‹ Subscriptions</button><div class="between"><h1 class="ell">${esc(s.name)}</h1>${pill(state)}</div><small class="dim">${esc(s.host_hint||'pasted configurations')} · refreshed every ${T.dur(s.interval_s*1000)}</small></div>
-  <section class="card full nodemain">
-    <p class="headline h-${s.last_error?'bad':'ok'}" role="status"><i class="sico s-${s.last_error?'bad':'ok'}" aria-hidden="true">${s.last_error?'!':'✓'}</i><span>${s.last_error?`Refresh failing: ${esc(s.last_error)}. Showing the last valid list from ${T.when(s.last_ok_ms)}.`:`Last refreshed ${T.when(s.last_ok_ms)} · ${fmt(n)} configurations, ${fmt(work)} working`}</span></p>
+  <div class="pagehead"><a class="flex mini backlink" href="#subs" data-sact="go" data-v="board">${U.ic('back')}Subscriptions</a><div class="between"><h2 class="ell flex">${esc(s.name)}</h2>${pill(state)}</div><small class="dim">${esc(s.host_hint||'pasted configurations')} · refreshed every ${T.dur(s.interval_s*1000)}</small></div>
+  <section class="card pad full nodemain">
+    <p class="notice headline h-${s.last_error?'bad':'ok'}" role="status"><i class="sico s-${s.last_error?'bad':'ok'}" aria-hidden="true">${s.last_error?'!':'✓'}</i><span>${s.last_error?`Refresh failing: ${esc(s.last_error)}. Showing the last valid list from ${T.when(s.last_ok_ms)}.`:`Last refreshed ${T.when(s.last_ok_ms)} · ${fmt(n)} configurations, ${fmt(work)} working`}</span></p>
     ${rangeBar()}
     <div class="tlegend"><span class="lg gold"><span><i></i>Working share</span><small>of configurations tested in each period</small></span></div>
     <div id="fChart" data-keep class="tlwrap">${f?'':'<div class="tlskel" aria-hidden="true"></div>'}</div>
     <div class="kfacts"><span><small>Refresh success</small><b>${T.pct(st.success_pct)}</b><small>${fmt(st.fetches)} refreshes</small></span><span><small>Last successful fetch</small><b>${s.last_ok_ms?T.when(s.last_ok_ms):'—'}</b><small>${T.ago(s.last_ok_ms)}</small></span><span><small>Configurations</small><b>${fmt(n)}</b><small>${s.duplicates?fmt(s.duplicates)+' duplicates merged':''}</small></span><span><small>Unreadable lines</small><b>${fmt(s.parse_issues)}</b></span></div>
   </section>
-  ${fails.length?`<section class="card full"><h2>Failed refreshes</h2><ol class="evlist">${fails.map(r=>`<li class="ev-bad"><div class="evrow"><span class="evdot" aria-hidden="true"></span><span class="grow"><b>${T.when(r.ts)}</b><small>${esc(r.error||'failed')}</small></span></div></li>`).join('')}</ol><p class="note">The configurations from the last successful refresh stay in place and keep being tested.</p></section>`:''}
-  <section class="card full"><h2>Manage</h2><div class="controls" data-sid="${s.id}"><button class="secondary" data-sact="refresh">Refresh now</button><button class="secondary" data-sact="${s.enabled?'disable':'enable'}">${s.enabled?'Pause':'Resume'}</button><button class="secondary danger" data-sact="remove">Remove</button></div><p class="note">Feed health is separate from configuration health: a failing refresh does not mark configurations offline.</p></section></div>`;
+  ${fails.length?`<section class="card pad full"><h2>Failed refreshes</h2><ol class="evlist">${fails.map(r=>`<li class="ev-bad"><div class="evrow"><span class="evdot" aria-hidden="true"></span><span class="grow"><b>${T.when(r.ts)}</b><small>${esc(r.error||'failed')}</small></span></div></li>`).join('')}</ol><p class="note">The configurations from the last successful refresh stay in place and keep being tested.</p></section>`:''}
+  <section class="card pad full"><h2>Manage</h2><div class="controls" data-sid="${s.id}"><button class="secondary" data-sact="refresh">Refresh now</button><button class="secondary" data-sact="${s.enabled?'disable':'enable'}">${s.enabled?'Pause':'Resume'}</button><button class="secondary danger" data-sact="remove">Remove</button></div><p class="note">Feed health is separate from configuration health: a failing refresh does not mark configurations offline.</p></section></div>`;
 }
 function feedChart(){
   const el=by('fChart'),f=feed;if(!el||!f)return;
@@ -289,11 +290,11 @@ function draw(force){
   if(!force&&document.activeElement?.closest('#subsView form, #subsView .filters')){pending=true;return}
   if(view==='add'&&by('sform')&&!force)return;
   pending=false;
-  if(!data&&view!=='add'){el.innerHTML='<div class="pagehead"><h1>Subscriptions</h1></div><section class="card full"><p class="note">Loading…</p></section>';return}
+  if(!data&&view!=='add'){el.innerHTML='<section class="card pad"><div class="skel tlskel"></div></section>';return}
   const y=window.scrollY;
   const html=view==='add'?addView():view.startsWith('config:')?configView():view.startsWith('feed:')?feedView():boardView();
   if(!force&&el.firstElementChild)IVMFx.patch(el,html);else el.innerHTML=html;
-  cfgChart();feedChart();
+  U.hydrate(el);cfgChart();feedChart();
   if(view==='add'||destOpen)document.dispatchEvent(new CustomEvent('ivm-examples'));
   if(Math.abs(window.scrollY-y)>2)window.scrollTo(0,y);
   window.IVMNav?.restore();
@@ -339,8 +340,8 @@ document.addEventListener('submit',async e=>{
         const cs=(data.subscriptions.find(s=>s.subscription.id===x.id)?.configs||[]).filter(c=>c.config.removed_ms==null),ids=cs.map(c=>c.config.id);
         const fams={};for(const c of cs)fams[protoOf(c.config.family)]=(fams[protoOf(c.config.family)]||0)+1;
         if(!cs.length){const n=x.configs||0;L.step('Importing subscription…',true).step(`Reading configurations · ${fmt(n)} found`,true).fail({title:n?'No new configurations':'No configurations found',lines:[n?`All ${fmt(n)} configuration${n===1?' is':'s are'} already monitored by another subscription.`:'The feed was saved but contains no readable configuration.','Nothing new to test.']});await refresh();draw();return}
-        L.step('Importing subscription…',true).step(`Reading configurations · ${fmt(cs.length)} found`,true);await pause(180);
-        L.step('Identifying supported protocols · '+Object.entries(fams).map(([k,n])=>`${esc(k)} ${n}`).join(' · '),true);await pause(180);
+        L.step('Importing subscription…',true).step(`Reading configurations · ${fmt(cs.length)} found`,true);
+        L.step('Identifying supported protocols · '+Object.entries(fams).map(([k,n])=>`${esc(k)} ${n}`).join(' · '),true);
         L.step('Starting connectivity tests',true).ok({title:`${fmt(cs.length)} configuration${cs.length===1?'':'s'} imported`,lines:['Import succeeded · connectivity is tested next']});
         await pause(900);view='board';history.pushState(null,'','#subs');reveal=true;draw(true);
         testAll(ids,{issues:x.issues?.length||0});return}
@@ -357,7 +358,7 @@ document.addEventListener('submit',async e=>{
 });
 document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset?.ev&&root()?.contains(d)&&d.open){q.ev=d.dataset.ev;replaceHash()}},true);
 document.addEventListener('click',async e=>{
-  const b=e.target.closest('[data-sact]');if(!b||!root()?.contains(b))return;const act=b.dataset.sact,v=b.dataset.v;
+  const b=e.target.closest('[data-sact]');if(!b||!root()?.contains(b))return;const act=b.dataset.sact,v=b.dataset.v;if(b.tagName==='A')e.preventDefault();
   if(act==='go')return go(v);
   if(act==='add')return go('add');
   if(act==='config')return go('config:'+v,b.querySelector('.cspark'));

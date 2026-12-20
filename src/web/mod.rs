@@ -4,6 +4,7 @@
 //! handshake, bounds concurrent connections and handshake time, and serves
 //! HTTP/1.1 through an axum router. There is no plaintext listener.
 
+mod account_api;
 mod alerts_api;
 mod api;
 mod assets;

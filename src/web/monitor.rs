@@ -516,3 +516,297 @@ mod traffic_tests {
         assert!(p[0]["tx"].is_null());
     }
 }
+
+#[derive(Deserialize)]
+pub struct HistQuery {
+    range: Option<String>,
+    family: Option<String>,
+}
+
+/// Latency history for one monitor (6 h to 30 d). Each bucket averages only
+/// successful checks; `fail` and `ok` count measured outcomes. A bucket with
+/// no checks is absent, so the chart draws a gap rather than a value.
+pub async fn target_history(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Query(q): Query<HistQuery>,
+) -> Response {
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    let Some((span, step)) = traffic_window(q.range.as_deref().unwrap_or("24h")) else {
+        return err(StatusCode::BAD_REQUEST, "bad_range");
+    };
+    let family = q.family.unwrap_or_else(|| "v4".into());
+    if family.len() > 8 {
+        return err(StatusCode::BAD_REQUEST, "bad_family");
+    }
+    let r = st
+        .with_db(move |db| {
+            target_points(
+                db.connection(),
+                id,
+                &family,
+                UnixMillis::now().0,
+                span,
+                step,
+            )
+        })
+        .await;
+    match r {
+        Some(Ok(Some(v))) => Json(v).into_response(),
+        Some(Ok(None)) => err(StatusCode::NOT_FOUND, "not_found"),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+pub fn target_points(
+    c: &rusqlite::Connection,
+    id: i64,
+    family: &str,
+    now: i64,
+    span: i64,
+    step: i64,
+) -> rusqlite::Result<Option<serde_json::Value>> {
+    let known: i64 = c.query_row("SELECT COUNT(*) FROM targets WHERE id = ?1", [id], |r| {
+        r.get(0)
+    })?;
+    if known == 0 {
+        return Ok(None);
+    }
+    let from = (now - span) / step * step;
+    let mut st = c.prepare(
+        "SELECT (slot_start_ms / ?3) * ?3 t,
+                AVG(CASE WHEN outcome = 'ok' THEN COALESCE(rtt_avg_ms, latency_ms) END),
+                MAX(CASE WHEN outcome = 'ok' THEN COALESCE(rtt_avg_ms, latency_ms) END),
+                SUM(outcome = 'ok'), SUM(outcome = 'failed'), SUM(outcome = 'unknown')
+           FROM check_results WHERE target_id = ?1 AND family = ?2 AND slot_start_ms >= ?4
+          GROUP BY t ORDER BY t",
+    )?;
+    let points: Vec<serde_json::Value> = st
+        .query_map(rusqlite::params![id, family, step, from], |r| {
+            Ok(json!({
+                "t": r.get::<_, i64>(0)?,
+                "v": r.get::<_, Option<f64>>(1)?,
+                "max": r.get::<_, Option<f64>>(2)?,
+                "ok": r.get::<_, i64>(3)?,
+                "fail": r.get::<_, i64>(4)?,
+                "unknown": r.get::<_, i64>(5)?,
+            }))
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(Some(
+        json!({ "from_ms": from, "to_ms": now, "step_ms": step, "family": family, "points": points }),
+    ))
+}
+
+/// Usage history of one mother-server resource, in percent (6 h to 30 d).
+pub async fn server_history(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<ResQuery>,
+) -> Response {
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    let Some((span, step)) = traffic_window(q.range.as_deref().unwrap_or("24h")) else {
+        return err(StatusCode::BAD_REQUEST, "bad_range");
+    };
+    let Some(res) = Resource::parse(&q.res) else {
+        return err(StatusCode::BAD_REQUEST, "bad_resource");
+    };
+    let r = st
+        .with_db(move |db| resource_points(db.connection(), res, UnixMillis::now().0, span, step))
+        .await;
+    match r {
+        Some(Ok(v)) => Json(v).into_response(),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ResQuery {
+    res: String,
+    range: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resource {
+    Cpu,
+    Memory,
+    Disk,
+    Swap,
+}
+
+impl Resource {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "cpu" => Self::Cpu,
+            "memory" => Self::Memory,
+            "disk" => Self::Disk,
+            "swap" => Self::Swap,
+            _ => return None,
+        })
+    }
+    /// (numerator kind, denominator kind or none for a percent series, subject, invert).
+    fn series(self) -> (&'static str, Option<&'static str>, &'static str, bool) {
+        match self {
+            Self::Cpu => ("host.cpu.util", None, "cpu", false),
+            Self::Memory => ("host.mem.available_pct", None, "memory", true),
+            Self::Disk => ("host.fs.used_pct", None, "/", false),
+            Self::Swap => ("host.swap.used", Some("host.swap.total"), "swap", false),
+        }
+    }
+}
+
+pub fn resource_points(
+    c: &rusqlite::Connection,
+    res: Resource,
+    now: i64,
+    span: i64,
+    step: i64,
+) -> rusqlite::Result<serde_json::Value> {
+    let from = (now - span) / step * step;
+    let (num, den, subject, invert) = res.series();
+    let sql = if span <= history::RAW_RETENTION_MS {
+        "SELECT (x.ts_ms / ?2) * ?2 t, AVG(x.value), MAX(x.value) FROM samples x JOIN series s ON s.id = x.series_id
+          WHERE s.kind = ?3 AND s.subject = ?4 AND x.ts_ms >= ?1 AND x.value IS NOT NULL GROUP BY t ORDER BY t"
+    } else {
+        "SELECT (r.bucket_start_ms / ?2) * ?2 t, SUM(r.sum) / SUM(r.n), MAX(r.max) FROM rollups r JOIN series s ON s.id = r.series_id
+          WHERE r.bucket_s = 300 AND s.kind = ?3 AND s.subject = ?4 AND r.bucket_start_ms >= ?1 AND r.n > 0 GROUP BY t ORDER BY t"
+    };
+    let read = |kind: &str| -> rusqlite::Result<std::collections::BTreeMap<i64, (f64, f64)>> {
+        let mut st = c.prepare(sql)?;
+        let rows = st.query_map(rusqlite::params![from, step, kind, subject], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                (r.get::<_, f64>(1)?, r.get::<_, f64>(2)?),
+            ))
+        })?;
+        rows.collect()
+    };
+    let a = read(num)?;
+    let b = match den {
+        Some(k) => Some(read(k)?),
+        None => None,
+    };
+    let clamp = |v: f64| v.clamp(0.0, 100.0);
+    let points: Vec<serde_json::Value> = a
+        .into_iter()
+        .filter_map(|(t, (avg, max))| {
+            let (v, mx) = match &b {
+                Some(b) => {
+                    let (tot, _) = *b.get(&t)?;
+                    if tot <= 0.0 {
+                        return None;
+                    }
+                    (avg / tot * 100.0, max / tot * 100.0)
+                }
+                None if invert => (100.0 - avg, 100.0 - avg),
+                None => (avg, max),
+            };
+            Some(json!({ "t": t, "v": clamp(v), "max": clamp(mx.max(v)) }))
+        })
+        .collect();
+    Ok(json!({ "from_ms": from, "to_ms": now, "step_ms": step, "points": points }))
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+
+    fn db() -> (tempfile::TempDir, crate::storage::Db) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::storage::Db::open(
+            &dir.path().join("t.db"),
+            crate::storage::OpenMode::ReadWriteMigrate,
+        )
+        .unwrap();
+        (dir, db)
+    }
+
+    #[test]
+    fn target_history_averages_successes_and_keeps_gaps() {
+        let (_d, mut db) = db();
+        let t = NewTarget {
+            name: "x".into(),
+            group: targets::Group::Custom,
+            protocol: crate::probes::Protocol::Tcp,
+            host: "127.0.0.1".into(),
+            port: Some(9),
+            path: None,
+            expect: None,
+            families: targets::Families::V4,
+            interval_s: 30,
+            timeout_ms: 2000,
+            approved: true,
+        };
+        let id = targets::add(db.connection_mut(), &t, UnixMillis(0)).unwrap();
+        let c = db.connection();
+        let m = 60_000;
+        let now = 10 * 3_600_000;
+        let put = |slot: i64, outcome: &str, lat: Option<f64>| {
+            c.execute(
+                "INSERT INTO check_results(target_id, family, slot_start_ms, ts_ms, outcome, stage, latency_ms) VALUES (?1, 'v4', ?2, ?2, ?3, 'connect', ?4)",
+                rusqlite::params![id, slot, outcome, lat],
+            )
+            .unwrap();
+        };
+        let t0 = now - 10 * m;
+        put(t0, "ok", Some(10.0));
+        put(t0 + 30_000, "failed", None);
+        put(t0 + 2 * m, "failed", None);
+        let v = target_points(c, id, "v4", now, 6 * 3_600_000, m)
+            .unwrap()
+            .unwrap();
+        let p = v["points"].as_array().unwrap();
+        // The minute without checks is absent (a gap), never zero.
+        assert_eq!(p.len(), 2);
+        // A failure does not pull the average towards zero.
+        assert_eq!(p[0]["v"].as_f64(), Some(10.0));
+        assert_eq!(p[0]["fail"].as_i64(), Some(1));
+        assert!(p[1]["v"].is_null());
+        assert_eq!(p[1]["ok"].as_i64(), Some(0));
+        assert!(
+            target_points(c, id + 99, "v4", now, 6 * 3_600_000, m)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn resource_history_percent_and_gaps() {
+        let (_d, db) = db();
+        let c = db.connection();
+        let add = |kind: &str, subject: &str, pts: &[(i64, f64)]| {
+            c.execute(
+                "INSERT INTO series(kind, subject, unit, source) VALUES (?1, ?2, 'x', 'test')",
+                rusqlite::params![kind, subject],
+            )
+            .unwrap();
+            let id = c.last_insert_rowid();
+            for (t, v) in pts {
+                c.execute(
+                    "INSERT INTO samples(series_id, ts_ms, value) VALUES (?1, ?2, ?3)",
+                    rusqlite::params![id, t, v],
+                )
+                .unwrap();
+            }
+        };
+        let m = 60_000;
+        let now = 10 * 3_600_000;
+        let t0 = now - 5 * m;
+        add("host.mem.available_pct", "memory", &[(t0, 40.0)]);
+        add("host.swap.used", "swap", &[(t0, 1.0), (t0 + m, 3.0)]);
+        add("host.swap.total", "swap", &[(t0, 4.0)]);
+        let mem = resource_points(c, Resource::Memory, now, 6 * 3_600_000, m).unwrap();
+        assert_eq!(mem["points"][0]["v"].as_f64(), Some(60.0));
+        let sw = resource_points(c, Resource::Swap, now, 6 * 3_600_000, m).unwrap();
+        let p = sw["points"].as_array().unwrap();
+        // The second minute has no total: skipped rather than guessed.
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0]["v"].as_f64(), Some(25.0));
+        assert!(Resource::parse("gpu").is_none());
+    }
+}

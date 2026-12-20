@@ -2,7 +2,7 @@
 // Alerts (incidents, acknowledgement, silence, delivery states) and the
 // Settings additions (Telegram, alert thresholds, sponsor slot).
 (()=>{
-const by=id=>document.getElementById(id);
+const by=id=>document.getElementById(id),U=window.UI;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ago=ms=>{if(!ms)return '—';const s=Math.max(0,Math.round((Date.now()-ms)/1000));return s<60?s+' s ago':s<3600?Math.round(s/60)+' min ago':s<172800?Math.round(s/3600)+' h ago':Math.round(s/86400)+' d ago'};
 const dur=ms=>{const m=Math.max(1,Math.round(ms/60000));return m<60?m+' min':m<2880?Math.floor(m/60)+' h '+(m%60)+' min':Math.floor(m/1440)+' d'};
@@ -14,24 +14,26 @@ async function api(method,path,body){const h={'Accept':'application/json'};if(me
 
 function ev(e){if(!e)return '';const p=[];if(e.detail)p.push(esc(e.detail));if(e.value!=null)p.push(`${esc(e.value)} ${esc(e.unit)} (threshold ${esc(e.threshold)})`);if(e.coverage_pct!=null)p.push(`coverage ${esc(e.coverage_pct)}%, ${e.observations} observations`);return p.join(' · ')}
 
+let amode='open';
 async function renderIncidents(){
   const el=by('incList'),dv=by('deliv');if(!el)return;
   const r=await api('GET','api/v1/incidents');if(r.status!==200)return;
-  const list=r.body.incidents;
-  const open=list.filter(x=>x.incident.state==='open');
-  el.innerHTML=`<h2>Incidents</h2><p class="note">${open.length?open.length+' open':'No open incidents'}. Opening requires sustained evidence with enough coverage; missing data never closes an incident.</p>`+
-  (list.length?'<div class="ivm-table"><table><thead><tr><th>Incident</th><th>State</th><th>Evidence</th><th>Duration</th><th></th></tr></thead><tbody>'+list.slice(0,60).map(x=>{const i=x.incident,isOpen=i.state==='open';
-    const silenced=i.silence_until_ms&&i.silence_until_ms>Date.now();
-    return `<tr data-iid="${i.id}"><td><b>${esc(x.code)}</b> ${esc(RULE[i.rule]||i.rule)}<small>${esc(i.resource)} · ${esc(i.severity)}</small></td>
-    <td><span class="pill ${isOpen?'isbad':'isok'}"><i class="dot ${isOpen?'':'go'}"></i>${isOpen?'Open':'Resolved'}</span>${i.ack_ms?'<small>acknowledged '+ago(i.ack_ms)+'</small>':''}${silenced?'<small>silenced until '+new Date(i.silence_until_ms).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'})+'</small>':''}</td>
-    <td>${ev(isOpen?i.last_evidence:(i.recover_evidence||i.last_evidence))}${i.open_evidence?.next_check&&isOpen?'<small>Next check: '+esc(i.open_evidence.next_check)+'</small>':''}</td>
-    <td>${dur((i.resolved_ms||Date.now())-i.opened_ms)}<small>opened ${ago(i.opened_ms)}</small></td>
-    <td>${isOpen?`${i.ack_ms?'':'<button data-aact="ack">Acknowledge</button>'} <button data-aact="silence">Silence 1 h</button>`:''}</td></tr>`}).join('')+'</tbody></table></div>':'');
-  if(dv){const d=r.body.delivery||{};const rows=r.body.outbox.slice(0,12);
-    dv.innerHTML=`<h2>Notification delivery</h2><p class="note">${Object.keys(d).length?Object.entries(d).map(([k,v])=>`${esc(DSTATE[k]||k)}: ${v}`).join(' · '):'Nothing queued yet.'}</p><p class="note">Delivery over the Internet cannot be guaranteed exactly once. A timeout after sending is marked uncertain and is not resent. If this server is off or isolated, it cannot alert anyone; the gap is shown when it returns.</p>`+
-    (rows.length?'<ul>'+rows.map(o=>`<li>${esc(o.kind)}${o.incident_id?' · INC-'+o.incident_id:''} — ${esc(DSTATE[o.state]||o.state)} ${o.delivered_ms?ago(o.delivered_ms):ago(o.created_ms)}${o.last_error?' · '+esc(o.last_error):''}</li>`).join('')+'</ul>':'')}
+  const list=r.body.incidents,open=list.filter(x=>x.incident.state==='open'),done=list.filter(x=>x.incident.state!=='open');
+  const shown=(amode==='open'?open:done).slice(0,60);
+  const rowsH=shown.map(x=>{const i=x.incident,isOpen=i.state==='open',silenced=i.silence_until_ms&&i.silence_until_ms>Date.now();
+    const sub=[esc(i.resource),ev(isOpen?i.last_evidence:(i.recover_evidence||i.last_evidence)),(isOpen?'open for ':'lasted ')+dur((i.resolved_ms||Date.now())-i.opened_ms)+' · opened '+ago(i.opened_ms),i.ack_ms&&'acknowledged '+ago(i.ack_ms),silenced&&'silenced until '+U.time(i.silence_until_ms),isOpen&&i.open_evidence?.next_check&&'Next check: '+esc(i.open_evidence.next_check)].filter(Boolean).join(' · ');
+    const acts=isOpen?`<span class="flex rowacts">${i.ack_ms?'':U.btn('data-aact="ack"','Acknowledge','check')}${U.btn('data-aact="silence"','Silence 1 h','pause')}</span>`:'';
+    return `<div class="row incrow" data-iid="${i.id}">${U.cc(i.resource)?U.flagOf(i.resource):`<span class="mark">${U.ic('warn')}</span>`}<span class="grow"><b class="clip">${esc(x.code)} · ${esc(RULE[i.rule]||i.rule)}</b><small class="clip" title="${sub.replace(/<[^>]+>/g,'')}">${sub}</small></span>${acts}${U.chip(isOpen?(i.severity==='critical'?'Open':'Open'):'Recovered',isOpen?(i.severity==='warning'?'warn':'bad'):'mint')}</div>`}).join('');
+  const html=U.stack(U.tabs([['open','Open'],['recovered','Recovered']],amode,v=>'data-aact="amode" data-v="'+v+'"')
+    +U.box(U.title(amode==='open'?(open.length?`${open.length} active incident${open.length>1?'s':''}`:'No open incidents'):'Recent recoveries')+(shown.length?U.rows(rowsH):`<p class="small">${amode==='open'?'Nothing needs attention.':'No recovered incident yet.'}</p>`)+'<p class="small">Opening requires sustained evidence with enough coverage; missing data never closes an incident.</p>')
+    +U.btn('data-act="thresholds"','Alert thresholds','settings','wide'));
+  if(el._h!==html){el._h=html;el.innerHTML=html}
+  if(dv){const d=r.body.delivery||{},rows=r.body.outbox.slice(0,12);
+    const h=U.title('Notification delivery')+(Object.keys(d).length?U.stats(Object.entries(d).map(([k,v])=>[esc(DSTATE[k]||k),v])):'<p class="small">Nothing queued yet.</p>')
+      +(rows.length?U.rows(rows.map(o=>`<div class="row"><span class="grow"><b class="clip">${esc(o.kind)}${o.incident_id?' · INC-'+o.incident_id:''}</b><small>${o.delivered_ms?ago(o.delivered_ms):ago(o.created_ms)}${o.last_error?' · '+esc(o.last_error):''}</small></span>${U.chip(esc(DSTATE[o.state]||o.state),o.state==='delivered'?'mint':o.state==='failed'?'bad':'muted')}</div>`).join('')):'')
+      +'<p class="small">Delivery over the Internet cannot be guaranteed exactly once. A timeout after sending is marked uncertain and is not resent. If this server is off or isolated, it cannot alert anyone; the gap is shown when it returns.</p>';
+    if(dv._h!==h){dv._h=h;dv.innerHTML=h}}
 }
-
 // ------------------------------------------------------- Telegram Bot
 // One page: status, pairing (token verified on the server, an expiring
 // one-time code, owner confirms the chat), preferences, test message and a
@@ -39,17 +41,19 @@ async function renderIncidents(){
 const BOTNAME=/^[A-Za-z0-9_]{5,32}$/;
 let tg=null,pair=null,pairTimer=0,prevScreen='m:home';
 const tz=[['','Automatic (Tehran for Persian, UTC for English)'],['Asia/Tehran','Asia/Tehran (UTC+03:30)'],['UTC','UTC'],['Asia/Dubai','Asia/Dubai (UTC+04:00)'],['Europe/Istanbul','Europe/Istanbul (UTC+03:00)'],['Asia/Kabul','Asia/Kabul (UTC+04:30)']];
-function prefsForm(s){return `<form id="tgprefs" class="ivm-form" novalidate>
+function prefsForm(s){return `<form id="tgprefs" novalidate>
     <label>Message language<select name="language"><option value="en" ${s?.language!=='fa'?'selected':''}>English</option><option value="fa" ${s?.language==='fa'?'selected':''}>Persian</option></select></label>
     <label>Time zone for message times<select name="timezone">${tz.map(([v,l])=>`<option value="${v}" ${(s?.timezone||'')===v?'selected':''}>${l}</option>`).join('')}</select></label>
-    <label class="inline"><input type="checkbox" name="milestones" ${s?.milestones!==false?'checked':''}> Healthy milestones (1 h … 30 days without incidents)</label>
-    <label class="inline"><input type="checkbox" name="digest" ${s?.daily_digest?'checked':''}> Daily summary</label>
+    <label class="row tgl"><span class="grow"><b>Healthy milestones</b><small>1 h … 30 days without incidents</small></span><input type="checkbox" role="switch" name="milestones" ${s?.milestones!==false?'checked':''}><i class="switch" aria-hidden="true"></i></label>
+    <label class="row tgl"><span class="grow"><b>Daily report</b><small>Server and service health</small></span><input type="checkbox" role="switch" name="digest" ${s?.daily_digest?'checked':''}><i class="switch" aria-hidden="true"></i></label>
     <label>Daily summary after<select name="digest_hour">${Array.from({length:24},(_,h)=>`<option value="${h}" ${(s?.digest_hour_utc??5)===h?'selected':''}>${String(h).padStart(2,'0')}:00 UTC</option>`).join('')}</select></label>
-    <label class="inline"><input type="checkbox" name="humor" ${s?.humor?'checked':''}> Persian humor line after the facts</label>
-    ${s?'<div class="controls"><button class="secondary" type="submit">Save preferences</button></div>':''}</form>`}
+    <label class="row tgl"><span class="grow"><b>Persian humor line</b><small>After the facts, Persian messages only</small></span><input type="checkbox" role="switch" name="humor" ${s?.humor?'checked':''}><i class="switch" aria-hidden="true"></i></label>
+    ${s?'<button class="btn primary wide" type="submit">Save preferences</button>':''}</form>`}
 const prefsOf=f=>({language:f.language.value,humor:f.humor.checked,milestones:f.milestones.checked,daily_digest:f.digest.checked,digest_hour_utc:+f.digest_hour.value,timezone:f.timezone.value});
 function botLink(name){return BOTNAME.test(name||'')?`https://t.me/${name}`:null}
-function linkRow(url,label){return url?`<div class="controls"><a class="primary btnlink" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a><button type="button" class="secondary" data-aact="copy" data-v="${esc(url)}">Copy link</button></div>`:'<p class="note ivm-warn">The bot has no valid username, so no link can be offered.</p>'}
+// A plain link tapped by the user: opens Telegram on iOS Safari and Android
+// (no window.open after an await, which mobile browsers block).
+function linkRow(url,label){return url?`<div class="flex wrap tgbtns"><a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${U.ic('bot')}${esc(label)}</a>${U.btn(`data-aact="copy" data-v="${esc(url)}"`,'Copy link','copy')}</div>`:'<p class="note ivm-warn">The bot has no valid username, so no link can be offered.</p>'}
 function pairHtml(){
   const p=pair;
   if(!p||p.state==='none')return `<form id="tgpair" class="ivm-form" autocomplete="off" novalidate>
@@ -68,17 +72,17 @@ async function renderTelegram(){
   if(!pair){const q=await api('GET','api/v1/telegram/pair');pair=q.status===200?q.body:null}
   const s=tg.settings,st=tg.status;
   const pillCls=st?.state==='ok'?'isok':st?.state?'isbad':'unknown',pillTxt=st?.state==='ok'?'Connected':st?.state==='conflict'?'Conflict':st?.state==='error'?'Delivery problem':(s?.chat_id?'Paired · not checked yet':'Waiting');
-  el.innerHTML=s?`<section class="card full"><div class="between cardHead"><h2>@${esc(s.bot_username)}</h2><span class="pill ${pillCls}"><i class="dot ${pillCls==='isok'?'go':''}"></i>${pillTxt}</span></div>
-      <dl class="ivm-kv"><dt>Paired chat</dt><dd>Private chat ${'•'.repeat(4)}${esc(String(s.chat_id).slice(-3))}</dd><dt>Token</dt><dd>Stored encrypted · <span class="tnum">••••••••</span></dd>${st?.last_delivery_ms?`<dt>Last delivery</dt><dd>${ago(st.last_delivery_ms)}</dd>`:''}</dl>
-      ${st?.detail&&st.state!=='ok'?`<p class="note ivm-warn">${esc(st.detail)}</p>`:''}
-      ${linkRow(botLink(s.bot_username),'Open bot')}
-      <div class="controls"><button class="secondary" data-aact="tgtest">Send Test Message</button><button class="link danger" data-aact="tgoff">Disconnect</button></div><div id="tgres" role="status" aria-live="polite"></div></section>
-    <section class="card full"><details class="ivm-more"><summary>Message preferences</summary>${prefsForm(s)}<div id="tgpres" role="status"></div></details></section>`
-    :`<section class="card full"><h2>Connect a bot</h2><div id="tgpairbox">${pairHtml()}</div><div id="tgres" role="status" aria-live="polite"></div>
-      <details class="ivm-more"><summary>Enter the chat ID manually instead</summary><form id="tgform" class="ivm-form" autocomplete="off" novalidate>
+  const head=(t,p,chip)=>`<div class="center"><div class="botpic">${U.ic('bot')}</div><h2>${t}</h2><p>${p}</p>${chip||''}</div>`;
+  el.innerHTML=U.stack('<div class="two">'+(s?U.box(head('@'+esc(s.bot_username),`Paired with private chat ${'•'.repeat(4)}${esc(String(s.chat_id).slice(-3))}${st?.last_delivery_ms?' · last delivery '+ago(st.last_delivery_ms):''}`,U.chip(pillTxt,pillCls==='isok'?'mint':pillCls==='isbad'?'bad':'muted','bg'))
+      +(st?.detail&&st.state!=='ok'?`<div class="notice"><span class="mark">${U.ic('warn')}</span><span class="grow">${esc(st.detail)}</span></div>`:'')
+      +linkRow(botLink(s.bot_username),'Open Telegram')
+      +`<div class="flex wrap tgbtns">${U.btn('data-aact="tgtest"','Send test message','bot')}${U.btn('data-aact="tgoff"','Disconnect','close','danger')}</div><div id="tgres" role="status" aria-live="polite"></div>`)
+    :U.box(head('Connect Telegram','Get notified when a node goes offline or performance drops.')+`<div id="tgpairbox">${pairHtml()}</div><div id="tgres" role="status" aria-live="polite"></div>
+      <details class="ivm-more"><summary>Enter the chat ID manually instead</summary><form id="tgform" autocomplete="off" novalidate>
       <label>Bot token<input name="token" type="password" data-secret spellcheck="false" autocomplete="off"></label><label>Numeric Telegram ID of your private chat<input name="chat_id" inputmode="numeric"></label>
-      <div class="controls"><button class="secondary" type="submit">Connect and send test</button></div></form></details></section>`;
-  el.innerHTML+=`<section class="card full"><div class="between cardHead"><h2>Command preview</h2><span class="small">Real bot text · nothing is sent</span></div><div class="tgprev" id="tgprev" aria-live="polite"></div><p class="note">The bot answers only the paired private chat, read-only. Tokens, passwords, panel paths and subscription links never appear in messages.</p></section>`;
+      <button class="btn wide" type="submit">Connect and send test</button></form></details>`))
+    +U.box(U.title('Notification preview','<span class="tag">Real bot text</span>')+'<div class="tgprev" id="tgprev" aria-live="polite"></div><p class="small">Nothing is sent. The bot answers only the paired private chat, read-only. Tokens, passwords, panel paths and subscription links never appear in messages.</p>')+'</div>'
+    +(s?U.box(U.title('Notifications')+prefsForm(s)+'<div id="tgpres" role="status"></div>'):''));
   preview(prevScreen);
   if(pair?.state==='waiting')pollPair();
 }
@@ -110,8 +114,8 @@ async function renderThresholds(){
   const el=by('thresholds');if(!el)return;
   const r=await api('GET','api/v1/settings/alerts');if(r.status!==200)return;const p=r.body.profile;
   el.innerHTML=`<p class="note">An alert opens only after a sustained window with enough observations, and closes at its own lower threshold, so it does not flap. Policy ${esc(r.body.policy_version)}.</p>
-  <form id="thform" class="ivm-form" novalidate>${PF.map(([k,l])=>`<label>${l}<input name="${k}" inputmode="decimal" value="${esc(p[k])}"></label>`).join('')}
-  <div class="controls"><button class="primary" type="submit">Save thresholds</button><button type="button" data-aact="thdefault">Restore defaults</button></div></form><div id="thres" role="status"></div>`;
+  <form id="thform" novalidate>${PF.map(([k,l])=>`<label>${l}<input name="${k}" inputmode="decimal" value="${esc(p[k])}"></label>`).join('')}
+  <div class="flex wrap">${U.btn('type="submit"','Save thresholds','check','primary').replace('type="button" ','')}${U.btn('data-aact="thdefault"','Restore defaults','refresh')}</div></form><div id="thres" role="status"></div>`;
   el._defaults=r.body.defaults;el._profile=p;
 }
 const pad=n=>String(n).padStart(2,'0');
@@ -120,9 +124,9 @@ async function renderMaint(){
   const el=by('maint');if(!el)return;
   const r=await api('GET','api/v1/maintenance');if(r.status!==200)return;
   const now=Date.now(),w=r.body.windows;
-  el.innerHTML=`<h2>Maintenance windows</h2><p class="note">${r.body.active?'<b>Maintenance is active.</b> ':''}During a window, collection continues, new incidents are not opened and incident messages are not sent. Times use your local time zone.</p>
-  ${w.length?'<ul>'+w.map(x=>`<li data-wid="${x.id}">${new Date(x.start_ms).toLocaleString('en-US')} – ${new Date(x.end_ms).toLocaleString('en-US')}${x.note?' · '+esc(x.note):''}${x.start_ms<=now&&x.end_ms>now?' · <b>active</b>':''} <button data-aact="wdel">Remove</button></li>`).join('')+'</ul>':''}
-  <form id="mform" class="ivm-form" novalidate><label>Starts<input type="datetime-local" name="start" value="${localInput(now+5*60000)}"></label><label>Ends<input type="datetime-local" name="end" value="${localInput(now+65*60000)}"></label><label>Note (optional)<input name="note" maxlength="120"></label><div class="controls"><button class="primary" type="submit">Plan window</button></div></form><div id="mres" role="status"></div>`;
+  el.innerHTML=`${U.title('Maintenance windows',r.body.active?U.chip('Active','warn'):'')}<p class="small">During a window, collection continues, new incidents are not opened and incident messages are not sent. Times use your local time zone.</p>
+  ${w.length?U.rows(w.map(x=>`<div class="row" data-wid="${x.id}"><span class="grow"><b class="clip">${new Date(x.start_ms).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'})} – ${new Date(x.end_ms).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'})}</b><small>${x.note?esc(x.note):'No note'}${x.start_ms<=now&&x.end_ms>now?' · active now':''}</small></span>${U.btn('data-aact="wdel"','Remove','trash')}</div>`).join('')):''}
+  <form id="mform" class="mform" novalidate><label>Starts<input type="datetime-local" name="start" value="${localInput(now+5*60000)}"></label><label>Ends<input type="datetime-local" name="end" value="${localInput(now+65*60000)}"></label><label>Note (optional)<input name="note" maxlength="120"></label><button class="btn primary wide" type="submit">Plan window</button></form><div id="mres" role="status"></div>`;
 }
 const REL='noopener noreferrer nofollow sponsored';
 function sponsorCard(s,bust){
@@ -134,7 +138,7 @@ let spBust=0;
 async function renderSponsor(){
   const el=by('sponsor');if(!el)return;
   const r=await api('GET','api/v1/sponsor');if(r.status!==200)return;const s=r.body;
-  el.innerHTML=`<button class="row" type="button" data-aact="inmapp" aria-pressed="${!!s.inmapp}"><span class="grow"><b>Show INMAPP banner</b><small>Animated card on the Overview linking to @inmapp. No trackers or external scripts.</small></span><span class="sw ${s.inmapp?'on':''}" aria-hidden="true"></span></button>
+  el.innerHTML=`<button class="row" type="button" role="switch" data-aact="inmapp" aria-pressed="${!!s.inmapp}" aria-checked="${!!s.inmapp}"><span class="grow"><b>Show INMAPP banner</b><small>Animated card on the Overview linking to @inmapp. No trackers or external scripts.</small></span><i class="switch sw ${s.inmapp?'on':''}" aria-hidden="true"></i></button>
   <form id="spform" class="ivm-form" autocomplete="off" novalidate>
     <label class="inline"><input type="checkbox" name="enabled" ${s.enabled?'checked':''}> Show my own sponsor card instead</label>
     <div data-spfields ${s.enabled?'':'hidden'}>
@@ -196,9 +200,10 @@ document.addEventListener('click',async e=>{
   if(a==='tgtest'){b.disabled=true;const r=await api('POST','api/v1/telegram/test');b.disabled=false;if(r.status<300)IVMFx.confirm('Test message queued','ok','Delivery is shown once Telegram confirms it');by('tgres').innerHTML=r.status<300?'<p class="note">Test message queued. It is marked delivered under Alerts › Notification delivery only after Telegram confirms it.</p>':`<p class="note ivm-warn">${esc(r.body.message||r.body.error)}</p>`;return}
   if(a==='copy'){const v=b.dataset.v;try{await navigator.clipboard.writeText(v);b.textContent='Copied'}catch{const i=document.createElement('input');i.value=v;i.readOnly=true;b.replaceWith(i);i.select()}setTimeout(()=>{if(b.isConnected)b.textContent='Copy link'},1600);return}
   if(a==='inmapp'){const on=b.getAttribute('aria-pressed')!=='true';b.disabled=true;const r=await api('POST','api/v1/sponsor/inmapp',{enabled:on});b.disabled=false;
-    if(r.status===200){b.setAttribute('aria-pressed',String(on));b.querySelector('.sw').classList.toggle('on',on);IVMFx.confirm(on?'INMAPP banner on':'INMAPP banner off');document.dispatchEvent(new CustomEvent('ivm-sponsor-changed'))}
+    if(r.status===200){b.setAttribute('aria-pressed',String(on));b.setAttribute('aria-checked',String(on));b.querySelector('.sw').classList.toggle('on',on);IVMFx.confirm(on?'INMAPP banner on':'INMAPP banner off');document.dispatchEvent(new CustomEvent('ivm-sponsor-changed'))}
     else IVMFx.confirm('Not saved','fail',r.body.message||r.body.error);return}
   if(a==='tgscreen'){preview(b.dataset.v);return}
+  if(a==='amode'){amode=b.dataset.v;renderIncidents();return}
   if(a==='paircancel'||a==='pairagain'){clearTimeout(pairTimer);if(a==='paircancel')await api('DELETE','api/v1/telegram/pair');pair={state:'none'};by('tgpairbox').innerHTML=pairHtml();return}
   if(a==='pairok'){b.disabled=true;const f=by('tgSetup').querySelector('#tgprefs');by('tgres').innerHTML='<p class="note busyline">Sending a test message to this chat…</p>';
     const r=await api('POST','api/v1/telegram/pair/confirm',{...(f?prefsOf(f):{}),chat_id:0,approve:true});

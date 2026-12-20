@@ -10,7 +10,7 @@
   // ------------------------------------------------------------ i18n
   const T = {
     en: {
-      'login.title': 'Sign in to IVM', 'login.label': 'Login code', 'login.hint': 'Enter your {n}-digit login code', 'login.labelPw': 'Password', 'login.hintPw': 'Enter your panel password', 'login.submit': 'Sign in',
+      'login.title': 'Welcome back', 'login.label': 'Enter your access code', 'login.hint': 'Enter your {n}-digit login code', 'login.labelPw': 'Password', 'login.hintPw': 'Enter your panel password', 'login.submit': 'Sign in',
       'login.show': 'Show', 'login.hide': 'Hide', 'login.delete': 'Delete', 'login.verifying': 'Verifying…',
       'login.wrong': 'That login was not accepted. Try again.', 'login.accepted': 'Signed in.',
       'login.limited': 'Too many attempts. Try again in {t}. To recover now, run sudo ivm auth reset over SSH.',
@@ -125,6 +125,7 @@
     }
     const n = Math.max(6, Math.min(32, Number(c.length) || 6));
     PIN_LEN = n;
+    $('#pin-input').placeholder = '•'.repeat(n);
     const cells = $('#cells');
     cells.innerHTML = '<span class="cell"></span>'.repeat(n);
     cells.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
@@ -148,9 +149,8 @@
     let reqCtrl = null;
     const timers = new Set();
     const later = (fn, ms) => { const id = setTimeout(() => { timers.delete(id); fn(); }, ms); timers.add(id); return id; };
-    const coarse = window.matchMedia('(pointer: coarse)').matches;
     // One keypad on phones: suppress the native keyboard when ours is used.
-    input.inputMode = PASSWORD ? 'text' : (coarse ? 'none' : 'numeric');
+    input.inputMode = PASSWORD ? 'text' : 'numeric';
 
     function setStatus(msg, cls) { statusEl.textContent = msg || ''; statusEl.className = 'status' + (cls ? ' ' + cls : ''); }
     function locked() { return phase === 'verifying' || phase === 'limited' || phase === 'accepted' || phase === 'wrong'; }
@@ -360,7 +360,7 @@
     input.addEventListener('blur', () => wrap.classList.remove('focused'));
     input.addEventListener('keydown', (e) => {
       if (e.repeat && e.key !== 'Backspace') { e.preventDefault(); return; } // key repeat cannot add digits
-      if (e.key === 'Enter') { e.preventDefault(); if (PASSWORD && digits.length && phase === 'ready') submit(); } // codes auto-submit
+      if (e.key === 'Enter') { e.preventDefault(); if ((PASSWORD ? digits.length : digits.length === PIN_LEN) && phase === 'ready') submit(); } // codes auto-submit
     });
     keypad.addEventListener('pointerdown', (e) => {
       const b = e.target.closest('button[data-k]');
@@ -375,7 +375,10 @@
       if (b && e.detail === 0) press(b.dataset.k, b);
     });
     const pwSubmit = $('#pw-submit');
-    pwSubmit.addEventListener('click', () => { if (PASSWORD && digits.length && phase === 'ready') submit(); });
+    pwSubmit.addEventListener('click', () => {
+      if (phase !== 'ready' || !digits.length) { input.focus(); return; }
+      if (PASSWORD || digits.length === PIN_LEN) submit(); else { setStatus(t('login.hint', { n: PIN_LEN }), 'warn'); input.focus(); }
+    });
     reveal.addEventListener('click', () => {
       revealed = !revealed;
       if (PASSWORD) input.type = revealed ? 'text' : 'password';

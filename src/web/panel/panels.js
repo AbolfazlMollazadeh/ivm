@@ -4,7 +4,7 @@
 // authenticated session; the API never returns them. Every number shown
 // comes from the panel's own read-only API or from IVM's stored samples.
 (()=>{
-const by=id=>document.getElementById(id);
+const by=id=>document.getElementById(id),U=window.UI;
 const T=window.Timeline;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=n=>n==null?'—':Number(n).toLocaleString('en-US');
@@ -15,7 +15,9 @@ const ago=ms=>T.ago(ms);
 const hm=ms=>T.hm(ms);
 const STATE={ok:['isok','Connected'],stale:['','Stale'],failed:['isbad','Not connected'],pending:['unknown','Waiting'],disabled:['unknown','Paused']};
 const NODE={online:['isok','Online'],offline:['isbad','Offline'],error:['isbad','Error'],connecting:['iswarn','Connecting'],limited:['iswarn','Limited'],disabled:['unknown','Paused'],unknown:['unknown','Unknown']};
-const pill=([c,l])=>`<span class="pill ${c}"><i class="dot ${c==='isok'?'go':''}"></i>${l}</span>`;
+const CC={isok:'mint',iswarn:'warn',isbad:'bad'};
+const pill=([c,l],bg='')=>U.chip(l,CC[c]||'muted',bg);
+const trends=new Map();// panel id → {at, online[]} from stored reads
 const RANGES=[[3600,'1h'],[21600,'6h'],[86400,'24h'],[604800,'7d'],[2592000,'30d']];
 const NRANGES=[['6h',6*36e5,'6H'],['12h',12*36e5,'12H'],['24h',864e5,'24H'],['7d',7*864e5,'7D'],['30d',30*864e5,'30D']];
 let csrf='',data=null,detail=null,view='list',tab='overview',range=86400,busy=false,timer=0;
@@ -82,32 +84,37 @@ function banner(){
   const cls=bad?'isbad':nodeBad?'iswarn':'isok';
   const head=bad?`${ps.length-ok} of ${ps.length} panels not connected`:nodeBad?`${fmt(on)} of ${fmt(all)} nodes online`:ps.length===1?'Panel connected':`All ${ps.length} panels connected`;
   const right=[all!=null&&!nodeBad?`${fmt(on)} of ${fmt(all)} nodes online`:'',users!=null?`${fmt(users)} users online`:''].filter(Boolean).join(' · ');
-  return `<div class="sbanner ${cls}" role="status"><span class="flex"><i class="sico" aria-hidden="true">${cls==='isok'?'✓':'!'}</i><b>${head}</b></span><span class="dim">${right}</span></div>`;
+  return `<div class="notice ${cls==='isok'?'nok':cls==='iswarn'?'nwarn':''}" role="status"><span class="mark">${U.ic(cls==='isok'?'check':'warn')}</span><span class="grow"><b>${head}</b>${right?`<small>${right}</small>`:''}</span></div>`;
 }
 function card(x){
   const p=x.panel,s=x.snapshot,u=s?.users||{},last=x.recent?.at(-1),nc=nodeCounts(x);
   const nodeBad=nc&&nc.on<nc.all&&x.state==='ok';
-  const st=nodeBad?['iswarn',`${nc.all-nc.on} node${nc.all-nc.on>1?'s':''} offline`]:(STATE[x.state]||STATE.pending);
-  return `<button class="card pcard" data-pact="open" data-id="${p.id}">
-    <div class="between"><div class="grow"><b class="ell">${esc(p.name)}</b><small class="dim">${esc(x.kind_label)}</small></div>${pill(st)}</div>
-    <div class="pfacts"><span><small>Online</small><b>${fmt(u.online)}</b></span><span><small>Nodes</small><b class="${nodeBad?'warn':''}">${nc?fmt(nc.on)+' / '+fmt(nc.all):'—'}</b></span><span><small>Users</small><b>${fmt(u.total)}</b></span></div>
-    <div class="pfoot dim">API ${last?.latency_ms!=null?Math.round(last.latency_ms)+' ms':'—'} · synced ${ago(x.last_ok_ms)}</div>
-    ${x.last_error&&x.state!=='ok'?`<p class="note ivm-warn">${esc(x.last_error.message||x.last_error.kind)}</p>`:''}
-  </button>`;
+  const st=nodeBad?['iswarn',`${nc.all-nc.on} node${nc.all-nc.on>1?'s':''} offline`]:(STATE[x.state]||STATE.pending),tr=trends.get(p.id)?.online;
+  return `<a class="card pad stack pcard" href="#panels/panel/${p.id}" data-pact="open" data-id="${p.id}">${U.title(esc(p.name),pill(st,'bg'))}
+    <small>${esc(x.kind_label)} · API ${last?.latency_ms!=null?Math.round(last.latency_ms)+' ms':'—'} · synced ${ago(x.last_ok_ms)}</small>
+    ${s?`<div class="between"><div><small>Online</small>${U.stat(fmt(u.online))}</div><div><small>Active</small>${U.stat(fmt(u.active))}</div><div><small>Nodes up</small>${U.stat(nc?fmt(nc.on)+' / '+fmt(nc.all):'—')}</div></div>`:'<p>Collecting history</p>'}
+    ${tr&&tr.filter(v=>v!=null).length>1?U.spark(tr):''}
+    ${x.last_error&&x.state!=='ok'?`<p class="small bad">${esc(x.last_error.message||x.last_error.kind)}</p>`:''}
+    <div class="between mini">View panel ${U.ic('next')}</div></a>`;
 }
+// Online-users trend per panel from stored reads, refreshed every 5 minutes.
+async function loadTrends(){if(!data)return;let changed=false;
+  for(const x of data.panels){const c=trends.get(x.panel.id);if(c&&Date.now()-c.at<300000)continue;
+    try{const r=await api('GET',`api/v1/panels/${x.panel.id}/history?range=86400`);if(r.status===200){trends.set(x.panel.id,{at:Date.now(),online:(r.body.series||[]).map(p=>p.online??null)});changed=true}}catch{}}
+  if(changed&&view==='list')draw()}
 function listView(){
-  if(!data)return '<section class="card full"><p class="note">Loading…</p></section>';
-  const head=`<div class="between pagehead"><h1>VPN Panels</h1><button class="primary" data-pact="go" data-v="connect">+ Connect Panel</button></div>`;
-  if(!data.panels.length)return head+`<section class="card full empty"><h2>No panel connected</h2><p class="note">IVM reads users, nodes and traffic with a read-only account and never changes the panel.</p><div class="controls"><button class="primary" data-pact="go" data-v="connect">+ Connect Panel</button><button class="link" data-pact="go" data-v="compat">Supported panels</button></div></section>`;
-  return head+banner()+`<div class="pcards">${data.panels.map(card).join('')}</div><div class="controls"><button class="link" data-pact="go" data-v="compat">Supported panels (${data.catalog_total})</button></div>`;
+  if(!data)return '<section class="card pad full"><div class="skel tlskel"></div></section>';
+  const head=`<div class="between"><span class="muted">${data.panels.length} connected</span>${U.btn('data-pact="go" data-v="connect"','Connect Panel','add','primary')}</div>`;
+  if(!data.panels.length)return U.stack(head+U.box(U.title('No panel connected')+`<p class="small">IVM reads users, nodes and traffic with a read-only account and never changes the panel.</p><div class="flex wrap">${U.btn('data-pact="go" data-v="connect"','Connect Panel','add','primary')}${U.btn('data-pact="go" data-v="compat"','Supported panels','info')}</div>`));
+  return U.stack(head+banner()+`<div class="stack pcards">${data.panels.map(card).join('')}</div><div>${U.btn('data-pact="go" data-v="compat"',`Supported panels (${data.catalog_total})`,'info')}</div>`);
 }
 
 // ----------------------------------------------------------- panel view
 function series(key){return (detail?.series||[]).map(p=>p[key]??null)}
 function labels(){return (detail?.series||[]).map(p=>hm(p.t))}
 function rates(key){const s=detail?.series||[];return s.map((p,i)=>{if(!i)return null;const a=s[i-1][key],b=p[key];if(a==null||b==null||b<a)return null;const dt=(p.t-s[i-1].t)/1000;return dt>0?(b-a)/dt*8/1e6:null})}
-function chartBox(id,title,legend=''){return `<section class="card full"><div class="between cardHead"><h2>${title}</h2>${legend}</div><canvas class="chart" id="${id}"></canvas></section>`}
-function kv(rows){return '<dl class="ivm-kv">'+rows.filter(r=>r).map(([k,v,t])=>`<dt>${k}</dt><dd>${v}${t?`<small>${esc(t)}</small>`:''}</dd>`).join('')+'</dl>'}
+function chartBox(id,title,legend=''){return `<section class="card pad full">${U.title(title,legend)}<div class="histplot" id="${id}"></div></section>`}
+function kv(rows){return U.stats(rows.filter(r=>r).map(([k,v,t])=>[k,v+(t?`<small>${esc(t)}</small>`:'')]))}
 function overviewTab(x,s){
   const u=s?.users||{},h=s?.remote_host,last=detail.series.at(-1);
   const users=[['Online',u.online],['Active',u.active],['Total',u.total],['Disabled',u.disabled],['Expired',u.expired],['Data limit reached',u.limited],['On hold',u.on_hold]].filter(r=>r[1]!=null);
@@ -116,11 +123,11 @@ function overviewTab(x,s){
     if(h.mem_pct!=null)res.push(['Memory',pct(h.mem_pct)+(h.mem_total?` · ${bytes(h.mem_used)} / ${bytes(h.mem_total)}`:'')]);
     if(h.disk_total)res.push(['Disk',pct(h.disk_used/h.disk_total*100)+` · ${bytes(h.disk_used)} / ${bytes(h.disk_total)}`]);
     if(h.uptime_s!=null)res.push(['Uptime',dur(h.uptime_s)])}
-  return `<section class="card half"><h2>Connection</h2>${kv([['Status',pill(STATE[x.state]||STATE.pending)],['API response',last?.lat!=null?Math.round(last.lat)+' ms':'—'],['Last sync',ago(x.last_ok_ms)],['24 h availability',detail.reads>=12?pct(detail.availability_24h):`collecting · ${fmt(detail.reads)} reads`],s?.version&&['Panel version',esc(s.version)],(s?.core_version||s?.core_running!=null)&&['Core',esc(s.core_version||'')+(s.core_running==null?'':s.core_running?' · running':' · stopped')]])}${x.last_error&&x.state!=='ok'?`<p class="note ivm-warn"><b>${esc(x.last_error.message||'')}</b><br>${esc(x.last_error.action||'')}</p>`:''}</section>
-  <section class="card half"><h2>Users</h2>${users.length?kv(users.map(([k,v])=>[k,fmt(v)])):'<p class="note">No user counts reported.</p>'}${s?.online_window?`<p class="note">Online means ${esc(s.online_window)}.</p>`:''}</section>
-  <section class="card half"><h2>Traffic volume</h2>${s?.traffic?kv([['Upload',bytes(s.traffic.up_bytes)],['Download',bytes(s.traffic.down_bytes)],['Total',bytes(s.traffic.up_bytes+s.traffic.down_bytes)]])+`<p class="note">${esc(s.traffic.scope)}. Panel-wide totals, not per node.</p>`:'<p class="note">This panel does not report traffic totals.</p>'}</section>
-  <section class="card half"><h2>Panel host</h2>${res.length?kv(res)+`<p class="note">The panel's server, not this IVM server.</p>`:'<p class="note">This panel does not report its own host resources.</p>'}</section>
-  ${s?.unavailable?.length?`<section class="card full"><details class="ivm-more"><summary>Not reported by this panel (${s.unavailable.length})</summary><ul>${s.unavailable.map(v=>`<li>${esc(v)}</li>`).join('')}</ul></details></section>`:''}`;
+  return `<section class="card pad half"><h2>Connection</h2>${kv([['Status',pill(STATE[x.state]||STATE.pending)],['API response',last?.lat!=null?Math.round(last.lat)+' ms':'—'],['Last sync',ago(x.last_ok_ms)],['24 h availability',detail.reads>=12?pct(detail.availability_24h):`collecting · ${fmt(detail.reads)} reads`],s?.version&&['Panel version',esc(s.version)],(s?.core_version||s?.core_running!=null)&&['Core',esc(s.core_version||'')+(s.core_running==null?'':s.core_running?' · running':' · stopped')]])}${x.last_error&&x.state!=='ok'?`<p class="note ivm-warn"><b>${esc(x.last_error.message||'')}</b><br>${esc(x.last_error.action||'')}</p>`:''}</section>
+  <section class="card pad half"><h2>Users</h2>${users.length?kv(users.map(([k,v])=>[k,fmt(v)])):'<p class="note">No user counts reported.</p>'}${s?.online_window?`<p class="note">Online means ${esc(s.online_window)}.</p>`:''}</section>
+  <section class="card pad half"><h2>Traffic volume</h2>${s?.traffic?kv([['Upload',bytes(s.traffic.up_bytes)],['Download',bytes(s.traffic.down_bytes)],['Total',bytes(s.traffic.up_bytes+s.traffic.down_bytes)]])+`<p class="note">${esc(s.traffic.scope)}. Panel-wide totals, not per node.</p>`:'<p class="note">This panel does not report traffic totals.</p>'}</section>
+  <section class="card pad half"><h2>Panel host</h2>${res.length?kv(res)+`<p class="note">The panel's server, not this IVM server.</p>`:'<p class="note">This panel does not report its own host resources.</p>'}</section>
+  ${s?.unavailable?.length?`<section class="card pad full"><details class="ivm-more"><summary>Not reported by this panel (${s.unavailable.length})</summary><ul>${s.unavailable.map(v=>`<li>${esc(v)}</li>`).join('')}</ul></details></section>`:''}`;
 }
 // A node needs attention when the panel says it is down, its traffic is in
 // an open drop, or its state is unclear.
@@ -134,63 +141,58 @@ function nodeLine(n){
   return `${T.pct(n.availability_24h)} online · 24h`;
 }
 function nodeRow(n,pid){
-  const fl=T.flag(n.name),nm=T.stripFlag(n.name)||n.name;
-  return `<button class="nrow" data-pact="nodepage" data-id="${pid}" data-v="${esc(n.id)}" aria-label="${esc(nm)}, ${esc((NODE[n.state]||NODE.unknown)[1])}">
-    <span class="nflag" aria-hidden="true">${fl||'<i class="nodot"></i>'}</span>
-    <span class="grow"><b class="ell" title="${esc(nm)}">${esc(nm)}</b><small class="ell">${nodeLine(n)}</small></span>
-    <span class="ntrend">${T.spark(n.trend,{w:72,h:24,label:'Download, last 24 hours'})}<small>${n.down_bps!=null?'↓ '+T.mbps(n.down_bps):''}</small></span>
-    ${pill(NODE[n.state]||NODE.unknown)}</button>`;
+  const nm=T.stripFlag(n.name)||n.name,[c,l]=NODE[n.state]||NODE.unknown,slow=n.state==='online'&&n.open_event==='traffic_drop';
+  const tr=(n.trend||[]).map(v=>v==null?null:Number(v)),col=c==='isbad'?'var(--red)':slow?'var(--orange)':'var(--chart)';
+  return U.brow(`data-pact="nodepage" data-id="${pid}" data-v="${esc(n.id)}" aria-label="${esc(nm)}, ${esc(l)}"`,'',esc(nm),nodeLine(n)+(n.down_bps!=null&&c!=='isbad'?' · '+T.mbps(n.down_bps)+' ↓':''),U.chip(slow?'Slow':l,slow?'warn':CC[c]||'muted'),tr.some(v=>v!=null)?U.spark(tr,col):'',U.flagOf(n.name)).replace('class="row"','class="row nrow"');
 }
 function nodesTab(pid,s){
-  if(!nodes||nodesFor!==pid)return '<section class="card full"><p class="note">Loading nodes…</p></section>';
+  if(!nodes||nodesFor!==pid)return '<section class="card pad full"><p class="note">Loading nodes…</p></section>';
   const list=nodes.nodes.slice().sort((a,b)=>severity(a)-severity(b)||String(a.name).localeCompare(b.name,'en',{numeric:true}));
-  if(!list.length)return `<section class="card full"><p class="note">${s?.nodes?'This panel reports node counts but not individual nodes.':'This panel does not report its nodes, or the account cannot read them.'}</p></section>`;
+  if(!list.length)return `<section class="card pad full"><p class="note">${s?.nodes?'This panel reports node counts but not individual nodes.':'This panel does not report its nodes, or the account cannot read them.'}</p></section>`;
   const on=list.filter(n=>n.state==='online').length,probs=list.filter(n=>severity(n)<3);
   const shown=filter==='problems'?probs:list;
   const stale=nodes.panel_ok===false;
-  return `<section class="card full nlist">
-    <div class="between cardHead"><h2><span class="${on<list.length?'warn':''}">${on} of ${list.length}</span> nodes online</h2>
-    <div class="seg" role="group" aria-label="Filter nodes"><button data-pact="nfilter" data-v="all" aria-pressed="${filter==='all'}">All ${list.length}</button><button data-pact="nfilter" data-v="problems" aria-pressed="${filter==='problems'}" ${probs.length?'':'disabled'}>Problems ${probs.length}</button></div></div>
+  return `<section class="card pad full nlist">
+    ${U.title('Nodes',`<div class="tabs" role="group" aria-label="Filter nodes"><button type="button" data-pact="nfilter" data-v="all" class="${filter==='all'?'active':''}" aria-pressed="${filter==='all'}">All ${list.length}</button><button type="button" data-pact="nfilter" data-v="problems" class="${filter==='problems'?'active':''}" aria-pressed="${filter==='problems'}" ${probs.length?'':'disabled'}>Problems ${probs.length}</button></div>`)}<small class="${on<list.length?'warn':''}">${on} of ${list.length} online</small>
     ${stale?`<p class="note ivm-warn">The panel is not answering. Node states below are from ${T.when(nodes.observed_ms)} and may be out of date; no node alerts are raised meanwhile.</p>`:''}
-    <div class="nrows">${shown.map(n=>nodeRow(n,pid)).join('')||'<p class="note">No node needs attention.</p>'}</div>
+    <div class="rows nrows">${shown.map(n=>nodeRow(n,pid)).join('')||'<p class="note">No node needs attention.</p>'}</div>
     <p class="note">State comes from the panel. Throughput is the panel's per-node rate.</p></section>`;
 }
 function settingsTab(x){
   const p=x.panel;
-  return `<section class="card full"><h2>Connection settings</h2>${kv([['Type',esc(x.kind_label)],['Address',esc(p.address)],['Sign-in',p.auth==='token'?'API token':'User name and password'],['Refresh',`every ${Math.round(p.interval_s/60)} min`],p.private_ca&&['Certificate','private CA']])}
+  return `<section class="card pad full"><h2>Connection settings</h2>${kv([['Type',esc(x.kind_label)],['Address',esc(p.address)],['Sign-in',p.auth==='token'?'API token':'User name and password'],['Refresh',`every ${Math.round(p.interval_s/60)} min`],p.private_ca&&['Certificate','private CA']])}
   <div class="controls"><button class="secondary" data-pact="${p.enabled?'disable':'enable'}" data-id="${p.id}">${p.enabled?'Pause reads':'Resume reads'}</button><button class="secondary danger" data-pact="remove" data-id="${p.id}">Remove connection</button></div>
   <p class="note">Removing the connection deletes it from IVM only. The panel is not changed.</p></section>`;
 }
 function detailView(){
   const id=+view.split(':')[1],x=data?.panels.find(p=>p.panel.id===id);
-  if(!x)return `<div class="pagehead"><button class="link back" data-pact="go" data-v="list">‹ VPN Panels</button></div><section class="card full"><p class="note">${data?'This panel is not connected.':'Loading…'}</p></section>`;
+  if(!x)return `<div class="pagehead"><a class="flex mini backlink" href="#panels" data-pact="go" data-v="list">${U.ic('back')}VPN Panels</a></div><section class="card pad full"><p class="note">${data?'This panel is not connected.':'Loading…'}</p></section>`;
   const s=detail?.latest||x.snapshot,nc=nodeCounts(x);
   const tabs=[['overview','Overview'],['nodes','Nodes'],['traffic','Traffic'],['users','Users'],['history','History'],['settings','Settings']];
-  let body='<section class="card full"><p class="note">Loading…</p></section>';
+  let body='<section class="card pad full"><div class="skel tlskel"></div></section>';
   if(tab==='nodes')body=nodesTab(id,s);
   else if(tab==='settings')body=settingsTab(x);
   else if(detail){
     if(tab==='overview')body=overviewTab(x,s);
-    if(tab==='traffic')body=s?.traffic?chartBox('c-traffic','Panel throughput','<span class="dim">Mbps, all nodes</span>')+'<p class="note">Computed from the change in the panel’s cumulative counters between reads; a counter reset is skipped. This is the whole panel, not one node.</p>':'<section class="card full"><p class="note">This panel does not report traffic counters.</p></section>';
+    if(tab==='traffic')body=s?.traffic?chartBox('c-traffic','Panel throughput','<span class="dim">Mbps, all nodes</span>')+'<p class="note">Computed from the change in the panel’s cumulative counters between reads; a counter reset is skipped. This is the whole panel, not one node.</p>':'<section class="card pad full"><p class="note">This panel does not report traffic counters.</p></section>';
     if(tab==='users')body=chartBox('c-online','Online users')+chartBox('c-active','Active users');
     if(tab==='history')body=chartBox('c-lat','API response time','<span class="dim">ms</span>')+chartBox('c-res','Panel host CPU and memory','<span class="dim">%</span>')+`<p class="note">${fmt(detail.reads)} reads in this range.</p>`;
   }
   const nodeBad=nc&&nc.on<nc.all&&x.state==='ok';
-  return `<div class="pagehead"><button class="link back" data-pact="go" data-v="list">‹ VPN Panels</button><div class="between"><h1 class="ell">${esc(x.panel.name)}</h1>${pill(STATE[x.state]||STATE.pending)}</div><small class="dim">${esc(x.kind_label)}${s?.version?' '+esc(s.version):''} · synced ${ago(x.last_ok_ms)}</small></div>
-  ${nodeBad&&tab!=='nodes'?`<button class="sbanner iswarn tapbar" data-pact="tab" data-v="nodes"><span class="flex"><i class="sico" aria-hidden="true">!</i><b>${fmt(nc.on)} of ${fmt(nc.all)} nodes online</b></span><span>View nodes ›</span></button>`:''}
-  <div class="tabs" role="tablist">${tabs.map(([k,l])=>`<button role="tab" aria-selected="${tab===k}" class="${tab===k?'sel':''}" data-pact="tab" data-v="${k}">${l}</button>`).join('')}</div>
-  ${['traffic','users','history'].includes(tab)?`<div class="range">${RANGES.map(([v,l])=>`<button data-pact="range" data-v="${v}" class="${range===v?'sel':''}" aria-pressed="${range===v}">${l}</button>`).join('')}</div>`:''}
-  <div class="grid">${body}</div>`;
+  return `<div class="stack"><a class="flex mini backlink" href="#panels" data-pact="go" data-v="list">${U.ic('back')}VPN Panels</a>${U.title(esc(x.panel.name),pill(STATE[x.state]||STATE.pending,'bg'))}<small>${esc(x.kind_label)}${s?.version?' '+esc(s.version):''} · synced ${ago(x.last_ok_ms)}</small>
+  ${nodeBad&&tab!=='nodes'?`<button type="button" class="notice nwarn" data-pact="tab" data-v="nodes"><span class="mark">${U.ic('warn')}</span><span class="grow"><b>${fmt(nc.on)} of ${fmt(nc.all)} nodes online</b></span><span class="chip warn">View nodes ${U.ic('next')}</span></button>`:''}
+  <div class="between wrap"><div class="tabs" role="tablist">${tabs.map(([k,l])=>`<button type="button" role="tab" aria-selected="${tab===k}" class="${tab===k?'active':''}" data-pact="tab" data-v="${k}">${l}</button>`).join('')}</div>
+  ${['traffic','users','history'].includes(tab)?`<div class="tabs" role="group">${RANGES.map(([v,l])=>`<button type="button" data-pact="range" data-v="${v}" class="${range===v?'active':''}" aria-pressed="${range===v}">${l.toUpperCase()}</button>`).join('')}</div>`:''}</div>
+  <div class="two pagegrid">${body}</div></div>`;
 }
 function charts(){
-  if(!detail||!window.Graphics)return;
-  const dark=document.documentElement.dataset.mode==='dark',gold=dark?'#ffbf24':'#b27400',cool=dark?'#9caacf':'#596d9e',L=labels();
-  const plot=(id,ss,cs)=>{const c=by(id);if(c)Graphics.plot(c,ss,cs,L,null,true)};
-  plot('c-online',[series('online')],[gold]);plot('c-active',[series('active')],[gold]);
-  plot('c-lat',[series('lat')],[gold]);plot('c-res',[series('cpu'),series('mem')],[gold,cool]);
-  plot('c-traffic',[rates('down'),rates('up')],[gold,cool]);
+  if(!detail)return;const T0=(detail.series||[]).map(p=>p.t);
+  const put=(id,sets,unit,labels,colors)=>{const c=by(id);if(!c||U.inspecting())return;
+    c.innerHTML=sets.some(a=>a.some(Number.isFinite))?U.plot(id,sets,T0,unit,{labels,colors,draw:false,label:id}):'<p class="empty small">No data in this range yet.</p>';U.hydrate(c)};
+  put('c-online',[series('online')],'users');put('c-active',[series('active')],'users');
+  put('c-lat',[series('lat')],'ms');put('c-res',[series('cpu'),series('mem')],'%',['CPU','Memory']);
+  put('c-traffic',[rates('down'),rates('up')],'Mbps');
 }
-
 // ------------------------------------------------------------- node page
 const nodeIds=()=>{const [,p,...n]=view.split(':');return [+p,n.join(':')]};
 function windowOf(){const r=NRANGES.find(x=>x[0]===nq.r)||NRANGES[2];const to=nq.end||Date.now();return {span:r[1],from:to-r[1],to,live:!nq.end}}
@@ -275,11 +277,12 @@ function eventList(h){
 }
 const METRICS={tp:'Traffic',cpu:'CPU',mem:'Memory'};
 function legend(h){
-  const st=h.stats||{};
-  if(nq.m==='tp')return `<div class="tlegend"><span class="lg gold"><span><i></i>Download <b>${T.mbps(st.down_now)}</b></span><small>avg ${T.mbps(st.down_avg,false)} · peak ${T.mbps(st.down_peak,false)}${(h.buckets||[]).some(b=>b.base!=null)?' · <i class="dash"></i>usual':''}</small></span><span class="lg cool"><span><i></i>Upload <b>${T.mbps(st.up_now)}</b></span><small>avg ${T.mbps(st.up_avg,false)} · peak ${T.mbps(st.up_peak,false)}</small></span></div>`;
+  const st=h.stats||{},n=v=>{const t=T.mbps(v,false);return t};
+  if(nq.m==='tp')return `<div class="legend"><div><small><span class="accent">↙</span> Download</small>${U.stat(n(st.down_now),'Mbps')}<small>avg ${T.mbps(st.down_avg,false)} · peak ${T.mbps(st.down_peak,false)}${(h.buckets||[]).some(b=>b.base!=null)?' · <i class="dash"></i> usual':''}</small></div><div><small><span class="tblue">↗</span> Upload</small>${U.stat(n(st.up_now),'Mbps')}<small>avg ${T.mbps(st.up_avg,false)} · peak ${T.mbps(st.up_peak,false)}</small></div></div>`;
   const k=nq.m==='cpu'?'cpu':'mem_pct',v=(h.buckets||[]).map(b=>b[k]).filter(x=>x!=null);
-  return `<div class="tlegend"><span class="lg gold"><span><i></i>${METRICS[nq.m]} <b>${v.length?pct(v.at(-1)):'—'}</b></span><small>avg ${v.length?pct(v.reduce((a,b)=>a+b,0)/v.length):'—'} · peak ${v.length?pct(Math.max(...v)):'—'}</small></span></div>`;
+  return `<div class="legend"><div><small>${METRICS[nq.m]}</small>${U.stat(v.length?Math.round(v.at(-1)):'—','%')}<small>avg ${v.length?pct(v.reduce((a,b)=>a+b,0)/v.length):'—'} · peak ${v.length?pct(Math.max(...v)):'—'}</small></div></div>`;
 }
+
 // A bucket where fewer samples arrived than the sampling rate promises keeps
 // its gap visible even when every sample in it was healthy.
 function gappy(b,h,prec){if(b.state!=='up'||h.bucket_ms<=prec)return false;const end=Math.min(b.t+h.bucket_ms,h.now),start=Math.max(b.t,h.stats?.first_ms??b.t);return end>start&&b.n*prec<0.9*(end-start)}
@@ -297,18 +300,19 @@ function tip(h){
   };
 }
 function nodeSkeleton(){
-  return `<div id="nodePage" class="nodepage">
-  <div class="pagehead" id="nHead"></div>
-  <section class="card full nodemain">
-    <p class="headline" id="nSum" role="status"></p>
-    <div class="ctrl"><div class="seg ranges" role="group" aria-label="Time range" id="nRange"></div>
-    <div class="ctrlrow"><div class="flex winnav" id="nWin"></div><div class="seg" role="tablist" aria-label="Metric" id="nMetric"></div></div></div>
+  return `<div id="nodePage" class="nodepage stack">
+  <div class="stack" id="nHead"></div>
+  <div class="notice headline" id="nSum" role="status"></div>
+  <section class="card pad full nodemain">
+    <div class="between wrap"><div class="tabs" role="tablist" aria-label="Metric" id="nMetric"></div><div class="tabs ranges" role="group" aria-label="Time range" id="nRange"></div></div>
+    <div class="flex winnav small" id="nWin"></div>
     <div id="nLegend"></div>
     <div id="nChart" class="tlwrap"></div>
+    <div class="small hint">Drag to inspect · <span id="nZone"></span></div>
     <div class="kfacts" id="nFacts"></div>
   </section>
-  <section class="card full"><div class="between cardHead"><h2>Events</h2><span class="dim small" id="nEvCount"></span></div><div id="nEvents"></div></section>
-  <section class="card full"><details class="ivm-more" id="nDetails"><summary>Details</summary><div id="nTech"></div></details></section></div>`;
+  <section class="card pad full">${U.title('Event history','<small id="nEvCount"></small>')}<div id="nEvents"></div></section>
+  <section class="card pad full"><details class="ivm-more" id="nDetails"><summary>Node details</summary><div id="nTech"></div></details></section></div>`;
 }
 function set(id,html){const el=by(id);if(el&&el._h!==html){el._h=html;el.innerHTML=html}}
 function fillNode(){
@@ -317,21 +321,21 @@ function fillNode(){
   const name=h?.node?.name||nodes?.nodes?.find(n=>n.id===nid)?.name||nid,fl=T.flag(name),nm=T.stripFlag(name)||name;
   const live=nodes?.nodes?.find(n=>n.id===nid),state=live?.state||h?.node?.state||'unknown';
   const lastTs=h?.last?.ts;
-  set('nHead',`<button class="link back" data-pact="go" data-v="panel:${pid}" data-t="nodes">‹ ${esc(x?.panel.name||h?.panel?.name||'Panel')} · Nodes</button>
-    <div class="between"><h1 class="ell" title="${esc(nm)}">${fl?`<span class="nflag" aria-hidden="true">${fl}</span>`:''}${esc(nm)}</h1>${pill(NODE[state]||NODE.unknown)}</div>
+  set('nHead',`<a class="flex mini backlink" href="#panels/panel/${pid}/nodes" data-pact="go" data-v="panel:${pid}" data-t="nodes">${U.ic('back')}${esc(x?.panel.name||h?.panel?.name||'Panel')} · Nodes</a>
+    ${U.title(`<span class="flex">${U.flagOf(name)}<span class="clip" title="${esc(nm)}">${esc(nm)}</span></span>`,pill(NODE[state]||NODE.unknown,'bg'))}
     <small class="dim">${lastTs?`Last observed ${T.when(lastTs)} · ${ago(lastTs)}`:'No observation yet'}${nodes?.panel_ok===false?' · <span class="warn">panel not answering</span>':''}</small>`);
   const [cls,text]=h?headline(h):['unknown','Loading…'];
-  set('nSum',`<i class="sico s-${cls}" aria-hidden="true">${cls==='ok'?'✓':cls==='unknown'?'·':'!'}</i><span>${esc(text)}</span>`);
-  by('nSum').className='headline h-'+cls;
+  set('nSum',`<span class="mark">${U.ic(cls==='ok'?'trend':cls==='unknown'?'info':'warn')}</span><span class="grow">${esc(text)}</span>`);
+  by('nSum').className='notice headline h-'+cls+' '+({ok:'nok',warn:'nwarn',unknown:'nunk'}[cls]||'');set('nZone',esc(T.zone(Date.now())));
   const today=new Date(T.localDayStart(Date.now())+12*36e5),dv=new Date(T.localDayStart(w.to-1)+12*36e5);
   const iso=d=>d.toISOString().slice(0,10);
-  set('nRange',NRANGES.map(([k,,l])=>`<button data-pact="nrange" data-v="${k}" aria-pressed="${nq.r===k}">${l}</button>`).join(''));
+  set('nRange',NRANGES.map(([k,,l])=>`<button type="button" data-pact="nrange" data-v="${k}" aria-pressed="${nq.r===k}" class="${nq.r===k?'active':''}">${l}</button>`).join(''));
   set('nWin',`<div class="seg win"><button data-pact="nshift" data-v="-1" aria-label="Previous window">‹</button>
     <label class="datepick"><input type="date" id="nDate" max="${iso(today)}" value="${iso(dv)}" aria-label="Show the window on this date"><span aria-hidden="true">${esc(w.live?'Live':T.day(w.to-1)+' '+T.hm(w.to))}</span></label>
     <button data-pact="nshift" data-v="1" aria-label="Next window" ${w.live?'disabled':''}>›</button></div>
     ${w.live?'':'<button class="link live" data-pact="nlive">Back to live</button>'}`);
   const hasCpu=h?.buckets?.some(b=>b.cpu!=null),hasMem=h?.buckets?.some(b=>b.mem_pct!=null);
-  set('nMetric',Object.entries(METRICS).map(([k,l])=>{const dis=h&&((k==='cpu'&&!hasCpu)||(k==='mem'&&!hasMem));return `<button role="tab" data-pact="nmetric" data-v="${k}" aria-selected="${nq.m===k}" ${dis?'disabled title="Not reported by this panel"':''}>${l}</button>`}).join(''));
+  set('nMetric',Object.entries(METRICS).map(([k,l])=>{const dis=h&&((k==='cpu'&&!hasCpu)||(k==='mem'&&!hasMem));return `<button type="button" role="tab" data-pact="nmetric" data-v="${k}" aria-selected="${nq.m===k}" class="${nq.m===k?'active':''}" ${dis?'disabled title="Not reported by this panel"':''}>${l}</button>`}).join(''));
   if(!h){set('nLegend','');set('nChart','<div class="tlskel" aria-hidden="true"></div>');set('nEvents','<p class="note">Loading…</p>');return}
   set('nLegend',legend(h));
   const evs=(h.events||[]),selKeys=nq.ev?(incidents(evs).find(g=>g.keys.includes(nq.ev))?.keys||[nq.ev]):[];
@@ -391,8 +395,8 @@ const KINDS=[
 ];
 const URL_EXAMPLES='https://panel.example.com|https://panel.example.com:443/|https://panel.example.com:8443/custom-path/';
 function connectView(){
-  return `<div class="pagehead"><button class="link back" data-pact="go" data-v="list">‹ VPN Panels</button><h1>Connect Panel</h1></div>
-  <section class="card full narrow" id="pcard"><form id="pform" class="ivm-form" autocomplete="off" novalidate>
+  return `<div class="pagehead"><a class="flex mini backlink" href="#panels" data-pact="go" data-v="list">${U.ic('back')}VPN Panels</a><h1>Connect Panel</h1></div>
+  <section class="card pad full narrow" id="pcard"><form id="pform" class="ivm-form" autocomplete="off" novalidate>
     <label>Panel type<select name="kind">${KINDS.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></label>
     <label>Name<input name="name" maxlength="48" required placeholder="Main"></label>
     <label>Panel address<input name="url" inputmode="url" spellcheck="false" autocapitalize="off" autocomplete="off" required data-examples="${URL_EXAMPLES}"><small>HTTPS uses port 443 automatically. Add a port only if yours is different.</small><small data-kindhint class="dim"></small><small data-urlnote role="status"></small></label>
@@ -464,8 +468,8 @@ async function connect(f){
 
 // ------------------------------------------------------------ compat view
 function compatView(){
-  return `<div class="pagehead"><button class="link back" data-pact="go" data-v="list">‹ VPN Panels</button><h1>Supported panels</h1></div>
-  <section class="card full">${data?`<p class="note">Adapters are built from each panel’s published API. Live-verified: ${data.verified_live} of ${data.catalog_total}.</p><div class="ivm-cat">${data.catalog.map(c=>`<details><summary>${esc(c.name)} <span class="pill ${c.adapter?'':'unknown'}">${c.adapter?'Supported':'Not yet'}</span></summary><p class="note">${esc(c.evidence)}</p>${c.operations?'<p class="note">Read-only requests:</p><ul>'+c.operations.map(o=>`<li><code>${esc(o.method)} ${esc(o.path)}</code> — ${esc(o.semantics)}</li>`).join('')+'</ul>':''}</details>`).join('')}</div>`:'<p class="note">Loading…</p>'}</section>`;
+  return `<div class="pagehead"><a class="flex mini backlink" href="#panels" data-pact="go" data-v="list">${U.ic('back')}VPN Panels</a><h1>Supported panels</h1></div>
+  <section class="card pad full">${data?`<p class="note">Adapters are built from each panel’s published API. Live-verified: ${data.verified_live} of ${data.catalog_total}.</p><div class="ivm-cat">${data.catalog.map(c=>`<details><summary>${esc(c.name)} <span class="pill ${c.adapter?'':'unknown'}">${c.adapter?'Supported':'Not yet'}</span></summary><p class="note">${esc(c.evidence)}</p>${c.operations?'<p class="note">Read-only requests:</p><ul>'+c.operations.map(o=>`<li><code>${esc(o.method)} ${esc(o.path)}</code> — ${esc(o.semantics)}</li>`).join('')+'</ul>':''}</details>`).join('')}</div>`:'<p class="note">Loading…</p>'}</section>`;
 }
 
 // ------------------------------------------------------------------ wiring
@@ -493,6 +497,7 @@ async function refresh(){
   if(document.hidden){timer=setTimeout(refresh,30000);return}
   try{const r=await api('GET','api/v1/panels');if(r.status===200){data=r.body;
     if(view==='list'||view==='compat'||view.startsWith('panel:'))draw();
+    if(view==='list')loadTrends();
     if(view.startsWith('node:')){const [pid]=nodeIds();await loadNodes(pid);if(!nq.end)await loadNode();else fillNode()}
     else await load()}}catch{}
   timer=setTimeout(refresh,15000);
@@ -510,7 +515,7 @@ document.addEventListener('submit',e=>{if(e.target.id==='pform'){e.preventDefaul
 document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset?.ev){d.open?openEv.add(d.dataset.ev):openEv.delete(d.dataset.ev)}},true);
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-pact]');if(!b||!root()?.contains(b))return;
-  const act=b.dataset.pact,v=b.dataset.v;
+  const act=b.dataset.pact,v=b.dataset.v;if(b.tagName==='A')e.preventDefault();
   if(act==='go')return go(v,b.dataset.t);
   if(act==='open')return go('panel:'+b.dataset.id);
   if(act==='nodepage')return go('node:'+b.dataset.id+':'+v);
