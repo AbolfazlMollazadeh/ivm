@@ -70,16 +70,19 @@ const SHOWN_BY={node_down:'node',node_traffic:'node',nodes_multi:'node',panel_re
 
 // Pure model (exported for tests): all inputs are get() results.
 function model(panels,lists,subs,inc,now=Date.now()){
-  const items=[],down=[],P=r=>r?.err==='pending',old=[];let nOn=0,nAll=0,pBad=0,pend=P(panels)||P(subs)||P(inc);
+  const items=[],down=[],P=r=>r?.err==='pending',old=[];let nOn=0,nAll=0,nOff=0,pBad=0,pend=P(panels)||P(subs)||P(inc);
   for(const r of [panels,subs,inc])if(r?.failed)old.push(r.at);
   const since=r=>r?.failed?` · showing data from ${T.when(r.at)}`:'';
   if(panels.failed)down.push({name:'VPN panels',err:panels.failed,note:since(panels)});
   if(!panels.ok&&!P(panels))down.push({name:'VPN panels',err:panels.err});
   for(const {x,l} of lists){
+    // A paused panel is neither answering nor failing.
+    if(x.state==='disabled'||x.panel.enabled===false)continue;
     if(x.state!=='ok'||(l?.ok&&l.data.panel_ok===false)){pBad++;items.push({rank:0,src:'panel',cls:'bad',title:`${esc(x.panel.name)} not answering`,text:'Panel API unreachable · node states unknown until it answers',href:`#panels/panel/${x.panel.id}`,act:'View panel'});continue}
     if(l?.failed)old.push(l.at);
     if(!l?.ok){if(P(l))pend=true;else down.push({name:esc(x.panel.name)+' nodes',err:l?.err||'network'});continue}
-    for(const n of l.data.nodes||[]){nAll++;if(n.state==='online')nOn++}
+    // Paused nodes are not counted; unknown/connecting are never "offline".
+    for(const n of l.data.nodes||[]){if(n.state==='disabled')continue;nAll++;if(n.state==='online')nOn++;else if(n.state==='offline')nOff++}
     items.push(...nodeItems(x.panel,l.data));
   }
   let cOn=0,cAll=0,cUn=0;const cBad=[];
@@ -101,8 +104,8 @@ function model(panels,lists,subs,inc,now=Date.now()){
   const active=items.filter(i=>i.rank<3),recent=items.filter(i=>i.rank===3);
   const monitored=nAll+cAll;
   const healthy=!pend&&!active.length&&!down.length&&!cUn&&monitored>0;
-  return {panelsFailed:!!panels.failed,subsFailed:!!subs.failed,incFailed:!!inc.failed,pend,oldest:old.length?Math.min(...old):null,panelsPend:P(panels),subsPend:P(subs),incPend:P(inc),items,active,recent,nOn,nAll,pBad,cOn,cAll,cUn,cBad,openInc,down,healthy,monitored,
-    panelsOk:panels.ok,panelCount:panels.ok?(panels.data.panels||[]).length:null,subsOk:subs.ok,incOk:inc.ok,
+  return {panelsFailed:!!panels.failed,subsFailed:!!subs.failed,incFailed:!!inc.failed,pend,oldest:old.length?Math.min(...old):null,panelsPend:P(panels),subsPend:P(subs),incPend:P(inc),items,active,recent,nOn,nAll,nOff,pBad,cOn,cAll,cUn,cBad,openInc,down,healthy,monitored,
+    panelsOk:panels.ok,panelCount:panels.ok?(panels.data.panels||[]).filter(x=>x.panel.enabled!==false&&x.state!=='disabled').length:null,subsOk:subs.ok,incOk:inc.ok,
     availability:subs.ok?subs.data.availability_30d:null};
 }
 
@@ -134,7 +137,7 @@ function paint(m,tg,lists){
   const svc=by('ovServices');
   if(svc){
     const wait='Loading…';
-    const nodesSub=m.panelsPend?wait:m.panelsFailed||!m.panelsOk?'Panel data unavailable':m.pBad?`${m.pBad} panel${m.pBad>1?'s':''} not answering`:m.nAll?[m.nAll-m.nOn?`${m.nAll-m.nOn} offline`:'All online'].join(''):m.panelCount?'No nodes reported yet':'No panel connected';
+    const nodesSub=m.panelsPend?wait:m.panelsFailed||!m.panelsOk?'Panel data unavailable':m.pBad?`${m.pBad} panel${m.pBad>1?'s':''} not answering`:m.nAll?(m.nOff?`${m.nOff} offline`:m.nAll-m.nOn?`${m.nAll-m.nOn} state unknown`:'All online'):m.panelCount?'No nodes reported yet':'No panel connected';
     const cfgSub=m.subsPend?wait:m.subsFailed||!m.subsOk?'Subscription data unavailable':!m.cAll?'No configuration yet':[m.cBad.length?`${m.cBad.length} down`:'',m.cUn?`${fmt(m.cUn)} not confirmed`:'',m.availability!=null?`30d ${T.pct(m.availability,2)}`:''].filter(Boolean).join(' · ')||'All working';
     const panelSub=m.panelsPend?wait:m.panelsFailed||!m.panelsOk?'Panel data unavailable':m.panelCount?(m.pBad?`${m.pBad} not answering`:'Reading panel APIs'):'No panel connected';
     let mon='—',monCls='muted',monSub='Monitor data unavailable';

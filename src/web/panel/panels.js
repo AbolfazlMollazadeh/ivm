@@ -20,7 +20,7 @@ const pill=([c,l],bg='')=>U.chip(l,CC[c]||'muted',bg);
 const trends=new Map();// panel id → {at, online[]} from stored reads
 const RANGES=[[3600,'1h'],[21600,'6h'],[86400,'24h'],[604800,'7d'],[2592000,'30d']];
 const NRANGES=[['6h',6*36e5,'6H'],['12h',12*36e5,'12H'],['24h',864e5,'24H'],['7d',7*864e5,'7D'],['30d',30*864e5,'30D']];
-let csrf='',data=null,detail=null,view='list',tab='overview',range=86400,busy=false,timer=0;
+let csrf='',data=null,detail=null,view='list',tab='overview',range=86400,busy=false,timer=0,loadGen=0,detailErr='';
 let nodes=null,nodesFor=0,filter='all';
 let hist=null,histKey='',nq={r:'24h',end:null,m:'tp',ev:null},openEv=new Set(),reveal=true;
 
@@ -76,14 +76,18 @@ function replaceHash(){const h=hashFor(view);if(location.hash!==h)history.replac
 
 // ------------------------------------------------------------- list view
 function nodeCounts(x){const n=x.snapshot?.nodes;return n?{on:n.connected,all:n.total}:null}
+// Totals come only from panels whose newest read succeeded and is fresh:
+// stale, failed and paused snapshots are shown on their cards, not summed.
+function fresh(x){return x.state==='ok'&&!!x.snapshot}
 function banner(){
-  const ps=data.panels,good=ps.filter(x=>x.snapshot),ok=ps.filter(x=>x.state==='ok').length;
+  const ps=data.panels,good=ps.filter(fresh),ok=good.length,active=ps.filter(x=>x.state!=='disabled').length;
   const sum=f=>{const v=good.map(f).filter(x=>x!=null);return v.length?v.reduce((a,b)=>a+b,0):null};
   const on=sum(x=>x.snapshot.nodes?.connected),all=sum(x=>x.snapshot.nodes?.total),users=sum(x=>x.snapshot.users?.online);
-  const bad=ok<ps.length,nodeBad=all!=null&&on<all;
+  const bad=ok<active,nodeBad=all!=null&&on<all,paused=ps.length-active;
   const cls=bad?'isbad':nodeBad?'iswarn':'isok';
-  const head=bad?`${ps.length-ok} of ${ps.length} panels not connected`:nodeBad?`${fmt(on)} of ${fmt(all)} nodes online`:ps.length===1?'Panel connected':`All ${ps.length} panels connected`;
-  const right=[all!=null&&!nodeBad?`${fmt(on)} of ${fmt(all)} nodes online`:'',users!=null?`${fmt(users)} users online`:''].filter(Boolean).join(' · ');
+  const head=!active?'All panels paused':bad?`${active-ok} of ${active} panels not connected`:nodeBad?`${fmt(on)} of ${fmt(all)} nodes online`:active===1?'Panel connected':`All ${active} panels connected`;
+  const cover=bad&&ok?`totals from ${ok} of ${active} panels`:'';
+  const right=[all!=null&&!nodeBad?`${fmt(on)} of ${fmt(all)} nodes online`:'',users!=null?`${fmt(users)} users online`:'',cover,paused?`${paused} paused`:''].filter(Boolean).join(' · ');
   return `<div id="psum" class="notice ${cls==='isok'?'nok':cls==='iswarn'?'nwarn':''}" role="status"><span class="mark">${U.ic(cls==='isok'?'check':'warn')}</span><span class="grow"><b>${head}</b>${right?`<small>${right}</small>`:''}</span></div>`;
 }
 function card(x){
@@ -97,14 +101,19 @@ function card(x){
     ${x.last_error&&(x.state!=='ok'||x.last_error.kind==='persistence')?`<p class="small bad">${esc(x.last_error.message||x.last_error.kind)}</p>`:''}
     <div class="between mini">View panel ${U.ic('next')}</div></a>`;
 }
-// Online-users trend per panel from stored reads, refreshed every 5 minutes.
+// Online-users trend per panel from stored reads, refetched whenever the
+// panel's newest read changes (not on a fixed timer that hides new samples).
 async function loadTrends(){if(!data)return;let changed=false;
-  for(const x of data.panels){const c=trends.get(x.panel.id);if(c&&Date.now()-c.at<300000)continue;
-    try{const r=await api('GET',`api/v1/panels/${x.panel.id}/history?range=86400`);if(r.status===200){trends.set(x.panel.id,{at:Date.now(),online:(r.body.series||[]).map(p=>p.online??null)});changed=true}}catch{}}
+  for(const x of data.panels){const c=trends.get(x.panel.id),last=x.recent?.at(-1)?.ts_ms??0;if(c&&c.last===last)continue;
+    try{const r=await api('GET',`api/v1/panels/${x.panel.id}/history?range=86400`);
+      if(r.status===200)trends.set(x.panel.id,{last,online:(r.body.series||[]).map(p=>p.online??null)});
+      else trends.set(x.panel.id,{last:-1,online:c?.online,err:true});changed=true}
+    catch{trends.set(x.panel.id,{last:-1,online:c?.online,err:true});changed=true}}
   if(changed&&view==='list')draw()}
 function listView(){
   if(!data)return '<section class="card pad full"><div class="skel tlskel"></div></section>';
-  const head=`<div class="between"><span class="muted">${data.panels.length} connected</span>${U.btn('data-pact="go" data-v="connect"','Connect Panel','add','primary')}</div>`;
+  const nOk=data.panels.filter(fresh).length,n=data.panels.length;
+  const head=`<div class="between"><span class="muted">${nOk===n?`${n} connected`:`${nOk} of ${n} connected`}</span>${U.btn('data-pact="go" data-v="connect"','Connect Panel','add','primary')}</div>`;
   if(!data.panels.length)return U.stack(head+U.box(U.title('No panel connected')+`<p class="small">IVM reads users, nodes and traffic with a read-only account and never changes the panel.</p><div class="flex wrap">${U.btn('data-pact="go" data-v="connect"','Connect Panel','add','primary')}${U.btn('data-pact="go" data-v="compat"','Supported panels','info')}</div>`));
   return U.stack(head+banner()+`<div class="stack pcards">${data.panels.map(card).join('')}</div><div>${U.btn('data-pact="go" data-v="compat"',`Supported panels (${data.catalog_total})`,'info')}</div>`);
 }
@@ -112,7 +121,9 @@ function listView(){
 // ----------------------------------------------------------- panel view
 function series(key){return (detail?.series||[]).map(p=>p[key]??null)}
 function labels(){return (detail?.series||[]).map(p=>hm(p.t))}
-function rates(key){const s=detail?.series||[];return s.map((p,i)=>{if(!i)return null;const a=s[i-1][key],b=p[key];if(a==null||b==null||b<a)return null;const dt=(p.t-s[i-1].t)/1000;return dt>0?(b-a)/dt*8/1e6:null})}
+// Throughput is computed by the server from every stored read before the
+// series is thinned, so resets, gaps and peaks are not lost here.
+function rates(key){return (detail?.series||[]).map(p=>p[key+'_mbps']??null)}
 function chartBox(id,title,legend=''){return `<section class="card pad full">${U.title(title,legend)}<div class="histplot" id="${id}"></div></section>`}
 function kv(rows){return U.stats(rows.filter(r=>r).map(([k,v,t])=>[k,v+(t?`<small>${esc(t)}</small>`:'')]))}
 function overviewTab(x,s){
@@ -172,6 +183,7 @@ function detailView(){
   let body='<section class="card pad full"><div class="skel tlskel"></div></section>';
   if(tab==='nodes')body=nodesTab(id,s);
   else if(tab==='settings')body=settingsTab(x);
+  else if(!detail&&detailErr)body=`<section class="card pad full"><p class="note ivm-warn">${esc(detailErr)}</p><button type="button" class="secondary" data-pact="retry">Retry</button></section>`;
   else if(detail){
     if(tab==='overview')body=overviewTab(x,s);
     if(tab==='traffic')body=s?.traffic?chartBox('c-traffic','Panel throughput','<span class="dim">Mbps, all nodes</span>')+'<p class="note">Computed from the change in the panel’s cumulative counters between reads; a counter reset is skipped. This is the whole panel, not one node.</p>':'<section class="card pad full"><p class="note">This panel does not report traffic counters.</p></section>';
@@ -183,7 +195,17 @@ function detailView(){
   ${nodeBad&&tab!=='nodes'?`<button type="button" class="notice nwarn" data-pact="tab" data-v="nodes"><span class="mark">${U.ic('warn')}</span><span class="grow"><b>${fmt(nc.on)} of ${fmt(nc.all)} nodes online</b></span><span class="chip warn">View nodes ${U.ic('next')}</span></button>`:''}
   <div class="between wrap"><div class="tabs" role="tablist">${tabs.map(([k,l])=>`<button type="button" role="tab" aria-selected="${tab===k}" class="${tab===k?'active':''}" data-pact="tab" data-v="${k}">${l}</button>`).join('')}</div>
   ${['traffic','users','history'].includes(tab)?`<div class="tabs" role="group">${RANGES.map(([v,l])=>`<button type="button" data-pact="range" data-v="${v}" class="${range===v?'active':''}" aria-pressed="${range===v}">${l.toUpperCase()}</button>`).join('')}</div>`:''}</div>
+  ${detail&&detailErr?`<p class="small ivm-warn">${esc(detailErr)} Showing the previous result.</p>`:''}
+  ${detail&&['traffic','users','history'].includes(tab)?`<p class="small dim newdata">${firstReading(x)}</p>`:''}
   <div class="two pagegrid">${body}</div></div>`;
+}
+// Honest sample status: the first reading cannot produce a rate yet.
+function firstReading(x){
+  const last=x.recent?.at(-1)?.ts_ms,due=last&&x.panel.enabled?last+x.panel.interval_s*1000:null;
+  const nx=due?` · next reading due ${due<=Date.now()?'now':hm(due)}`:'';
+  if((detail.reads||0)<2)return `First reading saved. Waiting for the next sample to calculate throughput${nx}.`;
+  const gaps=(detail.series||[]).filter(p=>p.gap).length;
+  return `Updated ${ago(last)}${gaps?` · striped interval · ${gaps} sample${gaps>1?'s':''} missing`:''}${nx}`;
 }
 function charts(){
   if(!detail)return;const T0=(detail.series||[]).map(p=>p.t);
@@ -507,7 +529,12 @@ async function load(){
   if(!view.startsWith('panel:'))return;
   const id=+view.split(':')[1];
   if(tab==='nodes')return loadNodes(id);
-  try{const r=await api('GET',`api/v1/panels/${id}/history?range=${range}`);if(r.status===200&&view==='panel:'+id){detail=r.body;draw()}}catch{}
+  // Only the newest request for this panel AND range may paint.
+  const gen=++loadGen,want=range;
+  try{const r=await api('GET',`api/v1/panels/${id}/history?range=${want}`);
+    if(gen!==loadGen||view!=='panel:'+id||range!==want)return;
+    if(r.status===200){detail=r.body;detailErr=''}else detailErr=`History could not be loaded (HTTP ${r.status}).`;draw()}
+  catch(e){if(gen===loadGen){detailErr='History could not be loaded: '+(e.message||'network error');draw()}}
 }
 async function refresh(){
   clearTimeout(timer);if(!root())return;
@@ -540,6 +567,7 @@ document.addEventListener('click',async e=>{
   if(act==='nodepage')return go('node:'+b.dataset.id+':'+v);
   if(act==='tab'){tab=v;replaceHash();draw();return load()}
   if(act==='nfilter'){filter=v;draw();return}
+  if(act==='retry'){detailErr='';draw();return load()}
   if(act==='range'){range=+v;detail=null;draw();return load()}
   if(act==='nrange'){const w=windowOf();nq.r=v;if(nq.end){const span=NRANGES.find(x=>x[0]===v)[1];nq.end=w.from+span;if(nq.end>=Date.now()-6e4)nq.end=null}replaceHash();fillNode();return loadNode()}
   if(act==='nshift'){const w=windowOf();let end=w.to+(+v)*w.span;if(end>=Date.now()-6e4)end=null;nq.end=end;nq.ev=null;replaceHash();fillNode();return loadNode()}

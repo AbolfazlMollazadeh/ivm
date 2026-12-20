@@ -448,6 +448,34 @@ pub struct NodeInfo {
     pub down_bps: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uptime_s: Option<u64>,
+    /// ISO country code the panel itself reports for the node (Remnawave).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+}
+
+/// Nodes counted as connected: exactly those whose state is `online`, so the
+/// summary total always agrees with the per-node list.
+pub fn online_count(nodes: &[NodeInfo]) -> u64 {
+    nodes.iter().filter(|n| n.state == "online").count() as u64
+}
+
+/// A stable node identifier when the panel gives no numeric id: the name, or
+/// the address, never the position in a list that can be reordered.
+pub(crate) fn stable_node_id(
+    id: Option<i64>,
+    name: Option<&str>,
+    address: Option<&str>,
+) -> Option<String> {
+    id.map(|v| v.to_string())
+        .or_else(|| {
+            name.filter(|n| !n.trim().is_empty())
+                .map(|n| format!("name:{}", n.trim()))
+        })
+        .or_else(|| {
+            address
+                .filter(|a| !a.trim().is_empty())
+                .map(|a| format!("addr:{}", a.trim()))
+        })
 }
 
 /// Map an upstream node status word to IVM's states.
@@ -643,6 +671,22 @@ async fn login(
 }
 
 /// Parse a JSON body, mapping malformed or unexpected shapes to schema drift.
+/// Parse an optional sub-read: malformed data marks that metric unavailable
+/// (the snapshot is then partial) instead of discarding the primary data.
+pub(crate) fn opt_json<T: serde::de::DeserializeOwned>(
+    body: &[u8],
+    what: &str,
+    unavailable: &mut Vec<String>,
+) -> Option<T> {
+    match json(body, what) {
+        Ok(v) => Some(v),
+        Err(e) => {
+            unavailable.push(format!("{what}: partial, {e}"));
+            None
+        }
+    }
+}
+
 pub(crate) fn json<T: serde::de::DeserializeOwned>(
     body: &[u8],
     what: &str,

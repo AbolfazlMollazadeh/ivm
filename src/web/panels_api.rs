@@ -466,19 +466,74 @@ pub struct HistoryQ {
     range: Option<i64>,
 }
 
-/// Downsample to at most `n` points, keeping the last.
-fn thin<T: Clone>(v: &[T], n: usize) -> Vec<T> {
-    if v.len() <= n {
+/// Per-pair throughput (Mbit/s) from cumulative byte counters, computed at
+/// full resolution so thinning cannot hide a counter reset or a peak. A pair
+/// whose newer counter is lower is a reset: no rate, and the point says so.
+pub(crate) fn add_rates(v: &mut [serde_json::Value]) {
+    let mut prev: Option<(i64, Option<u64>, Option<u64>)> = None;
+    for p in v.iter_mut() {
+        let t = p["t"].as_i64().unwrap_or(0);
+        let up = p["up"].as_u64();
+        let down = p["down"].as_u64();
+        let mut reset = false;
+        let rate = |a: Option<u64>, b: Option<u64>, dt: f64, reset: &mut bool| match (a, b) {
+            (Some(a), Some(b)) if b < a => {
+                *reset = true;
+                None
+            }
+            (Some(a), Some(b)) if dt > 0.0 => Some((b - a) as f64 / dt * 8.0 / 1e6),
+            _ => None,
+        };
+        let (du, dd) = match prev {
+            Some((pt, pu, pd)) => {
+                let dt = (t - pt) as f64 / 1000.0;
+                (rate(pu, up, dt, &mut reset), rate(pd, down, dt, &mut reset))
+            }
+            None => (None, None),
+        };
+        p["up_mbps"] = json!(du);
+        p["down_mbps"] = json!(dd);
+        p["reset"] = json!(reset);
+        // A failed read keeps the previous counters, so the next pair spans
+        // the gap honestly instead of starting over.
+        if up.is_some() || down.is_some() {
+            prev = Some((t, up, down));
+        }
+    }
+}
+
+/// Reduce to at most `n` points by time buckets. Gauges come from the last
+/// point of each bucket; rates keep the bucket's peak; a reset or a failed
+/// read anywhere in the bucket stays visible.
+pub(crate) fn thin_series(v: &[serde_json::Value], n: usize) -> Vec<serde_json::Value> {
+    if v.len() <= n || n == 0 {
         return v.to_vec();
     }
     let step = v.len() as f64 / n as f64;
-    let mut out: Vec<T> = (0..n)
-        .map(|i| v[(i as f64 * step) as usize].clone())
-        .collect();
-    if let Some(l) = v.last() {
-        *out.last_mut().expect("n > 0") = l.clone();
-    }
-    out
+    (0..n)
+        .map(|i| {
+            let a = (i as f64 * step) as usize;
+            let b = if i + 1 == n {
+                v.len()
+            } else {
+                (((i + 1) as f64 * step) as usize).max(a + 1)
+            };
+            let bucket = &v[a..b];
+            let mut out = bucket[bucket.len() - 1].clone();
+            for k in ["up_mbps", "down_mbps"] {
+                let peak = bucket
+                    .iter()
+                    .filter_map(|p| p[k].as_f64())
+                    .fold(None, |m: Option<f64>, x| Some(m.map_or(x, |m| m.max(x))));
+                out[k] = json!(peak);
+            }
+            out["reset"] = json!(bucket.iter().any(|p| p["reset"] == json!(true)));
+            if bucket.iter().any(|p| p["ok"] == json!(false)) {
+                out["gap"] = json!(true);
+            }
+            out
+        })
+        .collect()
 }
 
 /// Panel detail: series from stored reads and per-node history.
@@ -505,7 +560,7 @@ pub async fn history(
     let Some(Ok((Some(p), pts, day))) = r else {
         return err(StatusCode::NOT_FOUND, "not_found");
     };
-    let series: Vec<serde_json::Value> = pts
+    let mut series: Vec<serde_json::Value> = pts
         .iter()
         .map(|h| {
             let s = h.snapshot.as_ref();
@@ -536,11 +591,12 @@ pub async fn history(
         .rev()
         .find(|h| h.ok)
         .and_then(|h| h.snapshot.clone());
+    add_rates(&mut series);
     Json(json!({
         "panel": p,
         "kind_label": p.kind.label(),
         "range": range_s,
-        "series": thin(&series, 360),
+        "series": thin_series(&series, 360),
         "reads": pts.len(),
         "availability_24h": avail_24h,
         "latest": latest,
@@ -697,4 +753,61 @@ pub async fn node_history(
         },
     }))
     .into_response()
+}
+
+#[cfg(test)]
+mod series_tests {
+    use super::*;
+
+    #[test]
+    fn rates_are_computed_before_thinning_and_keep_resets_gaps_and_peaks() {
+        // 1000 reads, 60 s apart, 1 MB/min download; one hidden counter reset
+        // at 500, one failed read at 700 and one 50x burst at 801.
+        let mut down: u64 = 0;
+        let mut v: Vec<serde_json::Value> = (0..1000)
+            .map(|i| {
+                let ok = i != 700;
+                if i == 500 {
+                    down = 10;
+                } else if i == 801 {
+                    down += 50_000_000;
+                } else {
+                    down += 1_000_000;
+                }
+                json!({ "t": i64::from(i) * 60_000, "ok": ok, "up": ok.then_some(0u64),
+                        "down": ok.then_some(down) })
+            })
+            .collect();
+        add_rates(&mut v);
+        let steady = 1_000_000.0 * 8.0 / 1e6 / 60.0;
+        assert!((v[10]["down_mbps"].as_f64().unwrap() - steady).abs() < 1e-9);
+        assert_eq!(v[500]["reset"], json!(true));
+        assert!(
+            v[500]["down_mbps"].is_null(),
+            "no negative or fake rate at a reset"
+        );
+        assert!(v[700]["down_mbps"].is_null());
+        // After the failed read the next pair spans both minutes honestly.
+        let after_gap = v[701]["down_mbps"].as_f64().unwrap();
+        assert!((after_gap - steady).abs() < 1e-9, "{after_gap}");
+        let t = thin_series(&v, 360);
+        assert_eq!(t.len(), 360);
+        assert_eq!(t.last().unwrap()["t"], v[999]["t"]);
+        assert_eq!(t.iter().filter(|p| p["reset"] == json!(true)).count(), 1);
+        assert_eq!(t.iter().filter(|p| p["gap"] == json!(true)).count(), 1);
+        let peak = t
+            .iter()
+            .filter_map(|p| p["down_mbps"].as_f64())
+            .fold(0.0, f64::max);
+        assert!(
+            (peak - 50.0 * steady).abs() < 1e-9,
+            "the burst survives thinning: {peak}"
+        );
+        // No thinned rate is ever negative.
+        assert!(
+            t.iter()
+                .filter_map(|p| p["down_mbps"].as_f64())
+                .all(|r| r >= 0.0)
+        );
+    }
 }

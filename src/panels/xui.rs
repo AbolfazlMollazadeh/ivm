@@ -263,8 +263,14 @@ pub async fn collect_routes(c: &mut Client, routes: &Routes) -> Result<Snapshot,
     // unavailable field, not a failure.
     let r = c.send("POST", routes.onlines, Body::Json("{}")).await?;
     match r.status.as_u16() {
-        200 => {
-            let env: Envelope<Vec<String>> = json(&r.body, "online list")?;
+        200 => 'arm: {
+            let Some(env) = super::opt_json::<Envelope<Vec<String>>>(
+                &r.body,
+                "online list",
+                &mut snap.unavailable,
+            ) else {
+                break 'arm;
+            };
             if env.success {
                 let n = env.obj.unwrap_or_default().len() as u64;
                 snap.users.online = Some(n);
@@ -281,17 +287,21 @@ pub async fn collect_routes(c: &mut Client, routes: &Routes) -> Result<Snapshot,
         404 | 405 => snap
             .unavailable
             .push("online: not exposed by this release".into()),
-        s => {
-            return Err(PanelError::Transport(format!(
-                "online list answered HTTP {s}"
-            )));
-        }
+        s => snap
+            .unavailable
+            .push(format!("online: partial, the panel answered HTTP {s}")),
     }
 
     let r = c.send("GET", routes.status, Body::Empty).await?;
     match r.status.as_u16() {
-        200 => {
-            let env: Envelope<Status> = json(&r.body, "server status")?;
+        200 => 'arm: {
+            let Some(env) = super::opt_json::<Envelope<Status>>(
+                &r.body,
+                "server status",
+                &mut snap.unavailable,
+            ) else {
+                break 'arm;
+            };
             if let Some(st) = env.obj.filter(|_| env.success) {
                 let mem_pct = st.mem.as_ref().and_then(|m| match (m.current, m.total) {
                     (Some(c), Some(t)) if t > 0.0 => Some(c / t * 100.0),
@@ -320,11 +330,9 @@ pub async fn collect_routes(c: &mut Client, routes: &Routes) -> Result<Snapshot,
         404 | 405 => snap
             .unavailable
             .push("host status: not exposed by this release".into()),
-        s => {
-            return Err(PanelError::Transport(format!(
-                "server status answered HTTP {s}"
-            )));
-        }
+        s => snap
+            .unavailable
+            .push(format!("host status: partial, the panel answered HTTP {s}")),
     }
     if snap.version.is_none() {
         snap.unavailable
@@ -385,8 +393,14 @@ pub async fn collect_legacy(c: &mut Client) -> Result<Snapshot, PanelError> {
     );
     let r = c.send("POST", "server/status", Body::Empty).await?;
     match r.status.as_u16() {
-        200 => {
-            let env: Envelope<Status> = json(&r.body, "server status")?;
+        200 => 'arm: {
+            let Some(env) = super::opt_json::<Envelope<Status>>(
+                &r.body,
+                "server status",
+                &mut snap.unavailable,
+            ) else {
+                break 'arm;
+            };
             if let Some(st) = env.obj.filter(|_| env.success) {
                 let mem_pct = st.mem.as_ref().and_then(|m| match (m.current, m.total) {
                     (Some(c), Some(t)) if t > 0.0 => Some(c / t * 100.0),
@@ -404,14 +418,13 @@ pub async fn collect_legacy(c: &mut Client) -> Result<Snapshot, PanelError> {
                 }
             }
         }
+        401 => return Err(PanelError::SessionExpired),
         404 | 405 => snap
             .unavailable
             .push("host status: not exposed by this release".into()),
-        s => {
-            return Err(PanelError::Transport(format!(
-                "server status answered HTTP {s}"
-            )));
-        }
+        s => snap
+            .unavailable
+            .push(format!("host status: partial, the panel answered HTTP {s}")),
     }
     snap.unavailable
         .push("panel version: X-UI 0.3.x does not report it".into());

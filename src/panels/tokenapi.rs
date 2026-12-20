@@ -114,10 +114,22 @@ struct RwOnline {
     online_now: u64,
 }
 
+/// Remnawave node fields read for monitoring and location; nothing else.
 #[derive(Deserialize)]
 struct RwNode {
+    uuid: Option<String>,
+    name: Option<String>,
+    address: Option<String>,
     #[serde(rename = "isConnected")]
     is_connected: bool,
+    #[serde(rename = "isConnecting", default)]
+    is_connecting: bool,
+    #[serde(rename = "isDisabled", default)]
+    is_disabled: bool,
+    #[serde(rename = "countryCode")]
+    country_code: Option<String>,
+    #[serde(rename = "xrayVersion")]
+    xray_version: Option<String>,
 }
 
 pub async fn collect_remnawave(c: &mut Client) -> Result<Snapshot, PanelError> {
@@ -150,11 +162,52 @@ pub async fn collect_remnawave(c: &mut Client) -> Result<Snapshot, PanelError> {
     });
     let r = c.send("GET", "api/nodes", Body::Empty).await?;
     match r.status.as_u16() {
-        200 => {
-            let n: RwEnvelope<Vec<RwNode>> = json(&r.body, "nodes")?;
+        200 => 'arm: {
+            let Some(n) =
+                super::opt_json::<RwEnvelope<Vec<RwNode>>>(&r.body, "nodes", &mut snap.unavailable)
+            else {
+                break 'arm;
+            };
+            let total = n.response.len() as u64;
+            snap.node_list = n
+                .response
+                .into_iter()
+                .filter_map(|n| {
+                    let id = n.uuid.clone().filter(|u| !u.is_empty()).or_else(|| {
+                        super::stable_node_id(None, n.name.as_deref(), n.address.as_deref())
+                    })?;
+                    // Paused nodes are not offline; a node the panel cannot
+                    // reach yet is connecting.
+                    let state = if n.is_disabled {
+                        "disabled"
+                    } else if n.is_connected {
+                        "online"
+                    } else if n.is_connecting {
+                        "connecting"
+                    } else {
+                        "offline"
+                    };
+                    Some(super::NodeInfo {
+                        name: n.name.clone().unwrap_or_else(|| id.clone()),
+                        id,
+                        state: state.into(),
+                        address: n.address.filter(|a| !a.trim().is_empty()),
+                        core_version: n.xray_version.filter(|v| !v.is_empty()),
+                        country: n
+                            .country_code
+                            .filter(|c| {
+                                c.len() == 2
+                                    && c.chars().all(|c| c.is_ascii_alphabetic())
+                                    && c != "XX"
+                            })
+                            .map(|c| c.to_ascii_uppercase()),
+                        ..super::NodeInfo::default()
+                    })
+                })
+                .collect();
             snap.nodes = Some(Nodes {
-                total: n.response.len() as u64,
-                connected: n.response.iter().filter(|n| n.is_connected).count() as u64,
+                total,
+                connected: super::online_count(&snap.node_list),
             });
         }
         401 => return Err(PanelError::BadCredentials),
@@ -164,7 +217,9 @@ pub async fn collect_remnawave(c: &mut Client) -> Result<Snapshot, PanelError> {
         404 | 405 => snap
             .unavailable
             .push("nodes: not exposed by this release".into()),
-        s => return Err(PanelError::Transport(format!("nodes answered HTTP {s}"))),
+        s => snap
+            .unavailable
+            .push(format!("nodes: partial, the panel answered HTTP {s}")),
     }
     for f in [
         "on_hold: Remnawave has no on-hold status",
@@ -310,8 +365,18 @@ pub async fn collect_sui(c: &mut Client) -> Result<Snapshot, PanelError> {
     if !m.success {
         return Err(PanelError::BadCredentials);
     }
-    snap.users.online = Some(m.obj.and_then(|o| o.user).map_or(0, |u| u.len() as u64));
-    snap.online_window = Some("users with traffic in the last 10-second stats cycle (S-UI)".into());
+    // S-UI (Go) serialises an empty online list as `"user": null`, so a null
+    // list inside the object is zero; a missing object is unknown, not zero.
+    match m.obj {
+        Some(o) => {
+            snap.users.online = Some(o.user.map_or(0, |u| u.len() as u64));
+            snap.online_window =
+                Some("users with traffic in the last 10-second stats cycle (S-UI)".into());
+        }
+        None => snap
+            .unavailable
+            .push("online: partial, the online list had no data object".into()),
+    }
     snap.unavailable.push(
         "user totals and status counts: only exposed with client credentials, which IVM does not request"
             .into(),

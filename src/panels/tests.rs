@@ -268,7 +268,7 @@ impl Fake {
             ),
             (Pasarguard, "GET", "api/nodes/simple") => s(
                 200,
-                r#"{"nodes":[{"id":1,"name":"x","status":"connected","core_config_id":1},{"id":2,"name":"y","status":"error","core_config_id":null}],"total":2}"#,
+                r#"{"nodes":[{"id":1,"name":"x","status":"connected","address":"198.51.100.7","core_config_id":1},{"id":2,"name":"y","status":"error","core_config_id":null}],"total":2}"#,
             ),
             (Pasarguard, "GET", "api/nodes/realtime_stats") => s(
                 200,
@@ -300,7 +300,7 @@ impl Fake {
             ),
             (Remnawave, "GET", "api/nodes") => s(
                 200,
-                r#"{"response":[{"uuid":"u1","name":"a","address":"10.0.0.1","isConnected":true,"isDisabled":false},{"uuid":"u2","name":"b","address":"10.0.0.2","isConnected":false,"isDisabled":true}]}"#,
+                r#"{"response":[{"uuid":"u1","name":"a","address":"10.0.0.1","isConnected":true,"isDisabled":false,"countryCode":"de"},{"uuid":"u2","name":"b","address":"10.0.0.2","isConnected":false,"isDisabled":true}]}"#,
             ),
             (Hiddify, _, _) if header("hiddify-api-key").as_deref() != Some("hd-key") => {
                 s(401, r#"{"message":"Unauthorized"}"#)
@@ -1701,4 +1701,152 @@ async fn a_reading_that_cannot_be_saved_is_reported_and_not_scheduled_as_success
         assert!(t0.elapsed() < Duration::from_secs(10), "error not cleared");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+#[tokio::test]
+async fn node_states_ids_and_addresses_come_from_the_panel_only() {
+    // Remnawave: a paused node is "disabled", never offline; country is the
+    // panel's own per-node field.
+    let p = start(Flavor::Remnawave, "/").await;
+    let o = read(
+        PanelKind::Remnawave,
+        &Origin::parse(&p.url).unwrap(),
+        Some(&p.ca_pem),
+        &Credentials::Token(SecretString::new("rw-token")),
+        &mut Session::default(),
+        None,
+        &lo(),
+    )
+    .await;
+    {
+        let s = o.result.as_ref().expect("remnawave read");
+        let states: Vec<_> = s
+            .node_list
+            .iter()
+            .map(|n| (n.id.as_str(), n.state.as_str()))
+            .collect();
+        assert_eq!(states, [("u1", "online"), ("u2", "disabled")]);
+        assert_eq!(s.nodes.as_ref().unwrap().connected, 1);
+        assert_eq!(s.node_list[0].country.as_deref(), Some("DE"));
+        assert_eq!(s.node_list[0].address.as_deref(), Some("10.0.0.1"));
+    }
+
+    // Two PasarGuard panels: same upstream node ids, separate histories, and
+    // the node address is the node's, never the panel's.
+    let (_dir, db, key) = test_db();
+    let mut ids = vec![];
+    for name in ["pg-a", "pg-b"] {
+        let f = start(Flavor::Pasarguard, "/").await;
+        let np = NewPanel {
+            kind: PanelKind::Pasarguard,
+            name: name.into(),
+            url: f.url.clone(),
+            ca_pem: Some(f.ca_pem.clone()),
+            interval_s: 60,
+            creds: pw(),
+            spec: None,
+        };
+        let origin = np.validate().unwrap();
+        let o = read(
+            PanelKind::Pasarguard,
+            &origin,
+            Some(&f.ca_pem),
+            &pw(),
+            &mut Session::default(),
+            None,
+            &lo(),
+        )
+        .await;
+        let s = o.result.as_ref().expect("pasarguard read");
+        assert_eq!(s.node_list[0].address.as_deref(), Some("198.51.100.7"));
+        assert_eq!(s.node_list[1].address, None, "no substitute address");
+        assert_eq!(s.nodes.as_ref().unwrap().connected, 1);
+        let id =
+            add_with_first(&mut lock(&db), &key, &np, &origin, None, &o, UnixMillis(10)).unwrap();
+        ids.push(id);
+    }
+    let c = lock(&db);
+    for id in &ids {
+        let n: i64 = c
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM node_samples WHERE panel_id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 2, "each panel keeps its own node history");
+    }
+    assert_ne!(ids[0], ids[1]);
+}
+
+#[test]
+fn node_ids_without_numbers_survive_reordering() {
+    assert_eq!(
+        stable_node_id(Some(7), Some("de"), None).as_deref(),
+        Some("7")
+    );
+    assert_eq!(
+        stable_node_id(None, Some(" de "), Some("x")).as_deref(),
+        Some("name:de")
+    );
+    assert_eq!(
+        stable_node_id(None, None, Some("198.51.100.9")).as_deref(),
+        Some("addr:198.51.100.9")
+    );
+    assert_eq!(stable_node_id(None, Some(""), Some(" ")), None);
+    let n = |id: &str, st: &str| NodeInfo {
+        id: id.into(),
+        state: st.into(),
+        ..NodeInfo::default()
+    };
+    assert_eq!(
+        online_count(&[
+            n("a", "online"),
+            n("b", "disabled"),
+            n("c", "unknown"),
+            n("d", "offline")
+        ]),
+        1
+    );
+}
+
+#[tokio::test]
+async fn generic_mapping_with_no_usable_metric_is_rejected() {
+    let p = start(Flavor::Generic, "/x/").await;
+    let origin = Origin::parse(&p.url).unwrap();
+    // Only a field the panel answers with null, plus a version string.
+    let spec = generic::Spec::parse(
+        r#"{"auth": {"kind": "header", "name": "X-Api-Key"}, "reads": ["api/v2/stats"],
+            "fields": {"expired": {"read": 0, "pointer": "/data/users/expired"},
+                       "version": {"read": 0, "pointer": "/version"}}}"#,
+    )
+    .unwrap();
+    let o = read(
+        PanelKind::Generic,
+        &origin,
+        Some(&p.ca_pem),
+        &Credentials::Token(SecretString::new("gen-key")),
+        &mut Session::default(),
+        Some(&spec),
+        &lo(),
+    )
+    .await;
+    assert!(
+        matches!(o.result, Err(PanelError::SchemaDrift(ref m)) if m.contains("no usable metric")),
+        "{:?}",
+        o.result
+    );
+    // A wrong key is still an auth failure, never masked as a mapping issue.
+    let o = read(
+        PanelKind::Generic,
+        &origin,
+        Some(&p.ca_pem),
+        &Credentials::Token(SecretString::new("wrong")),
+        &mut Session::default(),
+        Some(&spec),
+        &lo(),
+    )
+    .await;
+    assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
 }

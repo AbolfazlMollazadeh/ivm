@@ -247,5 +247,21 @@ pub async fn collect(c: &mut Client, spec: &Spec) -> Result<Snapshot, PanelError
     }
     snap.version = text.get("version").cloned().flatten();
     snap.core_version = text.get("core_version").cloned().flatten();
+    // A mapping that resolves no metric at all proves nothing about the panel:
+    // reject it instead of reporting an empty but "connected" panel.
+    let u = &snap.users;
+    let any = [
+        u.total, u.active, u.disabled, u.expired, u.limited, u.on_hold, u.online,
+    ]
+    .iter()
+    .any(Option::is_some)
+        || snap.traffic.is_some()
+        || snap.nodes.is_some();
+    if !any {
+        return Err(PanelError::SchemaDrift(
+            "the mapping returned no usable metric; check each pointer against the API response"
+                .into(),
+        ));
+    }
     Ok(snap)
 }
