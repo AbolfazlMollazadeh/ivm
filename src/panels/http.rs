@@ -229,6 +229,13 @@ impl Client {
         }
     }
 
+    /// Whether `method path` is on this client's allowlist.
+    pub fn allows(&self, method: &str, path: &str) -> bool {
+        self.allow
+            .iter()
+            .any(|a| a.method == method && a.path == path)
+    }
+
     pub fn origin(&self) -> &Origin {
         &self.origin
     }

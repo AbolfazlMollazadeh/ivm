@@ -195,6 +195,33 @@ impl Fake {
     ) -> Option<(u16, String, String)> {
         use Flavor::*;
         let flavor = self.flavor;
+        // 3X-UI v3 (main): CSRF-protected sign-in, online list under clients/.
+        if flavor == Xui3 {
+            let rel = path.strip_prefix(self.base)?;
+            let ok = |b: &str| Some((200, String::new(), b.to_string()));
+            let authed = header("cookie").as_deref() == Some(&format!("3x-ui={}", self.token()))
+                || header("authorization").as_deref() == Some("Bearer api-token-v3");
+            return match (method, rel) {
+                ("GET", "csrf-token") => Some((
+                    200,
+                    "Set-Cookie: 3x-ui=pre; Path=/; HttpOnly\r\n".into(),
+                    r#"{"success":true,"msg":"","obj":"csrf-token-0123456789abcdef"}"#.into(),
+                )),
+                ("POST", "login")
+                    if header("x-csrf-token").as_deref() != Some("csrf-token-0123456789abcdef")
+                        || header("cookie").as_deref() != Some("3x-ui=pre") =>
+                {
+                    Some((403, String::new(), String::new()))
+                }
+                ("POST", "panel/api/inbounds/onlines") => {
+                    Some((404, String::new(), "404 page not found".into()))
+                }
+                ("POST", "panel/api/clients/onlines") if authed => {
+                    ok(r#"{"success":true,"msg":"","obj":["active1"]}"#)
+                }
+                _ => None,
+            };
+        }
         if !matches!(
             flavor,
             XuiLegacy | Rebecca | Pasarguard | Marzneshin | Remnawave | Hiddify | SUi | HUi
@@ -513,6 +540,7 @@ async fn xui_2x_password_flow_reads_distinct_counts() {
     assert_eq!(
         ops(&o),
         [
+            "GET csrf-token 404",
             "POST login 200",
             "GET panel/api/inbounds/list 200",
             "POST panel/api/inbounds/onlines 200",
@@ -527,7 +555,7 @@ async fn xui_2x_password_flow_reads_distinct_counts() {
     );
     assert!(
         seen.iter()
-            .skip(1)
+            .filter(|(m, path, _)| !(m == "POST" && path.ends_with("/login")))
             .all(|(_, _, body)| !body.contains("s3cret") && !body.contains("pass"))
     );
 
@@ -578,9 +606,10 @@ async fn xui_session_expiry_logs_in_once_and_never_loops() {
     .await;
     assert!(o.result.is_ok());
     assert_eq!(
-        &ops(&o)[..3],
+        &ops(&o)[..4],
         [
             "GET panel/api/inbounds/list 404",
+            "GET csrf-token 404",
             "POST login 200",
             "GET panel/api/inbounds/list 200"
         ]
@@ -601,8 +630,55 @@ async fn xui_session_expiry_logs_in_once_and_never_loops() {
     assert_eq!(o.result.as_ref().unwrap_err(), &PanelError::BadCredentials);
     assert_eq!(
         ops(&o),
-        ["GET panel/api/inbounds/list 404", "POST login 200"]
+        [
+            "GET panel/api/inbounds/list 404",
+            "GET csrf-token 404",
+            "POST login 200"
+        ]
     );
+}
+
+#[tokio::test]
+async fn xui_v3_password_sign_in_sends_the_csrf_token() {
+    let p = start(Flavor::Xui3, "/").await;
+    let origin = Origin::parse(&p.url).unwrap();
+    let mut s = Session::default();
+    let o = read(
+        PanelKind::ThreeXui,
+        &origin,
+        Some(&p.ca_pem),
+        &pw(),
+        &mut s,
+        None,
+        &lo(),
+    )
+    .await;
+    let snap = o.result.as_ref().expect("v3 password read");
+    assert_eq!(snap.users.online, Some(1));
+    let seq = ops(&o);
+    assert!(
+        seq[0].contains("csrf-token") && seq[1].contains("login"),
+        "{seq:?}"
+    );
+    // The pre-login token is never kept in the session.
+    assert!(
+        s.cookie
+            .as_ref()
+            .is_some_and(|c| !c.expose().contains("csrf"))
+    );
+    // Older 2.x panels (no csrf-token route) still sign in.
+    let p2 = start(Flavor::Xui2, "/").await;
+    let o = read(
+        PanelKind::ThreeXui,
+        &Origin::parse(&p2.url).unwrap(),
+        Some(&p2.ca_pem),
+        &pw(),
+        &mut Session::default(),
+        None,
+        &lo(),
+    )
+    .await;
+    assert!(o.result.is_ok());
 }
 
 #[tokio::test]
@@ -623,8 +699,9 @@ async fn xui_v3_token_flow_marks_missing_fields_unavailable() {
     .await;
     let snap = o.result.as_ref().expect("read");
     assert_eq!(snap.version.as_deref(), Some("3.1.0"));
-    assert_eq!(snap.users.online, None);
-    assert!(snap.unavailable.iter().any(|u| u.starts_with("online")));
+    // v3 moved the online list to clients/onlines.
+    assert_eq!(snap.users.online, Some(1));
+    assert!(ops(&o).iter().any(|x| x.contains("clients/onlines")));
     assert_eq!(snap.remote_host.as_ref().unwrap().mem_pct, None);
     assert!(!ops(&o).iter().any(|x| x.contains("login")));
     // A rejected token is bad credentials, not an endless refresh.
@@ -662,7 +739,7 @@ async fn failures_are_classified() {
     )
     .await;
     assert_eq!(o.result.clone().unwrap_err(), PanelError::BadCredentials);
-    assert_eq!(ops(&o), ["POST login 200"]);
+    assert_eq!(ops(&o), ["GET csrf-token 404", "POST login 200"]);
     // Wrong base path.
     let other = p.url.replace("/real/", "/");
     let o = read(
@@ -704,7 +781,9 @@ async fn failures_are_classified() {
     )
     .await;
     assert_eq!(o.result.unwrap_err(), PanelError::Redirect);
-    assert_eq!(lock(&r.fake.seen).len(), 1);
+    // The public csrf-token probe and the sign-in, both to the configured
+    // origin; neither redirect is followed.
+    assert_eq!(lock(&r.fake.seen).len(), 2);
     // Wrong panel type: a Marzban adapter against 3X-UI.
     let o = read(
         PanelKind::Marzban,
@@ -967,7 +1046,8 @@ async fn one_hanging_panel_does_not_delay_another() {
     runner.clone().dispatch().await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(lock(&hang.fake.seen).len(), 1);
-    assert_eq!(lock(&good.fake.seen).len(), 4);
+    // csrf-token probe, login, list, onlines, status.
+    assert_eq!(lock(&good.fake.seen).len(), 5);
 }
 
 #[test]

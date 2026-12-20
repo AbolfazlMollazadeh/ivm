@@ -57,6 +57,10 @@ async function signedIn(viewport) {
   check('no separate bot card in the header', (await p.locator('#bar [data-act="bot"]').count()) === 0);
   await p.screenshot({ path: `${outDir}/dashboard-bot-1440.png` });
   // Sign out from the header menu.
+  {
+    const g = await p.evaluate(() => { const t = Date.now() - 6e5, ts = [0, 1, 2, 3, 4, 5].map((i) => t + i * 6e4); const d = document.createElement('div'); d.innerHTML = window.UI.plot('gaptest', [[1, 2, null, null, 5, 6]], ts, 'Mbps', {}); document.body.append(d); window.UI.hydrate(d); const b = d.querySelectorAll('.gapband'); const r = { n: b.length, left: b[0]?.style.left, bg: b[0] ? getComputedStyle(b[0]).backgroundImage : '' }; d.remove(); return r; });
+    check('missing samples draw one striped gap band, never a zero line', g.n === 1 && /%$/.test(g.left) && /repeating-linear-gradient/.test(g.bg), JSON.stringify(g));
+  }
   check('header navigation lists every page in order', (await p.locator('#side nav [data-act]').evaluateAll((a) => a.map((x) => x.dataset.act).join(','))) === 'home,server,agents,network,panels,subs,alerts,bot,settings');
   await p.click('#side [data-act="logout"]');
   await p.waitForURL(base + '/login', { timeout: 8000 });

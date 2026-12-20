@@ -260,7 +260,7 @@ pub const CATALOG: [CatalogEntry; 14] = [
         id: "T02",
         name: "3X-UI",
         kind: Some(PanelKind::ThreeXui),
-        evidence: "Adapter from documented contracts: 2.x session login + /panel/api/inbounds/list, onlines; v3 scoped Bearer token + /panel/api/server/status (docs.sanaei.dev). Fixture and controlled integration tests. No authorized live read.",
+        evidence: "Adapter from documented contracts: 2.x session login + /panel/api/inbounds/list, onlines; v3 scoped Bearer token + /panel/api/server/status (docs.sanaei.dev). Route check against main (internal/web/controller, 2026-12-20): v3 sign-in needs the public csrf-token first (sent as X-CSRF-Token) and the online list moved to POST panel/api/clients/onlines; both handled, older releases unchanged. Fixture and controlled integration tests. No authorized live read.",
         next_action: "Authorized read-only account on an owner panel for a live read per release line.",
     },
     CatalogEntry {
