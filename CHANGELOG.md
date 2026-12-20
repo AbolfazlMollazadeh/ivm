@@ -5,6 +5,40 @@ All notable changes to IVM (Intelligent VPN Monitor). Versions follow
 
 ## [Unreleased]
 
+### Added (v1.0 product polish)
+- Shared motion system: directional page transitions, card → detail
+  shared-element morph (reversed on Back), press feedback, bottom sheets on
+  phones, safe-area padding; everything respects reduced motion and pauses
+  in hidden tabs.
+- Connection animations driven by real results: panel Test & Connect
+  (connecting, authenticating, reading statistics, discovering nodes),
+  Telegram pairing ("Test message delivered" only after Telegram returns a
+  message id), subscription import with real counts per protocol, and
+  network monitors with an immediate first check (`POST
+  /api/v1/targets/{id}/first`, once per monitor).
+- Main traffic chart with 6H/12H/24H/7D/30D ranges from stored history
+  (`GET /api/v1/traffic`), gaps kept as gaps, incident markers, crosshair
+  and touch inspection with exact times.
+- Overview: compact server strip replaces the globe and hero; "View all N
+  incidents" expands the list; recovered incidents move to recent history.
+- INMAPP sponsor banner (local logo, no trackers or external scripts,
+  pauses offscreen and in hidden tabs, accessible pause control). Settings
+  › Advanced › Sponsorship: on for fresh installs, an earlier saved
+  opt-out is respected, an operator's own sponsor card replaces it.
+- Live updates patch the page in place (forms, open details and inspected
+  charts are kept); reconnecting/offline/stale states are shown.
+
+### Fixed
+- Overview could report "All systems healthy" while configuration results
+  were waiting, inconclusive, unsupported, unknown or stale, while open
+  incidents existed, or when one of its API calls failed. Regression
+  suite: `tests/browser/overview.mjs`.
+- Re-importing configurations already monitored by another feed reported
+  "0 configurations imported" as success; it now says they are already
+  monitored.
+- Installer CI job: shellcheck findings in `install.sh`, packaging and the
+  installer test.
+
 ## [1.0.0-rc.3] - not yet released
 
 ### Added
@@ -25,8 +59,7 @@ All notable changes to IVM (Intelligent VPN Monitor). Versions follow
 - Login intro animation (once, non-blocking, reduced-motion aware).
 
 ### Changed
-- Settings are grouped rows; sponsorship moved to Advanced (off by default,
-  shown nowhere else). CPU/RAM appear only on Server; raw values behind
+- Settings are grouped rows; sponsorship moved to Advanced. CPU/RAM appear only on Server; raw values behind
   Details. Times follow the chosen time zone.
 - Migrations run with foreign keys off and a foreign-key check per step.
 

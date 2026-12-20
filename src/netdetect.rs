@@ -246,12 +246,7 @@ mod tests {
 
     #[test]
     fn public_classification() {
-        for p in [
-            "203.0.114.10",
-            "178.105.50.225",
-            "8.8.8.8",
-            "2a01:4f8:1c1c:e9c9::1",
-        ] {
+        for p in ["203.0.114.10", "203.0.114.25", "8.8.8.8", "2a0c:ffff:25::1"] {
             assert!(is_public(ip(p)), "{p}");
         }
         for n in [
@@ -279,8 +274,8 @@ mod tests {
     #[test]
     fn interfaces_skip_virtual_and_private() {
         let text = "\
-2: eth0    inet 178.105.50.225/32 metric 100 scope global dynamic eth0\\       valid_lft 85000sec
-2: eth0    inet6 2a01:4f8:1c1c:e9c9::1/64 scope global \\       valid_lft forever
+2: eth0    inet 203.0.114.25/32 metric 100 scope global dynamic eth0\\       valid_lft 85000sec
+2: eth0    inet6 2a0c:ffff:25::1/64 scope global \\       valid_lft forever
 3: docker0    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0\\       valid_lft forever
 4: wg0    inet 5.6.7.8/24 scope global wg0\\       valid_lft forever
 5: ens4    inet 10.0.0.4/24 scope global ens4\\       valid_lft forever
@@ -289,13 +284,13 @@ mod tests {
         assert_eq!(pairs.len(), 6);
         assert_eq!(
             public_interface_addrs(&pairs),
-            vec![ip("178.105.50.225"), ip("2a01:4f8:1c1c:e9c9::1")]
+            vec![ip("203.0.114.25"), ip("2a0c:ffff:25::1")]
         );
     }
 
     #[test]
     fn ipv6_urls_use_brackets() {
         assert_eq!(url_host(ip("2a01:4f8::1")), "[2a01:4f8::1]");
-        assert_eq!(url_host(ip("178.105.50.225")), "178.105.50.225");
+        assert_eq!(url_host(ip("203.0.114.25")), "203.0.114.25");
     }
 }

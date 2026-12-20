@@ -1,40 +1,33 @@
 # Continuation checkpoint
 
-Last updated 2026-12-19 (public launch preparation, 1.0.0-rc.1).
+Last updated 2026-12-20 (v1.0 product polish, version 1.0.0-rc.3 in Cargo.toml).
 
 ## Repository state
-* `main` = 61eefb3. Branch `phase-8/completion` → PR #12 (open, mergeable,
-  not merged) holds everything since main.
-* Repository is still private; no tag, no release exists.
-* GitHub Actions: billing-blocked; jobs were not re-triggered. New jobs
-  (`bootstrap-installer`, `wireguard-kernel`) are ready for when Actions runs.
+* Work branch `claude/confident-faraday-k42pzj` (not merged; no PR opened for this round).
+* Published pre-releases: v1.0.0-rc.1, v1.0.0-rc.2 (owner-signed; rc.2 signature verified
+  against the pinned key, fingerprint `324064…abc8da`).
+* Branch `release-staging/v1.0.0-rc.2` could not be deleted from here (owner action).
+* GitHub Actions runs again on `main`: all jobs green except the one-line installer
+  job, which failed on shellcheck findings only — fixed on this branch.
 
 ## Done in this round
-Root one-line installer (`install.sh`) with pinned-key verification and
-update/reinstall/repair/rollback/uninstall/offline; bundled `shoes`
-engine (release-critical fix); glibc 2.31 builds via cargo-zigbuild;
-auto switch-back on failed start; `sudo ivm` status header and submenus;
-`ivm setup`; terminal Telegram setup; complete English and Persian
-READMEs; banners and real screenshots; community files; launch audit;
-owner key, pin and offline signing scripts; installer acceptance tests.
+Motion system (`fx.js`), connection animations for panels/Telegram/subscriptions/
+monitors, traffic history chart 6H–30D, Overview server strip and incident list,
+INMAPP banner and sponsorship setting, live in-place updates, Overview false-healthy
+fixes, performance test with 300 cards, recordings and screenshots
+(`docs/evidence/v1.0-polish/`), release-gate reconciliation (RELEASE.md).
 
 ## Latest results
-Rust 182 (185 with test-hooks) passed; clippy/cargo-deny clean; browser
-107/107 (before the menu work, web unchanged since); installer 30/30
-(twice, including owner-signed artifacts).
+cargo fmt/clippy -D warnings clean; cargo test 215 passed (1 ignored: needs network
+namespaces); browser suites + perf (see ACCEPTANCE.md); upgrade rc.1 → current and
+rc.2 → current 7/7 each; width/theme sweep 144 renders without overflow or errors.
 
 ## Waiting on the owner
-1. Release key: run `packaging/release-key.sh` offline, share the PUBLIC key.
-2. Approval of the launch sequence (see the last report).
-3. Decision on the commit e-mail visible in history (docs/PUBLIC-LAUNCH-AUDIT.md).
+1. Review/merge of the branch; re-run CI on `main` to confirm the installer job.
+2. Live verification or an explicit deferral decision for: real panels, real feeds,
+   a real Telegram bot, public ACME, Safari/WebKit and real phones (gate 11).
+3. Tag, sign and publish the next release (owner only).
+4. Delete `release-staging/v1.0.0-rc.2`.
 
 ## Still blocked here
-arm64 build (no aarch64 std / registry), install tests on real Ubuntu
-22.04 / Debian 12 hosts with systemd, live panels/Telegram/Let's Encrypt.
-
-## Next commands after the public key arrives
-```sh
-packaging/pin-release-key.sh /path/ivm-release.pub && git commit -am "Pin the IVM release key" && git push
-PATH=/tmp/tools/bin:$PATH IVM_TOOLS=/tmp/tools/bin packaging/build-release.sh --target amd64 --out dist/unsigned
-gh release create v1.0.0-rc.1 --draft --prerelease --target main --title "IVM v1.0.0-rc.1" --notes-file docs/RELEASE-NOTES-v1.0.0.md dist/unsigned/*.tar.gz dist/unsigned/SBOM*.json dist/unsigned/THIRD-PARTY-LICENSES*.html
-```
+No WebKit, no systemd host, no access to api.telegram.org or real panels.

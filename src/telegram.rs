@@ -101,6 +101,14 @@ fn api_base() -> String {
     if let Some(u) = tests::TEST_API.get() {
         return u.clone();
     }
+    // Test builds only (`--features test-hooks`, never in releases): a local
+    // fake Bot API on loopback HTTPS, for recorded demonstrations and tests.
+    #[cfg(feature = "test-hooks")]
+    if let Ok(u) = std::env::var("IVM_TEST_TELEGRAM_API")
+        && u.starts_with("https://127.0.0.1:")
+    {
+        return u;
+    }
     "https://api.telegram.org".into()
 }
 

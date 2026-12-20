@@ -33,6 +33,19 @@ the installer. Method: code review of trust boundaries, automated
   commands, no webhook takeover, read-only commands.
 * Project code: `unsafe_code = "forbid"`.
 
+## Addendum: v1.0 product polish (2026-12-20)
+
+| Change | Review |
+|---|---|
+| `GET /api/v1/traffic?range=` | Session required; read-only; range is an allow-listed enum; returns aggregated rates only. |
+| `POST /api/v1/targets/{id}/first` | Session + CSRF; runs once, only while the monitor has no result (409 otherwise), so it cannot be used to generate traffic beyond the normal schedule; same address policy as scheduled checks. |
+| `POST /api/v1/sponsor/inmapp` | Session + CSRF; stores one boolean. |
+| INMAPP banner | Logo is served from the binary (`/inmapp.jpg`); no third-party scripts, pixels or redirects; one plain `t.me` link with `rel="noopener noreferrer sponsored"`; CSP unchanged (`img-src 'self' data:`). |
+| Telegram API override | Only in builds with the `test-hooks` feature, only for `https://127.0.0.1:` URLs; release builds do not contain it. Used for the loopback pairing recording. |
+| Connection animations | Steps are marked done only from real server responses; failures show the failing step; no credential, token or subscription URL is placed in the animation text. |
+
+No new high or critical findings.
+
 ## Not covered
 No external penetration test, no fuzzing campaign beyond the bounded
 truncation tests, no live panel/feed/Telegram endpoints (see ACCEPTANCE.md).

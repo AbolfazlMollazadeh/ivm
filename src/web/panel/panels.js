@@ -441,7 +441,7 @@ async function connect(f){
   const b={kind:f.kind.value,name:f.name.value.trim(),url:f.url.value.trim(),auth:f.auth.value,interval_s:+f.interval_s.value,ca_pem:f.ca_pem.value.trim()||null,spec:f.kind.value==='generic'?f.spec.value.trim():null,approve:true};
   if(b.auth==='password'){b.username=f.username.value.trim();b.password=f.password.value}else b.token=f.token.value.trim();
   let host=by('plink');if(!host){host=document.createElement('div');host.id='plink';f.before(host)}
-  f.hidden=true;
+  f.hidden=true;host.scrollIntoView({block:'center',behavior:IVMFx.reduced()?'auto':'smooth'});
   const L=IVMFx.link(host,{kind:'panel',to:b.name||'Panel',title:'Connecting…'}).step(STAGES[0]+'…');
   try{
     const r=await api('POST','api/v1/panels',b);

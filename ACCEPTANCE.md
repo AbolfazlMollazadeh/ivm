@@ -311,3 +311,24 @@ container, 5 min each): 3 checks — 0.147 % avg CPU, 0.39 % peak (5 s),
 configurations — 0.317 % avg, 1.19 % peak, 42.5 MB, 6 threads, 14 FDs,
 1.5 MB DB + 4.0 MB WAL. Installer tests ran concurrently during part of the
 first run.
+
+## v1.0 product polish (2026-12-20, `claude/confident-faraday-k42pzj`)
+
+Environment: this container (2 vCPU), Chromium via Playwright, debug builds, synthetic data
+only (documentation address ranges, lab CA, throw-away access code).
+
+| Area | Evidence | Result |
+|---|---|---|
+| Rust | `cargo fmt --check`, `cargo clippy --all-targets -D warnings`, `cargo test` | clean; 215 passed, 1 ignored (needs network namespaces) |
+| Overview false-healthy | `tests/browser/overview.mjs`: waiting, inconclusive, unsupported, unknown, stale results; open incident; HTTP 500, invalid JSON, timeout, alerts 503, empty install | 27/27 |
+| Browser suites | `tests/browser/run.sh` (dashboard 19, overview 27, perf 7, panels 18, monitoring 40, alerts 27, subs 37, login 29, server 23) | 227/227, exit 0 |
+| Performance | `tests/browser/perf.mjs` with 300 route-mocked cards | first render 153 ms, refresh keeps DOM, heap 7.5 → 11.1 MB, scroll p95 16.8 ms, hidden tab schedules 0 frames |
+| Widths/themes | 320/375/390/393/430/768/1024/1440 × dark/light × 9 pages | 144 renders, no overflow, no page errors |
+| Upgrade rc.1 → current | rc.1 release binary creates state (feed, monitor, own sponsor card switched off, legacy 6-digit PIN); current binary starts on it | 7/7: code still signs in, feeds/configs/monitors/sponsor kept, INMAPP stays off, traffic API works |
+| Upgrade rc.2 → current | same with the published rc.2 binary (checksum verified) and an 8-digit code | 7/7 |
+| Installer lint | `shellcheck` 0.12.0 on `install.sh packaging/*.sh tests/installer/run.sh` | clean (was the cause of the failing CI installer job) |
+| Recordings/screens | `docs/evidence/v1.0-polish/` | reviewed; defects found and fixed: hidden forms stayed visible under connection animations, loopback latency shown as "0 ms", duplicate import reported as success, Telegram pill said "Waiting" after pairing |
+
+Simulated, not live: VPN panel (loopback PasarGuard-compatible fake), Telegram Bot API (loopback
+fake, test-hooks build), subscription feeds (synthetic). Not verified here: WebKit/Safari, real
+phones, systemd hosts, public ACME, live Telegram, live panels.

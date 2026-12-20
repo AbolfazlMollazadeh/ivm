@@ -288,8 +288,13 @@ Scripting: `sudo ivm web enable [--host H] [--yes]`, `ivm web url`,
 
 One navigation — **Overview, Server, Network, VPN Panels, Subscriptions, Alerts, Telegram Bot,
 Settings** — on real data with live updates, stale and offline indicators, light and dark themes,
-reduced-motion support and a mobile-first layout (iPhone Safari, 320–430 px, safe areas, 44 px
-touch targets, cards instead of tables).
+reduced-motion support and a mobile-first layout (320–430 px, safe areas, 44 px touch targets,
+cards instead of tables; designed for iPhone Safari, tested in Chromium — WebKit not yet verified).
+
+* **Overview**: the most important active incident first ("View all N incidents" expands the
+  rest), a compact server strip that opens the Server page, the traffic chart (Live, 6H–30D with
+  incident markers and touch inspection) and service health. It never reports healthy while any
+  result is waiting, inconclusive, stale or unavailable.
 
 * **VPN Panels**: a card per panel and a detail page with tabs (overview, nodes, traffic, users,
   history, settings) over 1 h, 6 h, 24 h, 7 d and 30 d. Panel-host figures are labelled as such,
@@ -310,7 +315,7 @@ synthetic users. No real customer data.
 
 <table>
 <tr>
-<td><img src="assets/screenshots/overview.png" alt="Overview page: online users, CPU, memory, latency and loss, network traffic chart and service health"></td>
+<td><img src="assets/screenshots/overview.png" alt="Overview page: top incident, server strip, sponsor banner, network traffic chart and service health"></td>
 <td><img src="assets/screenshots/network.png" alt="Network page: resource charts, traffic and host health"></td>
 </tr>
 <tr>
@@ -578,9 +583,12 @@ Please report vulnerabilities privately — see [SECURITY.md](SECURITY.md).
 
 ## Sponsor information
 
-IVM has no sponsor at the moment. Sponsorship contact: [@aqabolbol](https://t.me/aqabolbol)
-on Telegram. Operators can show their own sponsor card in the dashboard; it loads no
-third-party scripts and does no tracking.
+The dashboard Overview shows one sponsor banner for **INMAPP** ([@inmapp](https://t.me/inmapp)).
+Its logo ships inside IVM; the banner loads no third-party scripts, does no tracking and
+pauses when it is off screen. Turn it off in **Settings › Advanced › Sponsorship**, or show
+your own sponsor card instead (only one banner is ever shown). An installation upgraded with
+sponsorship already switched off keeps it off. Sponsorship contact:
+[@aqabolbol](https://t.me/aqabolbol) on Telegram.
 
 ## License
 

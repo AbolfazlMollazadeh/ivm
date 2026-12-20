@@ -798,3 +798,4 @@ dialog::backdrop{background:#0008;animation:fadeIn .2s}
 /* hundreds of cards: the browser skips layout and paint of off-screen cards */
 .ccard2{content-visibility:auto;contain-intrinsic-size:auto 190px}
 .ccard2:hover{border-color:var(--gl)}
+form[hidden]{display:none!important}

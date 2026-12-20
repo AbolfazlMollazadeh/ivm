@@ -82,8 +82,8 @@ for T in $TARGETS; do
   case "$T" in
     amd64) TRIPLE=x86_64-unknown-linux-gnu; UNAME=x86_64 ;;
     arm64) TRIPLE=aarch64-unknown-linux-gnu; UNAME=aarch64
-           export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER:-aarch64-linux-gnu-gcc}
-           export CC_aarch64_unknown_linux_gnu=${CC_aarch64_unknown_linux_gnu:-aarch64-linux-gnu-gcc} ;;
+           export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER:-aarch64-linux-gnu-gcc}"
+           export CC_aarch64_unknown_linux_gnu="${CC_aarch64_unknown_linux_gnu:-aarch64-linux-gnu-gcc}" ;;
     *) echo "unknown target $T (amd64 or arm64)" >&2; exit 2 ;;
   esac
   build "$ROOT" "$TRIPLE"

@@ -318,7 +318,7 @@ async function testAll(ids,imported){
   progress={phase:'testing',total:ids.length,done:0,ok:0,bad:0,inc:0,imported:!!imported,issues:imported?.issues};draw(true);
   let i=0;const worker=async()=>{while(i<ids.length){const id=ids[i++];const r=await testOne(id);progress.done++;
     if(r?.outcome==='verified')progress.ok++;else if(r&&['inconclusive','waiting','unsupported'].includes(r.outcome))progress.inc++;else if(r)progress.bad++;draw()}};
-  try{await Promise.all([worker(),worker(),worker()])}finally{busy=false;progress.phase='done';await refresh();draw(true);IVMFx.confirm('Network test completed',progress.ok?'ok':'fail',`${fmt(progress.ok)} working · ${fmt(progress.bad)} failed${progress.inc?` · ${fmt(progress.inc)} inconclusive`:''}`)}
+  try{await Promise.all([worker(),worker(),worker()])}finally{busy=false;progress.phase='done';await refresh();draw(true);if(progress.total)IVMFx.confirm('Network test completed',progress.ok?'ok':'fail',`${fmt(progress.ok)} working · ${fmt(progress.bad)} failed${progress.inc?` · ${fmt(progress.inc)} inconclusive`:''}`)}
 }
 document.addEventListener('input',e=>{const f=e.target.closest('#subsView .filters');if(!f)return;filt[e.target.name]=e.target.name==='q'?e.target.value.trim().toLowerCase():e.target.value;saveFilt();
   const p=e.target.selectionStart;draw(true);const n=root().querySelector(`.filters [name=${e.target.name}]`);if(n){n.focus();if(p!=null&&n.setSelectionRange)try{n.setSelectionRange(p,p)}catch{}}});
@@ -338,6 +338,7 @@ document.addEventListener('submit',async e=>{
       if(r.status===201){const x=r.body;document.activeElement?.blur();await refresh();
         const cs=(data.subscriptions.find(s=>s.subscription.id===x.id)?.configs||[]).filter(c=>c.config.removed_ms==null),ids=cs.map(c=>c.config.id);
         const fams={};for(const c of cs)fams[protoOf(c.config.family)]=(fams[protoOf(c.config.family)]||0)+1;
+        if(!cs.length){const n=x.configs||0;L.step('Importing subscription…',true).step(`Reading configurations · ${fmt(n)} found`,true).fail({title:n?'No new configurations':'No configurations found',lines:[n?`All ${fmt(n)} configuration${n===1?' is':'s are'} already monitored by another subscription.`:'The feed was saved but contains no readable configuration.','Nothing new to test.']});await refresh();draw();return}
         L.step('Importing subscription…',true).step(`Reading configurations · ${fmt(cs.length)} found`,true);await pause(180);
         L.step('Identifying supported protocols · '+Object.entries(fams).map(([k,n])=>`${esc(k)} ${n}`).join(' · '),true);await pause(180);
         L.step('Starting connectivity tests',true).ok({title:`${fmt(cs.length)} configuration${cs.length===1?'':'s'} imported`,lines:['Import succeeded · connectivity is tested next']});

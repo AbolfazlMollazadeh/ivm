@@ -237,8 +237,9 @@ if [ -n "$missing" ]; then
   warn "missing tools:$missing"
   if command -v apt-get >/dev/null 2>&1 && confirm "Install them with apt-get (curl, tar, gzip, coreutils, openssl, passwd, util-linux)?"; then
     [ "$DRY" -eq 1 ] && die "dry run: required tools are missing"
-    DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl tar gzip coreutils openssl passwd util-linux >/dev/null \
-      || die "apt-get could not install the missing tools"
+    if ! { DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl tar gzip coreutils openssl passwd util-linux >/dev/null; }; then
+      die "apt-get could not install the missing tools"
+    fi
   else
     die "install the missing tools and run the installer again"
   fi
@@ -415,7 +416,7 @@ awk -v top="$NAME" '
 mkdir -p "$WORK/x"
 tar -xzf "$WORK/$NAME.tar.gz" -C "$WORK/x" --no-same-owner --no-overwrite-dir
 PKG="$WORK/x/$NAME"
-[ -f "$PKG/install.sh" ] && [ -f "$PKG/manifest.json" ] || die "the package is incomplete"
+if [ ! -f "$PKG/install.sh" ] || [ ! -f "$PKG/manifest.json" ]; then die "the package is incomplete"; fi
 ok
 
 if [ "$DRY" -eq 1 ]; then
@@ -456,6 +457,8 @@ printf '\n%s%s %s — IVM %s%s\n' "$GREEN$BOLD" "$OK" "$(t finished)" "$VER" "$N
 if [ "$NO_SETUP" -eq 0 ] && [ -n "$TTY" ] && [ "$ACTION" = install ] && [ "$SKIP_SYSTEMD" -eq 0 ]; then
   eargs=(--lang "$L" web enable --install)
   [ "$YES" -eq 1 ] && eargs+=(--yes)
+  # The setup wizard talks to the operator's terminal: reading and writing it is intended.
+  # shellcheck disable=SC2094
   "$BIN" "${eargs[@]}" <"$TTY" >"$TTY" 2>&1 || warn "the web panel was not enabled; open sudo ivm > Web Panel to retry"
 else
   PANEL_URL=$("$BIN" web url 2>/dev/null || true)

@@ -67,7 +67,7 @@ async function renderTelegram(){
   const r=await api('GET','api/v1/telegram');if(r.status!==200)return;tg=r.body;
   if(!pair){const q=await api('GET','api/v1/telegram/pair');pair=q.status===200?q.body:null}
   const s=tg.settings,st=tg.status;
-  const pillCls=st?.state==='ok'?'isok':st?.state?'isbad':'unknown',pillTxt=st?.state==='ok'?'Connected':st?.state==='conflict'?'Conflict':st?.state==='error'?'Delivery problem':'Waiting';
+  const pillCls=st?.state==='ok'?'isok':st?.state?'isbad':'unknown',pillTxt=st?.state==='ok'?'Connected':st?.state==='conflict'?'Conflict':st?.state==='error'?'Delivery problem':(s?.chat_id?'Paired · not checked yet':'Waiting');
   el.innerHTML=s?`<section class="card full"><div class="between cardHead"><h2>@${esc(s.bot_username)}</h2><span class="pill ${pillCls}"><i class="dot ${pillCls==='isok'?'go':''}"></i>${pillTxt}</span></div>
       <dl class="ivm-kv"><dt>Paired chat</dt><dd>Private chat ${'•'.repeat(4)}${esc(String(s.chat_id).slice(-3))}</dd><dt>Token</dt><dd>Stored encrypted · <span class="tnum">••••••••</span></dd>${st?.last_delivery_ms?`<dt>Last delivery</dt><dd>${ago(st.last_delivery_ms)}</dd>`:''}</dl>
       ${st?.detail&&st.state!=='ok'?`<p class="note ivm-warn">${esc(st.detail)}</p>`:''}

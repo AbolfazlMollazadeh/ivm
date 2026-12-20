@@ -35,7 +35,7 @@ function monitorRow(x){
   if(r.reason&&r.outcome!=='ok')extra.push(esc(r.reason.replace(/_/g,' ')));
   const cov=f.coverage?.availability_pct;
   return `<div class="mrow" data-tid="${t.id}"><div class="grow"><b class="ell">${esc(t.name)}</b><small>${esc(PROTO[t.protocol]?.[0]||t.protocol)} · ${esc(t.host)}${t.port?':'+t.port:''} · ${esc(t.group)} · every ${t.interval_s<60?t.interval_s+' s':Math.round(t.interval_s/60)+' min'}</small><small>${extra.join(' · ')}${f.last_success_ms?' · last success '+ago(f.last_success_ms):''}${cov!=null?' · '+cov.toFixed(1)+'% available':''}</small></div>
-  <div class="mright">${t.enabled?pill(r.outcome):'<span class="pill unknown">Paused</span>'}<b>${lat!=null?Math.round(lat)+' ms':'—'}</b><span class="controls">${t.enabled?'<button class="secondary" data-nact="run">Test</button>':''}<button class="secondary" data-nact="${t.enabled?'disable':'enable'}">${t.enabled?'Pause':'Resume'}</button><button class="secondary" data-nact="remove">Remove</button></span></div></div>`;
+  <div class="mright">${t.enabled?pill(r.outcome):'<span class="pill unknown">Paused</span>'}<b>${lat!=null?(lat<1?'&lt;1':Math.round(lat))+' ms':'—'}</b><span class="controls">${t.enabled?'<button class="secondary" data-nact="run">Test</button>':''}<button class="secondary" data-nact="${t.enabled?'disable':'enable'}">${t.enabled?'Pause':'Resume'}</button><button class="secondary" data-nact="remove">Remove</button></span></div></div>`;
 }
 function groups(list){
   const g={};for(const x of list){(g[x.target.group]??=[]).push(x)}
@@ -125,7 +125,8 @@ document.addEventListener('submit',async e=>{
   const res=f.resolver.value.trim();if(p==='dns'&&res&&!/^[0-9a-f.:]+$/i.test(res)){by('nresult').innerHTML='<p class="note ivm-warn">The resolver must be an IP address, such as 1.1.1.1.</p>';return}
   const host=p==='dns'&&res?`${x.host}@${res}`:x.host;
   b.disabled=true;
-  const L=IVMFx.link(by('nresult'),{kind:'monitor',to:x.host.length>18?x.host.slice(0,17)+'…':x.host,title:'Adding monitor…'}).step('Saving monitor…');
+  let nh=by('nlink');if(!nh){nh=document.createElement('div');nh.id='nlink';f.before(nh)}f.hidden=true;nh.scrollIntoView({block:'center',behavior:IVMFx.reduced()?'auto':'smooth'});
+  const L=IVMFx.link(nh,{kind:'monitor',to:x.host.length>18?x.host.slice(0,17)+'…':x.host,title:'Adding monitor…'}).step('Saving monitor…');
   const r=await api('POST','api/v1/targets',{name:f.name.value.trim()||x.host,group:f.group.value,protocol:p,host,port:x.port,path:x.path||null,expect:f.expect.value.trim()||null,families:p==='dns'?f.record.value:f.families.value,interval_s:+f.interval_s.value,timeout_ms:+f.timeout_ms.value,approved:true});
   b.disabled=false;
   if(r.status===201){
@@ -133,10 +134,10 @@ document.addEventListener('submit',async e=>{
     const q=await api('POST',`api/v1/targets/${r.body.id}/first`).catch(()=>null);
     const res=q?.body?.results||[],ok=res.find(z=>z.outcome==='ok'),lab=`${String(p).toUpperCase()}${x.port?' · '+x.port:''}`;
     if(q?.status===409){L.step('First check…',true).ok({title:'Monitor added',lines:[esc(lab),'Already checked by the scheduler · result in the list']})}
-    else if(ok){L.step('First check…',true).ok({back:true,title:'Monitor added',lines:[esc(lab),ok.latency_ms!=null?`First response · <b>${Math.round(ok.latency_ms)} ms</b>`:'First response received']})}
+    else if(ok){L.step('First check…',true).ok({back:true,title:'Monitor added',lines:[esc(lab),ok.latency_ms!=null?`First response · <b>${ok.latency_ms<1?'&lt;1':Math.round(ok.latency_ms)} ms</b>`:'First response received']})}
     else{const f0=res[0];L.step('First check…',false).fail({title:'Monitor added',lines:[esc(lab),f0?`${f0.outcome==='unknown'?'Result unknown':'Connection failed'}${f0.reason?' · '+esc(String(f0.reason).replace(/_/g,' ')):''}`:'First check not run','Retry scheduled at the next interval']})}
     setTimeout(()=>{formOpen=false;by('netMonitors').innerHTML='';refresh()},2600)}
-  else L.step('Saving monitor…',false).fail({title:'Not added',lines:[esc(r.body.message||r.body.error||'Check the details and try again.')]});
+  else{f.hidden=false;L.step('Saving monitor…',false).fail({title:'Not added',lines:[esc(r.body.message||r.body.error||'Check the details and try again.')]})}
 });
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-nact]');if(!b)return;const a=b.dataset.nact;
