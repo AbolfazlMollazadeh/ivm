@@ -4,7 +4,7 @@ const by=id=>document.getElementById(id);
 const preview=null,media=window.matchMedia('(prefers-reduced-motion: reduce)');
 let prefs={mode:'dark',motion:true};
 try{Object.assign(prefs,JSON.parse(localStorage.getItem('ivm-visual-v1'))||{})}catch{}
-let route='home',range=300,paused=false,open='',hover=null,lines=[true,true],locked=false;
+let prevRoute='home',hrange=null,route='home',range=300,paused=false,open='',hover=null,lines=[true,true],locked=false;
 let connected=false,last='',d={},originData=null,animationEnd=0,tickAt=0,painted={},hoverAt=0;
 
 const motion=()=>prefs.motion&&!media.matches&&!paused;
@@ -42,14 +42,14 @@ const num=(n,k=0)=>Number.isFinite(n)?n.toLocaleString('en-US',{minimumFractionD
 const p2=v=>String(v).padStart(2,'0');
 const time=(at,sec=false)=>{if(!Number.isFinite(at))return '—';if(window.Timeline)return sec?Timeline.hms(at):Timeline.hm(at);const z=new Date(at);return [p2(z.getHours()),p2(z.getMinutes()),...(sec?[p2(z.getSeconds())]:[])].join(':')};
 function uptime(v){if(!Number.isFinite(v))return '—';return (v>=86400?Math.floor(v/86400)+'d  ':'')+[p2(Math.floor(v/3600)%24),p2(Math.floor(v/60)%60),p2(Math.floor(v)%60)].join(':')}
-const state=()=>locked?'unauth':paused?'paused':!connected?'offline':!d.at?'waiting':Date.now()-d.at>Math.max(10000,d.interval*3000||0)?'stale':'live';
+const state=()=>locked?'unauth':paused?'paused':!connected?(d.at&&Date.now()-d.at<120000?'reconnecting':'offline'):!d.at?'waiting':Date.now()-d.at>Math.max(10000,d.interval*3000||0)?'stale':'live';
 const fresh=()=>['demo','live'].includes(state());
-const statuses=()=>({ok:'Healthy',warning:'Degraded',down:'Down',unknown:'Unknown',stale:'Stale',paused:'Paused',offline:'Offline',unauth:'Sign in',waiting:'Waiting',live:'Live'});
+const statuses=()=>({ok:'Healthy',warning:'Degraded',down:'Down',unknown:'Unknown',stale:'Stale',paused:'Paused',offline:'Offline',reconnecting:'Reconnecting…',unauth:'Sign in',waiting:'Waiting',live:'Live'});
 function pill(s,txt){return `<span class="pill ${['ok','live'].includes(s)?'isok':['down','offline','unauth'].includes(s)?'isbad':['unknown','paused','waiting'].includes(s)?'unknown':''}"><i class="dot ${['ok','live','demo'].includes(s)&&fresh()?'go':''}"></i>${txt||statuses()[s]||statuses().unknown}</span>`}
 const tool=(id,cont,lab)=>`<button class="icon" data-act="${id}" title="${lab}" aria-label="${lab}">${cont}</button>`;
 const ROUTES=['home','server','network','panels','subs','alerts','bot','settings'];
 const nav=(k,lbl)=>`<button data-act="${k}" class="tab ${route===k?'sel':''}" ${route===k?'aria-current="page"':''}>${ico(k)}${lbl||names()[k]}</button>`;
-const metricKey=['cpu','ram','ping','loss'],kUnit=k=>k==='ping'?'ms':'%', decimals=k=>k==='ping'?0:1;
+const metricKey=['cpu','ram','ping','loss'],kUnit=k=>k==='ping'?'ms':'%', decimals=(k,v)=>k==='ping'?0:(k==='rx'||k==='tx')&&Number.isFinite(v)&&v>0&&v<.995?2:1;
 const keyVal=k=>k==='online'?d.online:k==='rx'||k==='tx'?d.history?.at(-1)?.[k]:d[k]?.at(-1);
 const value=(k,v=k,unit=kUnit(k))=>`<bdi class="val"><strong id="v-${k}">${num(keyVal(v),decimals(v))}</strong><small>${unit}</small></bdi>`;
 function mountFrame(){
@@ -72,14 +72,15 @@ function tabIndicator(animate){
  if(animate&&indAt&&motion())ind.animate([{transform:`translateX(${indAt.x}px)`,width:indAt.w+'px'},{transform:`translateX(${to.x}px)`,width:to.w+'px'}],{duration:220,easing:'cubic-bezier(.3,.7,.2,1)'});
  indAt=to;
 }
-function hero(){return `<section class="hero card">
-<canvas id="earth" aria-hidden="true"></canvas>
-<div class="heroContent">
-<button data-act="details" class="host flex">${ico('server')}<bdi class="ell" id="host"></bdi><span id="serverState"></span></button>
-<div><div class="cap">${'Online users'}</div><bdi id="v-online" class="heroCount">${num(d.online)}</bdi></div>
-<div class="flex heroSub">${ico('clock')}${'Uptime'}<bdi id="uptime"></bdi></div></div></section>`}
-function chart(){return `<section class="card graph eight"><div class="between cardHead"><h2>${'Network traffic'}</h2><div class="range">${[60,300,3600].map((r,i)=>`<button data-act="range" data-v="${r}" aria-pressed="${r===range}" class="${r===range?'sel':''}">${['1m','5m','1h'][i]}</button>`).join('')}</div></div>
-<div class="legend">${['rx','tx'].map((k,i)=>`<button data-act="line" data-v="${i}" aria-pressed="${lines[i]}"><span class="${i?'cool':'gold'}">${ico(i?'out':'in')}</span>${i?'Upload':'Download'}${value(k,k,'Mbps')}</button>`).join('')}</div><canvas class="chart" id="traffic" role="img" aria-label="${'Download and upload history'}" tabindex="0"></canvas><div id="nohistory" class="note" hidden></div></section>`}
+// Compact server strip (replaces the former globe hero): name, health,
+// online users (prominent) and uptime; opens the Server page.
+function strip(){return `<button class="srvstrip full" data-act="server" aria-label="Mother server: open the Server page">
+<span class="ssid"><span class="ssico">${ico('server')}</span><span class="ssname"><b>Mother server</b><span id="serverState"></span></span></span>
+<span class="ssusers"><bdi id="v-online" class="ssnum">${num(d.online)}</bdi><small>online users</small></span>
+<span class="ssup"><small>Uptime</small><bdi id="uptime"></bdi></span>${ico('caret','caret')}</button>`}
+const HR=['6h','12h','24h','7d','30d'];
+function chart(){const hist=route==='home'||route==='server';return `<section class="card graph eight"><div class="between cardHead"><h2>${'Network traffic'}</h2><div class="range" role="group" aria-label="Time range">${hist?['live',...HR].map(r=>`<button data-act="hrange" data-v="${r}" aria-pressed="${r===(hrange||'live')}" class="${r===(hrange||'live')?'sel':''}">${r==='live'?'<i class="lvdot" aria-hidden="true"></i>Live':r.toUpperCase()}</button>`).join(''):''}</div></div>
+<div class="legend">${['rx','tx'].map((k,i)=>`<button data-act="line" data-v="${i}" aria-pressed="${lines[i]}"><span class="${i?'cool':'gold'}">${ico(i?'out':'in')}</span>${i?'Upload':'Download'}${value(k,k,'Mbps')}</button>`).join('')}</div><div class="chartwrap" ${hrange?'hidden':''}><canvas class="chart" id="traffic" role="img" aria-label="${'Download and upload, live'}" tabindex="0"></canvas><i class="livepulse" id="livepulse" aria-hidden="true"></i></div><div id="trafficTl" class="tlwrap" ${hrange?'':'hidden'}></div><div id="nohistory" class="note" hidden></div></section>`}
 function card(title,id,cols='half',extra=''){return `<section class="card ${cols}"><div class="between cardHead"><h2>${title}</h2>${extra}</div><div class="lineList" id="${id}"></div></section>`}
 function row(k,icon,title,sub,content='',idx=''){return `<button class="row" data-act="${k}" data-v="${idx}"><span class="activeIcon">${ico(icon)}</span><span class="grow"><b class="ell">${title}</b>${sub?'<small>'+sub+'</small>':''}</span>${content}${ico('caret','caret')}</button>`}
 function bars(history=[]){return '<span class="sparkbars" aria-hidden="true">'+history.slice(-18).map(x=>'<i class="'+(x===0?'x':x===1?'':'n')+'"></i>').join('')+'</span>'}
@@ -95,14 +96,14 @@ function settingsPage(){
  const disc=(id,icon,title,sub)=>`<details class="setrow"><summary class="row"><span class="activeIcon">${ico(icon)}</span><span class="grow"><b>${title}</b>${sub?`<small>${sub}</small>`:''}</span>${ico('caret','caret')}</summary><div class="setbody ivmx" id="${id}"></div></details>`;
  return `<section class="card full setgroup"><h2>Appearance</h2>${row('theme','sun','Dark mode','',toggled(prefs.mode==='dark'))}${row('motion','ping','Motion',media.matches?'Reduced by your system setting':'',toggled(motion()))}${tzSel}</section>
  <section class="card full setgroup"><h2>Alerts</h2>${disc('thresholds','alerts','Alert thresholds','When an alert opens and closes')}${row('alerts','clock','Maintenance windows','Pause new alerts during planned work')}${row('bot','telegram','Telegram Bot','Notifications and read-only commands')}</section>
- <section class="card full setgroup"><h2>Advanced</h2>${disc('sponsor','users','Sponsorship','Off unless you turn it on')}${disc('sysinfo','info','About this server','Version, certificate, session, retention, recovery')}${row('details','server','Connection details','')}</section>`;
+ <section class="card full setgroup"><h2>Advanced</h2>${disc('sponsor','users','Sponsorship','INMAPP banner or your own sponsor card')}${disc('sysinfo','info','About this server','Version, certificate, session, retention, recovery')}${row('details','server','Connection details','')}</section>`;
 }
 function render(animate=false){
  mountFrame();const n=names();const recent=card('Events','eventList','half'),services=card('Service health','services','four services');
  
  const scenario='';
  let out='';
- if(route==='home')out='<div class="full attn" id="attn" aria-live="polite"></div>'+hero()+chart()+'<section class="card four services"><div class="between cardHead"><h2>Services</h2></div><div class="lineList" id="ovServices"></div></section>';
+ if(route==='home')out='<div class="full attn" id="attn" aria-live="polite"></div>'+strip()+'<div class="full" id="sponsorSlot" hidden></div>'+chart()+'<section class="card four services"><div class="between cardHead"><h2>Services</h2></div><div class="lineList" id="ovServices"></div></section>';
  if(route==='server')out='<section class="card full ivmx" id="serverRes"></section>'+chart()+card('Host','resources','four');
  if(route==='network')out='<section class="card full ivmx" id="netMonitors" aria-live="polite"></section>'+recent;
  if(route==='bot')out='<div class="full stack" id="tgSetup"></div>';
@@ -111,9 +112,9 @@ function render(animate=false){
  if(route==='alerts')out='<section class="card full ivmx" id="incList" aria-live="polite"></section>'+recent+'<section class="card half ivmx" id="deliv"></section><section class="card half ivmx" id="maint"></section>';
  if(route==='settings')out=settingsPage();
  by('view').dataset.page=route;by('view').innerHTML=(['home','panels','subs'].includes(route)?'':'<h1 class="full">'+n[route]+'</h1>')+out;
- if(animate&&motion())by('view').animate([{opacity:.4,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:220,easing:'ease-out'});
+ if(animate)window.IVMFx?.enter(by('view'),Math.sign(ROUTES.indexOf(route)-ROUTES.indexOf(prevRoute)));prevRoute=route;
  tabIndicator(animate);
- painted={};originData=null;animationEnd=0;update();wireGraph();draw(1);drawGlobe();start();
+ painted={};originData=null;animationEnd=0;update();wireGraph();draw(1);start();if(hrange)loadHist();
  document.dispatchEvent(new CustomEvent('ivm-render',{detail:route}));
 }
 function html(id,v){let a=by(id);if(a&&a._last!==v){a._last=v;const foc=a.contains(document.activeElement)?[...a.querySelectorAll('button')].indexOf(document.activeElement):-1;a.innerHTML=v;if(foc>=0)a.querySelectorAll('button')[foc]?.focus({preventScroll:true})}}
@@ -129,7 +130,7 @@ function update(){
  document.querySelectorAll('.tab[data-act=alerts]').forEach(x=>x.classList.toggle('unread',!!d.alerts));
  put('host',d.host||'Host');
  html('serverState',pill(ok?d.status||'unknown':s,d.status==='ok'&&ok?'Online':null));
- put('timeStamp',time(d.at,true));updateClock();
+ put('timeStamp',time(d.at,true)+(d.at&&!['live','paused'].includes(s)?` · ${Math.round((Date.now()-d.at)/1000)} s ago`:''));updateClock();
  if(by('services'))html('services',summary());
  if(by('panelList'))html('panelList',dataRows(d.panels,'panel','panels'));
  if(by('feedList'))html('feedList',dataRows(d.feeds,'feed','subs'));
@@ -138,13 +139,13 @@ function update(){
  void 0;
  if(by('nohistory')){by('nohistory').hidden=!!d.history?.length;put('nohistory','History unavailable')}
  if(open&&['panel','feed','event','details',...metricKey].includes(open)&&by('sheetBody'))html('sheetBody',details(open,selected));
- if(s!==last){last=s;draw(1);drawGlobe()}
+ if(s!==last){last=s;draw(1)}
  numbers(1);
 }
 function updateClock(){put('uptime',uptime(Number.isFinite(d.uptime)?d.uptime+(fresh()?Math.min(Math.max(0,(Date.now()-d.at)/1000),d.interval||2):0):null))}
 function numbers(k){for(let key of [...metricKey,'online','rx','tx']){
  const target=keyVal(key),v=painted[key];let actual=Number.isFinite(v)&&Number.isFinite(target)?v+(target-v)*k:target;
- put('v-'+key,num(actual,key==='online'?0:decimals(key)));
+ put('v-'+key,num(actual,key==='online'?0:decimals(key,target)));
  if(k===1)painted[key]=target;
 }}
 
@@ -158,10 +159,31 @@ function draw(k){
  if(by('traffic')){
  let history=d.history||[];
  const ss=['rx','tx'].map((key,j)=>history.map((p,i)=>lines[j]?mix(originData?.history?.[i]?.[key],p[key]):null));
- Graphics.plot(by('traffic'),ss,[gold,other],history.map(p=>time(p.at,range<=300)),hover,fresh())
+ const end=Graphics.plot(by('traffic'),ss,[gold,other],history.map(p=>time(p.at,range<=300)),hover,fresh());
+ const lp=by('livepulse');if(lp){const on=!!end&&fresh()&&motion()&&lines[0];lp.classList.toggle('on',on);if(on){lp.style.left=end.x+'px';lp.style.top=end.y+'px'}}
  }
 }
-function drawGlobe(){const earth=by('earth');if(earth)Graphics.globe(earth,motion()?tickAt*.001:0,fresh(),false)}
+// Historical traffic (6H-30D): /api/v1/traffic, physical interfaces only;
+// missing buckets stay gaps. Alerts opened in the window are marked.
+let histSeq=0,histData=null;
+async function loadHist(){
+ const el=by('trafficTl');if(!el||!hrange)return;const my=++histSeq,r=hrange;
+ if(!histData||histData.r!==r)el.innerHTML='<div class="skel tlskel"></div>';
+ try{
+  const [a,b]=await Promise.all([fetch('api/v1/traffic?range='+r,{credentials:'same-origin',cache:'no-store'}),fetch('api/v1/incidents',{credentials:'same-origin',cache:'no-store'}).catch(()=>null)]);
+  if(!a.ok)throw Error();const j=await a.json(),inc=b?.ok?await b.json().catch(()=>null):null;
+  if(my!==histSeq||!by('trafficTl'))return;
+  const reveal=histData?.r!==r;histData={r,j};
+  const evs=(inc?.incidents||[]).map(x=>x.incident).filter(i=>(i.resolved_ms??j.to_ms)>=j.from_ms).map(i=>({kind:i.severity==='critical'?'offline':'traffic_drop',start_ms:i.opened_ms,end_ms:i.resolved_ms,rule:i.rule}));
+  const T=window.Timeline,f=v=>v==null?'—':(v>=100?Math.round(v):v.toFixed(1))+' Mbps';
+  T.render(by('trafficTl'),{from:j.from_ms,to:j.to_ms,now:j.to_ms,width:j.step_ms,buckets:j.points,label:'Network traffic, '+r,reveal:reveal&&motion(),live:true,
+   series:[{key:'rx',cls:'gold',area:true,get:b=>b.rx},{key:'tx',cls:'cool',area:true,get:b=>b.tx}],events:evs,
+   fmt:v=>v>=1000?+(v/1000).toFixed(1)+'G':v>=10?Math.round(v)+'':String(+v.toFixed(v>=1?1:v>=.1?2:3)),
+   strip:b=>b.rx==null&&b.tx==null?'unknown':'up',emptyText:'No traffic history in this range yet',
+   tip:b=>`<b>${T.date(b.t)} · ${T.hm(b.t)}</b><span><i class="k gold"></i>Download ${f(b.rx)}</span><span><i class="k cool"></i>Upload ${f(b.tx)}</span>${b.rx_max!=null&&j.step_ms>60000?`<small>Peak ${f(b.rx_max)} down · ${f(b.tx_max)} up</small>`:''}<small>${T.zone(b.t)}</small>`});
+ }catch{if(my===histSeq&&by('trafficTl'))by('trafficTl').innerHTML='<p class="note">Traffic history is unavailable right now. Live values are not affected.</p>'}
+}
+setInterval(()=>{if(hrange&&!document.hidden&&by('trafficTl'))loadHist()},60000);
 function wireGraph(){
  let cv=by('traffic');if(!cv)return;
  const marker=e=>{hover=e.clientX-cv.getBoundingClientRect().left;draw(1)};
@@ -176,7 +198,7 @@ function details(k,i){
  const vv=(d[k]||[]).filter(Number.isFinite),fmt=v=>`<bdi>${num(v,decimals(k))} ${kUnit(k)}</bdi>`;
  return detailGrid([['Last value',fmt(keyVal(k))],['Mean',fmt(vv.reduce((a,b)=>a+b,0)/vv.length)],['Minimum',fmt(Math.min(...vv))],['Maximum',fmt(Math.max(...vv))]])+`<p class="note">${num(vv.length)} ${'valid samples'} · ${stamp} · ${statuses()[state()]}</p>`;
  }
- if(k==='details')return detailGrid([['Host','<bdi>'+esc(d.host||'—')+'</bdi>'],['Last reading',stamp],['Interval','<bdi>'+num(d.interval)+' s</bdi>'],['Data status',statuses()[state()]]])+`<p class="panelText">${'Times use your local time zone. Globe arcs are decorative.'}</p>`;
+ if(k==='details')return detailGrid([['Host','<bdi>'+esc(d.host||'—')+'</bdi>'],['Last reading',stamp],['Interval','<bdi>'+num(d.interval)+' s</bdi>'],['Data status',statuses()[state()]]])+`<p class="panelText">${'Times use the time zone chosen in Settings.'}</p>`;
  if(k==='event'){let e=d.events?.[i];return e?detailGrid([['Service',esc(e.name)],['Local time',time(e.at,true)]])+pill(e.kind==='recover'?'ok':'down',e.kind==='recover'?'Link restored':'Link lost'):noData()}
  let item=(k==='feed'?d.feeds:d.panels)?.[i];if(!item)return noData();
  return detailGrid([['Name',esc(item.name)],['State',statuses()[item.status]||'—'],[k==='feed'?'Response':'Online users',k==='feed'?num(item.ms)+' ms':num(item.online)],['Sampled',stamp]])+'<p class="note">'+statuses()[state()]+'</p>'
@@ -217,6 +239,11 @@ document.addEventListener('click',ev=>{
  save();render(k!=='theme');return}
  if(k==='pause'){paused=!paused;mountFrame();if(!paused)refresh();update();draw(1);return}
  if(k==='line'){const i=+v;if(!lines[1-i]&&lines[i])return;lines[i]=!lines[i];b.setAttribute('aria-pressed',String(lines[i]));draw(1);return}
+ if(k==='hrange'){const nv=v==='live'?null:v;if(nv===hrange)return;hrange=nv;
+   b.parentNode.querySelectorAll('button').forEach(x=>{const on=x===b;x.classList.toggle('sel',on);x.setAttribute('aria-pressed',String(on))});
+   const cw=document.querySelector('.chartwrap'),tl=by('trafficTl'),show=hrange?tl:cw;cw.hidden=!!hrange;tl.hidden=!hrange;
+   if(motion())show.animate([{opacity:0,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:240,easing:'ease-out'});
+   if(hrange)loadHist();else draw(1);return}
  if(k==='range'){range=+v;hover=null;paused=false;d={...d,history:[]};if(!preview)connected=false;refresh();render();return}
 });
 function receive(x){
@@ -230,17 +257,16 @@ function loop(now){
  if(document.hidden)return;
  if(animationEnd){const ratio=motion()?1-Math.pow(Math.min(1,Math.max(0,animationEnd-now)/490),3):1;
  numbers(ratio);draw(ratio);if(ratio>=1)animationEnd=0}
- if(motion()&&!open&&fresh()&&now-tickAt>75&&route==='home'&&window.scrollY<410){tickAt=now;drawGlobe()}
- if(animationEnd||motion()&&!open&&fresh()&&route==='home'&&window.scrollY<410)frame=requestAnimationFrame(loop);else frame=0
+ if(animationEnd)frame=requestAnimationFrame(loop);else frame=0
 }
 function start(){if(!frame&&!document.hidden)frame=requestAnimationFrame(loop)}
 window.addEventListener('scroll',start,{passive:true});
 document.addEventListener('visibilitychange',()=>{cancelAnimationFrame(frame);frame=0;if(!document.hidden){refresh();start()}});
-window.addEventListener('resize',()=>{draw(1);drawGlobe()});
-document.fonts.ready.then(()=>{draw(1);drawGlobe()});
+let rz=0;window.addEventListener('resize',()=>{draw(1);clearTimeout(rz);rz=setTimeout(()=>{if(hrange&&histData&&by('trafficTl'))loadHist()},200)});
+document.fonts.ready.then(()=>draw(1));
 if(preview){d=preview.snapshot(range);connected=true}
 {const h=location.hash.slice(1).split(/[/?]/)[0];if(ROUTES.includes(h))route=h}
-window.addEventListener('popstate',()=>{const h=location.hash.slice(1).split(/[/?]/)[0]||'home';if(ROUTES.includes(h)&&h!==route){route=h;render()}});
+window.addEventListener('popstate',()=>{const h=location.hash.slice(1).split(/[/?]/)[0]||'home';if(ROUTES.includes(h)&&h!==route){route=h;render(true)}});
 render();start();
 if(preview)setInterval(()=>{if(!document.hidden&&!paused){refresh();start()}},2000);
 else window.IVMFeed?.init(x=>{receive(x);start()},s=>{
@@ -249,7 +275,7 @@ else window.IVMFeed?.init(x=>{receive(x);start()},s=>{
  update();
 },range);
 setInterval(()=>{if(document.hidden)return;
- if(state()!==last)update();updateClock();
+ if(state()!==last||state()!=="live")update();updateClock();
 },1000);
 })();
 

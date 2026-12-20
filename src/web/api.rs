@@ -185,6 +185,9 @@ pub fn router(state: AppState) -> Router {
         .route("/timeline.js", get(super::panel::timeline_js))
         .route("/overview.js", get(super::panel::overview_js))
         .route("/motion.js", get(super::panel::motion_js))
+        .route("/fx.js", get(super::panel::fx_js))
+        .route("/sponsor.js", get(super::panel::sponsor_js))
+        .route("/inmapp.jpg", get(super::panel::inmapp_logo))
         .route("/en.woff", get(super::panel::font))
         .route("/en-bold.woff", get(super::panel::font_bold))
         .route("/probe.txt", get(super::panel::probe))
@@ -202,6 +205,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/settings", get(settings))
         .route("/api/v1/server", get(super::monitor::server))
         .route("/api/v1/metrics", get(super::monitor::metrics))
+        .route("/api/v1/traffic", get(super::monitor::traffic_history))
         .route(
             "/api/v1/targets",
             get(super::monitor::list_targets).post(super::monitor::add_target),
@@ -317,6 +321,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/maintenance/{id}",
             axum::routing::delete(super::alerts_api::windows_delete),
+        )
+        .route(
+            "/api/v1/sponsor/inmapp",
+            axum::routing::post(super::sponsor_api::set_inmapp),
         )
         .route(
             "/api/v1/sponsor",

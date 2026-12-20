@@ -38,7 +38,7 @@ async function signedIn(viewport) {
   const text = await p.evaluate(() => document.body.innerText);
   check('English only (no Arabic-script text), LTR', !/[\u0600-\u06FF]/.test(text) && (await p.evaluate(() => document.documentElement.dir)) === 'ltr');
   check('no demo or sample content', !/\bDemo\b|Sample incident|Simulate outage|sample data/i.test(text));
-  check('globe and charts rendered', (await p.locator('#earth, canvas, svg').count()) > 0);
+  check('charts rendered, globe removed', (await p.locator('canvas#traffic').count()) > 0 && (await p.locator('#earth').count()) === 0);
   check('no page errors (CSP-clean)', errors.length === 0, errors.join(' | '));
   await p.screenshot({ path: `${outDir}/dashboard-1440.png` });
   // Overview leads with attention or a truthful summary, then services.

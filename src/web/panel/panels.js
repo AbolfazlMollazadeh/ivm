@@ -66,9 +66,9 @@ function go(v,t){
   const same=v===view;view=v;
   if(v.startsWith('panel:')){tab=t||'overview';if(!same)detail=null}
   if(v.startsWith('node:')){nq={r:nq.r||'24h',end:null,m:'tp',ev:null};hist=null;histKey='';openEv=new Set();reveal=true}
-  const h=hashFor(v);if(location.hash!==h)history.pushState(null,'',h);
+  const h=hashFor(v);const dir=Math.sign(IVMFx.depth(h)-IVMFx.depth(location.hash));if(location.hash!==h)history.pushState(null,'',h);
   by('nodePage')?.remove();
-  draw();load();window.scrollTo(0,0);
+  draw();if(!same)IVMFx.enter(root(),dir);load();window.scrollTo(0,0);
 }
 function replaceHash(){const h=hashFor(view);if(location.hash!==h)history.replaceState(history.state,'',h)}
 
@@ -427,28 +427,38 @@ async function normalize(f){
   }catch{return null}
 }
 const HINT={bad_credentials:'Check the user name and password, or the token.',insufficient_scope:'The account can sign in but cannot read statistics. Give it read permission.',unsupported_version:'Check the panel type and the address: it must be the panel’s API base, not a dashboard page.',certificate:'The panel’s certificate is not trusted. Fix it, or add its private CA under Advanced.',timeout:'The panel did not answer in time. Check that it is running and reachable from this server.',transport:'IVM could not connect. Check the address, port and firewall.',redirect:'The address redirects. Enter the final address.',invalid_url:'Check the address: https://host[:port]/base-path/.',schema_drift:'The panel answered in an unexpected format. Check the panel type.',refused:'The address is on a network IVM does not contact.'};
-function success(name,nc,id){
-  const n=nc?.nodes_total;
-  return `<div class="okanim" role="status"><svg viewBox="0 0 120 64" aria-hidden="true"><path class="okpath" d="M6 40 C26 40 30 18 46 18 S66 46 78 34"/><circle class="okring" cx="96" cy="32" r="18"/><path class="okcheck" d="M87 32l6 6 12-13"/></svg>
-  <h2>Panel connected</h2><p><b>${esc(name)}</b>${n!=null?` · ${fmt(n)} node${n===1?'':'s'} found`:''}</p>
-  <div class="controls"><button class="primary" data-pact="go" data-v="panel:${id}" data-t="nodes">View nodes</button><button class="link" data-pact="go" data-v="list">All panels</button></div></div>`;
-}
+// Stage that failed, from the backend's error kind (stages are only marked
+// done when the response proves them: a 201 means all four happened).
+const STAGES=['Connecting to panel','Authenticating','Reading statistics','Discovering nodes'];
+const FAILED_AT={certificate:0,timeout:0,transport:0,redirect:0,invalid_url:0,refused:0,bad_credentials:1,insufficient_scope:2,unsupported_version:2,schema_drift:2};
+const wait=ms=>new Promise(r=>setTimeout(r,window.IVMFx?.reduced()?0:ms));
 async function connect(f){
   if(busy)return;busy=true;const btn=f.querySelector('button[type=submit]');btn.disabled=true;
-  const out=by('presult');out.innerHTML='<p class="note busyline">Checking the address, certificate and sign-in…</p>';
+  const out=by('presult');out.innerHTML='';
   // The corrected address is shown before any credential is sent.
   const nb=await normalize(f);
   if(nb?.error){out.innerHTML=`<p class="note ivm-warn"><b>${esc(nb.error)}</b><br>${esc(HINT.invalid_url)}</p>`;busy=false;btn.disabled=false;return}
   const b={kind:f.kind.value,name:f.name.value.trim(),url:f.url.value.trim(),auth:f.auth.value,interval_s:+f.interval_s.value,ca_pem:f.ca_pem.value.trim()||null,spec:f.kind.value==='generic'?f.spec.value.trim():null,approve:true};
   if(b.auth==='password'){b.username=f.username.value.trim();b.password=f.password.value}else b.token=f.token.value.trim();
+  let host=by('plink');if(!host){host=document.createElement('div');host.id='plink';f.before(host)}
+  f.hidden=true;
+  const L=IVMFx.link(host,{kind:'panel',to:b.name||'Panel',title:'Connecting…'}).step(STAGES[0]+'…');
   try{
     const r=await api('POST','api/v1/panels',b);
-    if(r.status===201){f.reset();by('pcard').innerHTML=success(r.body.name||b.name,r.body.nodes,r.body.id);
-      data=null;refresh();return}
+    if(r.status===201){
+      const n=r.body.nodes?.nodes_total,name=r.body.name||b.name;
+      L.step(STAGES[0]+'…',true);for(const st of STAGES.slice(1)){L.step(st+'…',null);await wait(160);L.step(st+'…',true)}
+      L.ok({title:'Connection successful',lines:[`<b>${esc(name)}</b>`,n!=null?`${fmt(n)} node${n===1?'':'s'} discovered`:'Node list not provided by this panel','Monitoring started',`<span class="controls"><button class="primary" data-pact="go" data-v="panel:${r.body.id}" data-t="nodes">View nodes</button><button class="link" data-pact="go" data-v="list">All panels</button></span>`]});
+      f.reset();data=null;refresh();return}
     const er=r.body.error||{};
     const msg=typeof er==='object'?er.message:r.body.message||er;
-    out.innerHTML=`<p class="note ivm-warn"><b>${esc(msg||'Not connected.')}</b><br>${esc(HINT[er.kind]||er.action||'Check the details and try again.')}</p>${r.body.operations?.length?`<details class="ivm-more"><summary>Requests sent (${r.body.operations.length})</summary><ul>${r.body.operations.map(o=>`<li><code>${esc(o.method)} ${esc(o.path)}</code> → ${o.status??'no answer'}</li>`).join('')}</ul></details>`:''}`;
-  }catch(e){out.innerHTML=`<p class="note ivm-warn">${esc(e.message)}</p>`}
+    const at=FAILED_AT[er.kind]??0;
+    for(let i=0;i<at;i++)L.step(STAGES[i]+'…',true);
+    L.step(STAGES[at]+'…',false);
+    L.fail({title:'Not connected',lines:[`<b>${esc(msg||'The panel did not accept the connection.')}</b>`,esc(HINT[er.kind]||er.action||'Check the details and try again.')]});
+    out.innerHTML=r.body.operations?.length?`<details class="ivm-more"><summary>Requests sent (${r.body.operations.length})</summary><ul>${r.body.operations.map(o=>`<li><code>${esc(o.method)} ${esc(o.path)}</code> → ${o.status??'no answer'}</li>`).join('')}</ul></details>`:'';
+    f.hidden=false;
+  }catch(e){L.step(STAGES[0]+'…',false);L.fail({title:'Not connected',lines:[esc(e.message)]});f.hidden=false}
   finally{busy=false;if(btn.isConnected)btn.disabled=false}
 }
 
@@ -464,7 +474,8 @@ function draw(){
   if(view.startsWith('node:')){if(!by('nodePage'))el.innerHTML=nodeSkeleton();fillNode();window.IVMNav?.restore();return}
   if(view==='connect'&&(by('pform')||by('pcard')))return; // never wipe a form being filled
   const y=window.scrollY;
-  el.innerHTML=view==='connect'?connectView():view==='compat'?compatView():view.startsWith('panel:')?detailView():listView();
+  const html=view==='connect'?connectView():view==='compat'?compatView():view.startsWith('panel:')?detailView():listView();
+  if(view!=='connect'&&el.firstElementChild&&el.dataset.v===view)IVMFx.patch(el,html);else el.innerHTML=html;el.dataset.v=view;
   if(view==='connect'){const f=by('pform');applyKind(f);document.dispatchEvent(new CustomEvent('ivm-examples'))}
   charts();
   if(Math.abs(window.scrollY-y)>2)window.scrollTo(0,y);
@@ -484,7 +495,7 @@ async function refresh(){
     if(view==='list'||view==='compat'||view.startsWith('panel:'))draw();
     if(view.startsWith('node:')){const [pid]=nodeIds();await loadNodes(pid);if(!nq.end)await loadNode();else fillNode()}
     else await load()}}catch{}
-  timer=setTimeout(refresh,30000);
+  timer=setTimeout(refresh,15000);
 }
 document.addEventListener('change',e=>{
   if(e.target.id==='nDate'&&e.target.value){const [y,m,d]=e.target.value.split('-').map(Number);
@@ -519,7 +530,7 @@ document.addEventListener('click',async e=>{
   if(act==='remove'){if(!confirm('Remove this panel connection from IVM? The panel itself is not changed.'))return;await api('DELETE','api/v1/panels/'+encodeURIComponent(id));await refresh();return go('list')}
   if(act==='enable'||act==='disable'){await api('POST',`api/v1/panels/${encodeURIComponent(id)}/${act}`);refresh()}
 });
-window.addEventListener('popstate',()=>{if(root()&&location.hash.startsWith('#panels')){const v=fromHash();view=v;detail=null;hist=null;histKey='';by('nodePage')?.remove();by('pform')&&(root().innerHTML='');draw();load()}});
+window.addEventListener('popstate',()=>{if(root()&&location.hash.startsWith('#panels')){const v=fromHash();const dir=Math.sign(String(v).length-String(view).length);view=v;detail=null;hist=null;histKey='';by('nodePage')?.remove();by('pform')&&(root().innerHTML='');draw();IVMFx.enter(root(),dir);load()}});
 let rz=0;window.addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(()=>{charts();if(view.startsWith('node:')&&by('nChart'))fillNode()},120)});
 document.addEventListener('ivm-render',e=>{
   if(e.detail!=='panels'){clearTimeout(timer);return}

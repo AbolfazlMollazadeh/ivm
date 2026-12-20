@@ -39,15 +39,31 @@ function flag(name){
 }
 const stripFlag=s=>String(s||'').replace(/[\u{1F1E6}-\u{1F1FF}]{2}\s*/u,'');
 
-// Small trend line; null values leave gaps. Real data only.
-function spark(vals,{w=96,h=28,cls='spark',fill=true,label=''}={}){
+// Trend line for cards. Null values leave gaps (never zero). Scale is
+// adaptive but honest: the visible range is at least a quarter of the peak,
+// so a 2 ms wobble is not blown up into a cliff, while real spikes keep
+// their height. `states` (aligned slots) adds red failure and amber
+// degraded markers without recolouring the rest of the history.
+function spark(vals,{w=96,h=28,cls='spark',fill=true,label='',states=null,end=true}={}){
   const v=(vals||[]).map(x=>x==null||!isFinite(x)?null:+x);const good=v.filter(x=>x!=null);
-  if(good.length<2)return `<svg class="${cls} empty" viewBox="0 0 ${w} ${h}" aria-hidden="true"><path d="M0 ${h-1.5}H${w}" /></svg>`;
-  const max=Math.max(...good),min=Math.min(0,...good),k=(h-4)/((max-min)||1),dx=w/(v.length-1||1);
-  let d='',a='',seg=[];
-  const flush=()=>{if(seg.length>1&&fill)a+=`M${seg[0][0]} ${h}`+seg.map(p=>`L${p[0]} ${p[1]}`).join('')+`L${seg.at(-1)[0]} ${h}Z`;seg=[]};
-  v.forEach((x,i)=>{if(x==null){flush();return}const p=[+(i*dx).toFixed(1),+(h-2-(x-min)*k).toFixed(1)];d+=(seg.length?'L':'M')+p[0]+' '+p[1];seg.push(p)});flush();
-  return `<svg class="${cls}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" ${label?`role="img" aria-label="${esc(label)}"`:'aria-hidden="true"'}>${a?`<path class="a" d="${a}"/>`:''}<path class="l" d="${d}"/></svg>`;
+  const n=v.length,dx=w/(n-1||1),f=q=>q.toFixed(1);
+  let marks='';
+  if(states)states.forEach((st,i)=>{const cx=Math.min(w-1.5,Math.max(1.5,i*dx));
+    if(st==='down'||st==='partial')marks+=`<path class="fm" d="M${f(cx)} ${h-5}v4"/>`;
+    else if(st==='degraded')marks+=`<path class="dm" d="M${f(Math.max(0,cx-dx/2))} ${h-.8}H${f(Math.min(w,cx+dx/2))}"/>`});
+  if(good.length<2)return `<svg class="${cls} empty" viewBox="0 0 ${w} ${h}" aria-hidden="true"><path class="l0" d="M0 ${h-1.5}H${w}" />${marks}</svg>`;
+  const max=Math.max(...good),min=Math.min(...good),pad=Math.max((max-min)*.5,max*.25,1);
+  const lo=Math.max(0,min-pad),hi=max+(max-lo)*.14,k=(h-6)/((hi-lo)||1);
+  const runs=[];let run=[];
+  v.forEach((x,i)=>{if(x==null){if(run.length)runs.push(run);run=[];return}run.push([i*dx,h-3-(x-lo)*k])});if(run.length)runs.push(run);
+  const curve=p=>{if(p.length<3)return 'M'+p.map(q=>f(q[0])+' '+f(q[1])).join('L');const m=[],t=[];
+    for(let i=0;i<p.length-1;i++)m[i]=(p[i+1][1]-p[i][1])/dx;t[0]=m[0];t[p.length-1]=m.at(-1);
+    for(let i=1;i<p.length-1;i++)t[i]=m[i-1]*m[i]<=0?0:2/(1/m[i-1]+1/m[i]);
+    let d='M'+f(p[0][0])+' '+f(p[0][1]);for(let i=0;i<p.length-1;i++){const hh=dx/3;d+=`C${f(p[i][0]+hh)} ${f(p[i][1]+t[i]*hh)} ${f(p[i+1][0]-hh)} ${f(p[i+1][1]-t[i+1]*hh)} ${f(p[i+1][0])} ${f(p[i+1][1])}`}return d};
+  const d=runs.map(curve).join('');
+  const a=fill?runs.filter(r=>r.length>1).map(r=>curve(r)+`L${f(r.at(-1)[0])} ${h}L${f(r[0][0])} ${h}Z`).join(''):'';
+  const last=v[n-1]!=null?[(n-1)*dx,h-3-(v[n-1]-lo)*k]:null;
+  return `<svg class="${cls}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" ${label?`role="img" aria-label="${esc(label)}"`:'aria-hidden="true"'}>${a?`<path class="a" fill="url(#ivmSparkFill)" d="${a}"/>`:''}<path class="l" d="${d}"/>${marks}${end&&last?`<path class="eh" d="M${f(last[0]-.01)} ${f(last[1])}h.01"/><path class="e" d="M${f(last[0]-.01)} ${f(last[1])}h.01"/>`:''}</svg>`;
 }
 // Segmented availability strip: one segment per slot, worst state wins.
 function strip(segs,{cls='ustrip',label=''}={}){
@@ -72,6 +88,7 @@ function nice(v){if(!(v>0))return 1;const e=Math.pow(10,Math.floor(Math.log10(v)
 // ------------------------------------------------------------------ chart
 // cfg: {from,to,width,buckets,series:[{key,label,cls,get(b),area}],band:{lo,hi},
 //       base(b),unit,fmt(v),events,selected,onEvent(ev),tip(b),reveal,strip:(b)=>state,emptyText}
+let GID=0;
 function render(el,cfg){
   if(!el)return;
   const st=el._tl||(el._tl={sel:null,pinned:false,keyed:false});
@@ -88,10 +105,19 @@ function render(el,cfg){
   if(cfg.ymax)max=Math.max(max,cfg.ymax);
   const top=cfg.ycap&&max<=cfg.ycap?cfg.ycap:nice(max*1.08||1),y=v=>TOP+PH-(v/top)*PH;
   const fmt=cfg.fmt||(v=>String(Math.round(v)));
-  const path=get=>{let d='',prev=null;for(const b of buckets){const v=get(b);if(v==null){prev=null;continue}
-    const px=x(b.t+bw/2).toFixed(1),py=y(v).toFixed(1);d+=(prev!=null&&b.t-prev<=bw*1.01?'L':'M')+px+' '+py;prev=b.t}return d};
-  const area=get=>{let d='',run=[];const flush=()=>{if(run.length){d+=`M${run[0][0]} ${y(0)}`+run.map(p=>`L${p[0]} ${p[1]}`).join('')+`L${run.at(-1)[0]} ${y(0)}Z`;run=[]}};
-    let prev=null;for(const b of buckets){const v=get(b);if(v==null||(prev!=null&&b.t-prev>bw*1.01))flush();if(v!=null)run.push([x(b.t+bw/2).toFixed(1),y(v).toFixed(1)]);prev=v==null?null:b.t}flush();return d};
+  // Runs of consecutive buckets; a missing bucket or a time gap breaks the
+  // line (missing data is never drawn as zero or bridged).
+  const runs=get=>{const out=[];let run=[],prev=null;for(const b of buckets){const v=get(b);
+    if(v==null||(prev!=null&&b.t-prev>bw*1.01)){if(run.length)out.push(run);run=[]}
+    if(v!=null)run.push([x(b.t+bw/2),y(v)]);prev=v==null?null:b.t}if(run.length)out.push(run);return out};
+  // Monotone cubic (Fritsch-Carlson): smooth, but never overshoots a real
+  // value, so spikes and dips keep their true height.
+  const curve=pts=>{const n=pts.length,f=v=>v.toFixed(1);if(n<3||n>900)return 'M'+pts.map(p=>f(p[0])+' '+f(p[1])).join('L');
+    const dx=[],m=[],t=[];for(let i=0;i<n-1;i++){dx[i]=pts[i+1][0]-pts[i][0];m[i]=(pts[i+1][1]-pts[i][1])/(dx[i]||1)}
+    t[0]=m[0];t[n-1]=m[n-2];for(let i=1;i<n-1;i++)t[i]=m[i-1]*m[i]<=0?0:(3*(dx[i-1]+dx[i]))/((2*dx[i]+dx[i-1])/m[i-1]+(dx[i]+2*dx[i-1])/m[i]);
+    let d='M'+f(pts[0][0])+' '+f(pts[0][1]);for(let i=0;i<n-1;i++){const h=dx[i]/3;d+=`C${f(pts[i][0]+h)} ${f(pts[i][1]+t[i]*h)} ${f(pts[i+1][0]-h)} ${f(pts[i+1][1]-t[i+1]*h)} ${f(pts[i+1][0])} ${f(pts[i+1][1])}`}return d};
+  const path=get=>runs(get).map(curve).join('');
+  const area=get=>runs(get).map(r=>curve(r)+`L${r.at(-1)[0].toFixed(1)} ${y(0).toFixed(1)}L${r[0][0].toFixed(1)} ${y(0).toFixed(1)}Z`).join('');
   const bandPath=()=>{let d='',up=[],dn=[];const flush=()=>{if(up.length>1)d+='M'+up.map(p=>p.join(' ')).join('L')+'L'+dn.reverse().map(p=>p.join(' ')).join('L')+'Z';up=[];dn=[]};
     let prev=null;for(const b of buckets){const hi=cfg.band.hi(b),lo=cfg.band.lo(b);if(hi==null||lo==null||(prev!=null&&b.t-prev>bw*1.01))flush();if(hi!=null&&lo!=null){const px=x(b.t+bw/2).toFixed(1);up.push([px,y(hi).toFixed(1)]);dn.push([px,y(lo).toFixed(1)])}prev=hi==null?null:b.t}flush();return d};
   // availability strip with explicit gray for unobserved time
@@ -106,14 +132,20 @@ function render(el,cfg){
     if(e.start_ms>=from)evSvg+=`<path class="evm ev-${e.kind}${sel?' sel':''}" d="M${x0.toFixed(1)} ${TOP-1}v${PH+1}"/>`}
   const yt=[0,top/2,top].map(v=>`<g class="yt"><path d="M${L} ${y(v).toFixed(1)}H${W-R}"/><text x="${L-6}" y="${(y(v)+4).toFixed(1)}">${esc(fmt(v))}</text></g>`).join('');
   const xt=ticks(from,to,W-L-R).map(([t,l])=>`<text x="${x(t).toFixed(1)}" y="${H2-5}">${esc(l)}</text>`).join('');
-  const lines=cfg.series.map(s=>(s.area?`<path class="ar ${s.cls}" d="${area(s.get)}"/>`:'')+`<path class="ln ${s.cls}" d="${path(s.get)}"/>`).join('');
+  const gid='tg'+(st.gid||(st.gid=++GID));
+  const defs=`<defs>${cfg.series.filter(s=>s.area).map((s,k)=>`<linearGradient id="${gid}${k}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" class="gs0 ${s.cls}"/><stop offset="1" class="gs1 ${s.cls}"/></linearGradient>`).join('')}</defs>`;
+  let ai=0;
+  const lines=cfg.series.map(s=>(s.area?`<path class="ar ${s.cls}" fill="url(#${gid}${ai++})" d="${area(s.get)}"/>`:'')+`<path class="ln ${s.cls}" d="${path(s.get)}"/>`).join('');
+  // Live endpoint: the newest real point of each series glows when it is recent.
+  let ends='';
+  if(cfg.live&&buckets.length){const lb=buckets.at(-1);if(to-(lb.t+bw)<=bw*2)for(const s of cfg.series){const v=s.get(lb);if(v!=null)ends+=`<g class="tlend ${s.cls}" transform="translate(${x(lb.t+bw/2).toFixed(1)} ${y(v).toFixed(1)})"><circle class="halo" r="7"/><circle r="3.2"/></g>`}}
   const band=cfg.band?`<path class="band" d="${bandPath()}"/>`:'';
   const base=cfg.base?`<path class="base" d="${path(cfg.base)}"/>`:'';
   const empty=!buckets.length?`<text class="emptyT" x="${(W+L)/2}" y="${TOP+PH/2}">${esc(cfg.emptyText||'No observations in this range')}</text>`:'';
   const label=cfg.label||'Timeline chart';
   el.classList.add('tl');
   el.innerHTML=`<svg class="tlsvg" width="${W}" height="${H2}" viewBox="0 0 ${W} ${H2}" role="img" aria-label="${esc(label)}">
-    <g class="grid">${yt}</g>${evSvg}<g class="plot${cfg.reveal?' reveal':''}">${band}${base}${lines}</g>${stripSvg}<g class="xt">${xt}</g>${empty}
+    <g class="grid">${yt}</g>${evSvg}${defs}<g class="plot${cfg.reveal?' reveal':''}">${band}${base}${lines}${ends}</g>${stripSvg}<g class="xt">${xt}</g>${empty}
     <g class="cross off"><path class="cx" d="M0 ${TOP}V${TOP+PH+SG+SH}"/>${cfg.series.map(s=>`<circle class="dotc ${s.cls}" r="3.6"/>`).join('')}</g></svg>
     <div class="tltip" role="status" aria-live="${st.keyed?'polite':'off'}" hidden></div>`;
   el.tabIndex=0;el.setAttribute('aria-label',label+'. Use left and right arrow keys to inspect values.');

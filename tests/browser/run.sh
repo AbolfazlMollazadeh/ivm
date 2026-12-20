@@ -30,6 +30,7 @@ until (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; do
   i=$((i + 1)); [ $i -gt 100 ] && { cat "$WORK/engine.log"; exit 1; }; sleep 0.1
 done
 node tests/browser/dashboard.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
+node tests/browser/overview.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 node tests/browser/panels.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 node tests/browser/monitoring.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" "$WORK/state/ivm.db"
 node tests/browser/alerts.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"

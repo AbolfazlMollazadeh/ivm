@@ -83,6 +83,7 @@ async function renderMonitors(){
   const body=list.length?`<div class="kpis">${groups(list)}</div><div class="mlist">${list.map(monitorRow).join('')}</div>`:'<p class="note">No monitors yet. Add a destination to measure latency, packet loss and availability over time.</p>';
   const html=`<div class="between cardHead"><h2>Monitors</h2><span class="controls">${list.some(x=>x.target.enabled)?`<button class="secondary" data-nact="runall"${running?' disabled':''}>${running?'Testing…':'Run Test'}</button>`:''}<button class="primary" data-nact="add">+ Add Monitor</button></span></div>${formOpen?form():''}${body}`;
   if(formOpen&&el.querySelector('#nform'))el.querySelector('.mlist')?.replaceWith(Object.assign(document.createElement('div'),{className:'mlist',innerHTML:list.map(monitorRow).join('')}));
+  else if(!formOpen&&el.firstElementChild&&!el.querySelector('#nform'))IVMFx.patch(el,html);
   else{el.innerHTML=html;if(formOpen)applyProto(by('nform'))}
 }
 // Filesystem kinds have one row per mount point: the root file system is shown.
@@ -97,7 +98,7 @@ async function renderServer(){
   const load=[v('host.load.1m'),v('host.load.5m'),v('host.load.15m')];
   const warn=(r.body.capacity||[]).filter(c=>c.severity==='warning');
   const cpu=v('host.cpu.util');
-  el.innerHTML=`<div class="between cardHead"><h2>Resources</h2><span class="dim">${esc(r.body.observer?.label||'')}</span></div><div class="kpis flat">
+  const html=`<div class="between cardHead"><h2>Resources</h2><span class="dim">${esc(r.body.observer?.label||'')}</span></div><div class="kpis flat">
     ${box('CPU',cpu!=null?cpu.toFixed(1)+'%':'—',v('host.cpu.count')?v('host.cpu.count')+' cores':'')}
     ${box('Memory',memT?pc(memT-memA,memT).replace(' used',''):'—',memT?`${bytes(memT-memA)} of ${bytes(memT)}`:'')}
     ${box('Disk (/)',fsS?pc(fsU,fsU+fsF).replace(' used',''):'—',fsS?`${bytes(fsU)} of ${bytes(fsU+fsF)} usable`:'')}
@@ -109,11 +110,12 @@ async function renderServer(){
     <dt>Load average</dt><dd>${load.every(x=>x!=null)?load.map(x=>x.toFixed(2)).join(' · ')+' (1 · 5 · 15 min)':'—'}</dd>
     <dt>Disk basis</dt><dd>Root file system: used and free as the file system reports them; "usable" excludes reserved blocks.</dd>
     <dt>Collected</dt><dd>${(r.body.latest||[]).length} readings from this server</dd></dl></details>`;
+  if(el.firstElementChild)IVMFx.patch(el,html);else el.innerHTML=html;
 }
 async function refresh(){
   clearTimeout(timer);if(!by('netMonitors')&&!by('serverRes'))return;
   try{await Promise.all([renderMonitors(),renderServer()])}catch{}
-  timer=setTimeout(refresh,20000);
+  timer=setTimeout(refresh,by('serverRes')?5000:15000);
 }
 document.addEventListener('change',e=>{if(e.target.form?.id==='nform'&&e.target.name==='protocol')applyProto(e.target.form)});
 document.addEventListener('submit',async e=>{
@@ -123,10 +125,17 @@ document.addEventListener('submit',async e=>{
   const res=f.resolver.value.trim();if(p==='dns'&&res&&!/^[0-9a-f.:]+$/i.test(res)){by('nresult').innerHTML='<p class="note ivm-warn">The resolver must be an IP address, such as 1.1.1.1.</p>';return}
   const host=p==='dns'&&res?`${x.host}@${res}`:x.host;
   b.disabled=true;
+  const L=IVMFx.link(by('nresult'),{kind:'monitor',to:x.host.length>18?x.host.slice(0,17)+'…':x.host,title:'Adding monitor…'}).step('Saving monitor…');
   const r=await api('POST','api/v1/targets',{name:f.name.value.trim()||x.host,group:f.group.value,protocol:p,host,port:x.port,path:x.path||null,expect:f.expect.value.trim()||null,families:p==='dns'?f.record.value:f.families.value,interval_s:+f.interval_s.value,timeout_ms:+f.timeout_ms.value,approved:true});
   b.disabled=false;
-  if(r.status===201){formOpen=false;by('netMonitors').innerHTML='';refresh()}
-  else by('nresult').innerHTML=`<p class="note ivm-warn">${esc(r.body.message||r.body.error||'Not added.')}</p>`;
+  if(r.status===201){
+    L.step('Saving monitor…',true).step('First check…');
+    const q=await api('POST',`api/v1/targets/${r.body.id}/run`).catch(()=>null);
+    const res=q?.body?.results||[],ok=res.find(z=>z.outcome==='ok'),lab=`${String(p).toUpperCase()}${x.port?' · '+x.port:''}`;
+    if(ok){L.step('First check…',true).ok({back:true,title:'Monitor added',lines:[esc(lab),ok.latency_ms!=null?`First response · <b>${Math.round(ok.latency_ms)} ms</b>`:'First response received']})}
+    else{const f0=res[0];L.step('First check…',false).fail({title:'Monitor added',lines:[esc(lab),f0?`${f0.outcome==='unknown'?'Result unknown':'Connection failed'}${f0.reason?' · '+esc(String(f0.reason).replace(/_/g,' ')):''}`:'First check not run','Retry scheduled at the next interval']})}
+    setTimeout(()=>{formOpen=false;by('netMonitors').innerHTML='';refresh()},2600)}
+  else L.step('Saving monitor…',false).fail({title:'Not added',lines:[esc(r.body.message||r.body.error||'Check the details and try again.')]});
 });
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-nact]');if(!b)return;const a=b.dataset.nact;

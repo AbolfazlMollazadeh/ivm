@@ -61,8 +61,18 @@ function fromHash(){
   if(m){q={r:RANGES.some(x=>x[0]===p.get('r'))?p.get('r'):'24h',end:+p.get('end')||null,ev:p.get('ev')||null};return m[1]+':'+decodeURIComponent(m[2])}
   return path==='#subs/add'?'add':'board';
 }
-function go(v){window.IVMNav?.save();view=v;q={r:'24h',end:null,ev:null};hist=null;feed=null;reveal=true;
-  const h=hashFor();if(location.hash!==h)history.pushState(null,'',h);if(root())root().innerHTML='';draw(true);load();window.scrollTo(0,0)}
+// Navigation inside Subscriptions. With a shared element (the card's trend
+// line) the card grows into the detail chart (View Transition); Back
+// returns the chart to its card. Otherwise a directional entrance.
+let morph=false;
+function go(v,shared){window.IVMNav?.save();
+  const before=IVMFx.depth(location.hash);
+  const apply=()=>{view=v;q={r:'24h',end:null,ev:null};hist=null;feed=null;reveal=!shared;morph=!!shared;
+    const h=hashFor();if(location.hash!==h)history.pushState(null,'',h);if(root())root().innerHTML='';draw(true);morph=false;window.scrollTo(0,0)};
+  const dir=Math.sign(IVMFx.depth(hashFor0(v))-before);
+  if(shared&&document.startViewTransition&&!IVMFx.reduced())IVMFx.swap(apply,{shared,dir});else{apply();IVMFx.enter(root(),dir)}
+  load()}
+function hashFor0(v){const was=view;view=v;const h=hashFor();view=was;return h}
 function replaceHash(){const h=hashFor();if(location.hash!==h)history.replaceState(history.state,'',h)}
 
 // ----------------------------------------------------------------- board
@@ -104,7 +114,7 @@ function card(r){
     <span class="ctop">${fl?`<span class="cflag" aria-hidden="true">${fl}</span>`:''}<b class="ell" title="${esc(clean)}">${esc(clean)}</b></span>
     ${mini(r.st)}
     <span class="cmid">${big}<small>${esc(sub)}</small></span>
-    ${T.spark(k.spark,{w:140,h:30,cls:'spark cspark'})}
+    ${T.spark(k.spark,{w:140,h:40,cls:'spark cspark',states:k.strip})}
     ${T.strip(k.strip,{label:'Availability, last 24 hours'})}
     <span class="cfoot"><small>Uptime 24h</small><b>${enough?T.pct(k.uptime_24h):'—'}</b></span>
   </button>`;
@@ -142,7 +152,7 @@ function progressHtml(){
   const p=progress;if(!p)return '';
   const pc=p.total?Math.round(p.done/p.total*20)*5:100;
   const imp=p.imported?`${fmt(p.total)} configuration${p.total===1?'':'s'}${p.issues?` · ${p.issues} line(s) unreadable`:''}`:'';
-  if(p.phase==='testing')return `<div class="sbanner progress" role="status"><span class="flex"><span class="okmini" aria-hidden="true">✓</span><span><b>${p.imported?'Subscription imported':'Testing all configurations'}</b> <span class="dim">${imp}</span></span></span><span class="flex small"><i class="spin" aria-hidden="true"></i>Testing configurations · ${fmt(p.done)} of ${fmt(p.total)}</span><span class="bar" aria-hidden="true"><i class="w${pc}"></i></span></div>`;
+  if(p.phase==='testing')return `<div class="sbanner progress" role="status"><span class="flex"><span class="okmini" aria-hidden="true">✓</span><span><b>${p.imported?'Subscription imported':'Testing all configurations'}</b> <span class="dim">${imp}</span></span></span><span class="flex small"><i class="spin" aria-hidden="true"></i>Testing ${fmt(p.done)} of ${fmt(p.total)}${p.done?` · ${fmt(p.ok)} working · ${fmt(p.bad)} failed`:''}</span><span class="bar" aria-hidden="true"><i class="w${pc}"></i></span></div>`;
   return `<div class="sbanner ${p.ok?p.bad?'iswarn':'isok':'isbad'}" role="status"><span class="flex"><i class="sico" aria-hidden="true">${p.ok?'✓':'!'}</i><span><b>${p.ok?`${fmt(p.ok)} configuration${p.ok>1?'s':''} working`:'No configuration working'}</b>${p.bad||p.inc?` <span class="dim">· ${fmt(p.bad)} failed${p.inc?` · ${p.inc} inconclusive`:''}</span>`:''}</span></span><span class="flex">${p.bad?'<button class="link" data-sact="showfailed">Show failed</button>':''}<button class="icon sm" data-sact="dismiss" aria-label="Dismiss">✕</button></span>${p.imported?`<small class="imported">Subscription imported ${imp}</small>`:''}</div>`;
 }
 const ICO_F='<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>';
@@ -156,7 +166,7 @@ function boardView(){
   return head+banner(all)+tb+progressHtml()
     +(showFilters?`<section class="card full fcard">${filters(all)}</section>`:'')
     +(showSources?`<section class="card full"><div class="between cardHead"><h2>Subscription links</h2></div>${sources()}</section>`:'')
-    +`<div class="cgrid">${list.map(card).join('')}</div>`
+    +`<div class="cgrid" data-keyed>${list.map(card).join('')}</div>`
     +(!list.length?'<p class="note">No configuration matches. <button class="link" data-sact="clearf">Clear filters</button></p>':list.length<all.length?`<p class="note">Showing ${list.length} of ${all.length}. <button class="link" data-sact="clearf">Clear filters</button></p>`:'')
     +`<section class="card full">${destLine()}${!data.engine.installed?'<p class="note ivm-warn">The test engine is not installed, so VLESS, VMess, Trojan, Shadowsocks, SOCKS5 and HTTP configurations cannot be tested.</p>':''}</section>`;
 }
@@ -221,7 +231,7 @@ function configView(){
     ${destLine()}
     ${rangeBar()}
     <div class="tlegend"><span class="lg gold"><span><i></i>Latency <b>${ms(s.latency_now)}</b></span><small>avg ${ms(s.latency_avg)} · P95 ${ms(s.latency_p95)}</small></span></div>
-    <div id="cChart" class="tlwrap">${h?'':'<div class="tlskel" aria-hidden="true"></div>'}</div>
+    <div id="cChart" data-keep class="tlwrap${morph?' vtshared':''}">${h?'':'<div class="tlskel" aria-hidden="true"></div>'}</div>
     <div class="kfacts"><span><small>Availability</small><b>${enough?T.pct(s.availability_pct):'—'}</b><small>${fmt(s.known)} completed tests</small></span><span><small>Last success</small><b>${s.last_success_ms?T.when(s.last_success_ms):'—'}</b><small>${s.last_success_ms?T.ago(s.last_success_ms):''}</small></span><span><small>Failures</small><b>${fmt(s.failures)}</b>${s.inconclusive?`<small>${fmt(s.inconclusive)} inconclusive</small>`:''}</span><span><small>Longest outage</small><b>${s.longest_outage_ms?T.dur(s.longest_outage_ms):(h?.outages||[]).some(o=>!o.end_ms)?'ongoing':h?'none':'—'}</b>${s.last_recovery_ms?`<small>recovered ${T.when(s.last_recovery_ms)}</small>`:''}</span></div>
   </section>
   <section class="card full"><div class="between cardHead"><h2>Outages</h2><button class="secondary" data-sact="test" data-v="${esc(id)}" ${testing.has(id)?'disabled':''}>${testing.has(id)?'Testing…':'Test now'}</button></div>${h?outageList(h):'<p class="note">Loading…</p>'}</section>
@@ -254,7 +264,7 @@ function feedView(){
     <p class="headline h-${s.last_error?'bad':'ok'}" role="status"><i class="sico s-${s.last_error?'bad':'ok'}" aria-hidden="true">${s.last_error?'!':'✓'}</i><span>${s.last_error?`Refresh failing: ${esc(s.last_error)}. Showing the last valid list from ${T.when(s.last_ok_ms)}.`:`Last refreshed ${T.when(s.last_ok_ms)} · ${fmt(n)} configurations, ${fmt(work)} working`}</span></p>
     ${rangeBar()}
     <div class="tlegend"><span class="lg gold"><span><i></i>Working share</span><small>of configurations tested in each period</small></span></div>
-    <div id="fChart" class="tlwrap">${f?'':'<div class="tlskel" aria-hidden="true"></div>'}</div>
+    <div id="fChart" data-keep class="tlwrap">${f?'':'<div class="tlskel" aria-hidden="true"></div>'}</div>
     <div class="kfacts"><span><small>Refresh success</small><b>${T.pct(st.success_pct)}</b><small>${fmt(st.fetches)} refreshes</small></span><span><small>Last successful fetch</small><b>${s.last_ok_ms?T.when(s.last_ok_ms):'—'}</b><small>${T.ago(s.last_ok_ms)}</small></span><span><small>Configurations</small><b>${fmt(n)}</b><small>${s.duplicates?fmt(s.duplicates)+' duplicates merged':''}</small></span><span><small>Unreadable lines</small><b>${fmt(s.parse_issues)}</b></span></div>
   </section>
   ${fails.length?`<section class="card full"><h2>Failed refreshes</h2><ol class="evlist">${fails.map(r=>`<li class="ev-bad"><div class="evrow"><span class="evdot" aria-hidden="true"></span><span class="grow"><b>${T.when(r.ts)}</b><small>${esc(r.error||'failed')}</small></span></div></li>`).join('')}</ol><p class="note">The configurations from the last successful refresh stay in place and keep being tested.</p></section>`:''}
@@ -282,7 +292,8 @@ function draw(force){
   pending=false;
   if(!data&&view!=='add'){el.innerHTML='<div class="pagehead"><h1>Subscriptions</h1></div><section class="card full"><p class="note">Loading…</p></section>';return}
   const y=window.scrollY;
-  el.innerHTML=view==='add'?addView():view.startsWith('config:')?configView():view.startsWith('feed:')?feedView():boardView();
+  const html=view==='add'?addView():view.startsWith('config:')?configView():view.startsWith('feed:')?feedView():boardView();
+  if(!force&&el.firstElementChild)IVMFx.patch(el,html);else el.innerHTML=html;
   cfgChart();feedChart();
   if(view==='add'||destOpen)document.dispatchEvent(new CustomEvent('ivm-examples'));
   if(Math.abs(window.scrollY-y)>2)window.scrollTo(0,y);
@@ -301,13 +312,14 @@ async function refresh(){
   timer=setTimeout(refresh,20000);
 }
 async function testOne(id){testing.add(id);draw();try{return (await api('POST',`api/v1/configs/${encodeURIComponent(id)}/test`)).body?.result}finally{testing.delete(id)}}
+const pause=ms=>new Promise(r=>setTimeout(r,IVMFx.reduced()?0:ms));
 async function testAll(ids,imported){
   if(busy)return;busy=true;
   ids=ids||shown().filter(r=>r.sub.enabled&&r.st[2]!=='unsupported').map(r=>r.cfg.id);
   progress={phase:'testing',total:ids.length,done:0,ok:0,bad:0,inc:0,imported:!!imported,issues:imported?.issues};draw(true);
   let i=0;const worker=async()=>{while(i<ids.length){const id=ids[i++];const r=await testOne(id);progress.done++;
     if(r?.outcome==='verified')progress.ok++;else if(r&&['inconclusive','waiting','unsupported'].includes(r.outcome))progress.inc++;else if(r)progress.bad++;draw()}};
-  try{await Promise.all([worker(),worker(),worker()])}finally{busy=false;progress.phase='done';await refresh();draw(true)}
+  try{await Promise.all([worker(),worker(),worker()])}finally{busy=false;progress.phase='done';await refresh();draw(true);IVMFx.confirm('Network test completed',progress.ok?'ok':'fail',`${fmt(progress.ok)} working · ${fmt(progress.bad)} failed${progress.inc?` · ${fmt(progress.inc)} inconclusive`:''}`)}
 }
 document.addEventListener('input',e=>{const f=e.target.closest('#subsView .filters');if(!f)return;filt[e.target.name]=e.target.name==='q'?e.target.value.trim().toLowerCase():e.target.value;saveFilt();
   const p=e.target.selectionStart;draw(true);const n=root().querySelector(`.filters [name=${e.target.name}]`);if(n){n.focus();if(p!=null&&n.setSelectionRange)try{n.setSelectionRange(p,p)}catch{}}});
@@ -320,15 +332,20 @@ document.addEventListener('change',e=>{
 document.addEventListener('submit',async e=>{
   if(e.target.id==='sform'){
     e.preventDefault();if(busy)return;const f=e.target,b=f.querySelector('button[type=submit]');b.disabled=true;
-    by('sresult').innerHTML='<p class="note busyline">Fetching and reading the subscription…</p>';
+    const L=IVMFx.link(by('sresult'),{kind:'subs',to:'Subscription',title:'Importing…'}).step('Importing subscription…');
     try{
       const paste=f.src.value==='paste';
       const r=await api('POST','api/v1/subscriptions',{url:paste?'':f.url.value.trim(),content:paste?f.content.value:null,name:f.name.value.trim()||null,interval_s:+f.interval_s.value,test_interval_s:+f.test_interval_s.value,approve:true});
-      if(r.status===201){const x=r.body;document.activeElement?.blur();view='board';history.pushState(null,'','#subs');await refresh();
-        const ids=(data.subscriptions.find(s=>s.subscription.id===x.id)?.configs||[]).filter(c=>c.config.removed_ms==null).map(c=>c.config.id);
+      if(r.status===201){const x=r.body;document.activeElement?.blur();await refresh();
+        const cs=(data.subscriptions.find(s=>s.subscription.id===x.id)?.configs||[]).filter(c=>c.config.removed_ms==null),ids=cs.map(c=>c.config.id);
+        const fams={};for(const c of cs)fams[protoOf(c.config.family)]=(fams[protoOf(c.config.family)]||0)+1;
+        L.step('Importing subscription…',true).step(`Reading configurations · ${fmt(cs.length)} found`,true);await pause(180);
+        L.step('Identifying supported protocols · '+Object.entries(fams).map(([k,n])=>`${esc(k)} ${n}`).join(' · '),true);await pause(180);
+        L.step('Starting connectivity tests',true).ok({title:`${fmt(cs.length)} configuration${cs.length===1?'':'s'} imported`,lines:['Import succeeded · connectivity is tested next']});
+        await pause(900);view='board';history.pushState(null,'','#subs');reveal=true;draw(true);
         testAll(ids,{issues:x.issues?.length||0});return}
-      by('sresult').innerHTML=`<p class="note ivm-warn"><b>${esc(r.body.message||r.body.error||'Not added.')}</b><br>Check the link or the pasted text and try again. Nothing was saved.</p>`;
-    }catch(err){by('sresult').innerHTML=`<p class="note ivm-warn">${esc(err.message)}</p>`}finally{if(b.isConnected)b.disabled=false}
+      L.step('Importing subscription…',false).fail({title:'Not imported',lines:[`<b>${esc(r.body.message||r.body.error||'Not added.')}</b>`,'Check the link or the pasted text and try again. Nothing was saved.']});
+    }catch(err){L.fail({title:'Not imported',lines:[esc(err.message)]})}finally{if(b.isConnected)b.disabled=false}
   }else if(e.target.id==='dform'){
     e.preventDefault();const f=e.target,m=f.mode.value;let r;
     if(m==='auto')r=await api('DELETE','api/v1/settings/test-destination');
@@ -343,7 +360,7 @@ document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-sact]');if(!b||!root()?.contains(b))return;const act=b.dataset.sact,v=b.dataset.v;
   if(act==='go')return go(v);
   if(act==='add')return go('add');
-  if(act==='config')return go('config:'+v);
+  if(act==='config')return go('config:'+v,b.querySelector('.cspark'));
   if(act==='feed')return go('feed:'+v);
   if(act==='filters'){showFilters=!showFilters;draw(true);return}
   if(act==='sources'){showSources=!showSources;draw(true);return}
@@ -357,16 +374,25 @@ document.addEventListener('click',async e=>{
   if(act==='shift'){const w=windowOf();let end=w.to+(+v)*w.span;if(end>=Date.now()-6e4)end=null;q.end=end;q.ev=null;replaceHash();reveal=true;draw(true);return load()}
   if(act==='live'){q.end=null;q.ev=null;replaceHash();reveal=true;draw(true);return load()}
   if(act==='evfocus'){q.ev=v;replaceHash();draw(true);T.focusTime(by('cChart'),+v.split(':')[1]);by('cChart')?.scrollIntoView({block:'center',behavior:'smooth'});return}
-  if(act==='test'){await testOne(v);await refresh();return}
+  if(act==='test'){const was=findCfg(v)?.c.health?.last_outcome;const r=await testOne(v);await refresh();
+    if(r?.outcome==='verified')IVMFx.confirm(was&&was!=='verified'?'Configuration recovered':'Test passed','ok',r.latency_ms!=null?Math.round(r.latency_ms)+' ms':'');
+    else if(r)IVMFx.confirm(r.outcome==='inconclusive'?'Test inconclusive':'Test failed','fail',r.reason||'');return}
   const id=b.closest('[data-sid]')?.dataset.sid;if(!id)return;
   if(act==='remove'){if(!confirm('Remove this subscription and its test history from IVM?'))return;await api('DELETE','api/v1/subscriptions/'+encodeURIComponent(id));await refresh();return go('board')}
   if(act==='refresh'){b.disabled=true;b.textContent='Refreshing…';const r=await api('POST',`api/v1/subscriptions/${encodeURIComponent(id)}/refresh`);
-    if(r.status!==200){b.insertAdjacentHTML('afterend',`<p class="note ivm-warn">${esc(r.body.message||'Refresh failed.')} The last valid configurations stay in place.</p>`)}}
+    if(r.status!==200){IVMFx.confirm('Refresh failed','fail','The last valid configurations stay in place');b.insertAdjacentHTML('afterend',`<p class="note ivm-warn">${esc(r.body.message||'Refresh failed.')} The last valid configurations stay in place.</p>`)}
+    else IVMFx.confirm('Subscription refreshed')}
   else await api('POST',`api/v1/subscriptions/${encodeURIComponent(id)}/${act}`);
   refresh();
 });
 document.addEventListener('focusout',()=>setTimeout(()=>{if(pending&&!document.activeElement?.closest('#subsView form, #subsView .filters'))draw()},0));
-window.addEventListener('popstate',()=>{if(root()&&location.hash.startsWith('#subs')){view=fromHash();hist=null;feed=null;reveal=true;root().innerHTML='';draw(true);load()}});
+window.addEventListener('popstate',()=>{if(!root()||!location.hash.startsWith('#subs'))return;
+  const prev=view,next=fromHash(),chart=by('cChart');
+  const apply=()=>{view=next;hist=null;feed=null;reveal=!chart;root().innerHTML='';draw(true);
+    if(chart&&prev.startsWith('config:'))document.querySelector(`.ccard2[data-v="${CSS.escape(prev.slice(7))}"] .cspark`)?.classList.add('vtshared')};
+  const dir=prev.startsWith('config:')||prev.startsWith('feed:')||prev==='add'?-1:next==='board'?0:1;
+  if(chart&&next==='board'&&document.startViewTransition&&!IVMFx.reduced())IVMFx.swap(apply,{shared:chart,dir});else{apply();IVMFx.enter(root(),dir)}
+  load()});
 let rz=0;window.addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(()=>{cfgChart();feedChart()},120)});
 document.addEventListener('ivm-render',e=>{if(e.detail!=='subs'){clearTimeout(timer);return}destOpen=false;view=fromHash();draw(true);refresh()});
 if(root()){view=fromHash();draw(true);refresh()}
