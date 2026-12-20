@@ -269,7 +269,7 @@ fn login_session_csrf_and_logout() {
     assert_eq!(root.header("location"), Some("login"));
     let page = w.req("GET", "/login", &[], None);
     assert_eq!(page.status, 200);
-    assert!(page.body.contains("Login code"));
+    assert!(page.body.contains("Enter your access code"));
     let csp = page.header("content-security-policy").unwrap();
     assert!(csp.contains("default-src 'none'") && csp.contains("frame-ancestors 'none'"));
     assert_eq!(page.header("cache-control"), Some("no-store"));
