@@ -3,7 +3,48 @@
 All notable changes to IVM (Intelligent VPN Monitor). Versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.0] - unreleased (stable; signing and publication by the owner)
+
+Version 1.0.0 is the first stable release. 1.0.0-rc.3 was never published;
+its changes below ship as part of 1.0.0.
+
+### Fixed (v1 panel fixes)
+- Overview resumes after the tab or phone sleeps: one coalesced refresh on
+  pageshow, visibility and network return, backoff reset, session re-check
+  after five minutes hidden. Each source renders as soon as it answers; the
+  last good values stay visible with a "showing data from" note.
+- Panel connection: the URL path is kept, a known UI suffix is only offered
+  for removal and an ambiguous path is confirmed before credentials are sent;
+  a new "Web base path" field; auth modes come from the backend catalog and
+  switching panel type clears incompatible secrets; failures report the stage
+  and reason. Up to four permitted addresses are tried with the same TLS name.
+- Persistence: a panel, its sealed secret and first sample are stored in one
+  transaction; a reading that cannot be saved counts as a failure and is
+  shown as a persistence error instead of being scheduled as a success.
+- Correct data: online node counts come from node states; stable node ids
+  without numeric ids; optional sub-reads mark a snapshot partial instead of
+  failing it; traffic rates are computed per pair of readings with counter
+  resets and gaps respected, then thinned by bucket peak; paused panels are
+  excluded from totals; "N of M connected" coverage.
+- Session and status codes: expired sessions (401) re-login, 403/404 are
+  reported as forbidden or unsupported across 3x-ui, Hiddify, S-UI and
+  Remnawave adapters.
+
+### Added (v1 design)
+- Overview source picker (Mother server or panel totals), traffic "new data"
+  line, per-panel "Sync now" (rate limited, `POST /api/v1/panels/{id}/sync`)
+  and "Show on Overview"; panel History tab with sync and session events.
+- Node location: embedded offline GeoIP country table (ip-location-db,
+  PDDL-1.0) for literal public IPs only (host names are never resolved), panel
+  country when reported, and a manual override
+  (`PUT /api/v1/panels/{id}/nodes/{node}/location`). The source is shown.
+- Network: UDP DNS mode that only accepts a parsed answer to our own query,
+  Google/Cloudflare resolver presets, "Check from" selector (Mother server;
+  agents are not available yet), duplicate checks rejected with 409.
+- Sign-in: GitHub link, entrance and leave motion (disabled with reduced
+  motion).
+
+### Earlier 1.0 work
 
 ### Changed (approved IVM-UI design, v1.0.0-rc.3)
 - The dashboard is rebuilt on the owner-approved IVM-UI design: palette,

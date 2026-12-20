@@ -1,6 +1,6 @@
 # Continuation checkpoint
 
-Last updated 2026-12-20 (v1.0 product polish, version 1.0.0-rc.3 in Cargo.toml).
+Last updated 2026-12-20 (v1 panel fixes and design, version 1.0.0 in Cargo.toml; not signed or published).
 
 ## Repository state
 * Work branch `claude/confident-faraday-k42pzj` (not merged; no PR opened for this round).
