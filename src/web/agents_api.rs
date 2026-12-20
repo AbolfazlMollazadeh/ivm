@@ -1,0 +1,270 @@
+//! Server nodes: the operator's `/api/v1/agents` (session + CSRF) and the
+//! agents' own `/agent/v1/*` endpoints (one-time pairing code, then a bearer
+//! token). Agents only ever call the Mother; nothing here connects to them.
+
+use axum::Json;
+use axum::extract::{Extension, Path, Query, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use serde::Deserialize;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+use super::Peer;
+use super::api::{AppState, err};
+use crate::agents::{self, AgentError, Heartbeat, JoinRequest};
+use crate::domain::UnixMillis;
+
+const MAX_HEARTBEAT_BODY: usize = 256 * 1024;
+
+fn agent_err(e: AgentError) -> Response {
+    match e {
+        AgentError::Invalid(m) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid", "message": m })),
+        )
+            .into_response(),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+/// SHA-256 of the lab CA certificate (DER), when the panel uses one. Agents
+/// pin it; with a publicly trusted certificate they use the system roots.
+pub fn lab_ca(st: &AppState) -> Option<(String, String)> {
+    let cfg = st.cfg();
+    if cfg.web.tls_mode != crate::config::TlsMode::Lab {
+        return None;
+    }
+    let pem = std::fs::read_to_string(crate::ops::tls_dir(cfg).join("lab-ca.pem")).ok()?;
+    let der = crate::pem::certs(&mut pem.as_bytes()).next()?.ok()?;
+    let fp = Sha256::digest(der.as_ref())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    Some((pem, fp))
+}
+
+// ---------------------------------------------------------------- operator
+
+pub async fn list(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    match st
+        .with_db(|db| agents::list(db.connection(), UnixMillis::now()))
+        .await
+    {
+        Some(Ok(v)) => {
+            Json(json!({ "agents": v, "heartbeat_s": agents::HEARTBEAT_S })).into_response()
+        }
+        Some(Err(e)) => agent_err(e),
+        None => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairBody {
+    name: String,
+}
+
+pub async fn pair(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(b): Json<PairBody>,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    let name = b.name;
+    let r = st
+        .with_db(move |db| agents::create_pairing(db.connection(), &name, UnixMillis::now()))
+        .await;
+    let (code, expires_ms) = match r {
+        Some(Ok(x)) => x,
+        Some(Err(e)) => return agent_err(e),
+        None => return err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    };
+    let w = &st.cfg().web;
+    let server = format!("{}{}", w.origin(), w.base_prefix());
+    let fp = lab_ca(&st).map(|(_, fp)| fp);
+    let join = match &fp {
+        Some(fp) => format!("sudo ivm node join --server '{server}' --ca-sha256 {fp}"),
+        None => format!("sudo ivm node join --server '{server}'"),
+    };
+    let restricted = !w.allowed_sources.iter().any(|n| n.prefix_len() == 0);
+    Json(json!({
+        "code": code,
+        "expires_ms": expires_ms,
+        "install": "bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh) --node",
+        "join": join,
+        "pinned": fp.is_some(),
+        "restricted": restricted,
+    }))
+    .into_response()
+}
+
+pub async fn remove(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    match st
+        .with_db(move |db| agents::remove(db.connection(), id, UnixMillis::now()))
+        .await
+    {
+        Some(Ok(true)) => Json(json!({ "ok": true })).into_response(),
+        Some(Ok(false)) => err(StatusCode::NOT_FOUND, "not_found"),
+        Some(Err(e)) => agent_err(e),
+        None => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct RangeQ {
+    range: Option<String>,
+}
+
+pub async fn history(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Query(q): Query<RangeQ>,
+) -> Response {
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    let range = q.range.unwrap_or_else(|| "24h".into());
+    let Some((span, step)) = super::monitor::traffic_window(&range) else {
+        return err(StatusCode::BAD_REQUEST, "bad_range");
+    };
+    let now = UnixMillis::now().0;
+    match st
+        .with_db(move |db| agents::history(db.connection(), id, now - span, now))
+        .await
+    {
+        Some(Ok(points)) => Json(json!({
+            "range": range, "from_ms": now - span, "to_ms": now, "step_ms": step,
+            "expected_ms": agents::HEARTBEAT_S * 1000, "points": points,
+        }))
+        .into_response(),
+        Some(Err(e)) => agent_err(e),
+        None => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+// ---------------------------------------------------------------- agents
+
+/// The lab CA certificate (public), for an agent that pinned its hash.
+pub async fn ca(State(st): State<AppState>) -> Response {
+    match lab_ca(&st) {
+        Some((pem, _)) => ([(header::CONTENT_TYPE, "application/x-pem-file")], pem).into_response(),
+        None => err(StatusCode::NOT_FOUND, "not_found"),
+    }
+}
+
+/// Use a one-time pairing code. Attempts share the sign-in rate limit of the
+/// source address, so codes cannot be guessed faster than access codes.
+pub async fn join(
+    State(st): State<AppState>,
+    Extension(Peer(peer)): Extension<Peer>,
+    body: axum::body::Bytes,
+) -> Response {
+    let source = crate::auth::source_key(peer.ip());
+    let limits = st.limits();
+    let src2 = source.clone();
+    let adm = st
+        .with_db(move |db| {
+            crate::auth::reserve(db.connection_mut(), &src2, UnixMillis::now(), &limits)
+        })
+        .await;
+    let id = match adm {
+        Some(Ok(crate::auth::Admission::Reserved(id))) => id,
+        Some(Ok(crate::auth::Admission::Limited { retry_after })) => {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({ "error": "rate_limited", "retry_after_seconds": retry_after.as_secs().max(1) })),
+            )
+                .into_response();
+        }
+        _ => return err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    };
+    let finish = |st: &AppState, end: crate::auth::AttemptEnd| {
+        let st = st.clone();
+        async move {
+            let _ = st
+                .with_db(move |db| crate::auth::finish(db.connection(), id, end))
+                .await;
+        }
+    };
+    let Ok(req) = serde_json::from_slice::<JoinRequest>(&body) else {
+        finish(&st, crate::auth::AttemptEnd::Malformed).await;
+        return err(StatusCode::BAD_REQUEST, "invalid_request");
+    };
+    let addr = peer.ip().to_canonical().to_string();
+    let r = st
+        .with_db(move |db| agents::join(db.connection_mut(), &req, &addr, UnixMillis::now()))
+        .await;
+    match r {
+        Some(Ok(Some(reply))) => {
+            finish(&st, crate::auth::AttemptEnd::Succeeded).await;
+            tracing::info!(agent = reply.id, "server node paired");
+            Json(reply).into_response()
+        }
+        Some(Ok(None)) => {
+            finish(&st, crate::auth::AttemptEnd::Failed).await;
+            tracing::info!(source = %source, "server node pairing rejected");
+            err(StatusCode::UNAUTHORIZED, "invalid_code")
+        }
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+fn bearer(h: &HeaderMap) -> Option<String> {
+    h.get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .map(|t| t.trim().to_string())
+}
+
+pub async fn heartbeat(
+    State(st): State<AppState>,
+    Extension(Peer(peer)): Extension<Peer>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let Some(token) = bearer(&headers) else {
+        return err(StatusCode::UNAUTHORIZED, "unauthenticated");
+    };
+    if body.len() > MAX_HEARTBEAT_BODY {
+        return err(StatusCode::PAYLOAD_TOO_LARGE, "too_large");
+    }
+    let Ok(hb) = serde_json::from_slice::<Heartbeat>(&body) else {
+        return err(StatusCode::BAD_REQUEST, "invalid_request");
+    };
+    let addr = peer.ip().to_canonical().to_string();
+    let r = st
+        .with_db(
+            move |db| -> Result<Option<agents::HeartbeatReply>, AgentError> {
+                let Some(id) = agents::authenticate(db.connection(), &token)? else {
+                    return Ok(None);
+                };
+                agents::heartbeat(db.connection_mut(), id, &hb, &addr, UnixMillis::now())?;
+                Ok(Some(agents::HeartbeatReply {
+                    interval_s: agents::HEARTBEAT_S,
+                    checks: agents::assignments(db.connection(), id)?,
+                }))
+            },
+        )
+        .await;
+    match r {
+        Some(Ok(Some(reply))) => Json(reply).into_response(),
+        Some(Ok(None)) => err(StatusCode::UNAUTHORIZED, "revoked"),
+        Some(Err(e)) => agent_err(e),
+        None => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}

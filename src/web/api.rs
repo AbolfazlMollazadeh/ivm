@@ -205,6 +205,7 @@ pub fn router(state: AppState) -> Router {
         .route("/panels.js", get(super::panel::panels_js))
         .route("/subs.js", get(super::panel::subs_js))
         .route("/network.js", get(super::panel::network_js))
+        .route("/nodes.js", get(super::panel::nodes_js))
         .route("/alerts.js", get(super::panel::alerts_js))
         .route("/timeline.js", get(super::panel::timeline_js))
         .route("/overview.js", get(super::panel::overview_js))
@@ -404,6 +405,22 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/panels/{id}",
             axum::routing::delete(super::panels_api::delete),
+        )
+        .route("/api/v1/agents", get(super::agents_api::list))
+        .route("/api/v1/agents/pair", post(super::agents_api::pair))
+        .route(
+            "/api/v1/agents/{id}",
+            axum::routing::delete(super::agents_api::remove),
+        )
+        .route(
+            "/api/v1/agents/{id}/history",
+            get(super::agents_api::history),
+        )
+        .route("/agent/v1/ca", get(super::agents_api::ca))
+        .route("/agent/v1/join", post(super::agents_api::join))
+        .route(
+            "/agent/v1/heartbeat",
+            post(super::agents_api::heartbeat).layer(DefaultBodyLimit::max(256 * 1024)),
         )
         .fallback(|| async { err(StatusCode::NOT_FOUND, "not_found") })
         .layer(DefaultBodyLimit::max(MAX_BODY))

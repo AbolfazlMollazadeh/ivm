@@ -82,6 +82,11 @@ pub enum Command {
     Menu,
     /// First-run setup wizard: web panel, interval, Telegram (all optional).
     Setup,
+    /// Pair this server with a Mother IVM as a server node, show or remove it.
+    Node {
+        #[command(subcommand)]
+        action: NodeAction,
+    },
     /// Back up, verify or restore the database, configuration, keys and
     /// web certificate (the backup contains the master key: keep it safe).
     Backup {
@@ -133,6 +138,26 @@ pub enum AuthAction {
         #[arg(long)]
         custom: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum NodeAction {
+    /// Pair with a Mother server using the one-time code from Nodes > Connect node.
+    Join {
+        /// The Mother's panel address, as shown in Connect node.
+        #[arg(long)]
+        server: String,
+        /// SHA-256 of the Mother's own CA certificate (shown in Connect node).
+        #[arg(long, value_name = "HEX")]
+        ca_sha256: Option<String>,
+        /// Read the pairing code from standard input instead of prompting.
+        #[arg(long)]
+        code_stdin: bool,
+    },
+    /// Show the pairing and the last heartbeat.
+    Status,
+    /// Forget the pairing on this server (remove it on the Mother as well).
+    Leave,
 }
 
 #[derive(Debug, Subcommand)]
@@ -304,6 +329,7 @@ pub fn main_with(cli: Cli) -> u8 {
     match command {
         Command::Menu => crate::menu::run(&config_path),
         Command::Setup => crate::console::setup(&config_path),
+        Command::Node { action } => node_command(&config_path, action),
         Command::Backup { action } => crate::menu::backup_command(&config_path, action),
         Command::Release { action } => crate::menu::release_command(action),
         Command::Auth {
@@ -499,5 +525,159 @@ async fn wait_for_signal() {
         _ => {
             let _ = tokio::signal::ctrl_c().await;
         }
+    }
+}
+
+fn node_command(config_path: &std::path::Path, action: NodeAction) -> u8 {
+    let cfg = match Config::load(config_path) {
+        Ok(c) => c,
+        Err(e) => return fail(&e.into()),
+    };
+    let open_db = || {
+        crate::storage::Db::open(
+            &cfg.database_path(),
+            crate::storage::OpenMode::ReadWriteMigrate,
+        )
+        .map_err(|e| e.to_string())
+    };
+    match action {
+        NodeAction::Status => {
+            match crate::node::load(&cfg) {
+                None => out("This server is not paired with a Mother server.\n"),
+                Some(n) => {
+                    let st = crate::node::status(&cfg).unwrap_or_default();
+                    let when = |t: Option<i64>| {
+                        t.map(|t| crate::domain::UnixMillis(t).to_rfc3339())
+                            .unwrap_or_else(|| "never".into())
+                    };
+                    out(&format!(
+                        "Server node \"{}\" (id {}) of the Mother server.\n  Certificate: {}\n  Last heartbeat: {}\n  Checks assigned: {}\n",
+                        n.name,
+                        n.id,
+                        if n.ca_sha256.is_some() {
+                            "pinned Mother CA"
+                        } else {
+                            "publicly trusted"
+                        },
+                        when(st.last_ok_ms),
+                        st.checks
+                    ));
+                    if let Some(e) = st.last_error {
+                        out(&format!("  Last error ({}): {e}\n", when(st.last_error_ms)));
+                    }
+                }
+            }
+            exit::OK
+        }
+        NodeAction::Leave => {
+            if crate::ops::euid() != Some(0) {
+                err("run: sudo ivm node leave");
+                return exit::CONFIG;
+            }
+            let db = match open_db() {
+                Ok(d) => d,
+                Err(e) => {
+                    err(&e);
+                    return exit::CONFIG;
+                }
+            };
+            match crate::node::leave(&cfg, &db) {
+                Ok(true) => {
+                    out(
+                        "Pairing removed on this server. Remove the node on the Mother as well (Nodes > the node > Remove).\n",
+                    );
+                    restart_note();
+                    exit::OK
+                }
+                Ok(false) => {
+                    out("This server was not paired.\n");
+                    exit::OK
+                }
+                Err(e) => {
+                    err(&e);
+                    exit::INTERNAL
+                }
+            }
+        }
+        NodeAction::Join {
+            server,
+            ca_sha256,
+            code_stdin,
+        } => {
+            if crate::ops::euid() != Some(0) {
+                err("run: sudo ivm node join --server ...");
+                return exit::CONFIG;
+            }
+            let code = if code_stdin {
+                let mut s = String::new();
+                let _ = std::io::stdin().read_line(&mut s);
+                s
+            } else {
+                match rpassword::prompt_password("One-time pairing code (hidden): ") {
+                    Ok(s) => s,
+                    Err(e) => {
+                        err(&format!("cannot read the code: {e}"));
+                        return exit::CONFIG;
+                    }
+                }
+            };
+            let key = match crate::secrets::MasterKey::load(&cfg.key_path()) {
+                Ok(k) => k,
+                Err(e) => {
+                    err(&format!("master key unavailable ({e}); run: sudo ivm init"));
+                    return exit::CONFIG;
+                }
+            };
+            let mut db = match open_db() {
+                Ok(d) => d,
+                Err(e) => {
+                    err(&e);
+                    return exit::CONFIG;
+                }
+            };
+            let rt = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    err(&e.to_string());
+                    return exit::INTERNAL;
+                }
+            };
+            match rt.block_on(crate::node::join(
+                &cfg,
+                &mut db,
+                &key,
+                &server,
+                ca_sha256.as_deref(),
+                &code,
+            )) {
+                Ok(n) => {
+                    out(&format!(
+                        "Paired as \"{}\". This server now reports its resources and runs the network checks the Mother assigns to it.\n",
+                        n.name
+                    ));
+                    restart_note();
+                    exit::OK
+                }
+                Err(e) => {
+                    err(&format!("pairing failed: {e}. Nothing was changed."));
+                    exit::DEGRADED
+                }
+            }
+        }
+    }
+}
+
+/// Restart the local IVM service so the node loop starts or stops.
+fn restart_note() {
+    if crate::ops::ivm_unit_installed() {
+        match crate::ops::systemctl(&["restart", "ivm.service"]) {
+            Ok(_) => out("Restarted ivm.service.\n"),
+            Err(e) => err(&format!("restart ivm.service yourself ({e})")),
+        }
+    } else {
+        out("Restart `ivm run` to apply.\n");
     }
 }

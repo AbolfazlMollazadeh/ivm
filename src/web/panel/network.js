@@ -56,7 +56,7 @@ function monitorsHtml(list){
   const ok=list.filter(x=>x.target.enabled&&fam(x).latest?.outcome==='ok').length,on=list.filter(x=>x.target.enabled).length;
   const head='<div class="between toolbar">'+U.btn('data-nact="add"','Add Monitor','add','primary')+(on?U.btn('data-nact="runall"'+(running?' disabled':''),running?'Testing…':'Run tests','play'):'')+'</div>';
   const body=list.length?U.rows(list.map(x=>{const t=x.target,[c,cl]=monState(x),f=fam(x);
-    return U.row('network/'+t.id,'trend',esc(t.name),esc(PROTO[t.protocol]||t.protocol)+' · '+esc(t.group)+' · every '+every(t.interval_s),U.chip(c,cl),sparkSlot('api/v1/targets/'+t.id+'/history?range=6h&family='+(f.family||'v4')))}).join(''))
+    return U.row('network/'+t.id,'trend',esc(t.name),esc(PROTO[t.protocol]||t.protocol)+' · '+esc(t.group)+' · every '+every(t.interval_s)+(t.agent_id?' · from node '+esc(nodeName(t.agent_id)):''),U.chip(c,cl),sparkSlot('api/v1/targets/'+t.id+'/history?range=6h&family='+(f.family||'v4')))}).join(''))
     :'<p class="empty small">No monitors yet. Add a destination to measure latency, packet loss and availability over time.</p>';
   return U.stack(head+U.box(U.title('Monitors',list.length?U.chip(ok+' / '+on+' working',ok===on?'mint':'warn'):'')+body));
 }
@@ -67,10 +67,16 @@ async function renderMonitors(){
   if(el._h!==html){el._h=html;if(el.firstElementChild&&window.IVMFx?.patch)IVMFx.patch(el,html);else el.innerHTML=html;U.hydrate(el)}
   observe(el);
 }
+// "Check from": the Mother server or a paired server node (v1 design).
+let agents=[];
+async function sources(){const ls=await window.IVMNodes?.list?.().catch(()=>null);const f=by('nform');if(!f||!ls)return;agents=ls;
+  for(const a of ls){const o=document.createElement('option');o.value=a.id;o.textContent=a.name+(a.state==='online'?'':' ('+(a.state==='waiting'?'waiting for heartbeat':'offline')+')');f.src.append(o)}
+  if(ls.length)by('nsrcNote').textContent='A server node runs the check itself and reports results with its heartbeat.'}
+const nodeName=id=>(agents.find(a=>a.id===id)||{}).name||'#'+id;
 function form(){
   preset=2;
   return `<form id="nform" autocomplete="off" novalidate>
-    <label>Check from<select name="src"><option value="mother" selected>Mother server</option></select><small class="dim">Checks run from this server. Paired server agents are not available in this version.</small></label>
+    <label>Check from<select name="src"><option value="mother" selected>Mother server</option></select><small class="dim" id="nsrcNote">Checks run from this server. Pair a server under Nodes to check from there.</small></label>
     <label>Protocol<select name="protocol">${Object.entries(PROTO).map(([k,l])=>`<option value="${k}"${k==='tcp'?' selected':''}>${l}</option>`).join('')}</select></label>
     <div class="opts" role="group" aria-label="Destination preset">${PROVIDERS.map((p,i)=>`<button type="button" class="btn${i===preset?' primary':''}" data-npreset="${i}" aria-pressed="${i===preset}">${p}</button>`).join('')}</div>
     <label><span data-hostlabel>Host and port</span><input name="host" required spellcheck="false" autocapitalize="off" inputmode="url" data-examples="example.com:443"></label>
@@ -164,6 +170,7 @@ async function renderDetail(first){
 function paint(sc,html){if(U.inspecting())return;if(sc._h===html)return;sc._h=html;sc.innerHTML=html;U.hydrate(sc)}
 
 async function refresh(first){
+  if(window.IVMNodes&&(first||!agents.length))agents=(await IVMNodes.list().catch(()=>null))||agents;
   clearTimeout(timer);
   if(sub()){if(document.hidden){timer=setTimeout(refresh,15000);return}try{await renderDetail(first)}catch{}timer=setTimeout(refresh,30000);return}
   if(!by('netMonitors')&&!by('serverRes'))return;
@@ -180,17 +187,19 @@ document.addEventListener('submit',async e=>{
   const host=p==='dns'&&res?`${x.host}@${res}`:x.host;
   const expect=p==='udp'?(f.udpmode.value==='dns'?'dns':null):(f.expect.value.trim()||null),families=p==='dns'?f.record.value:f.families.value;
   // The same check twice only doubles traffic (the server refuses it too).
-  if(lastList.map(z=>z.target).some(t=>t.protocol===p&&String(t.host).toLowerCase()===host.toLowerCase()&&(t.port??null)===(x.port??null)&&(t.path??null)===(x.path||null)&&(t.expect||null)===expect&&t.families===families)){out.innerHTML=warnBox('This check already exists');return}
+  const agent=f.src.value==='mother'?null:+f.src.value;
+  if(lastList.map(z=>z.target).some(t=>(t.agent_id??null)===agent&&t.protocol===p&&String(t.host).toLowerCase()===host.toLowerCase()&&(t.port??null)===(x.port??null)&&(t.path??null)===(x.path||null)&&(t.expect||null)===expect&&t.families===families)){out.innerHTML=warnBox('This check already exists');return}
   b.disabled=true;
   let nh=by('nlink');if(!nh){nh=document.createElement('div');nh.id='nlink';f.before(nh)}f.hidden=true;
   const L=IVMFx.link(nh,{kind:'monitor',to:x.host.length>18?x.host.slice(0,17)+'…':x.host,title:'Adding monitor…'}).step('Saving monitor…');
-  const r=await api('POST','api/v1/targets',{name:f.name.value.trim()||x.host,group:f.group.value,protocol:p,host,port:x.port,path:x.path||null,expect,families,interval_s:+f.interval_s.value,timeout_ms:+f.timeout_ms.value,approved:true});
+  const r=await api('POST','api/v1/targets',{name:f.name.value.trim()||x.host,group:f.group.value,protocol:p,host,port:x.port,path:x.path||null,expect,families,interval_s:+f.interval_s.value,timeout_ms:+f.timeout_ms.value,approved:true,agent_id:agent});
   b.disabled=false;
   if(r.status===201){
     L.step('Saving monitor…',true).step('First check…');
     const q=await api('POST',`api/v1/targets/${r.body.id}/first`).catch(()=>null);
     const rs=q?.body?.results||[],ok=rs.find(z=>z.outcome==='ok'),lab=`${String(p).toUpperCase()}${x.port?' · '+x.port:''}`;
-    if(q?.status===409){L.step('First check…',true).ok({title:'Monitor added',lines:[esc(lab),'Already checked by the scheduler · result in the list']})}
+    if(q?.status===202){L.step('First check…',true).ok({title:'Monitor added',lines:[esc(lab),'The server node runs it · first result with its next heartbeat']})}
+    else if(q?.status===409){L.step('First check…',true).ok({title:'Monitor added',lines:[esc(lab),'Already checked by the scheduler · result in the list']})}
     else if(ok){L.step('First check…',true).ok({back:true,title:'Monitor added',lines:[esc(lab),ok.latency_ms!=null?`First response · <b>${ms(ok.latency_ms)} ms</b>`:'First response received']})}
     else{const f0=rs[0];L.step('First check…',false).fail({title:'Monitor added',lines:[esc(lab),f0?`${f0.outcome==='unknown'?'Result unknown':'Connection failed'}${f0.reason?' · '+esc(String(f0.reason).replace(/_/g,' ')):''}`:'First check not run','Retry scheduled at the next interval']})}
     setTimeout(()=>{if(by('nlink'))by('sheet').close();refresh()},2600)}
@@ -200,7 +209,7 @@ document.addEventListener('click',async e=>{
   const pb=e.target.closest('[data-npreset]');if(pb){const f=pb.closest('form');preset=+pb.dataset.npreset;if(preset===2){f.host.value='';f.resolver.value='';f.udpmode.value='echo'}applyProto(f);return}
   const rg=e.target.closest('[data-nrange]');if(rg){range=rg.dataset.nrange;return refresh(true)}
   const b=e.target.closest('[data-nact]');if(!b)return;const a=b.dataset.nact;
-  if(a==='add'){IVMApp.show('Add monitor',form());applyProto(by('nform'));return}
+  if(a==='add'){IVMApp.show('Add monitor',form());applyProto(by('nform'));sources();return}
   if(a==='runall'){if(running)return;running=true;renderMonitors();
     try{for(const x of lastList.filter(x=>x.target.enabled))await api('POST',`api/v1/targets/${x.target.id}/run`)}finally{running=false;renderMonitors()}return}
   const id=b.closest('[data-tid]')?.dataset.tid;if(!id)return;

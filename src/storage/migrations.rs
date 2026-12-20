@@ -446,4 +446,45 @@ CREATE TABLE node_locations (
 ) STRICT;
 "#,
     },
+    Migration {
+        version: 12,
+        name: "agents",
+        sql: r#"
+-- 1.0: remote server agents. An agent pairs with a one-time code (stored as a
+-- SHA-256 hash, expiring) and then authenticates with its own random token,
+-- also stored only as a hash. Revoking an agent deletes its row, its samples
+-- and the network checks assigned to it.
+CREATE TABLE agents (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    token_hash BLOB NOT NULL UNIQUE,
+    hostname TEXT,
+    version TEXT,
+    last_addr TEXT,
+    created_ms INTEGER NOT NULL,
+    last_seen_ms INTEGER
+) STRICT;
+CREATE TABLE agent_pairings (
+    code_hash BLOB PRIMARY KEY,
+    name TEXT NOT NULL,
+    created_ms INTEGER NOT NULL,
+    expires_ms INTEGER NOT NULL
+) STRICT;
+CREATE TABLE agent_samples (
+    agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    ts_ms INTEGER NOT NULL,
+    cpu_pct REAL,
+    mem_pct REAL,
+    disk_pct REAL,
+    swap_pct REAL,
+    load1 REAL,
+    rx_bps REAL,
+    tx_bps REAL,
+    uptime_s INTEGER,
+    PRIMARY KEY (agent_id, ts_ms)
+) STRICT, WITHOUT ROWID;
+-- A network check runs on the Mother server (NULL) or on one agent.
+ALTER TABLE targets ADD COLUMN agent_id INTEGER REFERENCES agents(id) ON DELETE CASCADE;
+"#,
+    },
 ];

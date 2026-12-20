@@ -12,7 +12,7 @@ let prevRoute='home',route='home',range=300,trange='5m',paused=false,locked=fals
 let connected=false,last='',d={},painted={},animFrom=null,animEnd=0,users=[],lastOk=0,resuming=false;
 const motion=()=>prefs.motion&&!media.matches&&!paused;
 const esc=U.esc;
-const NAV=[['home','Overview'],['server','Server'],['network','Network'],['panels','VPN Panels'],['subs','Subscriptions'],['alerts','Alerts'],['bot','Telegram Bot'],['settings','Settings']];
+const NAV=[['home','Overview'],['server','Server'],['agents','Nodes'],['network','Network'],['panels','VPN Panels'],['subs','Subscriptions'],['alerts','Alerts'],['bot','Telegram Bot'],['settings','Settings']];
 const ROUTES=NAV.map(x=>x[0]),names=Object.fromEntries(NAV);
 const num=(n,k=0)=>Number.isFinite(n)?n.toLocaleString('en-US',{minimumFractionDigits:k,maximumFractionDigits:k}):'—';
 const p2=v=>String(v).padStart(2,'0');
@@ -69,6 +69,7 @@ function render(animate=false){
  if(route==='home')out=U.stack('<div id="attn" aria-live="polite"></div>'+strip()+'<div class="cols homeCols">'+traffic(false)+'<section class="card pad service">'+U.title('Service health')+'<div class="rows" id="ovServices"></div></section></div><div class="cols homeCols"><section class="card pad nodecard">'+U.title('Node activity',U.go('All nodes','panels'))+'<div class="rows" id="ovNodes"></div></section><div class="stack"><div id="sponsorSlot" hidden></div><div id="ovRecovery"></div></div></div>');
  if(route==='server')out=U.stack('<div class="between">'+U.title('Mother server','<span id="serverState"></span>')+'</div><div class="cards" id="serverRes"></div><div class="cols">'+traffic(true)+U.box(U.title('System')+'<div id="resources"></div><div id="resMore"></div>')+'</div>');
  if(route==='network')out='<div id="netMonitors" aria-live="polite"></div>';
+ if(route==='agents')out='<div id="agentsView" aria-live="polite"></div>';
  if(route==='bot')out='<div id="tgSetup"></div>';
  if(route==='panels')out='<div id="panelsView"></div>';
  if(route==='subs')out='<div id="subsView"></div>';

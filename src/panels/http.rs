@@ -144,6 +144,8 @@ pub enum Body {
     Json(&'static str),
     /// JSON object of string fields; values may be secrets.
     JsonFields(Vec<(&'static str, SecretString)>),
+    /// A built JSON document (server-node heartbeats; never panel secrets).
+    Value(serde_json::Value),
 }
 
 pub struct Response {
@@ -164,6 +166,8 @@ pub struct Client {
     pub allow_private: Vec<ipnet::IpNet>,
     pub cookie: Option<SecretString>,
     pub bearer: Option<SecretString>,
+    /// `Origin` header for POSTs to an IVM Mother server (its CSRF guard).
+    pub origin_header: Option<String>,
     pub log: Vec<OpRecord>,
 }
 
@@ -196,17 +200,27 @@ impl Client {
             .map_err(|e| PanelError::Transport(e.to_string()))?
             .with_root_certificates(roots)
             .with_no_client_auth();
-        Ok(Self {
+        Ok(Self::with_tls(origin, Arc::new(tls), allow))
+    }
+
+    /// A client with a prepared TLS configuration (a pinned trust anchor).
+    pub fn with_tls(
+        origin: Origin,
+        tls: Arc<rustls::ClientConfig>,
+        allow: &'static [Allowed],
+    ) -> Self {
+        Self {
             origin,
-            tls: Arc::new(tls),
+            tls,
             allow,
             get_paths: Vec::new(),
             api_header: None,
             allow_private: Vec::new(),
             cookie: None,
             bearer: None,
+            origin_header: None,
             log: Vec::new(),
-        })
+        }
     }
 
     pub fn origin(&self) -> &Origin {
@@ -303,6 +317,9 @@ impl Client {
         if let Some((name, value)) = &self.api_header {
             req = req.header(name.as_str(), value.expose());
         }
+        if let Some(o) = &self.origin_header {
+            req = req.header(hyper::header::ORIGIN, o.as_str());
+        }
         if let Some(t) = &self.bearer {
             req = req.header(
                 hyper::header::AUTHORIZATION,
@@ -314,6 +331,10 @@ impl Client {
             Body::Json(s) => {
                 req = req.header(hyper::header::CONTENT_TYPE, "application/json");
                 Bytes::from_static(s.as_bytes())
+            }
+            Body::Value(v) => {
+                req = req.header(hyper::header::CONTENT_TYPE, "application/json");
+                Bytes::from(v.to_string())
             }
             Body::JsonFields(fields) => {
                 req = req.header(hyper::header::CONTENT_TYPE, "application/json");

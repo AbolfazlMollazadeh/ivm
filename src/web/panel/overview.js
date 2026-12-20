@@ -38,6 +38,13 @@ function nodeLink(pid,n,e){
     if(r!=='24h')q.set('r',r);const to=Math.round(e.start_ms+len/2+RANGE_MS[r]/2);if(to<Date.now()-6e4)q.set('end',to);q.set('ev',e.kind+':'+e.start_ms)}
   const s=q.toString();return `#panels/panel/${pid}/node/${encodeURIComponent(n.id)}${s?'?'+s:''}`;
 }
+// Service health: paired server nodes (v1 design). Only real heartbeats count.
+function agentRow(r){
+  if(!r||r.err==='pending')return U.row('agents','agents','Server nodes','Loading…',U.chip('—','muted'));
+  if(!r.ok)return U.row('agents','agents','Server nodes','Node data unavailable',U.chip('—','warn'));
+  const a=r.data.agents||[],on=a.filter(x=>x.state==='online').length,off=a.filter(x=>x.state==='offline').length;
+  return U.row('agents','agents','Server nodes',a.length?(off?`${off} without heartbeat`:'Paired agents'):'No node paired',U.chip(a.length?`${on} online`:'—',!a.length?'muted':off?'bad':'mint'));
+}
 function nodeItems(p,list){
   const out=[];
   for(const n of list.nodes||[]){
@@ -147,6 +154,7 @@ function paint(m,tg,lists){
     const cnt=(v,c)=>U.chip(v,c);
     const h=U.row('panels','panels','VPN panels',panelSub,m.panelsOk&&m.panelCount!=null?cnt(m.pBad?`${fmt(m.panelCount-m.pBad)} / ${fmt(m.panelCount)}`:`${fmt(m.panelCount)} connected`,!m.panelsOk||m.pBad?'bad':m.panelCount?'mint':'muted'):cnt('—','muted'))
       +U.row('panels','network','VPN nodes',nodesSub,cnt(m.nAll?`${fmt(m.nOn)} / ${fmt(m.nAll)}`:'—',m.pBad||!m.panelsOk?'bad':m.nAll&&m.nOn<m.nAll?'warn':m.nAll?'mint':'muted'))
+      +agentRow(R.ag)
       +U.row('subs','subs','Configurations',cfgSub,cnt(m.cAll?`${fmt(m.cOn)} / ${fmt(m.cAll)}`:'—',m.cBad.length||!m.subsOk?'bad':m.cAll&&m.cOn===m.cAll?'mint':m.cAll?'warn':'muted'))
       +U.row('network','trend','Monitors',monSub,cnt(mon,monCls))
       +U.row('alerts','alerts','Open alerts',m.incOk&&!m.incFailed?(m.openInc.length?'Needs attention':'No open alert'):'Alert data unavailable',cnt(m.incOk?fmt(m.openInc.length):'—',!m.incOk?'warn':m.openInc.length?'bad':'mint'));
@@ -219,7 +227,8 @@ async function load(force){
     get('api/v1/panels',ac.signal).then(r=>{take('panels',r);return nodes(r)}),
     get('api/v1/subscriptions',ac.signal).then(r=>take('subs',r)),
     get('api/v1/incidents',ac.signal).then(r=>take('inc',r)),
-    get('api/v1/targets?range=1d',ac.signal).then(r=>take('tg',r))])}
+    get('api/v1/targets?range=1d',ac.signal).then(r=>take('tg',r)),
+    get('api/v1/agents',ac.signal).then(r=>take('ag',r))])}
   finally{if(my===seq)busy=false}
 }
 function loop(force){clearTimeout(timer);if(!by('attn'))return;if(!document.hidden)load(force).catch(()=>{});timer=setTimeout(loop,15000)}

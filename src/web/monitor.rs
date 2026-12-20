@@ -312,6 +312,15 @@ async fn run_checks(st: &AppState, id: i64) -> Response {
     let Some(t) = list.into_iter().find(|t| t.id == id) else {
         return err(StatusCode::NOT_FOUND, "not_found");
     };
+    // A check assigned to a server node runs only there: its first result
+    // arrives with the node's next heartbeat, never from the Mother server.
+    if t.agent_id.is_some() {
+        return (
+            StatusCode::ACCEPTED,
+            Json(json!({ "queued": true, "message": "The server node runs this check; its first result arrives with the next heartbeat." })),
+        )
+            .into_response();
+    }
     let spec = t.spec();
     let slot = targets::slot_start(UnixMillis::now(), t.interval_s);
     let mut out = Vec::new();
@@ -746,6 +755,7 @@ mod history_tests {
             interval_s: 30,
             timeout_ms: 2000,
             approved: true,
+            agent_id: None,
         };
         let id = targets::add(db.connection_mut(), &t, UnixMillis(0)).unwrap();
         let c = db.connection();

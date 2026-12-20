@@ -491,6 +491,7 @@ mod tests {
             interval_s: 60,
             timeout_ms: 2000,
             enabled: true,
+            agent_id: None,
         }
     }
 

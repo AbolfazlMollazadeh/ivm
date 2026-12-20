@@ -182,3 +182,5 @@ html.glide #view{animation:vglide .28s ease-out both}@keyframes vglide{from{opac
 @media(max-width:770px){.rack{grid-template-columns:minmax(0,1fr)}.tabline button{font-size:11px;padding:10px 0}.tabline .tabs{gap:0;grid-template-columns:1.4fr 1fr 1fr 1fr 1.15fr 1.24fr}.strip .scope{font-size:13px;gap:2px}.strip .scope svg:first-child{display:none}.switcher .tabs{width:100%;justify-content:space-between}.switcher .tabs button{flex:auto}}
 @media(max-width:365px){.tabline .tabs{grid-template-columns:repeat(3,1fr)}.strip .scope{font-size:11px}}
 .rack>*,.panelNums>div{min-width:0}.pcard small{overflow-wrap:anywhere}
+
+.paircode{font-size:22px;letter-spacing:.12em;color:var(--text);font-weight:700}.warnline{color:var(--orange)}#agentsView code{overflow-wrap:anywhere}

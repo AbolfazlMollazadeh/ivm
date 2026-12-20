@@ -43,7 +43,7 @@ PINNED_KEY_SHA256="324064988d516df6f0a25898e240cbccfab44d1b71367583e750361e81abc
 # ---------------------------------------------------------------------------
 
 HELP=0 VERSION_REQ="" ALLOW_PRE=0 OFFLINE="" TRUST="" ACTION="" LANG_SEL="" YES=0
-NO_SETUP=0 SKIP_SYSTEMD=0 DRY=0
+NO_SETUP=0 NODE=0 SKIP_SYSTEMD=0 DRY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) VERSION_REQ="${2:-}"; shift 2 ;;
@@ -54,6 +54,7 @@ while [ $# -gt 0 ]; do
     --lang) LANG_SEL="${2:-}"; shift 2 ;;
     --yes|-y) YES=1; shift ;;
     --no-setup) NO_SETUP=1; shift ;;
+    --node) NO_SETUP=1; NODE=1; shift ;;
     --skip-systemd) SKIP_SYSTEMD=1; shift ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) HELP=1; shift ;;
@@ -70,6 +71,8 @@ IVM installer: bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMolla
   --action A         install|update|reinstall|repair|rollback|uninstall|purge
   --yes              confirm (never purge)
   --no-setup         skip the setup wizard            --skip-systemd install files only
+  --node             install as a server node (no web panel); then run the
+                     'sudo ivm node join' command from the Mother's Connect node
   --dry-run          verify everything, change nothing
 USAGE
   exit 0
@@ -419,6 +422,9 @@ if [ "$SKIP_SYSTEMD" -eq 0 ]; then
 fi
 
 printf '\n%s%s %s — IVM %s%s\n' "$GREEN$BOLD" "$OK" "$(t finished)" "$VER" "$NC"
+if [ "$NODE" -eq 1 ]; then
+  info "Server node: now run the 'sudo ivm node join --server ...' command shown in the Mother's Nodes > Connect node."
+fi
 
 # Fresh installations offer the web panel (public address, secret path,
 # login code and HTTPS are configured automatically). Updates keep the

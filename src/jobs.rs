@@ -117,7 +117,11 @@ impl TargetRunner {
             .map_err(|e| JobError(e.to_string()))?
             .map_err(|e| JobError(e.to_string()))?;
         let now = UnixMillis::now();
-        for t in list.into_iter().filter(|t| t.enabled) {
+        // Checks assigned to an agent run there and arrive with its heartbeat.
+        for t in list
+            .into_iter()
+            .filter(|t| t.enabled && t.agent_id.is_none())
+        {
             let slot = targets::slot_start(now, t.interval_s);
             for &fam in t.families.list() {
                 let key = (t.id, fam);

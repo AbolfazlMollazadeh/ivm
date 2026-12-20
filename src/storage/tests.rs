@@ -220,7 +220,8 @@ fn udp_migration_keeps_targets_and_their_history() {
         )
         .unwrap();
     assert_eq!(n, 1, "the rebuild must not cascade-delete history");
-    c.execute("INSERT INTO targets VALUES (2,'u','custom','udp','example.com',9,NULL,NULL,'both',60,5000,1,1,1)", []).unwrap();
+    // After migration 12 the table also has agent_id (NULL: the Mother runs it).
+    c.execute("INSERT INTO targets VALUES (2,'u','custom','udp','example.com',9,NULL,NULL,'both',60,5000,1,1,1,NULL)", []).unwrap();
     let fk: i64 = c
         .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
             r.get(0)

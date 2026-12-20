@@ -37,6 +37,7 @@ asset!(session_js, "session.js", "text/javascript; charset=utf-8");
 asset!(panels_js, "panels.js", "text/javascript; charset=utf-8");
 asset!(subs_js, "subs.js", "text/javascript; charset=utf-8");
 asset!(network_js, "network.js", "text/javascript; charset=utf-8");
+asset!(nodes_js, "nodes.js", "text/javascript; charset=utf-8");
 asset!(alerts_js, "alerts.js", "text/javascript; charset=utf-8");
 asset!(timeline_js, "timeline.js", "text/javascript; charset=utf-8");
 asset!(overview_js, "overview.js", "text/javascript; charset=utf-8");

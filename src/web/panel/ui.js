@@ -6,6 +6,7 @@ window.UI=(()=>{
 const iconPaths={
 home:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
 server:'M3 3h18v7H3zM3 14h18v7H3zM7 6.5h1M7 17.5h1',
+agents:'M3 3h7v7H3z M14 14h7v7h-7z M6 10v7h8 M10 6h7v8',
 network:'M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0M2 12h20M12 2q-9 10 0 20q9-10 0-20',
 panels:'M3 4h18v16H3z M3 9h18M9 9v11M6 6.5h.2M9 6.5h.2',
 subs:'M9 15l6-6M9 8l3-3a5 5 0 0 1 7 7l-3 3M15 16l-3 3a5 5 0 0 1-7-7l3-3',
@@ -112,7 +113,12 @@ function plot(key,sets,times,unit,opt={}){
   const colors=opt.colors||['var(--chart)','var(--blue)'];plots[key]={sets,times,unit,fmt:opt.fmt,labels:opt.labels};
   const end=times.at(-1)??Date.now(),start=times[0]??end,span=Math.max(1,end-start);
   const marks=(opt.marks||[]).filter(m=>(m.to??end)>=start&&m.from<=end).map(m=>'<div class="pmark" data-l="'+Math.max(0,(m.from-start)/span)+'" data-w="'+Math.max(.004,(Math.min(m.to??end,end)-Math.max(m.from,start))/span)+'" title="'+esc(m.label||'Incident')+'"></div>').join('');
-  return '<div class="plotwrap"><div class="plot" tabindex="0" role="img" aria-label="'+esc(opt.label||'Chart')+'. Inspect with left and right arrows" data-plot="'+key+'">'+graph(sets,colors,true,opt.draw!==false,opt)+marks+'<div class="overlay"></div></div></div><div class="scale">'+[0,1,2,3,4].map(i=>{let t=start+span*i/4;return '<span>'+(span>864e5?new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:window.Timeline?.tz?.()||undefined}).format(t):time(t,false,span<300000))+'</span>'}).join('')+'</div>';
+  // Striped bands where no sample exists between the first and last real
+  // one: a gap stays visible as a gap, never drawn as a line or zero.
+  const has=i=>sets.some(a=>Number.isFinite(a[i]));let first=-1,last=-1;for(let i=0;i<times.length;i++)if(has(i)){if(first<0)first=i;last=i}
+  let gaps='';const step=times.length>1?(times[1]-times[0]):0;
+  for(let i=first+1;first>=0&&i<last;i++){if(has(i))continue;let j=i;while(j<last&&!has(j))j++;const a=times[i-1],b=times[j];gaps+='<div class="gapband" data-l="'+Math.max(0,(a-start)/span)+'" data-w="'+Math.max(.004,(b-a)/span)+'" title="No data '+esc(time(times[i],false))+' – '+esc(time(times[j-1]+step,false))+'"></div>';i=j}
+  return '<div class="plotwrap"><div class="plot" tabindex="0" role="img" aria-label="'+esc(opt.label||'Chart')+'. Inspect with left and right arrows" data-plot="'+key+'">'+graph(sets,colors,true,opt.draw!==false,opt)+gaps+marks+'<div class="overlay"></div></div></div><div class="scale">'+[0,1,2,3,4].map(i=>{let t=start+span*i/4;return '<span>'+(span>864e5?new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:window.Timeline?.tz?.()||undefined}).format(t):time(t,false,span<300000))+'</span>'}).join('')+'</div>';
 }
 function inspect(el,p){
   const P=plots[el.dataset.plot];if(!P)return;p=Math.max(0,Math.min(p,1));const {sets,times,unit,fmt,labels}=P,n=sets[0].length;if(!n)return;
@@ -137,7 +143,7 @@ const duo=(a,b,u,ids=['',''])=>'<div class="legend"><div><small><span class="acc
 function hydrate(root=document){
   for(const d of root.querySelectorAll('[data-donut]')){const p=d.dataset.donut.split(',').map(Number),t=p.reduce((a,b)=>a+b,0)||1;let acc=0;const cs=['var(--green)','var(--orange)','var(--red)','var(--dim)'];
     d.style.background='conic-gradient('+p.map((x,i)=>{const a=acc;acc+=x;return cs[i]+' '+(100*a/t)+'% '+(100*acc/t)+'%'}).join(',')+')';d.removeAttribute('data-donut')}
-  for(const m of root.querySelectorAll('.pmark[data-l]')){m.style.left=100*m.dataset.l+'%';m.style.width=100*m.dataset.w+'%';m.removeAttribute('data-l')}
+  for(const m of root.querySelectorAll('.pmark[data-l],.gapband[data-l]')){m.style.left=100*m.dataset.l+'%';m.style.width=100*m.dataset.w+'%';m.removeAttribute('data-l')}
   for(const m of root.querySelectorAll('[data-meter]')){m.style.width=Math.max(0,Math.min(100,+m.dataset.meter))+'%';m.removeAttribute('data-meter')}
   root.querySelectorAll('.tile').forEach((t,i)=>{if(!t.dataset.d){t.dataset.d=1;t.style.animationDelay=Math.min(i,16)*25+'ms'}});
 }

@@ -1,0 +1,91 @@
+// Nodes page end to end: the operator pairs a real server node through the UI
+// (Connect node), the node process (a second local IVM instance, synthetic)
+// joins with the shown code and sends heartbeats; the page shows it online
+// with real resources, Network can check from it, and removing works.
+// Usage: node tests/browser/nodes.mjs <base-url> <evidence-dir> <ivm-binary>
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+
+const [base, outDir, bin] = process.argv.slice(2);
+fs.mkdirSync(outDir, { recursive: true });
+const results = [];
+const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + detail : ''}`); };
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
+await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(base).origin });
+const p = await ctx.newPage();
+const errors = [];
+p.on('pageerror', (e) => errors.push(String(e)));
+p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+await p.goto(base + '/login');
+await p.focus('#pin-input');
+await p.keyboard.type('01258947', { delay: 15 });
+await p.waitForURL(base + '/', { timeout: 10000 });
+
+check('Nodes is in the navigation', await p.locator('#side a[href="#agents"]').count() === 1);
+await p.waitForFunction(() => /Server nodes/.test(document.getElementById('ovServices')?.textContent || ''), null, { timeout: 15000 });
+check('Overview service health lists server nodes honestly (none paired)', /Server nodes\s*No node paired/.test(await p.locator('#ovServices').innerText()));
+await p.goto(base + '/#agents');
+await p.waitForSelector('#agentsView [data-nd=join]');
+check('empty Nodes page says no node is paired', /No server node is paired yet/.test(await p.locator('#agentsView').innerText()));
+await p.click('#agentsView [data-nd=join]');
+await p.fill('#ndForm [name=name]', 'Edge 01');
+await p.click('#ndForm button[type=submit]');
+await p.waitForSelector('#ndCode');
+const code = (await p.textContent('#ndCode')).trim();
+const join = (await p.textContent('#ndJoin')).trim();
+const install = (await p.textContent('#ndInstall')).trim();
+check('pairing shows install command, join command with pinned CA, and a one-time code', /install\.sh\) --node$/.test(install) && /^sudo ivm node join --server '.+' --ca-sha256 [0-9a-f]{64}$/.test(join) && /^[2-9A-HJ-NP-Z]{5}-[2-9A-HJ-NP-Z]{5}$/.test(code), join);
+check('the code is not part of the command (it is typed when asked)', !join.includes(code));
+await p.click('[data-nd=copy][data-v=ndJoin]');
+check('copy puts the join command on the clipboard', (await p.evaluate(() => navigator.clipboard.readText())) === join);
+
+// The node: a second local instance that runs the shown command.
+const w = fs.mkdtempSync(path.join(os.tmpdir(), 'ivm-node-'));
+execFileSync(bin, ['--config', `${w}/c.toml`, 'init', '--state-dir', `${w}/s`]);
+const server = join.match(/--server '([^']+)'/)[1], pin = join.match(/--ca-sha256 (\S+)/)[1];
+const out = execFileSync(bin, ['--config', `${w}/c.toml`, 'node', 'join', '--server', server, '--ca-sha256', pin, '--code-stdin'], { input: code + '\n', encoding: 'utf8' });
+check('the node joins with the shown command and code', /Paired as "Edge 01"/.test(out), out.trim());
+const node = spawn(bin, ['--config', `${w}/c.toml`, 'run'], { stdio: 'ignore' });
+try {
+  await p.waitForFunction(() => /Node connected · heartbeat received/.test(document.getElementById('ndWait')?.textContent || ''), null, { timeout: 30000 });
+  check('the pairing sheet confirms the first heartbeat', true);
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(() => /Online/.test(document.querySelector('#agentsView [data-agent]')?.textContent || ''), null, { timeout: 15000 });
+  const row = await p.locator('#agentsView [data-agent]').innerText();
+  check('node row: online, heartbeat age, CPU and memory', /Edge 01/.test(row) && /Heartbeat · \d+ s ago/.test(row) && /CPU [\d.]+%/.test(row) && /Memory [\d.]+%/.test(row), row.replace(/\n/g, ' '));
+  await p.click('#agentsView [data-agent]');
+  await p.waitForFunction(() => /IVM agent/.test(document.getElementById('agentsView')?.textContent || ''), null, { timeout: 10000 });
+  const det = await p.locator('#agentsView').innerText();
+  check('node page: state, source, host name, resources', /Online/.test(det) && /IVM agent/.test(det) && /Connects from\s*127\.0\.0\.1/.test(det) && /Disk \/\s*[\d.]+%/.test(det), det.slice(0, 300).replace(/\n/g, ' '));
+  await p.screenshot({ path: path.join(outDir, 'node-detail.png') });
+  // Network: check from the node.
+  await p.goto(base + '/#network');
+  await p.waitForSelector('#netMonitors [data-nact=add]');
+  await p.click('#netMonitors [data-nact=add]');
+  await p.waitForFunction(() => [...(document.querySelector('#nform [name=src]')?.options || [])].some((o) => o.textContent === 'Edge 01'), null, { timeout: 8000 });
+  check('Check from lists the paired node', true);
+  await p.keyboard.press('Escape');
+} finally {
+  node.kill('SIGTERM');
+}
+// Remove on the Mother.
+await p.goto(base + '/#agents');
+await p.waitForSelector('#agentsView [data-agent]');
+await p.click('#agentsView [data-agent]');
+await p.waitForSelector('#agentsView [data-nd=remove]');
+p.once('dialog', (d) => d.accept());
+await p.click('#agentsView [data-nd=remove]');
+await p.waitForFunction(() => /No server node is paired yet/.test(document.getElementById('agentsView')?.textContent || ''), null, { timeout: 10000 });
+check('removing the node empties the list', true);
+check('no page or console errors', errors.length === 0, errors.join(' | '));
+fs.rmSync(w, { recursive: true, force: true });
+await browser.close();
+const passed = results.filter((r) => r.ok).length;
+console.log(`${passed}/${results.length} passed`);
+process.exit(passed === results.length ? 0 : 1);

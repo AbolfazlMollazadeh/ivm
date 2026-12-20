@@ -289,7 +289,17 @@ impl Engine {
             shutdown.clone(),
         );
         let bot_task = tokio::spawn(bot.run());
+        // A paired server node reports to its Mother (idle otherwise).
+        let node_task = crate::node::spawn(
+            &self.cfg,
+            self.db.clone(),
+            self._key.clone(),
+            shutdown.clone(),
+        );
         let report = scheduler.run(shutdown).await;
+        if let Some(h) = node_task {
+            let _ = tokio::time::timeout(Duration::from_secs(2), h).await;
+        }
         let _ = tokio::time::timeout(Duration::from_secs(2), bot_task).await;
         if let Some(h) = web {
             let _ = tokio::time::timeout(Duration::from_secs(5), h).await;

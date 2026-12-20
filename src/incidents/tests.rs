@@ -384,6 +384,7 @@ fn target_failures_open_and_stale_results_do_not_recover() {
         interval_s: 10,
         timeout_ms: 2000,
         approved: true,
+        agent_id: None,
     };
     let id = crate::targets::add(db.connection_mut(), &t, UnixMillis(0)).unwrap();
     let put = |c: &Connection, slot: i64, outcome: &str| {

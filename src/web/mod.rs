@@ -5,6 +5,7 @@
 //! HTTP/1.1 through an axum router. There is no plaintext listener.
 
 mod account_api;
+mod agents_api;
 mod alerts_api;
 mod api;
 mod assets;
