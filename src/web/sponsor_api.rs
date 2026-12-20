@@ -14,6 +14,22 @@ use serde_json::json;
 use super::api::{AppState, err};
 
 pub const SETTING: &str = "sponsor";
+/// The built-in INMAPP banner switch. Absent = default: on for a fresh
+/// install; off when the operator had already saved sponsorship as off
+/// (an explicit opt-out from an earlier version is respected).
+pub const INMAPP: &str = "inmapp_banner";
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct Inmapp {
+    pub enabled: bool,
+}
+
+pub fn inmapp_enabled(c: &rusqlite::Connection) -> rusqlite::Result<bool> {
+    if let Some(i) = crate::settings::get::<Inmapp>(c, INMAPP)? {
+        return Ok(i.enabled);
+    }
+    Ok(crate::settings::get::<Sponsor>(c, SETTING)?.is_none_or(|s| s.enabled))
+}
 const MAX_LOGO_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -85,6 +101,32 @@ async fn load(st: &AppState) -> Option<Sponsor> {
         .map(Option::unwrap_or_default)
 }
 
+#[derive(Deserialize)]
+pub struct InmappIn {
+    enabled: bool,
+}
+
+pub async fn set_inmapp(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    let Ok(i) = serde_json::from_slice::<InmappIn>(&body) else {
+        return err(StatusCode::BAD_REQUEST, "invalid");
+    };
+    let v = Inmapp { enabled: i.enabled };
+    match st
+        .with_db(move |db| crate::settings::put(db.connection(), INMAPP, &v))
+        .await
+    {
+        Some(Ok(())) => Json(json!({ "ok": true, "inmapp": i.enabled })).into_response(),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
 pub async fn get(State(st): State<AppState>, headers: HeaderMap) -> Response {
     if let Err(r) = st.require(&headers, false).await {
         return r;
@@ -92,7 +134,11 @@ pub async fn get(State(st): State<AppState>, headers: HeaderMap) -> Response {
     let Some(s) = load(&st).await else {
         return err(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
     };
+    let Some(Ok(inmapp)) = st.with_db(|db| inmapp_enabled(db.connection())).await else {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+    };
     Json(json!({
+        "inmapp": inmapp,
         "enabled": s.enabled,
         "name": s.name,
         "description": s.description,
@@ -190,6 +236,22 @@ mod tests {
 
     fn png() -> String {
         base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\n0000")
+    }
+
+    #[test]
+    fn inmapp_default_on_fresh_and_respects_saved_opt_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::storage::Db::open(
+            &dir.path().join("s.db"),
+            crate::storage::OpenMode::ReadWriteMigrate,
+        )
+        .unwrap();
+        let c = db.connection();
+        assert!(inmapp_enabled(c).unwrap(), "fresh install: on");
+        crate::settings::put(c, SETTING, &Sponsor::default()).unwrap();
+        assert!(!inmapp_enabled(c).unwrap(), "saved sponsorship off: off");
+        crate::settings::put(c, INMAPP, &Inmapp { enabled: true }).unwrap();
+        assert!(inmapp_enabled(c).unwrap(), "explicit switch wins");
     }
 
     #[test]

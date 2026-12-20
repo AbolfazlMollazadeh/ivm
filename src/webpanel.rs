@@ -346,8 +346,8 @@ pub fn enable(config_path: &Path, lang: Lang, o: EnableOpts) -> u8 {
                         lang,
                         t(
                             lang,
-                            "Skipped. Enable it later: sudo ivm > Web Panel",
-                            "رد شد. بعداً از sudo ivm > پنل وب فعال کنید.",
+                            "Skipped. Install it later: sudo ivm > Web Panel > Install Web Panel",
+                            "رد شد. بعداً از sudo ivm > پنل وب > نصب پنل وب نصب کنید.",
                         ),
                     ),
                 ));
@@ -535,8 +535,8 @@ pub fn summary(lang: Lang, cfg: &Config, rep: Option<&Report>, install: bool) ->
                 lang,
                 t(
                     lang,
-                    "The certificate is issued by this server, not a public CA: the browser shows a warning once. For a trusted certificate: Web Panel > Certificate.",
-                    "گواهی توسط خود سرور صادر شده و عمومی نیست؛ مرورگر یک بار هشدار می‌دهد. برای گواهی معتبر: پنل وب > گواهی.",
+                    "The certificate is issued by this server, not a public CA: the browser shows a warning once. For a trusted certificate: Settings > Advanced Web Settings > Certificate.",
+                    "گواهی توسط خود سرور صادر شده و عمومی نیست؛ مرورگر یک بار هشدار می‌دهد. برای گواهی معتبر: تنظیمات > تنظیمات پیشرفته وب > گواهی.",
                 ),
             ),
         ));
@@ -650,7 +650,6 @@ enum Done {
 }
 
 pub fn menu(config_path: &Path, lang: Lang) -> u8 {
-    let mut flash: Option<String> = None;
     loop {
         let cfg = match Config::load(config_path) {
             Ok(c) => c,
@@ -661,89 +660,105 @@ pub fn menu(config_path: &Path, lang: Lang) -> u8 {
         };
         tui::clear();
         out(&header(lang, &cfg));
-        if let Some(f) = flash.take() {
-            out(&f);
+        let items = [
+            item(
+                "1",
+                "Install Web Panel",
+                "IP or domain, guided",
+                "نصب پنل وب",
+                "با IP یا دامنه، مرحله‌به‌مرحله",
+            ),
+            item(
+                "2",
+                "Remove Web Panel",
+                "Turn off the dashboard",
+                "حذف پنل وب",
+                "خاموش‌کردن داشبورد",
+            ),
+            item(
+                "3",
+                "Change Port",
+                "Listening port",
+                "تغییر پورت",
+                "پورت پنل",
+            ),
+            item(
+                "4",
+                "Change Panel Path",
+                "Secret address path",
+                "تغییر مسیر پنل",
+                "مسیر مخفی نشانی",
+            ),
+            item(
+                "5",
+                "Change Access Code",
+                "New code or password",
+                "تغییر کد ورود",
+                "کد یا رمز جدید",
+            ),
+            item("0", "Back", "", "بازگشت", ""),
+        ];
+        out(&tui::menu(lang, tui::width(), &items));
+        let keys: Vec<&str> = items.iter().map(|i| i.key).collect();
+        let r = match tui::choose(lang, &keys).as_str() {
+            "0" => return exit::OK,
+            "1" => install_wizard(config_path, lang, &cfg),
+            "2" => remove_panel(config_path, lang, &cfg),
+            "3" => change_port(config_path, lang, &cfg),
+            "4" => path_menu(config_path, lang, &cfg),
+            "5" => access_code_menu(lang, &cfg),
+            _ => Done::Redraw,
+        };
+        if let Done::Wait = r {
+            tui::pause(lang);
         }
-        let legacy = cfg.web.enabled && cfg.web.panel_path.is_empty();
-        let stop = if cfg.web.enabled {
-            item(
-                "8",
-                "Stop Panel",
-                "Disable web dashboard",
-                "توقف پنل",
-                "غیرفعال‌کردن داشبورد",
-            )
-        } else {
-            item(
-                "8",
-                "Start Panel",
-                "Enable web dashboard",
-                "شروع پنل",
-                "فعال‌کردن داشبورد",
-            )
+    }
+}
+
+/// Settings › Advanced Web Settings: certificate, IP restrictions, bind
+/// address, restart and the migration for panels without a secret path.
+pub fn advanced_settings(config_path: &Path, lang: Lang) -> u8 {
+    loop {
+        let cfg = match Config::load(config_path) {
+            Ok(c) => c,
+            Err(e) => {
+                out(&tui::notice(Tone::Bad, &e.to_string()));
+                return exit::CONFIG;
+            }
         };
         let mut items = vec![
             item(
                 "1",
-                "Panel Port",
-                "Change listening port",
-                "پورت پنل",
-                "تغییر پورت",
-            ),
-            item(
-                "2",
-                "New Login Code",
-                "Generate new access code",
-                "کد ورود جدید",
-                "ساخت کد تازه",
-            ),
-            item(
-                "3",
-                "Custom Password",
-                "Set a secure password",
-                "رمز دلخواه",
-                "تنظیم رمز امن",
-            ),
-            item(
-                "4",
-                "Panel Path",
-                "Change or regenerate",
-                "مسیر پنل",
-                "تغییر یا ساخت دوباره",
-            ),
-            item(
-                "5",
                 "Certificate",
                 "HTTPS settings",
                 "گواهی",
                 "تنظیمات HTTPS",
             ),
             item(
-                "6",
+                "2",
                 "IP Restrictions",
                 "Public or restricted",
                 "محدودیت IP",
                 "عمومی یا محدود",
             ),
             item(
-                "7",
-                "Restart Panel",
-                "Restart web dashboard",
-                "راه‌اندازی دوباره",
-                "ری‌استارت داشبورد",
-            ),
-            stop,
-            item(
-                "9",
-                "Advanced",
-                "Bind address and hostname",
-                "پیشرفته",
+                "3",
+                "Bind Address & Hostname",
+                "Listening address",
                 "آدرس اتصال و نام میزبان",
+                "آدرس شنود",
+            ),
+            item(
+                "4",
+                "Restart Web Panel",
+                "Restart the service",
+                "راه‌اندازی دوباره",
+                "ری‌استارت سرویس",
             ),
         ];
-        if legacy {
+        if cfg.web.enabled && cfg.web.panel_path.is_empty() {
             items.push(item(
-                "10",
+                "5",
                 "Quick Setup",
                 "Public IP, access, secret path",
                 "راه‌اندازی سریع",
@@ -751,22 +766,14 @@ pub fn menu(config_path: &Path, lang: Lang) -> u8 {
             ));
         }
         items.push(item("0", "Back", "", "بازگشت", ""));
-        let w = tui::width();
-        out(&tui::menu(lang, w, &items));
-        let keys: Vec<&str> = items.iter().map(|i| i.key).collect();
-        let r = match tui::choose(lang, &keys).as_str() {
+        let r = match sub(lang, "Advanced Web Settings", "تنظیمات پیشرفته وب", &items).as_str()
+        {
             "0" => return exit::OK,
-            "1" => change_port(config_path, lang, &cfg),
-            "2" => new_code(&cfg, lang),
-            "3" => custom_password(&cfg, lang),
-            "4" => path_menu(config_path, lang, &cfg),
-            "5" => cert_menu(config_path, lang),
-            "6" => access_menu(config_path, lang, &cfg),
-            "7" => restart(lang),
-            "8" if cfg.web.enabled => stop_panel(config_path, lang),
-            "8" => start_panel(config_path, lang, &cfg),
-            "9" => advanced_menu(config_path, lang, &cfg),
-            "10" => {
+            "1" => cert_menu(config_path, lang),
+            "2" => access_menu(config_path, lang, &cfg),
+            "3" => advanced_menu(config_path, lang, &cfg),
+            "4" => restart(lang),
+            "5" if cfg.web.enabled && cfg.web.panel_path.is_empty() => {
                 quick_setup(config_path, lang, &cfg);
                 Done::Wait
             }
@@ -775,7 +782,429 @@ pub fn menu(config_path: &Path, lang: Lang) -> u8 {
         if let Done::Wait = r {
             tui::pause(lang);
         }
-        let _ = flash.take();
+    }
+}
+
+fn valid_domain(lang: Lang) -> impl Fn(&str) -> Result<String, String> {
+    move |a: &str| {
+        let h = a.trim().trim_end_matches('.').to_ascii_lowercase();
+        if h.parse::<IpAddr>().is_err() && h.contains('.') && crate::config::valid_public_host(&h) {
+            Ok(h)
+        } else {
+            Err(rtl(
+                lang,
+                t(
+                    lang,
+                    "Enter a domain name that points to this server, e.g. panel.example.com.",
+                    "نام دامنه‌ای وارد کنید که به این سرور اشاره می‌کند، مثلاً panel.example.com.",
+                ),
+            ))
+        }
+    }
+}
+
+fn valid_ip(lang: Lang) -> impl Fn(&str) -> Result<String, String> {
+    move |a: &str| {
+        let h = a.trim().trim_start_matches('[').trim_end_matches(']');
+        match h.parse::<IpAddr>() {
+            Ok(ip) if !ip.is_unspecified() && !ip.is_loopback() => Ok(ip.to_string()),
+            _ => Err(rtl(
+                lang,
+                t(
+                    lang,
+                    "Enter this server's public IP address, e.g. 203.0.113.10.",
+                    "آدرس IP عمومی این سرور را وارد کنید، مثلاً 203.0.113.10.",
+                ),
+            )),
+        }
+    }
+}
+
+/// Guided installation: address (IP or domain), port, secret path and
+/// access code, each with a default; a summary is confirmed before
+/// anything changes. Existing credentials are kept unless the operator
+/// asks for a new code.
+fn install_wizard(config_path: &Path, lang: Lang, cfg: &Config) -> Done {
+    let installed = cfg.web.enabled && !cfg.web.panel_path.is_empty();
+    if installed {
+        out(&tui::notice(
+            Tone::Plain,
+            &format!(
+                "{} {}",
+                rtl(
+                    lang,
+                    t(
+                        lang,
+                        "The web panel is already installed at",
+                        "پنل وب از قبل نصب شده است در"
+                    )
+                ),
+                ltr(&cfg.web.url())
+            ),
+        ));
+        if tui::yes_no(
+            lang,
+            "Run the installation again to change its settings?",
+            "نصب دوباره برای تغییر تنظیمات اجرا شود؟",
+            false,
+        ) != Some(true)
+        {
+            return Done::Redraw;
+        }
+    }
+    let kind = sub(
+        lang,
+        "Install Web Panel",
+        "نصب پنل وب",
+        &[
+            item(
+                "1",
+                "IP",
+                "Open the panel by this server's IP address",
+                "IP",
+                "باز کردن پنل با آدرس IP سرور",
+            ),
+            item(
+                "2",
+                "Domain",
+                "Open the panel by a domain name",
+                "دامنه",
+                "باز کردن پنل با نام دامنه",
+            ),
+            item("0", "Back", "", "بازگشت", ""),
+        ],
+    );
+    let domain = match kind.as_str() {
+        "1" => false,
+        "2" => true,
+        _ => return Done::Redraw,
+    };
+    // 1. Address.
+    let host = if domain {
+        let current = cfg
+            .web
+            .public_host
+            .parse::<IpAddr>()
+            .is_err()
+            .then_some(cfg.web.public_host.as_str())
+            .filter(|h| *h != "localhost" && !h.is_empty());
+        match tui::ask_valid(
+            lang,
+            "Domain name",
+            "نام دامنه",
+            current,
+            valid_domain(lang),
+        ) {
+            Some(h) => h,
+            None => return Done::Redraw,
+        }
+    } else {
+        let detected = netdetect::detect(true).map(|d| d.ip.to_string());
+        let current = cfg
+            .web
+            .public_host
+            .parse::<IpAddr>()
+            .ok()
+            .filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
+            .map(|ip| ip.to_string());
+        let default = detected.or(current);
+        match tui::ask_valid(
+            lang,
+            "Server IP address",
+            "آدرس IP سرور",
+            default.as_deref(),
+            valid_ip(lang),
+        ) {
+            Some(h) => h,
+            None => return Done::Redraw,
+        }
+    };
+    // 2. Port.
+    let default_port = pick_port(cfg).to_string();
+    let Some(port) = tui::ask_valid(lang, "Port", "پورت", Some(&default_port), |a| {
+        a.trim()
+            .parse::<u16>()
+            .ok()
+            .filter(|p| *p > 0)
+            .ok_or_else(|| {
+                rtl(
+                    lang,
+                    t(
+                        lang,
+                        "Enter a number from 1 to 65535.",
+                        "عددی بین ۱ و ۶۵۵۳۵ وارد کنید.",
+                    ),
+                )
+            })
+    }) else {
+        return Done::Redraw;
+    };
+    // 3. Secret path.
+    let default_path = if cfg.web.panel_path.is_empty() {
+        match new_panel_path() {
+            Ok(p) => p,
+            Err(e) => {
+                out(&tui::notice(Tone::Bad, &e));
+                return Done::Wait;
+            }
+        }
+    } else {
+        cfg.web.panel_path.clone()
+    };
+    let Some(path) = tui::ask_valid(
+        lang,
+        "Panel path",
+        "مسیر پنل",
+        Some(&default_path),
+        |a| crate::config::normalize_panel_path(a.trim().trim_matches('/')).map_err(str::to_string),
+    ) else {
+        return Done::Redraw;
+    };
+    // 4. Access code: keep an existing one unless a new one is asked for.
+    let has_code = ops::pin_is_set(cfg).unwrap_or(false);
+    let new_code = if has_code {
+        match tui::yes_no(
+            lang,
+            "Keep the current access code?",
+            "کد ورود فعلی حفظ شود؟",
+            true,
+        ) {
+            Some(keep) => !keep,
+            None => return Done::Redraw,
+        }
+    } else {
+        true
+    };
+    // 5. Summary, then apply.
+    let mut new = cfg.clone();
+    let keep_restrictions = cfg.web.enabled && access(&cfg.web) == Access::Restricted;
+    new.web.public_host = host.clone();
+    new.web.port = port;
+    new.web.panel_path = path;
+    new.web.enabled = true;
+    if keep_restrictions {
+        if new.web.bind.is_loopback() {
+            new.web.bind = unspecified_for(&new.web.public_host);
+        }
+    } else {
+        new.web.bind = unspecified_for(&new.web.public_host);
+        make_public(&mut new.web);
+    }
+    let covered = crate::tls::load_and_verify(
+        &new.web.cert_path,
+        &new.web.key_path,
+        &new.web.public_host,
+        crate::domain::UnixMillis::now(),
+    )
+    .is_ok();
+    if !covered && new.web.tls_mode != TlsMode::Lab {
+        // Stated in the summary below and confirmed before anything changes.
+        new.web.tls_mode = TlsMode::Lab;
+    }
+    let cert_text = if covered {
+        tls_label(lang, new.web.tls_mode).to_string()
+    } else {
+        t(
+            lang,
+            "own certificate (not publicly trusted)",
+            "گواهی خود سرور (عمومی معتبر نیست)",
+        )
+        .to_string()
+    };
+    let code_text = if new_code {
+        t(
+            lang,
+            "New random 10-digit code (shown once)",
+            "کد تصادفی ۱۰ رقمی جدید (یک بار نمایش)",
+        )
+    } else {
+        t(lang, "Keep the current code", "حفظ کد فعلی")
+    };
+    tui::clear();
+    out(&tui::title(lang, "Install Web Panel", "نصب پنل وب"));
+    out(&tui::separator(tui::width()));
+    out(&tui::rows(
+        lang,
+        tui::width(),
+        &[
+            (
+                if domain { "Domain" } else { "Server IP" },
+                if domain { "دامنه" } else { "IP سرور" },
+                ltr(&host),
+            ),
+            ("Port", "پورت", ltr(&port.to_string())),
+            ("Panel URL", "نشانی پنل", ltr(&new.web.url())),
+            ("Access", "دسترسی", access_label(lang, &new.web)),
+            ("Certificate", "گواهی", cert_text),
+            ("Access code", "کد ورود", code_text.to_string()),
+        ],
+    ));
+    out(&tui::separator(tui::width()));
+    if tui::yes_no(
+        lang,
+        "Install with these settings?",
+        "با این تنظیمات نصب شود؟",
+        true,
+    ) != Some(true)
+    {
+        out(&tui::notice(
+            Tone::Plain,
+            &rtl(lang, t(lang, "Nothing was changed.", "چیزی تغییر نکرد.")),
+        ));
+        return Done::Wait;
+    }
+    let mut rep = match apply(config_path, cfg, new.clone()) {
+        Ok(r) => r,
+        Err(e) => {
+            out(&tui::notice(Tone::Bad, &e));
+            return Done::Wait;
+        }
+    };
+    if new_code && rep.new_code.is_none() {
+        match ops::reset_pin(&new, None) {
+            Ok(ops::NewPin::Generated(p)) => rep.new_code = Some(p.as_str().to_string()),
+            Ok(ops::NewPin::Custom) => {}
+            Err(e) => out(&tui::notice(Tone::Bad, &e.to_string())),
+        }
+    }
+    out(&summary(lang, &new, Some(&rep), false));
+    offer_trusted_certificate(config_path, lang, &new, domain);
+    Done::Wait
+}
+
+/// After installation: offer a publicly trusted certificate. Declining or a
+/// failed request keeps the server's own certificate, and says so.
+fn offer_trusted_certificate(config_path: &Path, lang: Lang, cfg: &Config, domain: bool) {
+    if cfg.web.tls_mode == TlsMode::Acme {
+        return;
+    }
+    out(&tui::notice(
+        Tone::Plain,
+        &rtl(
+            lang,
+            if domain {
+                t(
+                    lang,
+                    "A trusted Let's Encrypt certificate removes the browser warning. Let's Encrypt checks this server on port 80, which must be free and reachable from the Internet, and the domain must point to this server. You accept the Let's Encrypt Subscriber Agreement (letsencrypt.org/repository).",
+                    "گواهی معتبر Let's Encrypt هشدار مرورگر را برطرف می‌کند. Let's Encrypt این سرور را روی پورت 80 بررسی می‌کند که باید آزاد و از اینترنت در دسترس باشد و دامنه باید به این سرور اشاره کند. با ادامه، توافق‌نامه Let's Encrypt (letsencrypt.org/repository) را می‌پذیرید.",
+                )
+            } else {
+                t(
+                    lang,
+                    "Let's Encrypt also issues certificates for IP addresses. They are short-lived (about six days) and IVM renews them automatically. Port 80 must be free and reachable from the Internet. You accept the Let's Encrypt Subscriber Agreement (letsencrypt.org/repository).",
+                    "Let's Encrypt برای آدرس IP هم گواهی صادر می‌کند. این گواهی کوتاه‌مدت است (حدود شش روز) و IVM آن را خودکار تمدید می‌کند. پورت 80 باید آزاد و از اینترنت در دسترس باشد. با ادامه، توافق‌نامه Let's Encrypt (letsencrypt.org/repository) را می‌پذیرید.",
+                )
+            },
+        ),
+    ));
+    if tui::yes_no(
+        lang,
+        "Request a Let's Encrypt certificate now?",
+        "اکنون گواهی Let's Encrypt درخواست شود؟",
+        domain,
+    ) != Some(true)
+    {
+        out(&tui::notice(
+            Tone::Plain,
+            &rtl(
+                lang,
+                t(
+                    lang,
+                    "The panel keeps this server's own certificate. It is not publicly trusted, so browsers warn once. Request one later: Settings > Advanced Web Settings > Certificate.",
+                    "پنل با گواهی خود سرور ادامه می‌دهد. این گواهی عمومی معتبر نیست و مرورگر یک بار هشدار می‌دهد. بعداً: تنظیمات > تنظیمات پیشرفته وب > گواهی.",
+                ),
+            ),
+        ));
+        return;
+    }
+    let code = crate::menu::tls_command(
+        config_path,
+        crate::cli::TlsAction::Acme {
+            directory: None,
+            staging: false,
+            agree_tos: true,
+            contact: None,
+            http_port: 80,
+            profile: None,
+            ca_root: None,
+        },
+    );
+    if code != exit::OK {
+        out(&tui::notice(
+            Tone::Warn,
+            &rtl(
+                lang,
+                t(
+                    lang,
+                    "No certificate was issued; nothing else was changed. The panel keeps this server's own certificate, which is not publicly trusted. No other service was stopped.",
+                    "گواهی صادر نشد و چیز دیگری تغییر نکرد. پنل با گواهی خود سرور ادامه می‌دهد که عمومی معتبر نیست. هیچ سرویس دیگری متوقف نشد.",
+                ),
+            ),
+        ));
+    }
+}
+
+/// Turns the dashboard off after confirmation. Monitoring, alerts and all
+/// settings (path, port, certificate, access code) are kept for a later
+/// installation.
+fn remove_panel(config_path: &Path, lang: Lang, cfg: &Config) -> Done {
+    if !cfg.web.enabled {
+        out(&tui::notice(
+            Tone::Plain,
+            &rtl(
+                lang,
+                t(lang, "The web panel is not installed.", "پنل وب نصب نیست."),
+            ),
+        ));
+        return Done::Wait;
+    }
+    out(&tui::notice(
+        Tone::Warn,
+        &rtl(
+            lang,
+            t(
+                lang,
+                "The dashboard stops answering. Monitoring, alerts and the Telegram bot keep running; settings are kept for a later installation.",
+                "داشبورد دیگر پاسخ نمی‌دهد. پایش، هشدارها و ربات تلگرام ادامه می‌یابند و تنظیمات برای نصب بعدی حفظ می‌شوند.",
+            ),
+        ),
+    ));
+    if tui::yes_no(lang, "Remove the web panel?", "پنل وب حذف شود؟", false) != Some(true)
+    {
+        return Done::Redraw;
+    }
+    crate::menu::web_disable(config_path);
+    Done::Wait
+}
+
+fn access_code_menu(lang: Lang, cfg: &Config) -> Done {
+    match sub(
+        lang,
+        "Change Access Code",
+        "تغییر کد ورود",
+        &[
+            item(
+                "1",
+                "New Random Code",
+                "10 digits, shown once",
+                "کد تصادفی جدید",
+                "۱۰ رقم، یک بار نمایش",
+            ),
+            item(
+                "2",
+                "Custom Password",
+                "Choose your own",
+                "رمز دلخواه",
+                "انتخاب رمز",
+            ),
+            item("0", "Back", "", "بازگشت", ""),
+        ],
+    )
+    .as_str()
+    {
+        "1" => new_code(cfg, lang),
+        "2" => custom_password(cfg, lang),
+        _ => Done::Redraw,
     }
 }
 
@@ -1169,40 +1598,6 @@ fn restart(lang: Lang) -> Done {
         Err(e) => out(&tui::notice(Tone::Bad, &e)),
     }
     Done::Wait
-}
-
-fn stop_panel(config_path: &Path, lang: Lang) -> Done {
-    if tui::yes_no(
-        lang,
-        "Stop the web panel? Monitoring keeps running.",
-        "پنل وب متوقف شود؟ پایش ادامه می‌یابد.",
-        false,
-    ) != Some(true)
-    {
-        return Done::Redraw;
-    }
-    crate::menu::web_disable(config_path);
-    Done::Wait
-}
-
-fn start_panel(config_path: &Path, lang: Lang, cfg: &Config) -> Done {
-    if cfg.web.public_host == "127.0.0.1" && access(&cfg.web) == Access::Localhost {
-        // Never configured for browsers: run the full automatic setup.
-        enable(
-            config_path,
-            lang,
-            EnableOpts {
-                host: None,
-                assume_yes: false,
-                install: false,
-            },
-        );
-        return Done::Wait;
-    }
-    let mut new = cfg.clone();
-    new.web.enabled = true;
-    let r = apply(config_path, cfg, new.clone());
-    report(lang, r, Some(&new))
 }
 
 /// Migration for panels set up by earlier releases: detected public

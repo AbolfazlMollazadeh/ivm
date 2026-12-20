@@ -351,4 +351,84 @@ CREATE INDEX outbox_pending ON outbox(state, next_ms);
 ALTER TABLE panels ADD COLUMN spec TEXT;
 "#,
     },
+    Migration {
+        version: 8,
+        name: "config_names",
+        sql: r#"
+-- rc.3: the configuration's display name (its share-link remark).
+ALTER TABLE sub_configs ADD COLUMN name TEXT;
+"#,
+    },
+    Migration {
+        version: 9,
+        name: "node_samples_and_feed_history",
+        sql: r#"
+-- rc.3: one row per node per successful panel read, for node history and
+-- incident inspection. Rates are bytes per second as the panel reports
+-- them; NULL means not reported (never zero). Node ids are the panel's own,
+-- scoped to the panel.
+CREATE TABLE node_samples (
+    panel_id INTEGER NOT NULL REFERENCES panels(id) ON DELETE CASCADE,
+    node_id TEXT NOT NULL,
+    ts_ms INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    down_bps REAL,
+    up_bps REAL,
+    cpu_pct REAL,
+    mem_used REAL,
+    mem_total REAL,
+    PRIMARY KEY (panel_id, node_id, ts_ms)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX node_samples_time ON node_samples(ts_ms);
+-- Existing history: every stored snapshot already lists its nodes.
+INSERT OR IGNORE INTO node_samples(panel_id, node_id, ts_ms, state, down_bps, up_bps, cpu_pct, mem_used, mem_total)
+SELECT r.panel_id, CAST(json_extract(n.value, '$.id') AS TEXT), r.ts_ms,
+       COALESCE(json_extract(n.value, '$.state'), 'unknown'),
+       json_extract(n.value, '$.down_bps'), json_extract(n.value, '$.up_bps'),
+       json_extract(n.value, '$.cpu_pct'), json_extract(n.value, '$.mem_used'),
+       json_extract(n.value, '$.mem_total')
+FROM panel_reads r, json_each(r.snapshot, '$.node_list') n
+WHERE r.ok = 1 AND r.snapshot IS NOT NULL AND json_valid(r.snapshot)
+  AND json_extract(n.value, '$.id') IS NOT NULL;
+
+-- Every subscription refresh attempt, for feed health over time.
+CREATE TABLE sub_fetches (
+    sub_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+    ts_ms INTEGER NOT NULL,
+    ok INTEGER NOT NULL CHECK (ok IN (0, 1)),
+    configs INTEGER,
+    parse_issues INTEGER,
+    error TEXT,
+    PRIMARY KEY (sub_id, ts_ms)
+) STRICT, WITHOUT ROWID;
+"#,
+    },
+    Migration {
+        version: 10,
+        name: "udp_monitors",
+        sql: r#"
+-- rc.3: UDP monitors (validated request/reply). SQLite cannot alter a CHECK
+-- constraint, so the table is rebuilt (foreign keys are off during
+-- migrations and verified with foreign_key_check before commit).
+CREATE TABLE targets_new (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    grp TEXT NOT NULL CHECK (grp IN ('domestic', 'international', 'custom')),
+    protocol TEXT NOT NULL CHECK (protocol IN ('icmp', 'tcp', 'udp', 'dns', 'http', 'https')),
+    host TEXT NOT NULL,
+    port INTEGER,
+    path TEXT,
+    expect TEXT,
+    families TEXT NOT NULL CHECK (families IN ('v4', 'v6', 'both')),
+    interval_s INTEGER NOT NULL CHECK (interval_s BETWEEN 10 AND 3600),
+    timeout_ms INTEGER NOT NULL CHECK (timeout_ms BETWEEN 100 AND 30000),
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    approved_at_ms INTEGER NOT NULL,
+    created_ms INTEGER NOT NULL
+) STRICT;
+INSERT INTO targets_new SELECT id, name, grp, protocol, host, port, path, expect, families, interval_s, timeout_ms, enabled, approved_at_ms, created_ms FROM targets;
+DROP TABLE targets;
+ALTER TABLE targets_new RENAME TO targets;
+"#,
+    },
 ];

@@ -26,7 +26,7 @@ async function signedIn(viewport) {
   await p.focus('#pin-input');
   await p.keyboard.type('01258947', { delay: 15 });
   await p.waitForURL(base + '/', { timeout: 10000 });
-  await p.waitForSelector('#bar .topwrap');
+  await p.waitForSelector('#side nav');
   await p.waitForFunction(() => /Live|Healthy|Degraded/.test(document.querySelector('#mode')?.textContent || ''), null, { timeout: 15000 });
   await p.waitForTimeout(1200);
   return { ctx, p, errors, overview };
@@ -38,26 +38,27 @@ async function signedIn(viewport) {
   const text = await p.evaluate(() => document.body.innerText);
   check('English only (no Arabic-script text), LTR', !/[\u0600-\u06FF]/.test(text) && (await p.evaluate(() => document.documentElement.dir)) === 'ltr');
   check('no demo or sample content', !/\bDemo\b|Sample incident|Simulate outage|sample data/i.test(text));
-  check('globe and charts rendered', (await p.locator('#earth, canvas, svg').count()) > 0);
+  check('charts rendered, globe removed', (await p.locator('#traffic svg').count()) > 0 && (await p.locator('#earth').count()) === 0);
   check('no page errors (CSP-clean)', errors.length === 0, errors.join(' | '));
   await p.screenshot({ path: `${outDir}/dashboard-1440.png` });
-  // Bot sheet: all nine commands answer from the live snapshot.
-  await p.click('#bar [data-act="bot"]');
-  await p.waitForSelector('#sheet[open] [data-act="cmd"]');
-  const cmds = await p.locator('#sheet [data-act="cmd"]').count();
-  let ok = 0;
-  for (let i = 0; i < cmds; i++) {
-    await p.locator('#sheet [data-act="cmd"]').nth(i).click();
-    await p.waitForTimeout(150);
-    const r = await p.locator('#reply').innerText();
-    if (r.trim().length > 10 && !/undefined|NaN|null/.test(r)) ok++;
-  }
-  check('nine bot commands answer with real snapshot text', cmds === 9 && ok === 9, `${ok}/${cmds}`);
+  // Overview leads with attention or a truthful summary, then services.
+  await p.waitForSelector('#attn .attnlead', { timeout: 15000 });
+  check('overview starts with an attention line', /Nothing monitored yet|All monitored services working|not confirmed|Needs attention|active incidents|unavailable/i.test(await p.locator('#attn').innerText()));
+  check('no CPU/RAM duplicate on the overview', (await p.locator('#view .stats').count()) === 0);
+  // Telegram Bot is one page in the navigation; the preview shows real bot text.
+  await p.click('#side nav [data-act="bot"]');
+  await p.waitForSelector('#tgprev .tgmsg', { timeout: 10000 });
+  const prev = await p.locator('#tgprev').innerText();
+  check('Telegram Bot page: real menu preview with buttons, nothing sent', /IVM/.test(prev) && (await p.locator('#tgprev .tgkb button').count()) >= 4, prev.slice(0, 80));
+  await p.locator('#tgprev .tgkb button').first().click();
+  await p.waitForTimeout(400);
+  check('preview button opens the next real screen', (await p.locator('#tgprev').innerText()) !== prev);
+  check('bot token field is masked and never animated', await p.evaluate(() => { const i = document.querySelector('#tgpair [name=token]'); return i.type === 'password' && i.placeholder.indexOf('example') < 0; }));
+  check('no separate bot card in the header', (await p.locator('#bar [data-act="bot"]').count()) === 0);
   await p.screenshot({ path: `${outDir}/dashboard-bot-1440.png` });
-  await p.keyboard.press('Escape');
   // Sign out from the header menu.
-  check('manage checks link in the header', (await p.locator('#bar .tools a[href="manage"]').count()) === 1);
-  await p.click('#bar .tools [data-act="logout"]');
+  check('header navigation lists every page in order', (await p.locator('#side nav [data-act]').evaluateAll((a) => a.map((x) => x.dataset.act).join(','))) === 'home,server,network,panels,subs,alerts,bot,settings');
+  await p.click('#side [data-act="logout"]');
   await p.waitForURL(base + '/login', { timeout: 8000 });
   check('sign out from the header menu returns to sign-in', true);
   const back = await p.request.get(base + '/api/v1/overview?range=300');

@@ -25,7 +25,8 @@ pub(crate) fn summaries(c: &rusqlite::Connection, now: i64) -> rusqlite::Result<
                 .iter()
                 .map(|t| i32::from(t.outcome == "verified"))
                 .collect();
-            cfgs.push(json!({ "config": row, "health": h, "history": recent }));
+            let card = subs::hist::card(c, &row.id, now)?;
+            cfgs.push(json!({ "config": row, "health": h, "history": recent, "card": card }));
         }
         out.push(json!({ "subscription": s, "configs": cfgs }));
     }
@@ -40,9 +41,12 @@ pub async fn list(State(st): State<AppState>, headers: HeaderMap) -> Response {
     let r = st
         .with_db(move |db| {
             let c = db.connection();
-            let dest: Option<DestinationSetting> =
-                crate::settings::get(c, subs::SETTING_DESTINATION)?;
-            Ok::<_, rusqlite::Error>((summaries(c, now)?, dest))
+            let dest = subs::effective_destination(c)?;
+            Ok::<_, rusqlite::Error>((
+                summaries(c, now)?,
+                dest,
+                subs::hist::availability_30d(c, now)?,
+            ))
         })
         .await;
     let families: Vec<_> = subs::parse::Family::ALL
@@ -50,9 +54,12 @@ pub async fn list(State(st): State<AppState>, headers: HeaderMap) -> Response {
         .map(|f| json!({ "id": f.id(), "label": f.label(), "engine": crate::proxytest::engine_name(*f) }))
         .collect();
     match r {
-        Some(Ok((list, dest))) => Json(json!({
+        Some(Ok((list, (dest, mode), a30))) => Json(json!({
             "subscriptions": list,
+            "availability_30d": a30,
             "destination": dest,
+            "destination_mode": mode,
+            "destination_presets": subs::PRESETS.iter().map(|p| json!({"id": p.0, "label": p.1, "url": p.2})).collect::<Vec<_>>(),
             "engine": { "name": crate::proxytest::shoes::ENGINE, "installed": subs::engine_path().is_some() },
             "families": families,
         }))
@@ -276,7 +283,11 @@ pub async fn test_config(
 
 #[derive(Deserialize)]
 pub struct DestIn {
+    #[serde(default)]
     url: String,
+    /// A built-in preset id instead of a custom URL.
+    #[serde(default)]
+    preset: Option<String>,
     #[serde(default = "ok200")]
     expect_status: u16,
     #[serde(default)]
@@ -305,6 +316,22 @@ pub async fn set_destination(
     };
     if !d.approve {
         return err(StatusCode::BAD_REQUEST, "approval_required");
+    }
+    if let Some(p) = d.preset.as_deref() {
+        let Some(s) = subs::preset(p) else {
+            return bad(
+                StatusCode::BAD_REQUEST,
+                "invalid_destination",
+                "unknown preset",
+            );
+        };
+        return match st
+            .with_db(move |db| crate::settings::put(db.connection(), subs::SETTING_DESTINATION, &s))
+            .await
+        {
+            Some(Ok(())) => Json(json!({ "ok": true })).into_response(),
+            _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+        };
     }
     let s = DestinationSetting {
         url: d.url.trim().to_string(),
@@ -397,6 +424,82 @@ pub async fn set_internal(
         .await
     {
         Some(Ok(())) => Json(json!({ "ok": true })).into_response(),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct WindowQ {
+    from: Option<i64>,
+    to: Option<i64>,
+}
+
+fn window(q: &WindowQ) -> Option<(i64, i64)> {
+    let now = UnixMillis::now().0;
+    let to = q.to.unwrap_or(now).min(now + 60_000);
+    let from = q.from.unwrap_or(to - DAY);
+    (to - from >= 3_600_000 && to - from <= 31 * DAY).then_some((from, to))
+}
+
+/// One configuration over a window: latency buckets, outages, P95.
+pub async fn config_history(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<WindowQ>,
+) -> Response {
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    if id.len() != 16 || !id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return err(StatusCode::NOT_FOUND, "not_found");
+    }
+    let Some((from, to)) = window(&q) else {
+        return err(StatusCode::BAD_REQUEST, "invalid_window");
+    };
+    let r = st
+        .with_db(move |d| {
+            let c = d.connection();
+            let Some(row) = subs::configs(c, None, true)?.into_iter().find(|r| r.id == id) else {
+                return Ok(None);
+            };
+            let sub = subs::list(c)?.into_iter().find(|s| s.id == row.sub_id);
+            let h = subs::hist::config_history(c, &id, from, to)?;
+            Ok::<_, rusqlite::Error>(Some(json!({ "config": row, "subscription": sub.map(|s| json!({"id": s.id, "name": s.name, "test_interval_s": s.test_interval_s})), "history": h, "now": UnixMillis::now().0 })))
+        })
+        .await;
+    match r {
+        Some(Ok(Some(v))) => Json(v).into_response(),
+        Some(Ok(None)) => err(StatusCode::NOT_FOUND, "not_found"),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+/// Feed health over a window: refreshes, parse issues, working ratio.
+pub async fn feed_history(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    axum::extract::Query(q): axum::extract::Query<WindowQ>,
+) -> Response {
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    let Some((from, to)) = window(&q) else {
+        return err(StatusCode::BAD_REQUEST, "invalid_window");
+    };
+    let r = st
+        .with_db(move |d| {
+            let c = d.connection();
+            if !subs::list(c)?.iter().any(|s| s.id == id) {
+                return Ok(None);
+            }
+            Ok::<_, rusqlite::Error>(Some(subs::hist::feed_history(c, id, from, to)?))
+        })
+        .await;
+    match r {
+        Some(Ok(Some(v))) => Json(v).into_response(),
+        Some(Ok(None)) => err(StatusCode::NOT_FOUND, "not_found"),
         _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
 }

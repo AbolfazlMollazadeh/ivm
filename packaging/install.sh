@@ -45,6 +45,7 @@ for c in sha256sum openssl useradd install; do
   command -v "$c" >/dev/null 2>&1 || die "required command missing: $c"
 done
 
+# shellcheck source=/dev/null
 . /etc/os-release 2>/dev/null || die "cannot read /etc/os-release"
 case "${ID:-}:${VERSION_ID:-}" in
   ubuntu:22.04|ubuntu:24.04|debian:12|debian:13) say "OS: $PRETTY_NAME (supported target)" ;;

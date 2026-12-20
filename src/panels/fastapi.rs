@@ -21,7 +21,7 @@
 use serde::Deserialize;
 
 use super::http::{Allowed, Body, Client};
-use super::{Nodes, PanelError, RemoteHost, Snapshot, Traffic, Users, json};
+use super::{NodeInfo, Nodes, PanelError, RemoteHost, Snapshot, Traffic, Users, json, node_state};
 use crate::redact::SecretString;
 
 pub const ALLOWED_PASARGUARD: &[Allowed] = &[
@@ -39,6 +39,11 @@ pub const ALLOWED_PASARGUARD: &[Allowed] = &[
         method: "GET",
         path: "api/nodes/simple",
         semantics: "read node names and status only (no node keys)",
+    },
+    Allowed {
+        method: "GET",
+        path: "api/nodes/realtime_stats",
+        semantics: "read per-node CPU, memory, throughput and uptime (no node keys)",
     },
 ];
 
@@ -87,9 +92,11 @@ pub async fn login(
     match r.status.as_u16() {
         200 => {}
         401 | 403 | 422 => return Err(PanelError::BadCredentials),
-        404 => {
+        404 | 405 => {
             return Err(PanelError::Unsupported(format!(
-                "no {name} token endpoint at this address; check the base path"
+                "the {name} sign-in endpoint is not at this address (HTTP {}); \
+                 enter the panel's root address, without /dashboard/",
+                r.status.as_u16()
             )));
         }
         s => return Err(PanelError::Transport(format!("sign-in answered HTTP {s}"))),
@@ -116,6 +123,9 @@ fn first_status(s: u16, what: &str) -> Result<(), PanelError> {
 #[derive(Deserialize)]
 struct PgSystem {
     version: Option<String>,
+    uptime_seconds: Option<u64>,
+    disk_total: Option<u64>,
+    disk_used: Option<u64>,
     mem_total: Option<u64>,
     mem_used: Option<u64>,
     cpu_usage: Option<f64>,
@@ -137,7 +147,20 @@ struct PgNodes {
 
 #[derive(Deserialize)]
 struct PgNode {
+    id: i64,
+    name: String,
     status: String,
+}
+
+/// `NodeRealtimeStats` (app/models/stats.py).
+#[derive(Deserialize)]
+struct PgNodeStats {
+    mem_total: Option<u64>,
+    mem_used: Option<u64>,
+    cpu_usage: Option<f64>,
+    incoming_bandwidth_speed: Option<u64>,
+    outgoing_bandwidth_speed: Option<u64>,
+    uptime: Option<u64>,
 }
 
 pub async fn collect_pasarguard(c: &mut Client) -> Result<Snapshot, PanelError> {
@@ -175,6 +198,11 @@ pub async fn collect_pasarguard(c: &mut Client) -> Result<Snapshot, PanelError> 
         cpu_pct: s.cpu_usage.filter(|v| v.is_finite()),
         mem_pct,
         source: "reported by PasarGuard about its own host (/api/system)".into(),
+        mem_used: s.mem_used,
+        mem_total: s.mem_total,
+        disk_used: s.disk_used,
+        disk_total: s.disk_total,
+        uptime_s: s.uptime_seconds,
     });
     let r = c.send("GET", "api/nodes/simple", Body::Empty).await?;
     match r.status.as_u16() {
@@ -184,6 +212,16 @@ pub async fn collect_pasarguard(c: &mut Client) -> Result<Snapshot, PanelError> 
                 total: n.nodes.len() as u64,
                 connected: n.nodes.iter().filter(|n| n.status == "connected").count() as u64,
             });
+            snap.node_list = n
+                .nodes
+                .into_iter()
+                .map(|n| NodeInfo {
+                    id: n.id.to_string(),
+                    name: n.name,
+                    state: node_state(&n.status).into(),
+                    ..NodeInfo::default()
+                })
+                .collect();
         }
         401 => return Err(PanelError::SessionExpired),
         403 => snap
@@ -193,6 +231,38 @@ pub async fn collect_pasarguard(c: &mut Client) -> Result<Snapshot, PanelError> 
             .unavailable
             .push("nodes: not exposed by this release".into()),
         s => return Err(PanelError::Transport(format!("nodes answered HTTP {s}"))),
+    }
+    if !snap.node_list.is_empty() {
+        let r = c
+            .send("GET", "api/nodes/realtime_stats", Body::Empty)
+            .await?;
+        match r.status.as_u16() {
+            200 => {
+                let stats: std::collections::HashMap<String, Option<PgNodeStats>> =
+                    json(&r.body, "node statistics")?;
+                for n in &mut snap.node_list {
+                    if let Some(Some(st)) = stats.get(&n.id) {
+                        n.cpu_pct = st.cpu_usage.filter(|v| v.is_finite());
+                        n.mem_used = st.mem_used;
+                        n.mem_total = st.mem_total;
+                        // Incoming to the node = upload from users.
+                        n.up_bps = st.incoming_bandwidth_speed;
+                        n.down_bps = st.outgoing_bandwidth_speed;
+                        n.uptime_s = st.uptime;
+                    }
+                }
+            }
+            401 => return Err(PanelError::SessionExpired),
+            403 => snap
+                .unavailable
+                .push("node resources: this admin lacks the nodes stats permission".into()),
+            404 | 405 => snap
+                .unavailable
+                .push("node resources: not exposed by this release".into()),
+            s => snap
+                .unavailable
+                .push(format!("node resources: answered HTTP {s}")),
+        }
     }
     snap.unavailable
         .push("core: PasarGuard has no single core state endpoint".into());

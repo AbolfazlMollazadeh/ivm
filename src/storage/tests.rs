@@ -190,3 +190,45 @@ fn schema_rejects_inconsistent_rows() {
     );
     assert!(unknown_observer.is_err(), "foreign key must be enforced");
 }
+
+#[test]
+fn udp_migration_keeps_targets_and_their_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.db");
+    let before: Vec<Migration> = MIGRATIONS
+        .iter()
+        .filter(|m| m.version < 10)
+        .cloned()
+        .collect();
+    {
+        let db = Db::open_with(&path, OpenMode::ReadWriteMigrate, &before).unwrap();
+        let c = db.connection();
+        c.execute_batch(
+            "INSERT INTO targets VALUES (1,'t','custom','tcp','example.com',443,NULL,NULL,'both',60,5000,1,1,1);
+             INSERT INTO target_schedule VALUES (1,60,1,1);",
+        )
+        .unwrap();
+        assert!(c.execute("INSERT INTO targets VALUES (2,'u','custom','udp','example.com',9,NULL,NULL,'both',60,5000,1,1,1)", []).is_err());
+    }
+    let db = Db::open(&path, OpenMode::ReadWriteMigrate).unwrap();
+    let c = db.connection();
+    let n: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM target_schedule WHERE target_id = 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 1, "the rebuild must not cascade-delete history");
+    c.execute("INSERT INTO targets VALUES (2,'u','custom','udp','example.com',9,NULL,NULL,'both',60,5000,1,1,1)", []).unwrap();
+    let fk: i64 = c
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(fk, 0);
+    let on: i64 = c
+        .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(on, 1, "foreign keys are back on after migrating");
+}

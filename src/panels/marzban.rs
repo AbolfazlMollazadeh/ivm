@@ -14,7 +14,10 @@
 use serde::Deserialize;
 
 use super::http::{Allowed, Body, Client};
-use super::{Nodes, PanelError, RemoteHost, Snapshot, Traffic, Users, json};
+use super::{
+    NodeInfo, Nodes, PanelError, RemoteHost, Snapshot, Traffic, Users, json, node_message,
+    node_state,
+};
 use crate::redact::SecretString;
 
 pub const ALLOWED: &[Allowed] = &[
@@ -76,9 +79,15 @@ struct Core {
     started: Option<bool>,
 }
 
+/// `NodeResponse` (app/models/node.py): no secrets in this model.
 #[derive(Deserialize)]
 struct Node {
+    id: Option<i64>,
+    name: Option<String>,
+    address: Option<String>,
     status: Option<String>,
+    xray_version: Option<String>,
+    message: Option<String>,
 }
 
 pub async fn login(
@@ -100,9 +109,11 @@ pub async fn login(
     match r.status.as_u16() {
         200 => {}
         401 | 403 | 422 => return Err(PanelError::BadCredentials),
-        404 => {
+        404 | 405 => {
             return Err(PanelError::Unsupported(
-                "no Marzban-compatible token endpoint at this address; check the base path".into(),
+                "no Marzban-compatible sign-in endpoint at this address; \
+                 enter the panel's root address, without /dashboard/"
+                    .into(),
             ));
         }
         s => return Err(PanelError::Transport(format!("sign-in answered HTTP {s}"))),
@@ -188,6 +199,7 @@ pub async fn collect_as(c: &mut Client, name: &str) -> Result<Snapshot, PanelErr
         cpu_pct: sys.cpu_usage.filter(|v| v.is_finite()),
         mem_pct,
         source: format!("reported by {name} about its own host (/api/system)"),
+        ..RemoteHost::default()
     });
 
     let r = c.send("GET", "api/core", Body::Empty).await?;
@@ -215,6 +227,19 @@ pub async fn collect_as(c: &mut Client, name: &str) -> Result<Snapshot, PanelErr
                     .filter(|n| n.status.as_deref() == Some("connected"))
                     .count() as u64,
             });
+            snap.node_list = nodes
+                .into_iter()
+                .enumerate()
+                .map(|(i, n)| NodeInfo {
+                    id: n.id.map_or_else(|| format!("#{i}"), |v| v.to_string()),
+                    name: n.name.unwrap_or_else(|| format!("Node {}", i + 1)),
+                    state: node_state(n.status.as_deref().unwrap_or("")).into(),
+                    message: node_message(n.message),
+                    address: n.address,
+                    core_version: n.xray_version,
+                    ..NodeInfo::default()
+                })
+                .collect();
         }
         401 => return Err(PanelError::SessionExpired),
         403 => snap

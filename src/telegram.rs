@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::domain::UnixMillis;
-use crate::incidents::messages::{Lang, Style, render};
+use crate::incidents::messages::{Lang, Style, render, render_html};
 use crate::redact::SecretString;
 use crate::secrets::{MasterKey, SecretStore};
 use crate::storage::Db;
@@ -48,6 +48,19 @@ pub struct Settings {
     /// UTC hour after which the daily summary is sent.
     #[serde(default = "digest_hour")]
     pub digest_hour_utc: u8,
+    /// Time zone for message times (a fixed-offset zone name such as
+    /// Asia/Tehran, or +HH:MM). Empty: Asia/Tehran for Persian, else UTC.
+    #[serde(default)]
+    pub timezone: String,
+}
+
+impl Settings {
+    pub fn tz_min(&self) -> i32 {
+        crate::incidents::messages::tz_offset(&self.timezone).unwrap_or(match self.language {
+            Lang::Fa => 210,
+            Lang::En => 0,
+        })
+    }
 }
 
 fn digest_hour() -> u8 {
@@ -87,6 +100,14 @@ fn api_base() -> String {
     #[cfg(test)]
     if let Some(u) = tests::TEST_API.get() {
         return u.clone();
+    }
+    // Test builds only (`--features test-hooks`, never in releases): a local
+    // fake Bot API on loopback HTTPS, for recorded demonstrations and tests.
+    #[cfg(feature = "test-hooks")]
+    if let Ok(u) = std::env::var("IVM_TEST_TELEGRAM_API")
+        && u.starts_with("https://127.0.0.1:")
+    {
+        return u;
     }
     "https://api.telegram.org".into()
 }
@@ -260,7 +281,15 @@ pub async fn setup(
         number: None,
         text: None,
     };
-    let text = render(&p, &Style { lang, humor: false }, false);
+    let text = render(
+        &p,
+        &Style {
+            lang,
+            humor: false,
+            tz_min: 0,
+        },
+        false,
+    );
     let sent = call(
         token,
         "sendMessage",
@@ -272,6 +301,55 @@ pub async fn setup(
         bot_username: me["username"].as_str().unwrap_or("").to_string(),
         message_id: sent["message_id"].as_i64().unwrap_or(0),
     })
+}
+
+/// Pairing: does this update carry the one-time code, sent by a person in
+/// a private chat (not forwarded, recent)? Returns the chat id and a display
+/// name for the owner to confirm. Accepts "/start CODE" (from the bot link)
+/// or the bare code.
+pub fn pair_match(update: &Value, code: &str, now_s: i64) -> Option<(i64, String)> {
+    let m = update.get("message")?;
+    let chat = &m["chat"];
+    let id = chat["id"].as_i64()?;
+    if chat["type"] != "private"
+        || m["from"]["id"].as_i64() != Some(id)
+        || m["from"]["is_bot"] == true
+    {
+        return None;
+    }
+    if m.get("forward_origin").is_some()
+        || m.get("forward_from").is_some()
+        || m.get("forward_date").is_some()
+    {
+        return None;
+    }
+    if now_s - m["date"].as_i64().unwrap_or(0) > 15 * 60 {
+        return None;
+    }
+    let text = m["text"].as_str()?.trim();
+    let got = text.strip_prefix("/start").map(str::trim).unwrap_or(text);
+    if code.is_empty() || got != code {
+        return None;
+    }
+    let first = m["from"]["first_name"].as_str().unwrap_or("").trim();
+    let user = m["from"]["username"].as_str().map(|u| format!("@{u}"));
+    let name: String = [Some(first.to_string()).filter(|x| !x.is_empty()), user]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect();
+    Some((
+        id,
+        if name.is_empty() {
+            "Telegram user".into()
+        } else {
+            name
+        },
+    ))
 }
 
 /// Is this update an authorized, fresh, private, non-forwarded command?
@@ -296,6 +374,377 @@ pub fn authorized(update: &Value, chat_id: i64, now_s: i64) -> Option<String> {
     let text = m["text"].as_str()?.trim();
     let cmd = text.split_whitespace().next()?.split('@').next()?;
     cmd.starts_with('/').then(|| cmd.to_ascii_lowercase())
+}
+
+/// An authorized press on one of the bot's inline buttons: only from the
+/// configured private chat, and only for a message in that chat.
+/// Returns (callback id, data, message id).
+pub fn authorized_callback(update: &Value, chat_id: i64) -> Option<(String, String, i64)> {
+    let q = update.get("callback_query")?;
+    let m = q.get("message")?;
+    if q["from"]["id"].as_i64() != Some(chat_id)
+        || m["chat"]["id"].as_i64() != Some(chat_id)
+        || m["chat"]["type"] != "private"
+    {
+        return None;
+    }
+    let data = q["data"].as_str()?;
+    if data.len() > 64
+        || !data
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ":_-".contains(c))
+    {
+        return None;
+    }
+    Some((
+        q["id"].as_str()?.to_string(),
+        data.to_string(),
+        m["message_id"].as_i64()?,
+    ))
+}
+
+fn btn(text: &str, data: &str) -> Value {
+    json!({ "text": text, "callback_data": data })
+}
+
+/// The main menu keyboard.
+pub fn home_keyboard(lang: Lang) -> Value {
+    let fa = lang == Lang::Fa;
+    let l = |en: &'static str, f: &'static str| if fa { f } else { en };
+    json!({ "inline_keyboard": [
+        [btn(l("📊 Status", "📊 وضعیت کلی"), "m:status"), btn(l("🖥 Server", "🖥 سرور"), "m:server")],
+        [btn(l("🌐 Network", "🌐 شبکه"), "m:network"), btn(l("🗂 Panels", "🗂 پنل‌ها"), "m:panels")],
+        [btn(l("🛰 Nodes", "🛰 نودها"), "m:nodes"), btn(l("🔗 Subscriptions", "🔗 اشتراک‌ها"), "m:subs")],
+        [btn(l("🚨 Alerts", "🚨 هشدارها"), "m:alerts"), btn(l("📈 Today", "📈 گزارش امروز"), "m:today")],
+        [btn(l("⚙️ Settings", "⚙️ تنظیمات"), "m:settings"), btn(l("🔄 Refresh", "🔄 بروزرسانی"), "m:home")],
+    ]})
+}
+
+/// Keyboard under a screen: optional extra rows, then Refresh / Back / Home.
+fn nav_keyboard(lang: Lang, extra: Vec<Vec<Value>>, refresh: &str, back: &str) -> Value {
+    let fa = lang == Lang::Fa;
+    let mut rows = extra;
+    rows.push(vec![
+        btn(
+            if fa {
+                "🔄 بروزرسانی"
+            } else {
+                "🔄 Refresh"
+            },
+            refresh,
+        ),
+        btn(
+            if fa {
+                "↩️ بازگشت"
+            } else {
+                "↩️ Back"
+            },
+            back,
+        ),
+        btn(if fa { "🏠 خانه" } else { "🏠 Home" }, "m:home"),
+    ]);
+    json!({ "inline_keyboard": rows })
+}
+
+/// One screen of the interactive menu: text and its keyboard. Read-only.
+pub fn screen(
+    c: &rusqlite::Connection,
+    data: &str,
+    observer: &str,
+    interval_s: i64,
+    lang: Lang,
+) -> (String, Value) {
+    use crate::incidents::messages::sanitize;
+    let fa = lang == Lang::Fa;
+    let now = UnixMillis::now().0;
+    let parts: Vec<&str> = data.split(':').collect();
+    match parts.as_slice() {
+        ["m", "home"] | ["m"] => (
+            if fa {
+                format!("🤖 IVM · {}\nیک گزینه را انتخاب کنید:", sanitize(observer))
+            } else {
+                format!("🤖 IVM · {}\nChoose an option:", sanitize(observer))
+            },
+            home_keyboard(lang),
+        ),
+        ["m", "panels"] => {
+            let sums = crate::web::panel_summaries(c, now);
+            let mut lines = vec![if fa {
+                "🗂 پنل‌ها".to_string()
+            } else {
+                "🗂 Panels".to_string()
+            }];
+            let mut rows = Vec::new();
+            for s in sums.iter().take(20) {
+                let name = sanitize(s["panel"]["name"].as_str().unwrap_or(""));
+                let id = s["panel"]["id"].as_i64().unwrap_or(0);
+                let ok = s["state"] == "ok";
+                let n = &s["snapshot"]["nodes"];
+                let nodes = n["total"].as_u64().map_or(String::new(), |t| {
+                    format!(" · 🛰 {}/{t}", n["connected"].as_u64().unwrap_or(0))
+                });
+                let online = s["snapshot"]["users"]["online"]
+                    .as_u64()
+                    .map_or("—".into(), |v| v.to_string());
+                lines.push(format!(
+                    "{} {name} · 👥 {online}{nodes}",
+                    if ok { "🟢" } else { "🔴" }
+                ));
+                rows.push(vec![btn(
+                    &format!("{} {name}", if ok { "🟢" } else { "🔴" }),
+                    &format!("p:{id}"),
+                )]);
+            }
+            if sums.is_empty() {
+                lines.push(if fa {
+                    "پنلی متصل نیست.".into()
+                } else {
+                    "No panel connected.".into()
+                });
+            }
+            (
+                lines.join("\n"),
+                nav_keyboard(lang, rows, "m:panels", "m:home"),
+            )
+        }
+        ["m", "nodes"] => {
+            let mut lines = vec![if fa {
+                "🛰 نودها".to_string()
+            } else {
+                "🛰 Nodes".to_string()
+            }];
+            for s in crate::web::panel_summaries(c, now) {
+                let pname = sanitize(s["panel"]["name"].as_str().unwrap_or(""));
+                let list = s["snapshot"]["node_list"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                if list.is_empty() {
+                    continue;
+                }
+                lines.push(format!("\n📡 {pname}"));
+                for n in list.iter().take(30) {
+                    lines.push(format!(
+                        "{} {}",
+                        state_icon(n["state"].as_str().unwrap_or("")),
+                        sanitize(n["name"].as_str().unwrap_or(""))
+                    ));
+                }
+            }
+            if lines.len() == 1 {
+                lines.push(if fa {
+                    "پنل‌های متصل فهرست نودی گزارش نکرده‌اند.".into()
+                } else {
+                    "No connected panel reports a node list.".into()
+                });
+            }
+            (
+                lines.join("\n"),
+                nav_keyboard(lang, vec![], "m:nodes", "m:home"),
+            )
+        }
+        ["p", id] => {
+            let id: i64 = id.parse().unwrap_or(0);
+            let sums = crate::web::panel_summaries(c, now);
+            let Some(s) = sums.iter().find(|s| s["panel"]["id"].as_i64() == Some(id)) else {
+                return screen(c, "m:panels", observer, interval_s, lang);
+            };
+            let snap = &s["snapshot"];
+            let u = &snap["users"];
+            let g = |k: &str| u[k].as_u64().map_or("—".into(), |v| v.to_string());
+            let mut lines = vec![
+                format!("📡 {}", sanitize(s["panel"]["name"].as_str().unwrap_or(""))),
+                format!(
+                    "{} {}",
+                    if s["state"] == "ok" { "🟢" } else { "🔴" },
+                    if s["state"] == "ok" {
+                        if fa { "متصل" } else { "Connected" }
+                    } else if fa {
+                        "مشکل در اتصال"
+                    } else {
+                        "Not connected"
+                    }
+                ),
+                String::new(),
+                format!(
+                    "👥 {}: {}",
+                    if fa { "آنلاین" } else { "Online" },
+                    g("online")
+                ),
+                format!("✅ {}: {}", if fa { "فعال" } else { "Active" }, g("active")),
+                format!(
+                    "🔢 {}: {}",
+                    if fa {
+                        "کل کاربران"
+                    } else {
+                        "Total users"
+                    },
+                    g("total")
+                ),
+            ];
+            let mut rows = Vec::new();
+            if let Some(list) = snap["node_list"].as_array() {
+                let on = list.iter().filter(|n| n["state"] == "online").count();
+                lines.push(format!(
+                    "🛰 {}: {on}/{}",
+                    if fa { "نودها" } else { "Nodes" },
+                    list.len()
+                ));
+                for n in list.iter().take(24) {
+                    let nid = n["id"].as_str().unwrap_or("");
+                    if nid.len() > 20 {
+                        continue;
+                    }
+                    rows.push(vec![btn(
+                        &format!(
+                            "{} {}",
+                            state_icon(n["state"].as_str().unwrap_or("")),
+                            sanitize(n["name"].as_str().unwrap_or(""))
+                        ),
+                        &format!("n:{id}:{nid}"),
+                    )]);
+                }
+            }
+            (
+                lines.join("\n"),
+                nav_keyboard(lang, rows, &format!("p:{id}"), "m:panels"),
+            )
+        }
+        ["n", pid, nid] => {
+            let pid: i64 = pid.parse().unwrap_or(0);
+            let pts = crate::panels::history(c, pid, now - 86_400_000).unwrap_or_default();
+            let hist = crate::panels::node_history(&pts);
+            let Some(h) = hist.iter().find(|h| h.id == *nid) else {
+                return screen(c, &format!("p:{pid}"), observer, interval_s, lang);
+            };
+            let latest = pts
+                .iter()
+                .rev()
+                .find_map(|p| p.snapshot.as_ref())
+                .and_then(|s| s.node_list.iter().find(|n| n.id == *nid).cloned());
+            let mut lines = vec![
+                format!("🛰 {}", sanitize(&h.name)),
+                format!("{} {}", state_icon(&h.state), state_word(&h.state, lang)),
+            ];
+            if let Some(d) = h.down_since_ms {
+                lines.push(format!(
+                    "⏳ {}: {}",
+                    if fa { "مدت قطعی" } else { "Down for" },
+                    crate::incidents::messages::duration((now - d) / 1000, lang)
+                ));
+            }
+            if let Some(a) = h.availability {
+                lines.push(format!(
+                    "📶 {}: {a:.1}%",
+                    if fa {
+                        "دسترس‌پذیری ۲۴ ساعت"
+                    } else {
+                        "24 h availability"
+                    }
+                ));
+            }
+            lines.push(format!(
+                "🔁 {}: {}",
+                if fa {
+                    "تغییر وضعیت در ۲۴ ساعت"
+                } else {
+                    "State changes in 24 h"
+                },
+                h.changes.len()
+            ));
+            if let Some(n) = latest {
+                if let Some(cpu) = n.cpu_pct {
+                    lines.push(format!("⚙️ CPU: {cpu:.1}%"));
+                }
+                if let (Some(u), Some(t)) = (n.mem_used, n.mem_total)
+                    && t > 0
+                {
+                    lines.push(format!("🧠 RAM: {:.1}%", u as f64 / t as f64 * 100.0));
+                }
+                if let Some(m) = n.message {
+                    lines.push(format!("ℹ️ {}", sanitize(&m)));
+                }
+            }
+            (
+                lines.join("\n"),
+                nav_keyboard(lang, vec![], &format!("n:{pid}:{nid}"), &format!("p:{pid}")),
+            )
+        }
+        ["m", "today"] => {
+            let since = now - 86_400_000;
+            let opened: i64 = c
+                .query_row(
+                    "SELECT COUNT(*) FROM incidents WHERE opened_ms >= ?1",
+                    [since],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            let resolved: i64 = c
+                .query_row(
+                    "SELECT COUNT(*) FROM incidents WHERE resolved_ms >= ?1",
+                    [since],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            let open = crate::incidents::list(c, true, 100)
+                .unwrap_or_default()
+                .len();
+            let text = if fa {
+                format!(
+                    "📈 گزارش ۲۴ ساعت گذشته\n\n🔔 رخدادهای جدید: {opened}\n✅ برطرف‌شده: {resolved}\n🔴 باز در حال حاضر: {open}"
+                )
+            } else {
+                format!(
+                    "📈 Last 24 hours\n\n🔔 New incidents: {opened}\n✅ Resolved: {resolved}\n🔴 Open now: {open}"
+                )
+            };
+            (text, nav_keyboard(lang, vec![], "m:today", "m:home"))
+        }
+        ["m", "settings"] => {
+            let text = if fa {
+                "⚙️ تنظیمات ربات (زبان، هشدارها، گزارش روزانه) از صفحه Alerts در داشبورد یا با فرمان sudo ivm تغییر می‌کند. این ربات فقط‌خواندنی است.".to_string()
+            } else {
+                "⚙️ Bot settings (language, alerts, daily summary) are changed on the dashboard's Alerts page or with sudo ivm. This bot is read-only.".to_string()
+            };
+            (text, nav_keyboard(lang, vec![], "m:settings", "m:home"))
+        }
+        ["m", cmd] if ["status", "server", "network", "subs", "alerts"].contains(cmd) => {
+            let text = answer(c, &format!("/{cmd}"), observer, interval_s, lang);
+            (
+                text,
+                nav_keyboard(lang, vec![], &format!("m:{cmd}"), "m:home"),
+            )
+        }
+        _ => screen(c, "m:home", observer, interval_s, lang),
+    }
+}
+
+fn state_icon(s: &str) -> &'static str {
+    match s {
+        "online" => "🟢",
+        "offline" => "🔴",
+        "connecting" | "limited" => "🟠",
+        "disabled" => "⚪",
+        _ => "⚫",
+    }
+}
+
+fn state_word(s: &str, lang: Lang) -> &'static str {
+    let fa = lang == Lang::Fa;
+    match s {
+        "online" if fa => "آنلاین",
+        "online" => "Online",
+        "offline" if fa => "قطع",
+        "offline" => "Offline",
+        "connecting" if fa => "در حال اتصال",
+        "connecting" => "Connecting",
+        "limited" if fa => "محدود",
+        "limited" => "Limited",
+        "disabled" if fa => "غیرفعال",
+        "disabled" => "Disabled",
+        _ if fa => "نامشخص",
+        _ => "Unknown",
+    }
 }
 
 /// Sends due outbox entries and answers private commands.
@@ -382,6 +831,7 @@ impl Bot {
         let style = Style {
             lang: s.language,
             humor: s.humor,
+            tz_min: s.tz_min(),
         };
         // Delivery was unavailable for a while: group old entries into one
         // accurate summary instead of a burst (N04).
@@ -399,6 +849,7 @@ impl Bot {
                             &Style {
                                 lang: s.language,
                                 humor: false,
+                                tz_min: s.tz_min(),
                             },
                             false,
                         )
@@ -422,11 +873,11 @@ impl Bot {
                 number: Some(old.len() as i64),
                 text: Some(lines.join("\n")),
             };
-            let text = render(&p, &style, false);
+            let text = render_html(&p, &style, false);
             match call(
                 t,
                 "sendMessage",
-                &json!({ "chat_id": s.chat_id, "text": text }),
+                &json!({ "chat_id": s.chat_id, "text": text, "parse_mode": "HTML" }),
                 Duration::from_secs(15),
             )
             .await
@@ -483,11 +934,11 @@ impl Bot {
             );
             return Duration::ZERO;
         }
-        let text = render(&p, &style, combined);
+        let text = render_html(&p, &style, combined);
         match call(
             t,
             "sendMessage",
-            &json!({ "chat_id": s.chat_id, "text": text, "disable_web_page_preview": true }),
+            &json!({ "chat_id": s.chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": true }),
             Duration::from_secs(15),
         )
         .await
@@ -594,7 +1045,7 @@ impl Bot {
         let updates = call(
             t,
             "getUpdates",
-            &json!({ "offset": offset, "timeout": timeout_s, "allowed_updates": ["message"] }),
+            &json!({ "offset": offset, "timeout": timeout_s, "allowed_updates": ["message", "callback_query"] }),
             Duration::from_secs(timeout_s + 10),
         )
         .await?;
@@ -608,9 +1059,65 @@ impl Bot {
                 continue;
             }
             let _ = crate::settings::put(lock(&self.db).connection(), SETTING_OFFSET, &(id + 1));
+            if let Some((qid, data, mid)) = authorized_callback(&u, s.chat_id) {
+                let (text, kb) = {
+                    let g = lock(&self.db);
+                    screen(
+                        g.connection(),
+                        &data,
+                        &self.observer,
+                        self.interval_s,
+                        s.language,
+                    )
+                };
+                let _ = call(
+                    t,
+                    "answerCallbackQuery",
+                    &json!({ "callback_query_id": qid }),
+                    Duration::from_secs(10),
+                )
+                .await;
+                // Edit the menu message in place instead of sending a new one.
+                // "message is not modified" (an unchanged refresh) is harmless.
+                let _ = call(
+                    t,
+                    "editMessageText",
+                    &json!({ "chat_id": s.chat_id, "message_id": mid, "text": text, "reply_markup": kb, "disable_web_page_preview": true }),
+                    Duration::from_secs(15),
+                )
+                .await;
+                continue;
+            }
             let Some(cmd) = authorized(&u, s.chat_id, now_s) else {
                 continue;
             };
+            let menu_cmd = match cmd.as_str() {
+                "/start" | "/menu" => Some("m:home"),
+                "/panels" => Some("m:panels"),
+                "/nodes" => Some("m:nodes"),
+                "/today" => Some("m:today"),
+                _ => None,
+            };
+            if let Some(key) = menu_cmd {
+                let (text, kb) = {
+                    let g = lock(&self.db);
+                    screen(
+                        g.connection(),
+                        key,
+                        &self.observer,
+                        self.interval_s,
+                        s.language,
+                    )
+                };
+                call(
+                    t,
+                    "sendMessage",
+                    &json!({ "chat_id": s.chat_id, "text": text, "reply_markup": kb, "disable_web_page_preview": true }),
+                    Duration::from_secs(15),
+                )
+                .await?;
+                continue;
+            }
             let text = {
                 let g = lock(&self.db);
                 answer(
@@ -689,8 +1196,8 @@ pub fn answer(
             ),
         ),
         "/help" => t(
-            "/status – overall health\n/server – CPU, memory, disk, I/O, uptime\n/network – target checks\n/panels – VPN panels\n/subs – configurations\n/alerts – open incidents\n/capacity – sustained pressure\nAll commands are read-only.",
-            "/status – وضعیت کلی\n/server – پردازنده، حافظه، دیسک، I/O، زمان کار\n/network – بررسی مقصدها\n/panels – پنل‌ها\n/subs – کانفیگ‌ها\n/alerts – رخدادهای باز\n/capacity – فشار پایدار\nهمه فرمان‌ها فقط‌خواندنی هستند.",
+            "/menu – interactive menu\n/status – overall health\n/nodes – panel nodes\n/today – last 24 hours\n/server – CPU, memory, disk, I/O, uptime\n/network – target checks\n/panels – VPN panels\n/subs – configurations\n/alerts – open incidents\n/capacity – sustained pressure\nAll commands are read-only.",
+            "/menu – منوی تعاملی\n/status – وضعیت کلی\n/nodes – نودهای پنل\n/today – ۲۴ ساعت گذشته\n/server – پردازنده، حافظه، دیسک، I/O، زمان کار\n/network – بررسی مقصدها\n/panels – پنل‌ها\n/subs – کانفیگ‌ها\n/alerts – رخدادهای باز\n/capacity – فشار پایدار\nهمه فرمان‌ها فقط‌خواندنی هستند.",
         ),
         "/status" => {
             let open = crate::incidents::list(c, true, 100).unwrap_or_default();

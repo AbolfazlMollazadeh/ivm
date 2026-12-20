@@ -398,6 +398,7 @@ pub fn telegram_setup(cfg: &Config, lang: Lang) -> Result<String, String> {
         bot_username: res.bot_username.clone(),
         daily_digest: digest,
         digest_hour_utc: 5,
+        timezone: String::new(),
     };
     let mut db = crate::storage::Db::open(
         &cfg.database_path(),

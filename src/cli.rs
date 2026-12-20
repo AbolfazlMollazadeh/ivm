@@ -467,7 +467,7 @@ fn run_engine(config_path: &std::path::Path, env_level: Option<&str>) -> u8 {
         Ok(r) => r,
         Err(e) => return fail(&AppError::Internal(format!("cannot start runtime: {e}"))),
     };
-    let engine = match app::Engine::open(cfg) {
+    let mut engine = match app::Engine::open(cfg) {
         Ok(e) => e,
         Err(e) => {
             tracing::error!(error = %e, "startup failed");
@@ -475,6 +475,7 @@ fn run_engine(config_path: &std::path::Path, env_level: Option<&str>) -> u8 {
             return fail(&e);
         }
     };
+    engine.config_path = Some(config_path.to_path_buf());
     let code = runtime.block_on(async move {
         let shutdown = CancellationToken::new();
         let s2 = shutdown.clone();

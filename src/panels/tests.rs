@@ -270,6 +270,10 @@ impl Fake {
                 200,
                 r#"{"nodes":[{"id":1,"name":"x","status":"connected","core_config_id":1},{"id":2,"name":"y","status":"error","core_config_id":null}],"total":2}"#,
             ),
+            (Pasarguard, "GET", "api/nodes/realtime_stats") => s(
+                200,
+                r#"{"1":{"mem_total":4000,"mem_used":1000,"cpu_cores":2,"cpu_usage":20.5,"incoming_bandwidth_speed":100,"outgoing_bandwidth_speed":900,"uptime":3600},"2":null}"#,
+            ),
             (Pasarguard, "GET", "api/nodes") => s(500, "full node list must never be requested"),
             (Marzneshin, "POST", "api/admins/token") if form_ok => Some((
                 200,
@@ -1337,9 +1341,20 @@ async fn pasarguard_reads_system_and_simple_nodes_only() {
         [
             "POST api/admin/token 200",
             "GET api/system 200",
-            "GET api/nodes/simple 200"
+            "GET api/nodes/simple 200",
+            "GET api/nodes/realtime_stats 200"
         ]
     );
+    assert_eq!(s.node_list.len(), 2);
+    assert_eq!(
+        (s.node_list[0].id.as_str(), s.node_list[0].state.as_str()),
+        ("1", "online")
+    );
+    assert_eq!(s.node_list[0].cpu_pct, Some(20.5));
+    assert_eq!(s.node_list[0].down_bps, Some(900));
+    assert_eq!(s.node_list[1].state, "offline");
+    assert_eq!(s.node_list[1].cpu_pct, None);
+    assert_eq!(s.remote_host.as_ref().unwrap().uptime_s, Some(500));
     assert!(s.online_window.as_deref().unwrap().contains("2 minutes"));
     let o = read_kind(PanelKind::Pasarguard, Flavor::Pasarguard, tok("stale")).await;
     assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
@@ -1457,4 +1472,72 @@ fn every_kind_round_trips_and_declares_operations() {
         .map(|c| c.id)
         .collect();
     assert_eq!(covered.len(), 13, "{covered:?}");
+}
+
+#[test]
+fn dashboard_addresses_become_the_api_base() {
+    use super::{PanelKind, normalize_url};
+    let (u, n) = normalize_url(
+        PanelKind::Pasarguard,
+        "https://example.com/dashboard/#/admins",
+    );
+    assert_eq!(u, "https://example.com/");
+    assert_eq!(n.len(), 2);
+    let (u, _) = normalize_url(
+        PanelKind::Pasarguard,
+        "https://example.com:8443/proxy/dashboard/",
+    );
+    assert_eq!(u, "https://example.com:8443/proxy/");
+    // A custom base path that merely contains the word stays.
+    let (u, n) = normalize_url(PanelKind::Pasarguard, "https://example.com/mydashboard/");
+    assert_eq!(u, "https://example.com/mydashboard/");
+    assert!(n.is_empty());
+    let (u, _) = normalize_url(
+        PanelKind::ThreeXui,
+        "https://h.example:2053/secret/panel/inbounds",
+    );
+    assert_eq!(u, "https://h.example:2053/secret/");
+    let (u, n) = normalize_url(PanelKind::Remnawave, "https://r.example/");
+    assert_eq!(u, "https://r.example/");
+    assert!(n.is_empty());
+}
+
+#[test]
+fn node_history_ignores_failed_panel_reads() {
+    use super::{HistoryPoint, NodeInfo, Snapshot, node_history};
+    let snap = |states: &[(&str, &str)]| Snapshot {
+        node_list: states
+            .iter()
+            .map(|(id, st)| NodeInfo {
+                id: (*id).into(),
+                name: format!("N{id}"),
+                state: (*st).into(),
+                ..NodeInfo::default()
+            })
+            .collect(),
+        ..Snapshot::default()
+    };
+    let pt = |t: i64, ok: bool, s: Option<Snapshot>| HistoryPoint {
+        ts_ms: t,
+        ok,
+        latency_ms: None,
+        error_kind: None,
+        snapshot: s,
+    };
+    let pts = vec![
+        pt(0, true, Some(snap(&[("1", "online"), ("2", "online")]))),
+        pt(60, false, None),
+        pt(120, true, Some(snap(&[("1", "offline"), ("2", "online")]))),
+        pt(180, true, Some(snap(&[("1", "online")]))),
+    ];
+    let h = node_history(&pts);
+    assert_eq!(h.len(), 2);
+    let n1 = &h[0];
+    assert_eq!(n1.observations, 3);
+    assert_eq!(n1.changes.len(), 2);
+    assert_eq!(n1.state, "online");
+    assert_eq!(n1.downtime_ms, 60);
+    assert!(n1.down_since_ms.is_none());
+    assert!(!h[1].present);
+    assert_eq!(h[1].availability, Some(100.0));
 }

@@ -25,7 +25,7 @@ trap 'kill $MOCK 2>/dev/null; rm -rf "$T"' EXIT
 sleep 1
 
 TARBALL=$(basename "$(ls "$REL"/ivm-v*-linux-amd64.tar.gz)")
-TAG=$(echo "$TARBALL" | sed 's/^ivm-\(v.*\)-linux-amd64.tar.gz$/\1/')
+TAG=${TARBALL#ivm-}; TAG=${TAG%-linux-amd64.tar.gz}
 publish() { # publish DIR TAG
   mkdir -p "$S/dl/$2"; cp "$1"/ivm-v*-linux-*.tar.gz "$1/SHA256SUMS" "$1/SHA256SUMS.sig" "$S/dl/$2/"; }
 publish "$REL" "$TAG"
@@ -124,7 +124,7 @@ expect "offline reinstall from verified files" 0 "Installation completed" run --
 # --- uninstall keeps data; purge needs a typed confirmation on a terminal
 expect "purge refused without a terminal" 1 "needs a terminal" run --action purge
 expect "uninstall keeps data" 0 "Kept /etc/ivm and /var/lib/ivm" run --action uninstall --yes
-[ -f /etc/ivm/config.toml ] && [ -d /var/lib/ivm ] && { PASS=$((PASS+1)); echo "PASS data kept after uninstall"; } || { FAIL=$((FAIL+1)); echo "FAIL data kept after uninstall"; }
+if [ -f /etc/ivm/config.toml ] && [ -d /var/lib/ivm ]; then PASS=$((PASS+1)); echo "PASS data kept after uninstall"; else FAIL=$((FAIL+1)); echo "FAIL data kept after uninstall"; fi
 expect "reinstall over kept data" 0 "Installation completed" run --prerelease
 expect "kept configuration reused" 0 "Preserved label" sh -c "cat /etc/ivm/config.toml >'$T/out'"
 /usr/local/lib/ivm/uninstall.sh --purge >/dev/null 2>&1

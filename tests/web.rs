@@ -269,7 +269,7 @@ fn login_session_csrf_and_logout() {
     assert_eq!(root.header("location"), Some("login"));
     let page = w.req("GET", "/login", &[], None);
     assert_eq!(page.status, 200);
-    assert!(page.body.contains("Login code"));
+    assert!(page.body.contains("Enter your access code"));
     let csp = page.header("content-security-policy").unwrap();
     assert!(csp.contains("default-src 'none'") && csp.contains("frame-ancestors 'none'"));
     assert_eq!(page.header("cache-control"), Some("no-store"));
@@ -820,5 +820,82 @@ fn larger_bodies_only_where_needed() {
     let logo = "A".repeat(90_000);
     let s = serde_json::json!({"enabled": false, "logo": logo}).to_string();
     assert_eq!(w.req("POST", "/api/v1/sponsor", &h, Some(&s)).status, 400);
+    w.stop();
+}
+
+#[test]
+fn access_code_change_and_web_backup() {
+    let mut w = Web::new("127.0.0.1/32");
+    w.start();
+    let ok = w.login(PIN);
+    let csrf = ok.json()["csrf"].as_str().unwrap().to_string();
+    let cookie = ok.cookie();
+    let auth = [("Cookie", cookie.as_str()), ("X-CSRF-Token", csrf.as_str())];
+    let body = |cur: &str, new: &str| format!(r#"{{"current":"{cur}","new":"{new}"}}"#);
+    // CSRF is required for both actions.
+    let no_csrf = [("Cookie", cookie.as_str())];
+    let b = body(PIN, "40719385");
+    assert_eq!(
+        w.req("POST", "/api/v1/auth/code", &no_csrf, Some(&b))
+            .status,
+        403
+    );
+    assert_eq!(
+        w.req("POST", "/api/v1/backup", &no_csrf, Some("{}")).status,
+        403
+    );
+    // A weak new code is refused before the current code is checked.
+    let weak = w.req(
+        "POST",
+        "/api/v1/auth/code",
+        &auth,
+        Some(&body("999999", "12345678")),
+    );
+    assert_eq!(weak.status, 422, "{weak:?}");
+    assert_eq!(weak.json()["error"], "weak_code");
+    // Unknown fields are rejected.
+    assert_eq!(
+        w.req(
+            "POST",
+            "/api/v1/auth/code",
+            &auth,
+            Some(r#"{"current":"1","new":"2","x":1}"#)
+        )
+        .status,
+        400
+    );
+    // Wrong current code: refused, session kept.
+    let wrong = w.req(
+        "POST",
+        "/api/v1/auth/code",
+        &auth,
+        Some(&body("012588", "40719385")),
+    );
+    assert_eq!(wrong.status, 401);
+    assert_eq!(w.req("GET", "/api/v1/status", &no_csrf, None).status, 200);
+
+    // Backup: written on the server, never returned; one per minute.
+    let bk = w.req("POST", "/api/v1/backup", &auth, Some("{}"));
+    assert_eq!(bk.status, 200, "{bk:?}");
+    let j = bk.json();
+    let file =
+        std::path::Path::new(j["directory"].as_str().unwrap()).join(j["file"].as_str().unwrap());
+    assert!(
+        file.extension().is_some_and(|e| e == "ivmbak") && file.is_file(),
+        "{file:?}"
+    );
+    assert!(!bk.body.contains("BEGIN") && bk.body.len() < 2000);
+    assert_eq!(
+        w.req("POST", "/api/v1/backup", &auth, Some("{}")).status,
+        429
+    );
+
+    // A valid change signs every session out; only the new code works.
+    let ch = w.req("POST", "/api/v1/auth/code", &auth, Some(&b));
+    assert_eq!(ch.status, 200, "{ch:?}");
+    assert_eq!(ch.json()["signed_out"], true);
+    assert_eq!(w.req("GET", "/api/v1/status", &no_csrf, None).status, 401);
+    assert_eq!(w.login(PIN).status, 401);
+    assert_eq!(w.login("40719385").status, 200);
     w.stop();
 }

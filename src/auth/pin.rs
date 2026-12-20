@@ -18,8 +18,10 @@ use crate::secrets::random_bytes;
 
 /// Length of legacy PINs (still accepted at login).
 pub const PIN_LEN: usize = 6;
-/// Length of generated login codes.
+/// Minimum length of a chosen login code.
 pub const CODE_LEN: usize = 8;
+/// Length of generated login codes.
+pub const GENERATED_LEN: usize = 10;
 pub const MAX_CODE_LEN: usize = 32;
 pub const MIN_PASSWORD: usize = 10;
 pub const MAX_PASSWORD: usize = 128;
@@ -186,10 +188,10 @@ pub fn check_policy(pin: &Pin) -> Result<(), PinPolicyError> {
     Ok(())
 }
 
-/// Generate a uniformly random eight-digit login code from the OS CSPRNG
+/// Generate a uniformly random ten-digit login code from the OS CSPRNG
 /// that passes policy.
 pub fn generate() -> Result<Pin, crate::secrets::SecretError> {
-    const MODULUS: u64 = 100_000_000;
+    const MODULUS: u64 = 10_000_000_000;
     // Largest multiple of MODULUS that fits in u64.
     const LIMIT: u64 = u64::MAX - u64::MAX % MODULUS;
     loop {
@@ -197,7 +199,7 @@ pub fn generate() -> Result<Pin, crate::secrets::SecretError> {
         if v >= LIMIT {
             continue;
         }
-        let pin = Pin(SecretString::new(format!("{:08}", v % MODULUS)));
+        let pin = Pin(SecretString::new(format!("{:010}", v % MODULUS)));
         if check_policy(&pin).is_ok() {
             return Ok(pin);
         }
@@ -282,7 +284,7 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         for _ in 0..200 {
             let p = generate().unwrap();
-            assert_eq!(p.as_str().len(), CODE_LEN);
+            assert_eq!(p.as_str().len(), GENERATED_LEN);
             assert!(check_policy(&p).is_ok());
             seen.insert(p.as_str().to_string());
         }

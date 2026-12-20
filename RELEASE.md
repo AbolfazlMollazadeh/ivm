@@ -51,19 +51,19 @@ checked only on one host so far (see ACCEPTANCE.md).
 
 | # | Gate | Status |
 |---|------|--------|
-| 1 | Release-critical requirements implemented or approved as deferred | Implemented; live-only items listed below need owner approval to defer |
-| 2 | No open critical/high security defects | Met (SECURITY-REVIEW.md) |
-| 3 | No known data-loss defects | Met (restore keeps previous files as `*.pre-restore`) |
-| 4 | No known authentication bypass | Met (tests + review) |
-| 5 | No known false-healthy results | Met (fail-closed tests per family) |
-| 6 | Mandatory regression tests pass | Met locally; CI blocked by account billing |
-| 7 | Install, upgrade, backup, restore, rollback evidence | Local and container evidence; CI installer job not run since billing block |
-| 8 | Artifacts built and verified per architecture | amd64 built locally; **arm64 not built** (no cross toolchain here; CI job exists) |
-| 9 | Documentation matches implementation | Updated for rc.1 |
-| 10 | Compatibility claims backed by evidence | Controlled evidence only; **no live panel, feed or Telegram verification** |
-| 11 | Real external integrations verified or deferral approved | **Open**: needs authorized live panels, feeds, Telegram bot, public ACME |
-| 12 | Required CI green or alternative accepted | **Open**: GitHub Actions billing block |
-| 13 | Signing and integrity | Tooling ready; **no release key exists** (owner action) |
+| 1 | Release-critical requirements implemented or approved as deferred | Implemented; live-only items (#11) are **not** approved as deferred — owner decision |
+| 2 | No open critical/high security defects | Met (SECURITY-REVIEW.md, v1.0 polish addendum) |
+| 3 | No known data-loss defects | Met (restore keeps previous files as `*.pre-restore`; upgrade from rc.1/rc.2 data checked, see ACCEPTANCE.md) |
+| 4 | No known authentication bypass | Met (tests + review; new endpoints require a session, writes require CSRF) |
+| 5 | No known false-healthy results | Met: fail-closed tests per family; Overview false-healthy cases covered by `tests/browser/overview.mjs` |
+| 6 | Mandatory regression tests pass | Met locally (cargo, 8 browser suites + perf). CI on `main` runs again: every job green except the installer job, which failed only on shellcheck findings — fixed on this branch, **CI re-run pending after merge** |
+| 7 | Install, upgrade, backup, restore, rollback evidence | Local/container evidence and CI "development package and installer verification" green; one-line installer CI job pending (see #6); real systemd hosts not exercised here |
+| 8 | Artifacts built and verified per architecture | amd64 built and published as rc.1/rc.2; arm64 cross-build + QEMU run green in CI |
+| 9 | Documentation matches implementation | Updated for v1.0 polish (this revision) |
+| 10 | Compatibility claims backed by evidence | Controlled evidence only (synthetic panels, feeds, loopback Bot API); **no live verification** |
+| 11 | Real external integrations verified or deferral approved | **Open**: needs authorized live panels, feeds, Telegram bot, public ACME, Safari/WebKit and real phones |
+| 12 | Required CI green or alternative accepted | **Open** until the installer job passes on `main` |
+| 13 | Signing and integrity | Met for pre-releases: owner key pinned (fingerprint `324064…abc8da`), rc.2 `SHA256SUMS.sig` verified against it |
 | 14 | Final source revision = tested revision | To be checked at tag time |
 
 ## Procedure (after owner approval)

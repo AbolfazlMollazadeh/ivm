@@ -28,13 +28,22 @@ macro_rules! asset {
 }
 
 asset!(style, "style.css", "text/css; charset=utf-8");
+asset!(ui_css, "ui.css", "text/css; charset=utf-8");
+asset!(ui_js, "ui.js", "text/javascript; charset=utf-8");
 asset!(graphics, "graphics.js", "text/javascript; charset=utf-8");
 asset!(live, "live.js", "text/javascript; charset=utf-8");
 asset!(app, "app.js", "text/javascript; charset=utf-8");
 asset!(session_js, "session.js", "text/javascript; charset=utf-8");
 asset!(panels_js, "panels.js", "text/javascript; charset=utf-8");
 asset!(subs_js, "subs.js", "text/javascript; charset=utf-8");
+asset!(network_js, "network.js", "text/javascript; charset=utf-8");
 asset!(alerts_js, "alerts.js", "text/javascript; charset=utf-8");
+asset!(timeline_js, "timeline.js", "text/javascript; charset=utf-8");
+asset!(overview_js, "overview.js", "text/javascript; charset=utf-8");
+asset!(motion_js, "motion.js", "text/javascript; charset=utf-8");
+asset!(fx_js, "fx.js", "text/javascript; charset=utf-8");
+asset!(sponsor_js, "sponsor.js", "text/javascript; charset=utf-8");
+asset!(inmapp_logo, "inmapp.jpg", "image/jpeg");
 asset!(font, "en.woff", "font/woff");
 asset!(font_bold, "en-bold.woff", "font/woff");
 asset!(probe, "probe.txt", "text/plain; charset=utf-8");

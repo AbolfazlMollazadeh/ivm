@@ -35,22 +35,19 @@ const shot = (p, name) => p.screenshot({ path: `${outDir}/${name}.png`, fullPage
 resetPin('01258947');
 {
   const { ctx, p, logins, errors } = await page({ viewport: { width: 1280, height: 860 }, colorScheme: 'dark' });
-  check('label "Login code" bound to the logical input', await p.getByLabel('Login code').count() === 1);
-  check('eight cells for an eight-digit code', await p.locator('.cell').count() === 8);
+  check('label "Login code" bound to the logical input', await p.getByLabel('Enter your access code').count() === 1);
+  check('approved design: one masked code field, no keypad or cells', (await p.getAttribute('#pin-input', 'type')) === 'password' && !(await p.locator('#keypad').isVisible()) && !(await p.locator('#cells').isVisible()));
+  check('placeholder dots match the eight-digit code', ((await p.getAttribute('#pin-input', 'placeholder')) || '').length === 8);
   await shot(p, 'login-desktop-dark-en');
-  let maxDots = 0;
-  for (const d of '0125894') {
-    await p.click(`#keypad button[data-k="${d}"]`);
-    maxDots = Math.max(maxDots, await p.locator('.dot').count());
-  }
+  await p.focus('#pin-input');
+  await p.keyboard.type('0125894', { delay: 15 });
   await p.waitForTimeout(140);
   await shot(p, 'login-desktop-entering');
-  await p.click('#keypad button[data-k="7"]');
-  check('masked dot flies from key to cell', maxDots >= 1, `max concurrent dots ${maxDots}`);
-  const cellText = await p.locator('#cells').innerText();
-  check('cells show no digits while masked', !/\d/.test(cellText));
+  check('no request before the code is complete', logins.length === 0);
+  check('entered digits are never shown in clear', !/\d/.test(await p.locator('#pin-wrap').innerText()));
+  await p.keyboard.type('7');
   await p.waitForURL(base + '/', { timeout: 8000 });
-  await p.waitForSelector('#bar .topwrap');
+  await p.waitForSelector('#side nav');
   check('exactly one login request on the last digit', logins.length === 1, `requests ${logins.length}`);
   check('sign-in lands on the black-and-gold dashboard', (await p.title()).startsWith('IVM'));
   const ls = await p.evaluate(() => JSON.stringify(Object.assign({}, localStorage)));
@@ -58,14 +55,14 @@ resetPin('01258947');
   const cookies = await ctx.cookies();
   const c = cookies.find((x) => x.name === '__Host-ivm_session');
   check('session cookie is HttpOnly, Secure, SameSite=Strict', c && c.httpOnly && c.secure && c.sameSite === 'Strict');
-  // Management console keeps the existing settings and recovery text.
-  await p.goto(base + '/manage');
-  await p.waitForSelector('#app-view:not([hidden])', { timeout: 8000 });
-  await p.click('#nav a[data-page="settings"]');
-  await p.waitForSelector('text=sudo ivm auth reset');
-  await shot(p, 'manage-settings-desktop');
+  // Settings keep the access-recovery text.
+  await p.click('#side nav [data-act="settings"]');
+  await p.click('details.setrow:has(#sysinfo) summary');
+  await p.waitForSelector('#sysinfo dl');
+  check('settings show the access-recovery command', /ivm auth reset/.test(await p.locator('#sysinfo').innerText()));
+  await shot(p, 'settings-desktop');
   check('no page errors (CSP-clean)', errors.length === 0, errors.join(' | '));
-  await p.click('#logout');
+  await p.click('#side [data-act=logout]');
   await p.waitForURL(base + '/login');
   check('logout returns to the sign-in page', true);
   await ctx.close();
@@ -108,13 +105,13 @@ resetPin('01258947');
 {
   const iphone = devices['iPhone 13'];
   const { ctx, p } = await page({ ...iphone, colorScheme: 'light', reducedMotion: 'reduce' });
-  check('sign-in is English and LTR', (await p.evaluate(() => document.documentElement.dir)) === 'ltr' && (await p.locator('.pin-label').innerText()) === 'Login code');
+  check('sign-in is English and LTR', (await p.evaluate(() => document.documentElement.dir)) === 'ltr' && (await p.locator('.pin-label').innerText()) === 'Enter your access code');
   check('no language toggle and no Arabic-script text', (await p.locator('[data-action="lang"]').count()) === 0 && !/[\u0600-\u06FF]/.test(await p.evaluate(() => document.body.innerText)));
-  check('phone: native keyboard suppressed when on-screen keypad is used', (await p.getAttribute('#pin-input', 'inputmode')) === 'none');
+  check('phone: numeric keyboard for the access code', (await p.getAttribute('#pin-input', 'inputmode')) === 'numeric');
   await shot(p, 'login-phone');
-  for (const d of '0125894') await p.tap(`#keypad button[data-k="${d}"]`);
-  check('reduced motion: no flying dots', (await p.locator('.dot').count()) === 0);
-  await p.tap('#keypad button[data-k="7"]');
+  check('reduced motion: heartbeat and shake animations off', await p.evaluate(() => getComputedStyle(document.querySelector('.login-view .beat path') || document.body).animationName === 'none'));
+  await p.tap('#pin-input');
+  await p.keyboard.type('01258947', { delay: 10 });
   await p.waitForURL(base + '/', { timeout: 8000 });
   await ctx.close();
 }
@@ -138,7 +135,7 @@ resetPin('01258947');
   const msg = await p.locator('#pin-status').innerText();
   check('429 explains the wait and SSH recovery', /Too many attempts/.test(msg) && /sudo ivm auth reset/.test(msg), msg);
   check('429 does not play the wrong-PIN animation', (await p.locator('#pin-wrap.wrong').count()) === 0);
-  check('inputs disabled while limited', await p.locator('#keypad button[data-k="1"]').isDisabled());
+  check('input locked while limited', (await p.getAttribute('#pin-input', 'readonly')) !== null);
   await shot(p, 'login-rate-limited');
   await ctx.close();
   resetPin('01258947');

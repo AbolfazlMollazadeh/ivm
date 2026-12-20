@@ -280,14 +280,16 @@ fn messages_facts_languages_and_humor_rules() {
         &Style {
             lang: Lang::En,
             humor: true,
+            tz_min: 0,
         },
         true,
     );
     assert!(
-        en.contains("WARNING  |  CPU pressure  |  INC-42")
-            && en.contains("Value 96.5 %")
+        en.starts_with("🔥 CPU under sustained load")
+            && en.contains("CPU usage: 96.5%")
             && en.contains("Coverage 100%")
-            && en.contains("Next check")
+            && en.contains("INC-42")
+            && en.contains("Suggestion")
     );
     assert!(
         !en.chars().any(|c| ('\u{0600}'..='\u{06ff}').contains(&c)),
@@ -298,11 +300,12 @@ fn messages_facts_languages_and_humor_rules() {
         &Style {
             lang: Lang::Fa,
             humor: false,
+            tz_min: 0,
         },
         true,
     );
     assert!(
-        fa.contains("هشدار") && fa.contains("96.5") && !fa.contains("افرانت"),
+        fa.contains("پردازنده") && fa.contains("96.5") && !fa.contains("افرانت"),
         "no joke without Humor Mode"
     );
     let fun = render(
@@ -310,6 +313,7 @@ fn messages_facts_languages_and_humor_rules() {
         &Style {
             lang: Lang::Fa,
             humor: true,
+            tz_min: 0,
         },
         true,
     );
@@ -323,6 +327,7 @@ fn messages_facts_languages_and_humor_rules() {
         &Style {
             lang: Lang::Fa,
             humor: true,
+            tz_min: 0,
         },
         false,
     );
@@ -337,7 +342,8 @@ fn messages_facts_languages_and_humor_rules() {
             &disk,
             &Style {
                 lang: Lang::Fa,
-                humor: true
+                humor: true,
+                tz_min: 0,
             },
             true
         )
@@ -353,11 +359,12 @@ fn messages_facts_languages_and_humor_rules() {
             &rec,
             &Style {
                 lang: Lang::En,
-                humor: false
+                humor: false,
+                tz_min: 0,
             },
             false
         )
-        .contains("Incident duration 12 min")
+        .contains("Problem lasted: 12 min")
     );
     assert_eq!(messages::sanitize("<b>evil</b>`x`"), "bevil/bx");
 }
@@ -482,11 +489,12 @@ fn maintenance_quiets_new_incidents_and_digest_runs_once_a_day() {
         &Style {
             lang: Lang::En,
             humor: false,
+            tz_min: 0,
         },
         false,
     );
     assert!(
-        txt.starts_with("DAILY SUMMARY") && txt.contains("open now"),
+        txt.starts_with("📈 Daily summary") && txt.contains("Open now"),
         "{txt}"
     );
 }

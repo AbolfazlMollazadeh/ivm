@@ -303,6 +303,7 @@ pub async fn collect_routes(c: &mut Client, routes: &Routes) -> Result<Snapshot,
                         "reported by {} about its own host ({})",
                         routes.name, routes.status
                     ),
+                    ..RemoteHost::default()
                 });
                 snap.version = st.panel_version;
                 if let Some(x) = st.xray {
@@ -393,6 +394,7 @@ pub async fn collect_legacy(c: &mut Client) -> Result<Snapshot, PanelError> {
                     cpu_pct: st.cpu.filter(|v| v.is_finite()),
                     mem_pct,
                     source: "reported by X-UI about its own host (server/status)".into(),
+                    ..RemoteHost::default()
                 });
                 if let Some(x) = st.xray {
                     snap.core_running = x.state.as_deref().map(|s| s == "running");

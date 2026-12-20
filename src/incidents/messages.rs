@@ -12,10 +12,46 @@ pub enum Lang {
     Fa,
 }
 
-fn time(ms: i64) -> String {
-    // HH:MM UTC
-    let s = crate::domain::UnixMillis(ms).to_rfc3339();
-    format!("{} UTC", s.get(11..16).unwrap_or(""))
+/// Local clock time, HH:MM, at a fixed UTC offset in minutes.
+fn time_at(ms: i64, tz_min: i32) -> String {
+    let local = ms + i64::from(tz_min) * 60_000;
+    let s = crate::domain::UnixMillis(local).to_rfc3339();
+    let hm = s.get(11..16).unwrap_or("").to_string();
+    if tz_min == 0 { format!("{hm} UTC") } else { hm }
+}
+
+/// Fixed UTC offset (minutes) for a time zone name or `+HH:MM`. Only zones
+/// without daylight saving are accepted, so the offset is always right.
+pub fn tz_offset(name: &str) -> Option<i32> {
+    let n = name.trim();
+    let fixed = [
+        ("UTC", 0),
+        ("Etc/UTC", 0),
+        ("Asia/Tehran", 210),
+        ("Asia/Dubai", 240),
+        ("Asia/Kabul", 270),
+        ("Asia/Baku", 240),
+        ("Asia/Yerevan", 240),
+        ("Europe/Istanbul", 180),
+        ("Europe/Moscow", 180),
+        ("Asia/Riyadh", 180),
+        ("Asia/Baghdad", 180),
+        ("Asia/Qatar", 180),
+        ("Asia/Karachi", 300),
+        ("Asia/Tashkent", 300),
+        ("Asia/Kolkata", 330),
+    ];
+    if let Some((_, o)) = fixed.iter().find(|(k, _)| k.eq_ignore_ascii_case(n)) {
+        return Some(*o);
+    }
+    let (sign, rest) = match n.as_bytes().first()? {
+        b'+' => (1, &n[1..]),
+        b'-' => (-1, &n[1..]),
+        _ => return None,
+    };
+    let (h, m) = rest.split_once(':').unwrap_or((rest, "0"));
+    let (h, m): (i32, i32) = (h.parse().ok()?, m.parse().ok()?);
+    (h <= 14 && (m == 0 || m == 30 || m == 45)).then_some(sign * (h * 60 + m))
 }
 
 pub fn duration(s: i64, lang: Lang) -> String {
@@ -48,6 +84,12 @@ fn rule_name(rule: &str, lang: Lang) -> &'static str {
         ("check_failure", Lang::Fa) => "در دسترس نبودن مقصد",
         ("packet_loss", Lang::En) => "Packet loss",
         ("packet_loss", Lang::Fa) => "گم شدن بسته‌ها",
+        ("node_down", Lang::En) => "Node disconnected",
+        ("node_traffic", Lang::En) => "Node traffic drop",
+        ("node_traffic", Lang::Fa) => "افت ترافیک نود",
+        ("node_down", Lang::Fa) => "قطع ارتباط نود",
+        ("nodes_multi", Lang::En) => "Several nodes down",
+        ("nodes_multi", Lang::Fa) => "قطعی هم‌زمان نودها",
         ("panel_read", Lang::En) => "Panel read failing",
         ("panel_read", Lang::Fa) => "خطا در خواندن پنل",
         ("subscription_refresh", Lang::En) => "Subscription refresh failing",
@@ -63,17 +105,6 @@ fn rule_name(rule: &str, lang: Lang) -> &'static str {
     }
 }
 
-fn sev(s: &str, lang: Lang) -> &'static str {
-    match (s, lang) {
-        ("critical", Lang::En) => "CRITICAL",
-        ("critical", Lang::Fa) => "بحرانی",
-        ("info", Lang::En) => "INFO",
-        ("info", Lang::Fa) => "اطلاع",
-        (_, Lang::En) => "WARNING",
-        (_, Lang::Fa) => "هشدار",
-    }
-}
-
 /// Keep labels printable and short; strip anything that looks like markup.
 pub fn sanitize(s: &str) -> String {
     s.chars()
@@ -82,28 +113,171 @@ pub fn sanitize(s: &str) -> String {
         .collect()
 }
 
-fn measurement(e: &Evidence, lang: Lang) -> Vec<String> {
-    let mut v = Vec::new();
-    if !e.detail.is_empty() {
-        v.push(sanitize(&e.detail));
-    }
-    if let Some(x) = e.value {
-        let window = if e.window_s > 0 {
-            format!(" / {}", duration(e.window_s, lang))
-        } else {
-            String::new()
+/// Headline of an alert: what happened, in plain words.
+fn headline(rule: &str, kind: &str, lang: Lang) -> String {
+    let fa = lang == Lang::Fa;
+    let t = |en: &str, f: &str| if fa { f.to_string() } else { en.to_string() };
+    if kind == "recover" {
+        return match rule {
+            "node_down" => t("🟢 Node is back online", "🟢 نود دوباره متصل شد"),
+            "node_traffic" => t(
+                "🟢 Node traffic is back to normal",
+                "🟢 ترافیک نود به حالت عادی برگشت",
+            ),
+            "nodes_multi" => t("🟢 Nodes are back online", "🟢 نودها دوباره متصل شدند"),
+            "panel_read" => t("🟢 Panel connection restored", "🟢 ارتباط با پنل برقرار شد"),
+            "check_failure" => t(
+                "🟢 Destination reachable again",
+                "🟢 مقصد دوباره در دسترس است",
+            ),
+            "packet_loss" => t("🟢 Packet loss is over", "🟢 گم شدن بسته‌ها برطرف شد"),
+            "config_failure" => t("🟢 Configuration works again", "🟢 کانفیگ دوباره کار می‌کند"),
+            _ => format!(
+                "✅ {}: {}",
+                t("Resolved", "برطرف شد"),
+                rule_name(rule, lang)
+            ),
         };
-        v.push(match lang {
-            Lang::En => format!("Value {x} {}{window} (threshold {}).", e.unit, e.threshold),
-            Lang::Fa => format!("مقدار {x} {}{window} (آستانه {}).", e.unit, e.threshold),
-        });
     }
-    if let Some(c) = e.coverage_pct {
-        v.push(match lang {
-            Lang::En => format!("Coverage {c}%, {} observations.", e.observations),
-            Lang::Fa => format!("پوشش {c}٪، {} مشاهده.", e.observations),
-        });
+    match rule {
+        "host_disk" => t(
+            "⚠️ Disk space is running out",
+            "⚠️ فضای دیسک رو به اتمام است",
+        ),
+        "host_cpu" => t(
+            "🔥 CPU under sustained load",
+            "🔥 پردازنده زیر فشار مداوم است",
+        ),
+        "host_memory" => t("⚠️ Memory is running out", "⚠️ حافظه سرور رو به اتمام است"),
+        "host_io" => t("⚠️ Disk is overloaded", "⚠️ دیسک زیر فشار سنگین است"),
+        "check_failure" => t("🔴 Destination unreachable", "🔴 مقصد در دسترس نیست"),
+        "packet_loss" => t("🟠 Packet loss detected", "🟠 بسته‌ها در مسیر گم می‌شوند"),
+        "panel_read" => t("🔴 Panel connection lost", "🔴 ارتباط با پنل قطع شد"),
+        "node_down" => t("🔴 Node disconnected", "🔴 ارتباط نود قطع شد"),
+        "node_traffic" => t("📉 Node traffic dropped", "📉 ترافیک نود افت کرد"),
+        "nodes_multi" => t("🚨 Several nodes are down", "🚨 چند نود هم‌زمان قطع شده‌اند"),
+        "subscription_refresh" => t(
+            "🟠 Subscription refresh failing",
+            "🟠 به‌روزرسانی اشتراک ناموفق است",
+        ),
+        "config_failure" => t("🔴 Configuration not working", "🔴 کانفیگ کار نمی‌کند"),
+        "certificate" => t(
+            "🔐 Certificate renewal due",
+            "🔐 زمان تمدید گواهی رسیده است",
+        ),
+        "notification_queue" => t("📭 Notifications are stuck", "📭 صف اعلان‌ها متوقف شده است"),
+        _ => format!("⚠️ {}", rule_name(rule, lang)),
     }
+}
+
+/// What the operator can do next.
+fn advice(rule: &str, lang: Lang) -> Option<&'static str> {
+    let fa = lang == Lang::Fa;
+    Some(match rule {
+        "host_disk" if fa => "فایل‌های حجیم و لاگ‌های سرور را بررسی کنید.",
+        "host_disk" => "Check large files and server logs.",
+        "host_cpu" if fa => "پردازه‌های پرمصرف را بررسی کنید (مثلاً با top).",
+        "host_cpu" => "Check which processes use the CPU (for example with top).",
+        "host_memory" if fa => "پردازه‌های پرمصرف حافظه را بررسی کنید.",
+        "host_memory" => "Check which processes use the most memory.",
+        "host_io" if fa => "پردازه‌هایی که زیاد روی دیسک می‌نویسند را بررسی کنید.",
+        "host_io" => "Check which processes write heavily to disk.",
+        "check_failure" | "packet_loss" if fa => "مسیر شبکه و وضعیت مقصد را بررسی کنید.",
+        "check_failure" | "packet_loss" => "Check the network path and the destination.",
+        "panel_read" if fa => "در صفحه پنل‌ها، علت و راه‌حل را ببینید.",
+        "panel_read" => "Open the VPN Panels page to see the cause.",
+        "node_traffic" if fa => {
+            "تعداد کاربران آنلاین و بررسی‌های خود نود را مقایسه کنید. افت ترافیک به‌تنهایی نشانه محدودسازی نیست."
+        }
+        "node_traffic" => {
+            "Compare online users and the node's own checks. A traffic drop alone does not show throttling."
+        }
+        "node_down" if fa => "سرور نود و اتصال آن به پنل را بررسی کنید.",
+        "node_down" => "Check the node server and its link to the panel.",
+        "nodes_multi" if fa => "قطعی هم‌زمان معمولاً به سرور پنل یا مسیر مشترک شبکه برمی‌گردد.",
+        "nodes_multi" => "Simultaneous outages usually point at the panel host or a shared path.",
+        "config_failure" if fa => "کانفیگ را در صفحه اشتراک‌ها آزمایش کنید.",
+        "config_failure" => "Test the configuration on the Subscriptions page.",
+        "subscription_refresh" if fa => "بررسی کنید لینک اشتراک هنوز کار می‌کند.",
+        "subscription_refresh" => "Check that the subscription link still works.",
+        "certificate" if fa => "گواهی را از منوی Web Panel تمدید کنید.",
+        "certificate" => "Renew the certificate from the Web Panel menu.",
+        _ => return None,
+    })
+}
+
+/// Human labels for the resource: `Node X · Panel`, `Panel X`, or other.
+fn subject_lines(resource: &str, lang: Lang) -> Vec<String> {
+    let fa = lang == Lang::Fa;
+    let r = sanitize(resource);
+    if let Some(rest) = r.strip_prefix("Node ")
+        && let Some((node, panel)) = rest.split_once(" · ")
+    {
+        return vec![
+            format!("🖥 {}: {node}", if fa { "نود" } else { "Node" }),
+            format!("📡 {}: {panel}", if fa { "پنل" } else { "Panel" }),
+        ];
+    }
+    if let Some(p) = r.strip_prefix("Panel ") {
+        return vec![format!("📡 {}: {p}", if fa { "پنل" } else { "Panel" })];
+    }
+    if let Some(c) = r.strip_prefix("Subscription ") {
+        return vec![format!(
+            "📦 {}: {c}",
+            if fa { "اشتراک" } else { "Subscription" }
+        )];
+    }
+    vec![format!("🎯 {}: {r}", if fa { "مورد" } else { "Item" })]
+}
+
+fn value_line(rule: &str, e: &Evidence, lang: Lang) -> Option<String> {
+    let x = e.value?;
+    let fa = lang == Lang::Fa;
+    let (icon, en, f) = match rule {
+        "host_disk" => ("💾", "Disk used", "فضای مصرف‌شده"),
+        "host_cpu" => ("⚙️", "CPU usage", "مصرف پردازنده"),
+        "host_memory" => ("🧠", "Memory available", "حافظه آزاد"),
+        "host_io" => ("💽", "Disk busy", "مشغولی دیسک"),
+        "packet_loss" => ("📉", "Packet loss", "گم شدن بسته"),
+        _ => ("📊", "Value", "مقدار"),
+    };
+    let unit = e.unit.split_whitespace().next().unwrap_or("");
+    Some(format!("{icon} {}: {x}{unit}", if fa { f } else { en }))
+}
+
+fn tech_lines(p: &Payload, lang: Lang) -> Vec<String> {
+    let mut v = Vec::new();
+    let fa = lang == Lang::Fa;
+    if let Some(e) = &p.evidence {
+        if !e.detail.is_empty() {
+            v.push(sanitize(&e.detail));
+        }
+        if !e.threshold.is_empty() {
+            v.push(format!(
+                "{} {} {}",
+                if fa { "آستانه" } else { "Threshold" },
+                e.threshold,
+                e.unit
+            ));
+        }
+        if let Some(c) = e.coverage_pct {
+            v.push(if fa {
+                format!("پوشش {c}٪، {} مشاهده", e.observations)
+            } else {
+                format!("Coverage {c}%, {} observations", e.observations)
+            });
+        }
+    }
+    v.push(format!(
+        "{} {} · {}",
+        p.incident.clone().unwrap_or_default(),
+        sanitize(&p.observer),
+        if fa {
+            "علت هنوز تأیید نشده"
+        } else {
+            "cause unconfirmed"
+        }
+    ));
     v
 }
 
@@ -148,72 +322,119 @@ fn humor_line(rule: &str, kind: &str, n: i64) -> Option<&'static str> {
 /// incidents on the same host, in Humor Mode. It is a joke, not an offer.
 pub const COMBINED_JOKE: &str = "مهندس، CPU و رم هر دو به نفس‌نفس افتادن. شاید وقت همون سرور ۴۰۰ گیگی افرانت رسیده! (شوخی است، نه پیشنهاد قیمت)";
 
+#[derive(Debug, Clone, Default)]
 pub struct Style {
     pub lang: Lang,
     pub humor: bool,
+    /// Display time zone as a fixed UTC offset in minutes.
+    pub tz_min: i32,
+}
+
+/// Render a notification as plain text (technical details last).
+pub fn render(p: &Payload, st: &Style, combined: bool) -> String {
+    let (main, tech) = render_parts(p, st, combined);
+    match tech {
+        Some(t) => format!("{main}\n\n{t}"),
+        None => main,
+    }
+}
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// Render for Telegram's HTML mode: technical details go into a collapsed
+/// quote the reader can expand.
+pub fn render_html(p: &Payload, st: &Style, combined: bool) -> String {
+    let (main, tech) = render_parts(p, st, combined);
+    match tech {
+        Some(t) => format!(
+            "{}\n\n<blockquote expandable>{}</blockquote>",
+            esc(&main),
+            esc(&t)
+        ),
+        None => esc(&main),
+    }
 }
 
 /// Render a notification. `combined` is true only when sustained CPU and
 /// memory incidents are open at the same time on this host.
-pub fn render(p: &Payload, st: &Style, combined: bool) -> String {
+fn render_parts(p: &Payload, st: &Style, combined: bool) -> (String, Option<String>) {
     let lang = st.lang;
+    let fa = lang == Lang::Fa;
     let mut lines: Vec<String> = Vec::new();
+    let mut tech = None;
     let code = p.incident.clone().unwrap_or_default();
     let n: i64 = code.trim_start_matches("INC-").parse().unwrap_or(0);
     match p.kind.as_str() {
         "open" => {
-            lines.push(format!(
-                "{}  |  {}  |  {code}",
-                sev(&p.severity, lang),
-                rule_name(&p.rule, lang)
-            ));
-            lines.push(match lang {
-                Lang::En => format!(
-                    "{} — observed from {}",
-                    sanitize(&p.resource),
-                    sanitize(&p.observer)
-                ),
-                Lang::Fa => format!(
-                    "{} — مشاهده از {}",
-                    sanitize(&p.resource),
-                    sanitize(&p.observer)
-                ),
-            });
+            lines.push(headline(&p.rule, "open", lang));
+            lines.push(String::new());
+            lines.extend(subject_lines(&p.resource, lang));
             if let Some(e) = &p.evidence {
-                lines.extend(measurement(e, lang));
-                if !e.next_check.is_empty() {
-                    lines.push(match lang {
-                        Lang::En => format!("Next check: {}", sanitize(&e.next_check)),
-                        Lang::Fa => format!("بررسی بعدی: {}", sanitize(&e.next_check)),
-                    });
+                if let Some(v) = value_line(&p.rule, e, lang) {
+                    lines.push(v);
+                } else if !e.detail.is_empty() && !p.rule.starts_with("host_") {
+                    lines.push(format!("ℹ️ {}", sanitize(&e.detail)));
+                }
+                if e.window_s > 0 {
+                    lines.push(format!(
+                        "⏱ {}: {}",
+                        if fa { "مدت هشدار" } else { "Lasting" },
+                        duration(e.window_s, lang)
+                    ));
                 }
             }
-            lines.push(match lang {
-                Lang::En => format!("Opened {}. The cause is unconfirmed.", time(p.at_ms)),
-                Lang::Fa => format!("آغاز {}. علت هنوز تأیید نشده است.", time(p.at_ms)),
+            lines.push(format!(
+                "🕐 {}: {}",
+                if fa { "شروع مشکل" } else { "Started" },
+                time_at(p.opened_ms.unwrap_or(p.at_ms), st.tz_min)
+            ));
+            let tip = advice(&p.rule, lang).map(str::to_string).or_else(|| {
+                p.evidence
+                    .as_ref()
+                    .filter(|e| !e.next_check.is_empty())
+                    .map(|e| sanitize(&e.next_check))
             });
+            if let Some(a) = tip {
+                lines.push(String::new());
+                lines.push(format!(
+                    "{}: {a}",
+                    if fa { "پیشنهاد" } else { "Suggestion" }
+                ));
+            }
+            tech = Some(tech_lines(p, lang).join("\n"));
         }
         "recover" => {
             let dur = p
                 .opened_ms
                 .map(|o| duration((p.at_ms - o) / 1000, lang))
                 .unwrap_or_default();
-            lines.push(match lang {
-                Lang::En => format!("RECOVERED  |  {code}  |  {}", time(p.at_ms)),
-                Lang::Fa => format!("برطرف شد  |  {code}  |  {}", time(p.at_ms)),
-            });
-            lines.push(format!(
-                "{} — {}",
-                rule_name(&p.rule, lang),
-                sanitize(&p.resource)
-            ));
-            if let Some(e) = &p.evidence {
-                lines.extend(measurement(e, lang));
+            lines.push(headline(&p.rule, "recover", lang));
+            lines.push(String::new());
+            lines.extend(subject_lines(&p.resource, lang));
+            if !dur.is_empty() {
+                lines.push(format!(
+                    "⏱ {}: {dur}",
+                    if fa {
+                        "مدت مشکل"
+                    } else {
+                        "Problem lasted"
+                    }
+                ));
             }
-            lines.push(match lang {
-                Lang::En => format!("Incident duration {dur}."),
-                Lang::Fa => format!("مدت رخداد {dur}."),
-            });
+            lines.push(format!(
+                "🕐 {}: {}",
+                if fa {
+                    "زمان رفع"
+                } else {
+                    "Recovered at"
+                },
+                time_at(p.at_ms, st.tz_min)
+            ));
+            tech = Some(format!("{code} · {}", sanitize(&p.observer)));
         }
         "milestone" => {
             let d = duration(p.number.unwrap_or(0), lang);
@@ -222,19 +443,23 @@ pub fn render(p: &Payload, st: &Style, combined: bool) -> String {
                 .as_ref()
                 .and_then(|e| e.coverage_pct)
                 .map_or(String::new(), |c| format!("{c:.1}"));
-            lines.push(match lang {
-                Lang::En => format!("HEALTHY  |  {d} without an incident"),
-                Lang::Fa => format!("سالم  |  {d} بدون رخداد"),
+            lines.push(if fa {
+                format!("🏆 {d} بدون هیچ رخدادی")
+            } else {
+                format!("🏆 {d} without an incident")
             });
-            lines.push(match lang {
-                Lang::En => format!("Observed from {}. Data coverage {cov}%. This is not proof of uninterrupted uptime.", sanitize(&p.observer)),
-                Lang::Fa => format!("مشاهده از {}. پوشش داده {cov}٪. این اثبات بی‌وقفه بودن سرویس نیست.", sanitize(&p.observer)),
+            lines.push(format!("🖥 {}", sanitize(&p.observer)));
+            tech = Some(if fa {
+                format!("پوشش داده {cov}٪. این اثبات بی‌وقفه بودن سرویس نیست.")
+            } else {
+                format!("Data coverage {cov}%. This is not proof of uninterrupted uptime.")
             });
         }
         "summary" => {
-            lines.push(match lang {
-                Lang::En => "SUMMARY  |  notifications while delivery was unavailable".into(),
-                Lang::Fa => "خلاصه  |  اعلان‌های زمان قطع ارسال".into(),
+            lines.push(if fa {
+                "📬 خلاصه اعلان‌هایی که هنگام قطع ارسال جا ماندند".into()
+            } else {
+                "📬 Notifications held back while delivery was unavailable".into()
             });
             if let Some(t) = &p.text {
                 lines.push(t.clone());
@@ -243,52 +468,44 @@ pub fn render(p: &Payload, st: &Style, combined: bool) -> String {
         "digest" => {
             let v: Vec<&str> = p.text.as_deref().unwrap_or("").split('|').collect();
             let g = |i: usize| v.get(i).copied().unwrap_or("?");
-            lines.push(match lang {
-                Lang::En => format!("DAILY SUMMARY  |  {}", sanitize(&p.observer)),
-                Lang::Fa => format!("خلاصه روزانه  |  {}", sanitize(&p.observer)),
+            lines.push(if fa {
+                "📈 گزارش روزانه".into()
+            } else {
+                "📈 Daily summary".into()
             });
-            lines.push(match lang {
-                Lang::En => format!(
-                    "Last 24 h: {} incident(s) opened, {} resolved, {} open now.",
-                    g(0),
-                    g(1),
-                    g(2)
-                ),
-                Lang::Fa => format!(
-                    "۲۴ ساعت گذشته: {} رخداد باز شد، {} برطرف شد، {} هم‌اکنون باز.",
-                    g(0),
-                    g(1),
-                    g(2)
-                ),
-            });
-            lines.push(match lang {
-                Lang::En => format!(
-                    "Host data coverage {}%. Configurations verified: {} of {} tested.",
-                    g(3),
-                    g(4),
-                    g(5)
-                ),
-                Lang::Fa => format!(
-                    "پوشش داده میزبان {}٪. کانفیگ‌های تأییدشده: {} از {} آزمون‌شده.",
-                    g(3),
-                    g(4),
-                    g(5)
-                ),
+            lines.push(format!("🖥 {}", sanitize(&p.observer)));
+            lines.push(String::new());
+            if fa {
+                lines.push(format!("🔔 رخدادهای جدید: {}", g(0)));
+                lines.push(format!("✅ برطرف‌شده: {}", g(1)));
+                lines.push(format!("🔴 باز در حال حاضر: {}", g(2)));
+                lines.push(format!("🟢 کانفیگ‌های سالم: {} از {}", g(4), g(5)));
+            } else {
+                lines.push(format!("🔔 New incidents: {}", g(0)));
+                lines.push(format!("✅ Resolved: {}", g(1)));
+                lines.push(format!("🔴 Open now: {}", g(2)));
+                lines.push(format!("🟢 Working configurations: {} of {}", g(4), g(5)));
+            }
+            tech = Some(if fa {
+                format!("پوشش داده میزبان {}٪", g(3))
+            } else {
+                format!("Host data coverage {}%", g(3))
             });
         }
-        "test" => lines.push(match lang {
-            Lang::En => format!(
-                "IVM test message from {}. Notifications are set up.",
+        "test" => lines.push(if fa {
+            format!(
+                "✅ پیام آزمایشی IVM از {}. اعلان‌ها فعال شده‌اند.",
                 sanitize(&p.observer)
-            ),
-            Lang::Fa => format!(
-                "پیام آزمایشی IVM از {}. اعلان‌ها فعال شده‌اند.",
+            )
+        } else {
+            format!(
+                "✅ IVM test message from {}. Notifications are set up.",
                 sanitize(&p.observer)
-            ),
+            )
         }),
         _ => lines.push(sanitize(p.text.as_deref().unwrap_or(""))),
     }
-    if st.humor && lang == Lang::Fa {
+    if st.humor && fa {
         let extra = if combined
             && p.kind == "open"
             && matches!(p.rule.as_str(), "host_cpu" | "host_memory")
@@ -302,5 +519,5 @@ pub fn render(p: &Payload, st: &Style, combined: bool) -> String {
             lines.push(j.to_string());
         }
     }
-    lines.join("\n")
+    (lines.join("\n"), tech)
 }

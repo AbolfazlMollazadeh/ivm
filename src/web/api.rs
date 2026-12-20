@@ -52,6 +52,7 @@ struct Inner {
     sessions: SessionPolicy,
     cert: OnceLock<Arc<ReloadableCert>>,
     secret_key: OnceLock<Arc<MasterKey>>,
+    config_path: OnceLock<std::path::PathBuf>,
 }
 
 impl AppState {
@@ -82,6 +83,7 @@ impl AppState {
                 sessions,
                 cert: OnceLock::new(),
                 secret_key: OnceLock::new(),
+                config_path: OnceLock::new(),
             }),
         }
     }
@@ -96,6 +98,26 @@ impl AppState {
 
     pub(super) fn secret_key(&self) -> Option<Arc<MasterKey>> {
         self.inner.secret_key.get().cloned()
+    }
+
+    pub fn set_config_path(&self, p: std::path::PathBuf) {
+        let _ = self.inner.config_path.set(p);
+    }
+
+    pub(super) fn config_path(&self) -> Option<&std::path::Path> {
+        self.inner.config_path.get().map(|p| p.as_path())
+    }
+
+    pub(super) fn limits(&self) -> Limits {
+        self.inner.limits
+    }
+
+    pub(super) fn pepper(&self) -> Arc<MasterKey> {
+        self.inner.pepper.clone()
+    }
+
+    pub(super) fn hash_gate(&self) -> &Semaphore {
+        &self.inner.hash_gate
     }
 
     pub fn set_cert(&self, c: Arc<ReloadableCert>) {
@@ -169,15 +191,27 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(super::panel::dashboard))
         .route("/login", get(assets::index))
-        .route("/manage", get(assets::index))
+        .route(
+            "/manage",
+            get(|| async { axum::response::Redirect::to("./#network") }),
+        )
         .route("/style.css", get(super::panel::style))
+        .route("/ui.css", get(super::panel::ui_css))
+        .route("/ui.js", get(super::panel::ui_js))
         .route("/graphics.js", get(super::panel::graphics))
         .route("/live.js", get(super::panel::live))
         .route("/app.js", get(super::panel::app))
         .route("/session.js", get(super::panel::session_js))
         .route("/panels.js", get(super::panel::panels_js))
         .route("/subs.js", get(super::panel::subs_js))
+        .route("/network.js", get(super::panel::network_js))
         .route("/alerts.js", get(super::panel::alerts_js))
+        .route("/timeline.js", get(super::panel::timeline_js))
+        .route("/overview.js", get(super::panel::overview_js))
+        .route("/motion.js", get(super::panel::motion_js))
+        .route("/fx.js", get(super::panel::fx_js))
+        .route("/sponsor.js", get(super::panel::sponsor_js))
+        .route("/inmapp.jpg", get(super::panel::inmapp_logo))
         .route("/en.woff", get(super::panel::font))
         .route("/en-bold.woff", get(super::panel::font_bold))
         .route("/probe.txt", get(super::panel::probe))
@@ -195,6 +229,15 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/settings", get(settings))
         .route("/api/v1/server", get(super::monitor::server))
         .route("/api/v1/metrics", get(super::monitor::metrics))
+        .route("/api/v1/traffic", get(super::monitor::traffic_history))
+        .route(
+            "/api/v1/server/history",
+            get(super::monitor::server_history),
+        )
+        .route(
+            "/api/v1/targets/{id}/history",
+            get(super::monitor::target_history),
+        )
         .route(
             "/api/v1/targets",
             get(super::monitor::list_targets).post(super::monitor::add_target),
@@ -207,6 +250,11 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/targets/{id}/disable",
             post(super::monitor::disable_target),
         )
+        .route("/api/v1/targets/{id}/run", post(super::monitor::run_target))
+        .route(
+            "/api/v1/targets/{id}/first",
+            post(super::monitor::first_check),
+        )
         .route(
             "/api/v1/targets/{id}",
             axum::routing::delete(super::monitor::delete_target),
@@ -217,6 +265,19 @@ pub fn router(state: AppState) -> Router {
             get(super::panels_api::list).post(super::panels_api::create),
         )
         .route("/api/v1/panels/test", post(super::panels_api::test))
+        .route(
+            "/api/v1/panels/normalize",
+            post(super::panels_api::normalize),
+        )
+        .route(
+            "/api/v1/panels/{id}/history",
+            get(super::panels_api::history),
+        )
+        .route("/api/v1/panels/{id}/nodes", get(super::panels_api::nodes))
+        .route(
+            "/api/v1/panels/{id}/nodes/{node}/history",
+            get(super::panels_api::node_history),
+        )
         .route(
             "/api/v1/subscriptions",
             get(super::subs_api::list)
@@ -244,6 +305,14 @@ pub fn router(state: AppState) -> Router {
             axum::routing::delete(super::subs_api::delete),
         )
         .route(
+            "/api/v1/configs/{id}/history",
+            get(super::subs_api::config_history),
+        )
+        .route(
+            "/api/v1/subscriptions/{id}/history",
+            get(super::subs_api::feed_history),
+        )
+        .route(
             "/api/v1/configs/{id}/test",
             post(super::subs_api::test_config),
         )
@@ -264,6 +333,20 @@ pub fn router(state: AppState) -> Router {
                 .delete(super::alerts_api::telegram_delete),
         )
         .route(
+            "/api/v1/telegram/pair",
+            get(super::alerts_api::telegram_pair_get)
+                .post(super::alerts_api::telegram_pair_start)
+                .delete(super::alerts_api::telegram_pair_cancel),
+        )
+        .route(
+            "/api/v1/telegram/preview",
+            get(super::alerts_api::telegram_preview),
+        )
+        .route(
+            "/api/v1/telegram/pair/confirm",
+            post(super::alerts_api::telegram_pair_confirm),
+        )
+        .route(
             "/api/v1/telegram/test",
             post(super::alerts_api::telegram_test),
         )
@@ -274,6 +357,18 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/maintenance/{id}",
             axum::routing::delete(super::alerts_api::windows_delete),
+        )
+        .route(
+            "/api/v1/auth/code",
+            axum::routing::post(super::account_api::change_code),
+        )
+        .route(
+            "/api/v1/backup",
+            axum::routing::post(super::account_api::backup),
+        )
+        .route(
+            "/api/v1/sponsor/inmapp",
+            axum::routing::post(super::sponsor_api::set_inmapp),
         )
         .route(
             "/api/v1/sponsor",

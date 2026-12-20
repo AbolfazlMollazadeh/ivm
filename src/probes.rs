@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 pub enum Protocol {
     Icmp,
     Tcp,
+    Udp,
     Dns,
     Http,
     Https,
@@ -28,6 +29,7 @@ impl Protocol {
         match self {
             Protocol::Icmp => "icmp",
             Protocol::Tcp => "tcp",
+            Protocol::Udp => "udp",
             Protocol::Dns => "dns",
             Protocol::Http => "http",
             Protocol::Https => "https",
@@ -37,6 +39,7 @@ impl Protocol {
         Some(match s {
             "icmp" => Protocol::Icmp,
             "tcp" => Protocol::Tcp,
+            "udp" => Protocol::Udp,
             "dns" => Protocol::Dns,
             "http" => Protocol::Http,
             "https" => Protocol::Https,
@@ -289,6 +292,7 @@ pub async fn check_with_roots(
 ) -> CheckResult {
     match spec.protocol {
         Protocol::Tcp => tcp(spec, family).await,
+        Protocol::Udp => udp(spec, family).await,
         Protocol::Http | Protocol::Https => http(spec, family, roots).await,
         Protocol::Dns => dns(spec, family).await,
         Protocol::Icmp => icmp(spec, family).await,
@@ -307,6 +311,74 @@ async fn tcp(spec: &TargetSpec, family: Family) -> CheckResult {
     match connect(addrs[0], family, deadline).await {
         Ok((_, d)) => CheckResult::ok(family, "connect", ms(d)).with_detail(addrs[0].to_string()),
         Err(r) => r,
+    }
+}
+
+/// UDP has no handshake, so a "reachable" result needs a validated reply:
+/// one small datagram carrying a random nonce goes out, and only a reply
+/// that echoes the nonce counts (an echo or reply service must be running).
+/// Silence is a failure with reason `no_reply`; it never counts as up.
+async fn udp(spec: &TargetSpec, family: Family) -> CheckResult {
+    let deadline = Instant::now() + spec.timeout;
+    let Some(port) = spec.port else {
+        return CheckResult::unknown(family, "resolve", "port_missing");
+    };
+    let (addrs, _) = match resolve(&spec.host, port, family, spec.timeout).await {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let addr = addrs[0];
+    let bind: SocketAddr = if addr.is_ipv4() {
+        "0.0.0.0:0".parse().unwrap_or(addr)
+    } else {
+        "[::]:0".parse().unwrap_or(addr)
+    };
+    let sock = match tokio::net::UdpSocket::bind(bind).await {
+        Ok(s) => s,
+        Err(_) => return CheckResult::unknown(family, "connect", "family_unavailable"),
+    };
+    if sock.connect(addr).await.is_err() {
+        return CheckResult::fail(family, "connect", "unreachable");
+    }
+    let Ok(n) = crate::secrets::random_bytes::<8>() else {
+        return CheckResult::unknown(family, "request", "rng");
+    };
+    let nonce: String = n.iter().map(|b| format!("{b:02x}")).collect();
+    let msg = format!("IVM-PROBE {nonce}\n");
+    let t0 = Instant::now();
+    if sock.send(msg.as_bytes()).await.is_err() {
+        return CheckResult::fail(family, "request", "send_failed");
+    }
+    let mut buf = [0u8; 512];
+    let mut wrong = false;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match tokio::time::timeout(left, sock.recv(&mut buf)).await {
+            Err(_) => {
+                return CheckResult::fail(
+                    family,
+                    "response",
+                    if wrong {
+                        "unexpected_reply"
+                    } else {
+                        "no_reply"
+                    },
+                );
+            }
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                return CheckResult::fail(family, "response", "refused");
+            }
+            Ok(Err(_)) => return CheckResult::fail(family, "response", "unreachable"),
+            Ok(Ok(len)) => {
+                if String::from_utf8_lossy(&buf[..len]).contains(&nonce) {
+                    return CheckResult::ok(family, "response", ms(t0.elapsed()))
+                        .with_detail(addr.to_string());
+                }
+                // A reply without the nonce is not proof; keep waiting until
+                // the deadline, then report it.
+                wrong = true;
+            }
+        }
     }
 }
 

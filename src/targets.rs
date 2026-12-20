@@ -157,7 +157,7 @@ impl NewTarget {
         if self.host.contains('@') && self.protocol != Protocol::Dns {
             return Err(Invalid("name@resolver form is only for DNS targets"));
         }
-        if self.protocol == Protocol::Tcp && self.port.is_none() {
+        if matches!(self.protocol, Protocol::Tcp | Protocol::Udp) && self.port.is_none() {
             return Err(Invalid("TCP targets need a port"));
         }
         if self.port == Some(0) {

@@ -47,7 +47,7 @@ SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || 
 export SOURCE_DATE_EPOCH
 export RUSTFLAGS="${RUSTFLAGS:-} --cfg curve25519_dalek_backend=\"serial\" --remap-path-prefix=$ROOT=. --remap-path-prefix=$HOME/.cargo=cargo"
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
-mkdir -p "$OUT"
+mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 TOOLS=${IVM_TOOLS:-}
 cyclonedx() { if [ -n "$TOOLS" ]; then "$TOOLS/cargo-cyclonedx" cyclonedx "$@"; else cargo cyclonedx "$@"; fi; }
 about() { if [ -n "$TOOLS" ]; then "$TOOLS/cargo-about" "$@"; else cargo about "$@"; fi; }
@@ -82,8 +82,8 @@ for T in $TARGETS; do
   case "$T" in
     amd64) TRIPLE=x86_64-unknown-linux-gnu; UNAME=x86_64 ;;
     arm64) TRIPLE=aarch64-unknown-linux-gnu; UNAME=aarch64
-           export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER:-aarch64-linux-gnu-gcc}
-           export CC_aarch64_unknown_linux_gnu=${CC_aarch64_unknown_linux_gnu:-aarch64-linux-gnu-gcc} ;;
+           export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER:-aarch64-linux-gnu-gcc}"
+           export CC_aarch64_unknown_linux_gnu="${CC_aarch64_unknown_linux_gnu:-aarch64-linux-gnu-gcc}" ;;
     *) echo "unknown target $T (amd64 or arm64)" >&2; exit 2 ;;
   esac
   build "$ROOT" "$TRIPLE"

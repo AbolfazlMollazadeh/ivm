@@ -7,6 +7,7 @@
 
 pub mod fetch;
 pub mod formats;
+pub mod hist;
 pub mod parse;
 
 use std::collections::{HashMap, HashSet};
@@ -23,7 +24,7 @@ use crate::secrets::{MasterKey, SecretStore};
 use crate::storage::Db;
 use parse::ProxyConfig;
 
-pub const RETENTION_MS: i64 = 30 * 86_400_000;
+pub const RETENTION_MS: i64 = 31 * 86_400_000;
 pub const SETTING_DESTINATION: &str = "test_destination";
 pub const SETTING_ALLOW_PRIVATE: &str = "allow_private";
 
@@ -45,6 +46,54 @@ impl DestinationSetting {
             self.echo_nonce,
         )
     }
+}
+
+/// Built-in connectivity-check endpoints. Both answer `204 No Content` with
+/// an empty body to any client; they exist for exactly this purpose
+/// (network connectivity detection) and are served with publicly trusted
+/// certificates. The first is the automatic default.
+pub const PRESETS: &[(&str, &str, &str, u16)] = &[
+    (
+        "google",
+        "Google connectivity check",
+        "https://www.gstatic.com/generate_204",
+        204,
+    ),
+    (
+        "cloudflare",
+        "Cloudflare connectivity check",
+        "https://cp.cloudflare.com/generate_204",
+        204,
+    ),
+];
+
+pub fn preset(id: &str) -> Option<DestinationSetting> {
+    PRESETS
+        .iter()
+        .find(|p| p.0 == id)
+        .map(|p| DestinationSetting {
+            url: p.2.into(),
+            expect_status: p.3,
+            marker: None,
+            echo_nonce: false,
+        })
+}
+
+/// The destination tests use: the operator's choice, else the automatic
+/// default. Returns the setting and its mode (automatic, preset id or
+/// custom).
+pub fn effective_destination(c: &Connection) -> rusqlite::Result<(DestinationSetting, String)> {
+    let stored: Option<DestinationSetting> = crate::settings::get(c, SETTING_DESTINATION)?;
+    Ok(match stored {
+        None => (preset(PRESETS[0].0).expect("preset"), "automatic".into()),
+        Some(d) => {
+            let mode = PRESETS
+                .iter()
+                .find(|p| p.2 == d.url && d.marker.is_none() && !d.echo_nonce)
+                .map_or("custom", |p| p.0);
+            (d, mode.into())
+        }
+    })
 }
 
 /// The engine binary: `$IVM_SHOES`, else the packaged path.
@@ -291,7 +340,8 @@ pub fn reconcile(
             .collect::<Result<_, _>>()?
     };
     let mut present = HashSet::new();
-    for (c, (sid, sealed)) in parsed.configs.iter().zip(sealed) {
+    for (i, (c, (sid, sealed))) in parsed.configs.iter().zip(sealed).enumerate() {
+        let name = parsed.names.get(i).cloned().flatten();
         let id = c.identity();
         present.insert(id.clone());
         match existing.get(&id) {
@@ -310,15 +360,15 @@ pub fn reconcile(
                     params![sid, sealed.purpose, sealed.key_version, sealed.nonce, sealed.ciphertext, now.0],
                 )?;
                 tx.execute(
-                    "INSERT INTO sub_configs(id, sub_id, family, transport, secret_id, first_seen_ms, last_seen_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
-                    params![id, sub, serde_json::to_value(c.family).ok().and_then(|v| v.as_str().map(str::to_string)), c.transport_name(), sid, now.0],
+                    "INSERT INTO sub_configs(id, sub_id, family, transport, secret_id, first_seen_ms, last_seen_ms, name) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
+                    params![id, sub, serde_json::to_value(c.family).ok().and_then(|v| v.as_str().map(str::to_string)), c.transport_name(), sid, now.0, name],
                 )?;
                 rec.added += 1;
             }
             Some(removed) => {
                 tx.execute(
-                    "UPDATE sub_configs SET last_seen_ms = ?2, removed_ms = NULL WHERE id = ?1",
-                    params![id, now.0],
+                    "UPDATE sub_configs SET last_seen_ms = ?2, removed_ms = NULL, name = ?3 WHERE id = ?1",
+                    params![id, now.0, name],
                 )?;
                 if removed.is_some() {
                     rec.returned += 1;
@@ -341,6 +391,10 @@ pub fn reconcile(
         "UPDATE subscriptions SET last_fetch_ms = ?2, last_ok_ms = ?2, last_error = NULL, last_format = ?3, parse_issues = ?4, duplicates = ?5 WHERE id = ?1",
         params![sub, now.0, parsed.format, parsed.issues.len() as i64, parsed.duplicates as i64],
     )?;
+    tx.execute(
+        "INSERT OR REPLACE INTO sub_fetches(sub_id, ts_ms, ok, configs, parse_issues, error) VALUES (?1, ?2, 1, ?3, ?4, NULL)",
+        params![sub, now.0, present.len() as i64, parsed.issues.len() as i64],
+    )?;
     tx.commit()?;
     Ok(rec)
 }
@@ -353,6 +407,10 @@ pub fn record_fetch_error(
 ) -> rusqlite::Result<()> {
     c.execute(
         "UPDATE subscriptions SET last_fetch_ms = ?2, last_error = ?3 WHERE id = ?1",
+        params![sub, now.0, crate::redact::redact(err).into_owned()],
+    )?;
+    c.execute(
+        "INSERT OR REPLACE INTO sub_fetches(sub_id, ts_ms, ok, configs, parse_issues, error) VALUES (?1, ?2, 0, NULL, NULL, ?3)",
         params![sub, now.0, crate::redact::redact(err).into_owned()],
     )?;
     Ok(())
@@ -416,6 +474,10 @@ pub struct ConfigRow {
     pub removed_ms: Option<i64>,
     #[serde(skip)]
     pub secret_id: String,
+    /// The share-link remark, when the feed provides one.
+    pub name: Option<String>,
+    /// Country from a flag in the name, when present.
+    pub country: Option<String>,
 }
 
 pub fn configs(
@@ -424,7 +486,7 @@ pub fn configs(
     include_removed: bool,
 ) -> rusqlite::Result<Vec<ConfigRow>> {
     let mut st = c.prepare(
-        "SELECT id, sub_id, family, transport, removed_ms, secret_id FROM sub_configs
+        "SELECT id, sub_id, family, transport, removed_ms, secret_id, name FROM sub_configs
          WHERE (?1 IS NULL OR sub_id = ?1) AND (?2 = 1 OR removed_ms IS NULL) ORDER BY sub_id, first_seen_ms, id",
     )?;
     st.query_map(params![sub, i64::from(include_removed)], |r| {
@@ -432,12 +494,17 @@ pub fn configs(
         let family: String = r.get(2)?;
         let fam =
             serde_json::from_value::<parse::Family>(serde_json::Value::String(family.clone())).ok();
+        let name: Option<String> = r.get(6)?;
         Ok(ConfigRow {
-            label: format!(
-                "{} #{}",
-                fam.map_or("?", parse::Family::label),
-                &id[..6.min(id.len())]
-            ),
+            label: name.clone().unwrap_or_else(|| {
+                format!(
+                    "{} #{}",
+                    fam.map_or("?", parse::Family::label),
+                    &id[..6.min(id.len())]
+                )
+            }),
+            country: name.as_deref().and_then(parse::flag_country),
+            name,
             id,
             sub_id: r.get(1)?,
             family,
@@ -584,6 +651,10 @@ pub fn prune(c: &Connection, now: UnixMillis) -> rusqlite::Result<()> {
         "DELETE FROM config_tests WHERE ts_ms < ?1",
         [now.0 - RETENTION_MS],
     )?;
+    c.execute(
+        "DELETE FROM sub_fetches WHERE ts_ms < ?1",
+        [now.0 - RETENTION_MS],
+    )?;
     let gone: Vec<String> = {
         let mut st = c.prepare(
             "SELECT secret_id FROM sub_configs WHERE removed_ms IS NOT NULL AND removed_ms < ?1",
@@ -652,8 +723,7 @@ impl SubRunner {
         let (subs, dest) = tokio::task::spawn_blocking(move || {
             let g = lock(&db);
             let subs = list(g.connection())?;
-            let dest: Option<DestinationSetting> =
-                crate::settings::get(g.connection(), SETTING_DESTINATION)?;
+            let dest = Some(effective_destination(g.connection())?.0);
             Ok::<_, rusqlite::Error>((subs, dest))
         })
         .await
@@ -681,7 +751,8 @@ impl SubRunner {
                 });
             }
         }
-        // Configuration tests need an approved destination (V01).
+        // Configuration tests need a destination (V01): the operator's or
+        // the automatic default.
         let Some(dest) = dest.and_then(|d| d.destination().ok()) else {
             return Ok(());
         };
@@ -735,7 +806,9 @@ impl SubRunner {
         let r = match cfg {
             Some(c) => tokio::select! {
                 () = self.shutdown.cancelled() => return None,
-                r = crate::proxytest::run(&c, dest, &env) => r,
+                r = crate::proxytest::run(&c, dest, &env) => {
+                    crate::proxytest::guard_shared_destination(r, dest, &env).await
+                }
             },
             None => TestResult {
                 outcome: Outcome::Inconclusive,
@@ -764,13 +837,15 @@ pub async fn test_now(
             .ok()?
             .into_iter()
             .find(|r| r.id == config_id)?;
-        let dest: Option<DestinationSetting> =
-            crate::settings::get(g.connection(), SETTING_DESTINATION).ok()?;
+        let dest = effective_destination(g.connection()).ok().map(|d| d.0);
         let cfg = config_material(&g, key, &row);
         (row, dest, cfg, env_from(g.connection()))
     };
     let r = match (dest.and_then(|d| d.destination().ok()), cfg) {
-        (Some(d), Some(c)) => crate::proxytest::run(&c, &d, &env).await,
+        (Some(d), Some(c)) => {
+            let r = crate::proxytest::run(&c, &d, &env).await;
+            crate::proxytest::guard_shared_destination(r, &d, &env).await
+        }
         (None, _) => TestResult {
             outcome: Outcome::Waiting,
             stage: 1,

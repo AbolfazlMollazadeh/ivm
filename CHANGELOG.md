@@ -5,6 +5,141 @@ All notable changes to IVM (Intelligent VPN Monitor). Versions follow
 
 ## [Unreleased]
 
+### Changed (approved IVM-UI design, v1.0.0-rc.3)
+- The dashboard is rebuilt on the owner-approved IVM-UI design: palette,
+  typography, cards, desktop sidebar, mobile header menu, light/dark themes,
+  two-column subscription tiles (also on iPhone widths), INMAPP banner on the
+  Overview only, and the approved sign-in page ("Welcome back", one masked
+  access-code field). All demo logic, labels and artificial delays from the
+  prototype are excluded; every value comes from the IVM API.
+- Detail pages for monitors (`#network/<id>`) and server resources
+  (`#server/<cpu|memory|disk|swap>`) with 6H/12H/24H/7D/30D ranges; gaps stay
+  gaps and failing buckets are marked, never smoothed away.
+
+### Added
+- `GET /api/v1/targets/{id}/history` and `GET /api/v1/server/history` (stored
+  results only; empty buckets are omitted).
+- `POST /api/v1/auth/code` (change the access code; current code required,
+  CSRF, rate limited, signs out every session) and `POST /api/v1/backup`
+  (local backup, once per minute) with "Access code changed" and "Backup
+  completed" confirmations shown only after the server confirms.
+
+### Fixed
+- Connect Panel form had zero width on phones (legacy grid span).
+- Subscription filters could be swapped by a live refresh while in use.
+- Chart overlay error when the pointer left a chart without an overlay.
+
+
+### Added (v1.0 product polish)
+- Shared motion system: directional page transitions, card → detail
+  shared-element morph (reversed on Back), press feedback, bottom sheets on
+  phones, safe-area padding; everything respects reduced motion and pauses
+  in hidden tabs.
+- Connection animations driven by real results: panel Test & Connect
+  (connecting, authenticating, reading statistics, discovering nodes),
+  Telegram pairing ("Test message delivered" only after Telegram returns a
+  message id), subscription import with real counts per protocol, and
+  network monitors with an immediate first check (`POST
+  /api/v1/targets/{id}/first`, once per monitor).
+- Main traffic chart with 6H/12H/24H/7D/30D ranges from stored history
+  (`GET /api/v1/traffic`), gaps kept as gaps, incident markers, crosshair
+  and touch inspection with exact times.
+- Overview: compact server strip replaces the globe and hero; "View all N
+  incidents" expands the list; recovered incidents move to recent history.
+- INMAPP sponsor banner (local logo, no trackers or external scripts,
+  pauses offscreen and in hidden tabs, accessible pause control). Settings
+  › Advanced › Sponsorship: on for fresh installs, an earlier saved
+  opt-out is respected, an operator's own sponsor card replaces it.
+- Live updates patch the page in place (forms, open details and inspected
+  charts are kept); reconnecting/offline/stale states are shown.
+
+### Fixed
+- Overview could report "All systems healthy" while configuration results
+  were waiting, inconclusive, unsupported, unknown or stale, while open
+  incidents existed, or when one of its API calls failed. Regression
+  suite: `tests/browser/overview.mjs`.
+- Re-importing configurations already monitored by another feed reported
+  "0 configurations imported" as success; it now says they are already
+  monitored.
+- Installer CI job: shellcheck findings in `install.sh`, packaging and the
+  installer test.
+
+## [1.0.0-rc.3] - not yet released
+
+### Added
+- Node monitoring: per-node history (30 days), a node page with 6H–30D
+  ranges, previous/next and date navigation, touch and keyboard inspection,
+  incident list with evidence and next action, and traffic-drop detection
+  against a time-of-day baseline with separate recovery. Missing data is
+  shown as missing, never as zero; panel outages never become node alerts.
+- Overview leads with the most important active problem and links to the
+  node and time range; recent recoveries stay listed.
+- Subscriptions: two-column status board (latency, average, trend, 24 h
+  availability strip), configuration and feed history pages, import →
+  test → result states; a shared test-destination failure is inconclusive
+  instead of marking every configuration offline.
+- Telegram Bot page with server-side token check, expiring pairing code,
+  owner confirmation, test message and a preview of the real bot screens.
+- UDP monitors validated by a nonce echo; protocol examples in forms.
+- Login intro animation (once, non-blocking, reduced-motion aware).
+
+### Changed
+- Settings are grouped rows; sponsorship moved to Advanced. CPU/RAM appear only on Server; raw values behind
+  Details. Times follow the chosen time zone.
+- Migrations run with foreign keys off and a foreign-key check per step.
+
+- VPN Panels page: a summary, a card per panel and a detail page with tabs
+  (overview, nodes, traffic, users, history, settings) over 1 h to 30 d.
+  Panel-host figures are labelled separately from this server's, and traffic rates skip
+  counter resets.
+- Automatic node discovery for PasarGuard (`api/nodes/simple`, plus
+  `api/nodes/realtime_stats` when permitted) and Marzban. Each node has a
+  state, availability, downtime and change history. Node keys and
+  certificates are never requested, and node addresses are never probed.
+- Node alerts: a node goes down, recovers, or several nodes are down at once. No
+  node alerts are raised while the panel itself is unreachable.
+- Connect Panel screen: pasted dashboard addresses such as
+  `https://example.com/dashboard/#/admins` are corrected to the API root
+  and the correction is shown before credentials are sent. HTTP 404/405
+  at sign-in explains the likely wrong address.
+- Subscriptions: an automatic built-in test destination
+  (`https://www.gstatic.com/generate_204`, strict TLS) with presets, custom
+  URL and restore default; original configuration names and country
+  flags; filters, sorting, Test All (three at a time) and per-configuration
+  details.
+- Network page with ICMP, TCP, DNS, HTTP and HTTPS monitors (+ Add Monitor,
+  advanced options collapsed, Run Test for an immediate check of existing
+  monitors, rate limited per monitor); Server page with absolute values next to
+  percentages.
+- Telegram: readable English and Persian messages with recovery messages,
+  a time zone (Asia/Tehran by default for Persian) and technical details
+  collapsed; an inline menu (`/menu`, `/panels`, `/nodes`, `/today`) that
+  edits the same message and accepts buttons only from the owner's chat.
+
+### Changed
+- One dashboard navigation: Overview, Server, Network, VPN Panels,
+  Subscriptions, Alerts, Telegram Bot, Settings. The legacy management
+  page is gone (`/manage` redirects to Network). Mobile-first layout.
+- Terminal: main menu 1 Web Panel, 2 Service, 3 Telegram Bot, 4 Backup &
+  Restore, 5 Update, 6 Settings, 7 Uninstall; one-line header. The Web Panel menu has
+  Install, Remove, Change Port, Change Panel Path and Change Access Code.
+  Certificate, IP restrictions and bind address moved to Settings ›
+  Advanced Web Settings; the sampling interval is Settings › Server
+  Refresh Interval.
+- Install Web Panel wizard: IP or domain, then address, port, path and
+  access code with defaults, a summary confirmed before changes, and an
+  optional Let's Encrypt certificate (IP certificates use the short-lived
+  profile). Declining or failing keeps the local certificate and says so.
+- Generated login codes have ten digits. Existing codes and passwords
+  keep working.
+- Remove Web Panel only turns the dashboard off, after confirmation.
+
+### Fixed
+- Pages opened directly by address (or reloaded) were blank.
+- Desktop dashboard had no sign-out button after the menu change.
+- Disk figures on the Server page now use the root file system, matching
+  the overview.
+
 ## [1.0.0-rc.2] - 2026-12-19
 
 ### Changed
