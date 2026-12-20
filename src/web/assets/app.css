@@ -213,3 +213,22 @@ body { background: var(--bg); font-size: 14px; }
 @keyframes lshake { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
 @media (prefers-reduced-motion: reduce) { .login-view .beat path { animation: none; stroke-dashoffset: 0; } .login-view .logo path, .login-view .pin-wrap.wrong .pin-input { animation: none; } }
 .login-view .pw-submit svg{width:16px;height:16px;margin-right:7px;fill:none;stroke:currentColor;stroke-width:2}.login-view .pin-input::placeholder{color:var(--muted);letter-spacing:.32em}.login-view .pin-input:focus::placeholder{color:transparent}
+
+/* Sign-in: author link, entry lift, one golden pulse, glide out. */
+.login-view { display: flex; flex-direction: column; align-items: center; gap: .6rem; }
+.login-view > .card { margin-top: auto; flex: none; animation: lcard .38s ease-out both; }
+.login-view > .prefs { margin-top: auto; }
+.login-view .gh { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 12px; border-radius: 10px; color: var(--muted); font-size: 12.5px; text-decoration: none; transition: color .15s; }
+.login-view .gh svg { width: 15px; height: 15px; fill: currentColor; flex: none; }
+.login-view .gh:hover, .login-view .gh:focus-visible { color: var(--accent); }
+.login-view .gh:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.login-view .beat .pulse { stroke: #ffe185; stroke-width: 3; stroke-linecap: round; stroke-dasharray: .07 1.2; stroke-dashoffset: .07; opacity: 0; filter: drop-shadow(0 0 4px #ffc346); animation: lpulse 1.1s 1.65s ease-in-out 1 both; }
+.login-view.leaving > .card { transition: transform .22s ease-in, opacity .22s ease-in; transform: translateY(-8px); opacity: 0; }
+@keyframes lcard { from { opacity: 0; transform: translateY(10px); } }
+@keyframes lpulse { 0% { opacity: 0; stroke-dashoffset: .07; } 10% { opacity: 1; } 90% { opacity: 1; } 100% { opacity: 0; stroke-dashoffset: -1.07; } }
+@media (prefers-reduced-motion: reduce) {
+  .login-view > .card, .login-view .beat .pulse { animation: none; }
+  .login-view .beat .pulse { display: none; }
+  .login-view.leaving > .card { transition: none; transform: none; opacity: 1; }
+}
+@media (max-height: 560px) and (orientation: landscape) { .login-view > .card { margin-top: 0; } }

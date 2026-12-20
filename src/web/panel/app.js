@@ -201,6 +201,8 @@ function refresh(){window.IVMFeed?.refresh(range)}
 // One revalidation for pageshow, visibility and online (coalesced): after a
 // long background or a BFCache restore the session is checked before the
 // earlier data is shown again; the old retry delay is skipped.
+// Arriving from a confirmed sign-in: a short glide in, never a delay.
+try{if(sessionStorage.getItem('ivm-glide')){sessionStorage.removeItem('ivm-glide');if(!matchMedia('(prefers-reduced-motion: reduce)').matches){root.classList.add('glide');setTimeout(()=>root.classList.remove('glide'),400)}}}catch{}
 let hiddenAt=0,resumeT=0;
 function resume(fromCache){
  if(fromCache&&!hiddenAt)hiddenAt=1;

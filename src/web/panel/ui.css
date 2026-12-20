@@ -156,3 +156,5 @@ label.row.tgl input:focus-visible+.switch{outline:2px solid var(--gold);outline-
 @media(max-width:600px){#view .nodemain{gap:8px;padding:14px}#view .nodemain>*{margin-top:0;margin-bottom:0}#view .nodemain .between.wrap{gap:8px}#view .nodemain #nWin{min-height:0;line-height:1.2}#view .nodemain #nWin button{min-height:26px;padding:0 8px}#view .nodemain #nLegend .stat{font-size:22px}#view .nodemain #nLegend small{line-height:1.25}}
 @media(max-width:600px){#view .nodemain{display:flex;flex-direction:column;gap:10px}#view .nodemain #nLegend{order:1}#view .nodemain>.hint{order:2}#view .nodemain #nFacts{order:3}}
 html.resuming #view,html.resuming #attn{visibility:hidden}
+
+html.glide #view{animation:vglide .28s ease-out both}@keyframes vglide{from{opacity:0;transform:translateY(6px)}}@media (prefers-reduced-motion:reduce){html.glide #view{animation:none}}
