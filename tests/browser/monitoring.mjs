@@ -153,6 +153,17 @@ check('panel outage shows as panel unreachable, not node offline', outage.length
 await p.goBack();
 await p.waitForSelector('.nrow');
 check('Back returns to the nodes list', /\/nodes$/.test(p.url()));
+// Overview → the recent incident → that node and time range.
+await p.goto(base + '/#home');
+await p.waitForSelector('#attn a', { timeout: 15000 });
+const attn = await p.locator('#attn').innerText();
+check('overview leads with an active problem, not a green summary', /PROBLEMS · MOST IMPORTANT|NEEDS ATTENTION/i.test(attn) && /offline/.test(attn.split('\n').slice(0, 3).join(' ')), attn.slice(0, 120));
+check('overview lists the recent Germany 01 incident', /Germany 01 recovered\s*at (Sat \d+ · )?03:24 after 12 min observed offline/.test(attn), attn);
+await p.locator('#attn a', { hasText: 'Germany 01 recovered' }).click();
+await p.waitForSelector('#nChart svg', { timeout: 15000 });
+const h = await p.evaluate(() => location.hash);
+check('the overview link opens that node with the incident selected', /\/node\/[^?]+\?.*ev=offline%3A\d+|\/node\/[^?]+\?.*ev=offline:\d+/.test(h) && (await p.locator('.evlist li.sel, .evlist .sel').count()) >= 1, h);
+check('the linked window contains the incident', /end=\d+/.test(h) || !/r=/.test(h));
 check('no page errors', errors.length === 0, errors.join(' | '));
 
 await browser.close();

@@ -114,10 +114,11 @@ check('maintenance window planned from the Alerts page', /Remove/.test(await p.l
 await p.click('#maint [data-aact=wdel]');
 await p.waitForFunction(() => !document.querySelector('#maint [data-wid]'));
 check('maintenance window removed', true);
-check('delivery state shown as pending (Telegram not set up)', /Pending: 1/.test(await p.locator('#deliv').innerText()));
+check('delivery state shown as pending (Telegram not set up)', /Pending: \d+/.test(await p.locator('#deliv').innerText()) && !/Delivered:/.test(await p.locator('#deliv').innerText()));
 await p.screenshot({ path: `${outDir}/alerts-1280.png`, fullPage: true });
 await p.click('#bar nav [data-act="home"]');
-await p.waitForFunction(() => /Open alerts\s*1/.test(document.querySelector('#ovServices')?.innerText || ''), null, { timeout: 20000 });
+const openN = (await (await p.request.get(base + '/api/v1/incidents')).json()).incidents.filter((x) => x.incident.state === 'open').length;
+await p.waitForFunction((n) => new RegExp('Open alerts\\s*' + n + '\\b').test(document.querySelector('#ovServices')?.innerText || ''), openN, { timeout: 20000 });
 check('home shows the open alert count from real incidents', true);
 check('sponsor content stays off ordinary pages (saved data kept)', !(await p.evaluate(() => document.body.innerText)).includes('Example Hosting') && (await (await p.request.get(base + '/api/v1/sponsor')).json()).name === 'Example Hosting');
 check('no page errors (CSP-clean)', errors.length === 0, errors.join(' | '));

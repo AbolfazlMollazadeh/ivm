@@ -8,6 +8,28 @@ All notable changes to IVM (Intelligent VPN Monitor). Versions follow
 ## [1.0.0-rc.3] - not yet released
 
 ### Added
+- Node monitoring: per-node history (30 days), a node page with 6H–30D
+  ranges, previous/next and date navigation, touch and keyboard inspection,
+  incident list with evidence and next action, and traffic-drop detection
+  against a time-of-day baseline with separate recovery. Missing data is
+  shown as missing, never as zero; panel outages never become node alerts.
+- Overview leads with the most important active problem and links to the
+  node and time range; recent recoveries stay listed.
+- Subscriptions: two-column status board (latency, average, trend, 24 h
+  availability strip), configuration and feed history pages, import →
+  test → result states; a shared test-destination failure is inconclusive
+  instead of marking every configuration offline.
+- Telegram Bot page with server-side token check, expiring pairing code,
+  owner confirmation, test message and a preview of the real bot screens.
+- UDP monitors validated by a nonce echo; protocol examples in forms.
+- Login intro animation (once, non-blocking, reduced-motion aware).
+
+### Changed
+- Settings are grouped rows; sponsorship moved to Advanced (off by default,
+  shown nowhere else). CPU/RAM appear only on Server; raw values behind
+  Details. Times follow the chosen time zone.
+- Migrations run with foreign keys off and a foreign-key check per step.
+
 - VPN Panels page: a summary, a card per panel and a detail page with tabs
   (overview, nodes, traffic, users, history, settings) over 1 h to 30 d.
   Panel-host figures are labelled separately from this server's, and traffic rates skip
