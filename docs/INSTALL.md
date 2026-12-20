@@ -61,7 +61,7 @@ packaging/build-release.sh --target amd64 --sign-key /secure/ivm-release.key
 ```
 
 ## After installing
-* The installer asks for the language once and saves it (`/etc/ivm/language`).
+* The installer and the `ivm` command line are English only (`--lang en` is still accepted).
 * **Enable Web Panel? [Y/n]** configures the dashboard automatically: detected
   public IP, port 7780 (or the next free port), a random secret path, an
   ten-digit login code shown once, a local HTTPS certificate and access from

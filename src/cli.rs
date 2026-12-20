@@ -9,6 +9,12 @@ use std::io::Write;
 use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 
+/// The only accepted `--lang` value: the command line and menus are English.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum CliLang {
+    En,
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "ivm",
@@ -20,9 +26,9 @@ pub struct Cli {
     /// Configuration file (default: $IVM_CONFIG or /etc/ivm/config.toml).
     #[arg(long, global = true, value_name = "PATH")]
     pub config: Option<PathBuf>,
-    /// Language for interactive prompts.
-    #[arg(long, global = true, value_enum)]
-    pub lang: Option<Lang>,
+    /// Accepted for compatibility with older scripts; the CLI is English only.
+    #[arg(long, global = true, value_enum, hide = true)]
+    pub lang: Option<CliLang>,
     /// Without a subcommand, `ivm` opens the interactive root menu.
     #[command(subcommand)]
     pub command: Option<Command>,
@@ -74,8 +80,6 @@ pub enum Command {
     },
     /// Open the interactive root menu.
     Menu,
-    /// Show or set the saved menu language (en or fa).
-    Language { value: Option<String> },
     /// First-run setup wizard: web panel, interval, Telegram (all optional).
     Setup,
     /// Back up, verify or restore the database, configuration, keys and
@@ -194,6 +198,9 @@ pub enum WebAction {
         /// Show the installation summary (used by the installer).
         #[arg(long, hide = true)]
         install: bool,
+        /// Keep the server's own certificate: do not request Let's Encrypt.
+        #[arg(long)]
+        no_acme: bool,
     },
     /// Print the panel URL.
     Url,
@@ -290,13 +297,13 @@ pub fn main_with(cli: Cli) -> u8 {
         .or_else(|| env.config_path.clone())
         .unwrap_or_else(|| PathBuf::from(DEFAULT_CONFIG_PATH));
 
-    let lang = cli.lang.unwrap_or(Lang::En);
+    let lang = Lang::En;
     let Some(command) = cli.command else {
-        return crate::menu::run(&config_path, cli.lang);
+        return crate::menu::run(&config_path);
     };
     match command {
-        Command::Menu => crate::menu::run(&config_path, cli.lang),
-        Command::Setup => crate::console::setup(&config_path, cli.lang),
+        Command::Menu => crate::menu::run(&config_path),
+        Command::Setup => crate::console::setup(&config_path),
         Command::Backup { action } => crate::menu::backup_command(&config_path, action),
         Command::Release { action } => crate::menu::release_command(action),
         Command::Auth {
@@ -310,14 +317,21 @@ pub fn main_with(cli: Cli) -> u8 {
             action: WebAction::Disable,
         } => crate::menu::web_disable(&config_path),
         Command::Web {
-            action: WebAction::Enable { host, yes, install },
+            action:
+                WebAction::Enable {
+                    host,
+                    yes,
+                    install,
+                    no_acme,
+                },
         } => crate::webpanel::enable(
             &config_path,
-            crate::tui::resolve_lang(&config_path, cli.lang),
+            Lang::En,
             crate::webpanel::EnableOpts {
                 host,
                 assume_yes: yes,
                 install,
+                acme: !no_acme,
             },
         ),
         Command::Web {
@@ -332,32 +346,6 @@ pub fn main_with(cli: Cli) -> u8 {
                 app::exit::DEGRADED
             }
             Err(e) => fail(&e.into()),
-        },
-        Command::Language { value } => match value {
-            None => {
-                out(&format!(
-                    "{}\n",
-                    match crate::tui::saved_lang(&config_path) {
-                        Some(Lang::Fa) => "fa",
-                        Some(Lang::En) => "en",
-                        None => "unset",
-                    }
-                ));
-                app::exit::OK
-            }
-            Some(v) => match crate::tui::parse_lang(&v) {
-                Some(l) => match crate::tui::save_lang(&config_path, l) {
-                    Ok(()) => app::exit::OK,
-                    Err(e) => {
-                        err(&format!("cannot save the language: {e}"));
-                        app::exit::CONFIG
-                    }
-                },
-                None => {
-                    err("use en or fa");
-                    app::exit::CONFIG
-                }
-            },
         },
         Command::Diagnose { json } => crate::menu::diagnose(&config_path, json),
         Command::Init { state_dir } => match app::init(&config_path, state_dir.as_deref()) {

@@ -46,20 +46,16 @@ fn load(config_path: &Path) -> Result<Config, AppError> {
 
 // ------------------------------------------------------------------- menu
 
-pub fn run(config_path: &Path, lang: Option<Lang>) -> u8 {
+pub fn run(config_path: &Path) -> u8 {
     if !interactive() {
         err(tr(Lang::En, "menu.tty"));
         return exit::CONFIG;
     }
     if ops::euid() != Some(0) {
-        err(tr(
-            lang.or_else(|| tui::saved_lang(config_path))
-                .unwrap_or(Lang::En),
-            "menu.root",
-        ));
+        err(tr(Lang::En, "menu.root"));
         return exit::CONFIG;
     }
-    let mut lang = tui::resolve_lang(config_path, lang);
+    let lang = Lang::En;
     loop {
         let cfg = load(config_path).ok();
         tui::clear();
@@ -202,27 +198,20 @@ pub fn run(config_path: &Path, lang: Option<Lang>) -> u8 {
                 &[
                     item(
                         "1",
-                        "Language",
-                        "English / فارسی",
-                        "زبان",
-                        "English / فارسی",
-                    ),
-                    item(
-                        "2",
                         "Server Refresh Interval",
                         "How often resources are read",
                         "بازه به‌روزرسانی سرور",
                         "فاصله خواندن منابع",
                     ),
                     item(
-                        "3",
+                        "2",
                         "Advanced Web Settings",
                         "Certificate, access, bind",
                         "تنظیمات پیشرفته وب",
                         "گواهی، دسترسی، اتصال",
                     ),
                     item(
-                        "4",
+                        "3",
                         "Setup Wizard",
                         "Guided first-run setup",
                         "راه‌انداز",
@@ -233,19 +222,12 @@ pub fn run(config_path: &Path, lang: Option<Lang>) -> u8 {
             )
             .as_str()
             {
-                "1" => {
-                    lang = tui::ask_lang();
-                    if let Err(e) = tui::save_lang(config_path, lang) {
-                        err(&format!("language not saved: {e}"));
-                    }
-                    continue;
-                }
-                "2" => monitoring_menu(config_path, lang),
-                "3" => {
+                "1" => monitoring_menu(config_path, lang),
+                "2" => {
                     crate::webpanel::advanced_settings(config_path, lang);
                     continue;
                 }
-                "4" => crate::console::setup(config_path, Some(lang)),
+                "3" => crate::console::setup(config_path),
                 _ => continue,
             },
             "7" => uninstall(lang),
@@ -549,9 +531,7 @@ fn update_menu(lang: Lang) -> Option<u8> {
     // The local installer fetches and verifies the release with the pinned
     // key; it makes a verified backup before changing anything.
     let mut c = std::process::Command::new("bash");
-    c.arg(installer)
-        .args(["--action", action, "--no-setup", "--lang"])
-        .arg(if lang == Lang::Fa { "fa" } else { "en" });
+    c.arg(installer).args(["--action", action, "--no-setup"]);
     let _ = std::io::stdout().flush();
     Some(match c.status() {
         Ok(s) if s.success() => exit::OK,

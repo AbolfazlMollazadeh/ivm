@@ -421,7 +421,7 @@ pub fn telegram_setup(cfg: &Config, lang: Lang) -> Result<String, String> {
 
 /// First-run wizard. Every optional part can be skipped; nothing is exposed
 /// to other networks without the operator choosing it in the web step.
-pub fn setup(config_path: &Path, lang: Option<Lang>) -> u8 {
+pub fn setup(config_path: &Path) -> u8 {
     use crate::app::exit;
     if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
         eprintln!("ivm setup needs an interactive terminal");
@@ -431,7 +431,7 @@ pub fn setup(config_path: &Path, lang: Option<Lang>) -> u8 {
         eprintln!("run: sudo ivm setup");
         return exit::CONFIG;
     }
-    let lang = crate::tui::resolve_lang(config_path, lang);
+    let lang = Lang::En;
     let fa = lang == Lang::Fa;
     let p = palette();
     let title = |n: u8, en: &str, f: &str| {
@@ -455,6 +455,7 @@ pub fn setup(config_path: &Path, lang: Option<Lang>) -> u8 {
             host: None,
             assume_yes: false,
             install: false,
+            acme: true,
         },
     );
 

@@ -87,5 +87,28 @@ code=$(curl -s -o /dev/null -w '%{http_code}' --cacert "$WORK/root.pem" https://
 [ "$code" = 200 ]; check "service keeps serving after failed renewals" $?
 
 sed -i "s#$WORK#<work>#g" "$EV"/*.txt
+# 7. Automatic issuance during the first web installation (`web enable`, the
+#    installer's step): no separate certificate step. Test builds only point it
+#    at Pebble (IVM_TEST_ACME_*, compiled with --features test-hooks).
+start_pebble  # stopped by the CA-down case above
+W3="$WORK/auto"; mkdir -p "$W3"
+# A non-loopback address of this host (web enable refuses loopback hosts).
+HOSTIP=$(hostname -I | awk '{print $1}')
+"$BIN" --config "$W3/c.toml" init --state-dir "$W3/state" >/dev/null
+set +e
+IVM_TEST_ACME_DIRECTORY=https://localhost:14000/dir IVM_TEST_ACME_CA_ROOT="$MINICA" IVM_TEST_ACME_HTTP_PORT=5003 \
+  "$BIN" --config "$W3/c.toml" web enable --host "$HOSTIP" --yes >"$EV/11-auto-failure.txt" 2>&1; rc=$?
+set -e
+[ $rc = 0 ] && grep -q 'tls_mode = "lab"' "$W3/c.toml" && grep -q "NOT publicly trusted" "$EV/11-auto-failure.txt"
+check "automatic issuance failure: panel enabled on its own certificate, said plainly (exit $rc)" $?
+"$BIN" --config "$W3/c.toml" web disable >/dev/null 2>&1 || true
+set +e
+IVM_TEST_ACME_DIRECTORY=https://localhost:14000/dir IVM_TEST_ACME_CA_ROOT="$MINICA" IVM_TEST_ACME_HTTP_PORT=5002 \
+  "$BIN" --config "$W3/c.toml" web enable --host "$HOSTIP" --yes >"$EV/12-auto-issue.txt" 2>&1; rc=$?
+set -e
+[ $rc = 0 ] && grep -q 'tls_mode = "acme"' "$W3/c.toml" && curl -s --cacert "$MINICA" https://localhost:15000/roots/0 >"$W3/root.pem" && openssl verify -CAfile "$W3/root.pem" -untrusted "$W3/state/tls/server.pem" "$W3/state/tls/server.pem" >/dev/null 2>&1
+check "automatic issuance during web enable installs a trusted certificate (exit $rc)" $?
+"$BIN" --config "$W3/c.toml" web enable --host "$HOSTIP" --yes --no-acme >/dev/null 2>&1 || true
+
 echo "$pass passed, $fail failed" | tee "$EV/summary.txt"
 [ $fail = 0 ]
