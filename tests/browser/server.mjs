@@ -49,9 +49,9 @@ async function addMonitor(fields) {
     const el = p.locator(`#nform [name="${k}"]`);
     if ((await el.evaluate((e) => e.tagName)) === 'SELECT') await el.selectOption(String(v)); else await el.fill(String(v));
   }
-  const before = await p.locator('#netMonitors .mrow').count();
+  const before = await p.locator('#netMonitors a.row').count();
   await p.click('#nform button[type="submit"]');
-  await p.waitForFunction((n) => document.querySelectorAll('#netMonitors .mrow').length > n, before, { timeout: 8000 });
+  await p.waitForFunction((n) => document.querySelectorAll('#netMonitors a.row').length > n, before, { timeout: 8000 });
 }
 
 await p.click('#netMonitors [data-nact=add]');
@@ -67,46 +67,51 @@ check('UDP explains that a reply service is required', /reply service/.test(awai
 await p.fill('#nform [name=host]', 'echo.example.com');
 await p.click('#nform button[type="submit"]');
 check('missing UDP port explained before anything is sent', /Add the port/.test(await p.locator('#nresult').innerText()));
-await p.click('#nform [data-nact=cancel]');
+await p.click('#sheet [data-act=close]');
+await p.waitForFunction(() => !document.querySelector('#sheet').open);
 await addMonitor({ host: `http://127.0.0.1:${httpPort}/`, protocol: 'http', name: 'Local web service', interval_s: 30, group: 'domestic', families: 'v4', timeout_ms: 2000 });
 check('HTTP URL parsed into host, port and path', true);
 await addMonitor({ host: '127.0.0.1:9', protocol: 'tcp', name: 'Closed local port', interval_s: 30, families: 'v4', timeout_ms: 2000 });
 await addMonitor({ host: '127.0.0.1', protocol: 'icmp', name: 'Loopback ICMP', interval_s: 30, families: 'v4', timeout_ms: 2000 });
 await addMonitor({ host: `127.0.0.1:${udpPort}`, protocol: 'udp', name: 'Local UDP echo', interval_s: 30, families: 'v4', timeout_ms: 2000 });
-check('four monitors added through the form', (await p.locator('#netMonitors .mrow').count()) === 4);
-check('Add Monitor and Run Test share one toolbar', (await p.locator('#netMonitors .cardHead [data-nact=add]').count()) === 1 && (await p.locator('#netMonitors .cardHead [data-nact=runall]').count()) === 1);
+check('four monitors added through the form', (await p.locator('#netMonitors a.row').count()) === 4);
+check('Add Monitor and Run Test share one toolbar', (await p.locator('#netMonitors .toolbar [data-nact=add]').count()) === 1 && (await p.locator('#netMonitors .toolbar [data-nact=runall]').count()) === 1);
 check('no CPU/RAM duplicate on Network', (await p.locator('#view .stats').count()) === 0 && !/Browser connection test/.test(await p.locator('#view').innerText()));
 
 // Run Test measures at once instead of waiting for the interval.
 await p.click('#netMonitors [data-nact=runall]');
-await p.waitForFunction(() => /Run Test/.test(document.querySelector('#netMonitors [data-nact=runall]')?.textContent || ''), null, { timeout: 30000 });
-await p.waitForFunction(() => /Working[\s\S]*\d+ ms/.test([...document.querySelectorAll('#netMonitors .mrow')].find((r) => /Local web service/.test(r.innerText))?.innerText || ''), null, { timeout: 10000 }).catch(() => {});
-check('Run Test measures immediately', /Working/.test((await p.locator('#netMonitors .mrow', { hasText: 'Local web service' }).innerText())));
+await p.waitForFunction(() => /Run tests/.test(document.querySelector('#netMonitors [data-nact=runall]')?.textContent || ''), null, { timeout: 30000 });
+await p.waitForFunction(() => /\d+ ms/.test([...document.querySelectorAll('#netMonitors a.row')].find((r) => /Local web service/.test(r.innerText))?.innerText || ''), null, { timeout: 10000 }).catch(() => {});
+check('Run Test measures immediately', /\d+ ms/.test((await p.locator('#netMonitors a.row', { hasText: 'Local web service' }).innerText())));
 const again = await p.request.post(base + '/api/v1/targets/1/run', { data: {}, headers: { 'X-CSRF-Token': (await (await p.request.get(base + '/api/v1/session')).json()).csrf, Origin: new URL(base).origin } });
 check('Run Test is rate limited per monitor', again.status() === 429, String(again.status()));
 console.log(`waiting ${waitS}s for real measurements…`);
 await p.waitForTimeout(Number(waitS) * 1000);
 await p.goto(base + '/#home'); await p.goto(base + '/#network');
-await p.waitForSelector('#netMonitors .mrow');
+await p.waitForSelector('#netMonitors a.row');
 await p.waitForTimeout(1500);
-const rowText = async (name) => (await p.locator('#netMonitors .mrow', { hasText: name }).first().innerText()).replace(/\s+/g, ' ');
+const rowText = async (name) => (await p.locator('#netMonitors a.row', { hasText: name }).first().innerText()).replace(/\s+/g, ' ');
 const local = await rowText('Local web service');
-check('local HTTP service measured as working with latency', /Working/.test(local) && /\d+ ms/.test(local), local);
+// The row shows the latency chip (working) or the state; reasons and availability are on the monitor page.
+const detail = async (name) => { await p.locator('#netMonitors a.row', { hasText: name }).first().click(); await p.waitForSelector('#view .screen .histplot, #view .screen .empty', { timeout: 10000 }); await p.waitForTimeout(400); const t = (await p.locator('#view .screen').innerText()).replace(/\s+/g, ' '); await p.goBack(); await p.waitForSelector('#netMonitors a.row'); return t; };
+check('local HTTP service measured as working with latency', /\d+ ms/.test(local) && !/Failing|Inconclusive|Waiting/.test(local), local);
 const closed = await rowText('Closed local port');
-check('closed port is failing with a refusal reason', /Failing/.test(closed) && /refused/.test(closed), closed);
+const closedD = await detail('Closed local port');
+check('closed port is failing with a refusal reason', /Failing/.test(closed) && /Reason[^·]*refused/i.test(closedD), closed + ' | ' + closedD.slice(0, 300));
 const icmp = await rowText('Loopback ICMP');
-check('ICMP shows a result or a reason', /Working|Inconclusive/.test(icmp), icmp);
-check('availability shown', /% available/.test(local), local);
+check('ICMP shows a result or a reason', /\d+ ms|Inconclusive/.test(icmp), icmp);
+const localD = await detail('Local web service');
+check('availability shown', /Availability \d+(\.\d)?%/.test(localD), localD.slice(0, 300));
 const udp = await rowText('Local UDP echo');
-check('UDP echo verified by its reply', /Working/.test(udp) && /\d+ ms/.test(udp), udp);
+check('UDP echo verified by its reply', /\d+ ms/.test(udp) && !/Failing|Inconclusive|Waiting/.test(udp), udp);
 await p.goto(base + '/#server');
-await p.waitForSelector('#serverRes .kpi');
-check('server page: no nested summary boxes, raw values behind Details', (await p.locator('#serverRes .kpis.flat').count()) === 1 && await p.locator('#serverRes details.ivm-more dl').isHidden());
+await p.waitForSelector('#serverRes .tile');
+check('server page: no nested summary boxes, raw values behind Details', (await p.locator('#serverRes .tile').count()) === 4 && (await p.locator('#serverRes .card .card').count()) === 0 && /Load/.test(await p.locator('#resMore').innerText()));
 const res = await p.locator('#serverRes').innerText();
 check('server resources show absolute values', /CPU[\s\S]*%/.test(res) && /Memory[\s\S]*(GB|MB) of /.test(res) && /Disk[\s\S]*(GB|TB) of /.test(res), res.replace(/\s+/g, ' ').slice(0, 200));
 const homeDisk = await p.evaluate(async () => (await (await fetch('api/v1/overview?range=300')).json()).disk);
-const diskPct = Number((res.match(/Disk \(\/\)\s*([\d.]+)%/) || [])[1]);
-check('disk percentage matches the overview (root file system)', homeDisk != null && Math.abs(diskPct - homeDisk) < 0.15, `${diskPct} vs ${homeDisk}`);
+const diskPct = Number((res.match(/Disk \/\s*([\d.]+)\s*%/) || [])[1]);
+check('disk percentage matches the overview (root file system)', homeDisk != null && Math.abs(diskPct - Math.round(homeDisk)) < 0.01, `${diskPct} vs ${homeDisk}`);
 check('no page errors', errors.length === 0, errors.join(' | '));
 await p.screenshot({ path: `${outDir}/server-desktop.png`, fullPage: true });
 await ctx.close();
@@ -114,12 +119,12 @@ await ctx.close();
 // Phone, light.
 const m = await signIn({ ...devices['iPhone 13'], colorScheme: 'light' });
 await m.p.goto(base + '/#network');
-await m.p.waitForSelector('#netMonitors .mrow');
+await m.p.waitForSelector('#netMonitors a.row');
 await m.p.waitForTimeout(1500);
 check('phone: network page does not overflow', !(await m.p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));
 await m.p.screenshot({ path: `${outDir}/network-phone.png`, fullPage: true });
 await m.p.goto(base + '/#server');
-await m.p.waitForSelector('#serverRes .kpi');
+await m.p.waitForSelector('#serverRes .tile');
 check('phone: server page does not overflow', !(await m.p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));
 await m.p.screenshot({ path: `${outDir}/server-phone.png`, fullPage: true });
 await m.ctx.close();

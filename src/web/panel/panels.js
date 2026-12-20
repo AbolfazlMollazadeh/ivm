@@ -84,7 +84,7 @@ function banner(){
   const cls=bad?'isbad':nodeBad?'iswarn':'isok';
   const head=bad?`${ps.length-ok} of ${ps.length} panels not connected`:nodeBad?`${fmt(on)} of ${fmt(all)} nodes online`:ps.length===1?'Panel connected':`All ${ps.length} panels connected`;
   const right=[all!=null&&!nodeBad?`${fmt(on)} of ${fmt(all)} nodes online`:'',users!=null?`${fmt(users)} users online`:''].filter(Boolean).join(' · ');
-  return `<div class="notice ${cls==='isok'?'nok':cls==='iswarn'?'nwarn':''}" role="status"><span class="mark">${U.ic(cls==='isok'?'check':'warn')}</span><span class="grow"><b>${head}</b>${right?`<small>${right}</small>`:''}</span></div>`;
+  return `<div id="psum" class="notice ${cls==='isok'?'nok':cls==='iswarn'?'nwarn':''}" role="status"><span class="mark">${U.ic(cls==='isok'?'check':'warn')}</span><span class="grow"><b>${head}</b>${right?`<small>${right}</small>`:''}</span></div>`;
 }
 function card(x){
   const p=x.panel,s=x.snapshot,u=s?.users||{},last=x.recent?.at(-1),nc=nodeCounts(x);

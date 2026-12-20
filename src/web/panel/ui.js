@@ -144,7 +144,7 @@ function hydrate(root=document){
 document.addEventListener('keydown',e=>{let el=e.target.closest?.('.plot');if(el&&['ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();inspect(el,+(el.dataset.pos||.5)+(e.key==='ArrowRight'?.02:-.02))}if(el&&e.key==='Escape')el.querySelector('.overlay').innerHTML=''});
 document.addEventListener('pointerdown',e=>{const el=e.target.closest('.plot');if(el){inspect(el,(e.clientX-el.getBoundingClientRect().left)/el.clientWidth)}else document.querySelectorAll('.plot .overlay').forEach(x=>x.innerHTML='')});
 document.addEventListener('pointermove',e=>{const el=e.target.closest('.plot');if(el&&(e.buttons||e.pointerType==='mouse'))inspect(el,(e.clientX-el.getBoundingClientRect().left)/el.clientWidth)});
-document.addEventListener('pointerout',e=>{if(e.pointerType==='mouse'){const el=e.target.closest('.plot');if(el&&!el.contains(e.relatedTarget))el.querySelector('.overlay').innerHTML=''}});
+document.addEventListener('pointerout',e=>{if(e.pointerType==='mouse'){const el=e.target.closest('.plot');if(el&&!el.contains(e.relatedTarget)){const o=el.querySelector('.overlay');if(o)o.innerHTML=''}}});
 const inspecting=()=>!!document.querySelector('.plot .guide');
 return {ic,logo,brand,esc,cc,plain,flag,flagOf,btn,sq,chip,title,go,stat,tabs,row,brow,stack,box,rows,stats,setting,toggle,back,notice,bars,donut,graph,spark,plot,inspect,duo,dense,bands,RANGES,histBox,hydrate,time,zone,inspecting,niceTop};
 })();

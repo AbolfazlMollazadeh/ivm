@@ -66,11 +66,11 @@ console.log(`collecting for ${waitS} s`);
 await p.waitForTimeout(Number(waitS) * 1000);
 
 const shot = async (act, file, opts = {}) => {
-  await p.click(`#bar nav [data-act="${act}"]`);
+  await p.click(`#side nav [data-act="${act}"]`);
   await p.waitForTimeout(2500);
   await p.screenshot({ path: `${outDir}/${file}`, ...opts });
 };
-await p.click('#bar nav [data-act="home"]');
+await p.click('#side nav [data-act="home"]');
 await p.waitForTimeout(3000);
 await p.screenshot({ path: `${outDir}/overview.png` });
 await shot('server', 'network.png', { fullPage: false });

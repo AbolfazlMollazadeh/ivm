@@ -54,13 +54,13 @@ await p.goto(base + '/login');
 await p.focus('#pin-input');
 await p.keyboard.type('01258947', { delay: 15 });
 await p.waitForURL(base + '/', { timeout: 10000 });
-await p.waitForSelector('#bar .topwrap');
+await p.waitForSelector('#side nav');
 const csrf0 = (await (await p.request.get(base + '/api/v1/session')).json()).csrf;
 const approve = await p.request.post(base + '/api/v1/settings/internal-ranges', { data: { cidrs: ['127.0.0.0/8'], approve: true }, headers: { 'X-CSRF-Token': csrf0, Origin: new URL(base).origin } });
 check('owner approves loopback for the lab panel', approve.status() === 200);
 
 await p.goto(base + '/#panels');
-await p.waitForSelector('#panelsView .pagehead');
+await p.waitForSelector('#panelsView [data-v=connect]');
 check('empty panels page offers one Connect Panel action', await p.locator('#panelsView [data-v=connect]').first().isVisible());
 check('no permanent connection form on the panels page', await p.locator('#pform').count() === 0);
 await p.screenshot({ path: path.join(outDir, 'panels-empty-iphone.png') });
@@ -99,7 +99,7 @@ const order = await p.locator('#panelsView .nrow b').evaluateAll((a) => a.map((x
 check('affected nodes first', /Finland|France/.test(order[0]) && /Finland|France/.test(order[1]), order.join(','));
 await p.screenshot({ path: path.join(outDir, 'panel-nodes-iphone.png'), fullPage: true });
 await p.goto(base + '/#panels');
-await p.waitForSelector('#panelsView .sbanner');
+await p.waitForSelector('#psum');
 const list = await p.locator('#panelsView').innerText();
 check('summary never hides a node outage behind a green badge', /5 of 7 nodes online/.test(list) && /2 nodes offline/.test(list), list.slice(0, 300));
 const overflow = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -112,7 +112,7 @@ for (const mode of ['light']) {
   await p.goto(base + '/#panels');
   await p.evaluate(() => { localStorage.setItem('ivm-visual-v1', JSON.stringify({ mode: 'light', motion: true })); });
   await p.reload();
-  await p.waitForSelector('#panelsView .sbanner', { timeout: 8000 });
+  await p.waitForSelector('#psum', { timeout: 8000 });
   await p.screenshot({ path: path.join(outDir, `panels-list-iphone-${mode}.png`), fullPage: true });
 }
 check('no page errors', errors.length === 0, errors.join(' | '));

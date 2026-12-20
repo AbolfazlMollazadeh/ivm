@@ -28,8 +28,8 @@ const t = await post('/api/v1/targets', { name: 'Closed local port', group: 'cus
 check('failing target added', t.status() === 201, String(t.status()));
 
 // Settings: thresholds, Telegram, sponsor.
-await p.click('#bar nav [data-act="settings"]');
-check('settings start as short grouped rows (nothing expanded)', (await p.locator('#view details.setrow[open]').count()) === 0 && (await p.locator('#view .setgroup').count()) === 3);
+await p.click('#side nav [data-act="settings"]');
+check('settings start as short grouped rows (nothing expanded)', (await p.locator('#view details.setrow[open]').count()) === 0 && (await p.locator('#view .two > .stack > section.card').count()) === 4);
 await p.click('details.setrow:has(#thresholds) summary');
 await p.waitForSelector('#thform');
 await p.fill('#thform [name=cpu_recover_pct]', '95');
@@ -41,7 +41,7 @@ await p.click('#thform button[type=submit]');
 await p.waitForFunction(() => /Saved/.test(document.querySelector('#thres')?.innerText || ''));
 check('thresholds saved', true);
 // Telegram Bot page: manual setup path (no network to Telegram here).
-await p.click('#bar nav [data-act="bot"]');
+await p.click('#side nav [data-act="bot"]');
 await p.waitForSelector('#tgpair');
 await p.click('#tgSetup details.ivm-more summary');
 await p.fill('#tgform [name=token]', '123456:SYNTHETIC-TOKEN-VALUE');
@@ -58,8 +58,8 @@ await p.click('#tgpair button[type=submit]');
 await p.waitForFunction(() => /ivm-warn/.test(document.querySelector('#tgres')?.innerHTML || ''), null, { timeout: 40000 });
 check('pairing refuses to start when the token cannot be verified', /unreachable|refused|rejected/i.test(await p.locator('#tgres').innerText()) && (await (await p.request.get(base + '/api/v1/telegram/pair')).json()).state === 'none');
 check('pairing token never echoed', !(await p.locator('#tgSetup').innerText()).includes('SYNTHETIC'));
-await p.click('#bar nav [data-act="settings"]');
-await p.waitForSelector('.setgroup');
+await p.click('#side nav [data-act="settings"]');
+await p.waitForSelector('details.setrow');
 await p.click('details.setrow:has(#sponsor) summary');
 await p.click('details.setrow:has(#sysinfo) summary');
 await p.waitForSelector('#spform');
@@ -90,17 +90,17 @@ fs.unlinkSync(`${outDir}/sp.png`);
 await p.screenshot({ path: `${outDir}/settings-1280.png`, fullPage: true });
 
 // Alerts: wait for the real incident.
-await p.click('#bar nav [data-act="alerts"]');
+await p.click('#side nav [data-act="alerts"]');
 await p.waitForSelector('#incList');
 const t0 = Date.now();
 while (Date.now() - t0 < 150000) {
   if (/Target unreachable/.test(await p.locator('#incList').innerText())) break;
   await p.waitForTimeout(3000);
-  await p.click('#bar nav [data-act="alerts"]');
+  await p.click('#side nav [data-act="alerts"]');
   await p.waitForTimeout(500);
 }
 const inc = await p.locator('#incList').innerText();
-check('sustained target failure opened one incident', /INC-\d+ Target unreachable[\s\S]*Closed local port \(IPv4\)[\s\S]*Open/.test(inc) && (inc.match(/Target unreachable/g) || []).length === 1, `after ${Math.round((Date.now() - t0) / 1000)} s`);
+check('sustained target failure opened one incident', /INC-\d+ · Target unreachable[\s\S]*Closed local port \(IPv4\)[\s\S]*Open/.test(inc) && (inc.match(/Target unreachable/g) || []).length === 1, `after ${Math.round((Date.now() - t0) / 1000)} s`);
 check('evidence and next check shown', /consecutive failed checks[\s\S]*Next check/.test(inc));
 await p.click('#incList [data-aact=ack]');
 await p.waitForFunction(() => /acknowledged/.test(document.querySelector('#incList')?.innerText || ''));
@@ -114,20 +114,20 @@ check('maintenance window planned from the Alerts page', /Remove/.test(await p.l
 await p.click('#maint [data-aact=wdel]');
 await p.waitForFunction(() => !document.querySelector('#maint [data-wid]'));
 check('maintenance window removed', true);
-check('delivery state shown as pending (Telegram not set up)', /Pending: \d+/.test(await p.locator('#deliv').innerText()) && !/Delivered:/.test(await p.locator('#deliv').innerText()));
+check('delivery state shown as pending (Telegram not set up)', /Pending\s+\d+/.test(await p.locator('#deliv').innerText()) && !/^Delivered\s+\d+/m.test(await p.locator('#deliv').innerText()));
 await p.screenshot({ path: `${outDir}/alerts-1280.png`, fullPage: true });
-await p.click('#bar nav [data-act="home"]');
+await p.click('#side nav [data-act="home"]');
 const openN = (await (await p.request.get(base + '/api/v1/incidents')).json()).incidents.filter((x) => x.incident.state === 'open').length;
-await p.waitForFunction((n) => new RegExp('Open alerts\\s*' + n + '\\b').test(document.querySelector('#ovServices')?.innerText || ''), openN, { timeout: 20000 });
+await p.waitForFunction((n) => new RegExp('Open alerts\\D*' + n + '\\b').test(document.querySelector('#ovServices')?.innerText || ''), openN, { timeout: 20000 });
 check('home shows the open alert count from real incidents', true);
-await p.waitForSelector('#sponsorSlot .inm', { timeout: 8000 });
-check('enabled own sponsor card replaces the INMAPP banner on the Overview (one banner)', (await p.$$('#sponsorSlot .inm')).length === 1 && /Example Hosting/.test(await p.locator('#sponsorSlot').innerText()) && !(await p.$('#inmWrap')));
-await p.click('#bar nav [data-act="alerts"]');
+await p.waitForSelector('#sponsorSlot .ad.own', { timeout: 8000 });
+check('enabled own sponsor card replaces the INMAPP banner on the Overview (one banner)', (await p.$$('#sponsorSlot .ad')).length === 1 && /Example Hosting/.test(await p.locator('#sponsorSlot').innerText()) && !/INMAPP/.test(await p.locator('#sponsorSlot').innerText()));
+await p.click('#side nav [data-act="alerts"]');
 await p.waitForTimeout(500);
 check('sponsor content stays off other pages (saved data kept)', !(await p.evaluate(() => document.body.innerText)).includes('Example Hosting') && (await (await p.request.get(base + '/api/v1/sponsor')).json()).name === 'Example Hosting');
 check('no page errors (CSP-clean)', errors.length === 0, errors.join(' | '));
 await p.setViewportSize({ width: 390, height: 860 });
-await p.click('#bar nav [data-act="alerts"], #drop [data-act="alerts"]').catch(() => {});
+await p.click('#side nav [data-act="alerts"]').catch(() => {});
 await p.waitForTimeout(400);
 check('alerts page: no horizontal page overflow at 390px', !(await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));
 await browser.close();

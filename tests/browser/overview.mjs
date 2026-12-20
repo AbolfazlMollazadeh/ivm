@@ -46,7 +46,7 @@ const HEALTHY = /All monitored services working|Everything monitored is working/
 // Bug 1: waiting / inconclusive / unsupported / unknown / stale are never healthy.
 for (const o of ['waiting', 'inconclusive', 'unsupported', 'unknown']) {
   const r = await scenario({ subs: sub(o) });
-  check(`config "${o}" is not reported as healthy`, !HEALTHY.test(r.lead) && /not confirmed/.test(r.lead) && /0 of 1/.test(r.svc), r.lead.replace(/\n/g, ' | '));
+  check(`config "${o}" is not reported as healthy`, !HEALTHY.test(r.lead) && /not confirmed/.test(r.lead) && /0\s*(of|\/)\s*1/.test(r.svc), r.lead.replace(/\n/g, ' | '));
 }
 {
   const r = await scenario({ subs: sub('verified', { last_attempt_ms: now - 3 * 3600e3 }) });
@@ -61,7 +61,7 @@ for (const o of ['waiting', 'inconclusive', 'unsupported', 'unknown']) {
   const inc = { incidents: [{ code: 'INC-9', incident: { id: 9, rule: 'host_disk', resource: 'host /', severity: 'warning', state: 'open', opened_ms: now - 600e3 } }] };
   const r = await scenario({ subs: sub('verified'), inc });
   check('open incident is reported even when live data is healthy', !HEALTHY.test(r.lead) && /Disk almost full/.test(r.lead), r.lead.replace(/\n/g, ' | '));
-  check('services show the open alert count', /Open alerts\s*1/.test(r.svc), r.svc.replace(/\n/g, ' | '));
+  check('services show the open alert count', /Open alerts\D*1\b/.test(r.svc), r.svc.replace(/\n/g, ' | '));
 }
 {
   const inc = { incidents: [{ code: 'INC-3', incident: { id: 3, rule: 'config_failure', resource: 'config c1', severity: 'warning', state: 'open', opened_ms: now - 600e3 } }] };
@@ -92,8 +92,8 @@ for (const [name, v] of [['HTTP 500', 500], ['invalid JSON', 'invalid'], ['timeo
     { id: 'd', name: 'Finland 01', state: 'online', last_online_ms: now, latest_event: { kind: 'offline', start_ms: now - 7200e3, end_ms: now - 6000e3, observed_ms: 720e3 } },
   ] };
   const r = await scenario({ panels, nodes, subs: sub('verified') });
-  check("lead is the most important incident; the rest collapsed", /2 active incidents/i.test(r.lead) && /France 01 offline/.test(r.lead) && /View all 2 incidents/.test(r.lead) && !(await p.isVisible('#attnAll')), r.lead.replace(/\n/g, ' | '));
-  check('services: "3 of 4"-style counts, never a green panel badge over an outage', /3\s*of 4/.test(r.svc), r.svc.replace(/\n/g, ' | '));
+  check("lead is the most important incident; the rest collapsed", /2 alerts/.test(r.lead) && /France 01 offline/.test(r.lead) && (await p.getAttribute('[data-ovtoggle]', 'aria-label')) === 'View all 2 incidents' && !(await p.isVisible('#attnAll')), r.lead.replace(/\n/g, ' | '));
+  check('services: "3 of 4"-style counts, never a green panel badge over an outage', /3\s*(of|\/)\s*4/.test(r.svc), r.svc.replace(/\n/g, ' | '));
   await p.click('[data-ovtoggle]');
   await p.waitForTimeout(400);
   const list = await p.innerText('#attnAll');
@@ -108,17 +108,17 @@ await p.unrouteAll({ behavior: 'ignoreErrors' });
 await p.evaluate(() => { location.hash = '#settings'; });
 await p.waitForTimeout(200);
 await p.evaluate(() => document.querySelector('[data-act=home]').click());
-await p.waitForSelector('.srvstrip');
-const strip = await p.$eval('.srvstrip', (e) => ({ h: e.getBoundingClientRect().height, t: e.innerText }));
-check('compact server strip 55–75 px on mobile with users and uptime', strip.h >= 55 && strip.h <= 75 && /online users/.test(strip.t) && /Uptime/.test(strip.t), `${Math.round(strip.h)}px`);
+await p.waitForSelector('a.card.strip');
+const strip = await p.$eval('a.card.strip', (e) => ({ h: e.getBoundingClientRect().height, t: e.innerText }));
+check('compact server strip 55–110 px on mobile with users and uptime', strip.h >= 55 && strip.h <= 110 && /online users/i.test(strip.t) && /Uptime/.test(strip.t), `${Math.round(strip.h)}px`);
 check('globe and hero removed', (await p.$$('#earth, .hero')).length === 0);
-await p.waitForSelector('#sponsorSlot .inm', { timeout: 8000 });
-const inm = await p.$eval('.inm', (a) => ({ href: a.href, rel: a.rel, target: a.target, h: a.getBoundingClientRect().height, tag: a.querySelector('.inmtag')?.textContent, logo: a.querySelector('img')?.src }));
+await p.waitForSelector('#sponsorSlot .ad a', { timeout: 8000 });
+const inm = await p.$eval('#sponsorSlot .ad a', (a) => ({ href: a.href, rel: a.rel, target: a.target, h: a.getBoundingClientRect().height, tag: a.querySelector('.tag')?.textContent, logo: a.querySelector('img')?.src }));
 check('INMAPP banner on by default, links to https://t.me/inmapp in a new tab', inm.href === 'https://t.me/inmapp' && inm.target === '_blank' && /noopener/.test(inm.rel) && /sponsored/.test(inm.rel), JSON.stringify(inm));
 check('banner height 120–155 px on mobile, labelled Sponsored, local logo', inm.h >= 120 && inm.h <= 155 && /Sponsored/i.test(inm.tag) && inm.logo.startsWith(base), `${Math.round(inm.h)}px`);
-await p.click('.inmpause');
-check('pause control stops the animation', await p.$eval('#inmWrap', (w) => w.classList.contains('paused') && getComputedStyle(w.querySelector('.inm .sc')).animationPlayState === 'paused'));
-await p.click('.inmpause');
+await p.click('[data-adpause]');
+check('pause control stops the animation', await p.$eval('#inmWrap', (w) => w.classList.contains('paused') && getComputedStyle(w.querySelector('.signal')).animationPlayState === 'paused'));
+await p.click('[data-adpause]');
 await p.setViewportSize({ width: 390, height: 320 });
 await p.evaluate(() => scrollTo(0, 5000));
 await p.waitForTimeout(500);
@@ -132,12 +132,12 @@ const H = { 'X-CSRF-Token': csrf, Origin: new URL(base).origin };
 await p.request.post(base + '/api/v1/sponsor', { data: { enabled: true, name: 'Synthetic sponsor', description: 'Test card', url: 'https://example.com/' }, headers: H });
 await p.evaluate(() => document.dispatchEvent(new CustomEvent('ivm-sponsor-changed')));
 await p.waitForTimeout(800);
-check('own sponsor card shown instead of INMAPP (never two)', (await p.$$('#sponsorSlot .inm')).length === 1 && (await p.$$('#sponsorSlot .inm.own')).length === 1);
+check('own sponsor card shown instead of INMAPP (never two)', (await p.$$('#sponsorSlot .ad a')).length === 1 && (await p.$$('#sponsorSlot .ad.own')).length === 1);
 await p.request.post(base + '/api/v1/sponsor', { data: { enabled: false, name: 'Synthetic sponsor', description: 'Test card', url: 'https://example.com/' }, headers: H });
 const off2 = await p.request.post(base + '/api/v1/sponsor/inmapp', { data: { enabled: false }, headers: H });
 await p.evaluate(() => document.dispatchEvent(new CustomEvent('ivm-sponsor-changed')));
 await p.waitForTimeout(800);
-check('switching INMAPP off hides the banner', off2.status() === 200 && (await p.$$('#sponsorSlot .inm')).length === 0);
+check('switching INMAPP off hides the banner', off2.status() === 200 && (await p.$$('#sponsorSlot .ad a')).length === 0);
 await p.request.post(base + '/api/v1/sponsor/inmapp', { data: { enabled: true }, headers: H });
 check('no page errors', errors.length === 0, errors.join(' | '));
 

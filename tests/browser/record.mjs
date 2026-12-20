@@ -45,11 +45,11 @@ await scene('01-login-intro', { login: false }, async (p) => {
   await p.waitForURL(base + '/'); await sleep(2500);
 });
 await scene('02-page-transitions', {}, async (p) => {
-  for (const k of ['server', 'network', 'panels', 'subs']) { await p.click(`#bar [data-act=more]`); await sleep(300); await p.click(`#drop [data-act=${k}]`); await sleep(1300); }
+  for (const k of ['server', 'network', 'panels', 'subs']) { await p.click(`#side [data-act=${k}]`); await sleep(1300); }
   await p.waitForSelector('.ccard2'); await sleep(800);
   await p.locator('.ccard2').first().click(); await sleep(2200);
   await p.goBack(); await sleep(1800);
-  await p.click('#bar [data-act=more]'); await sleep(300); await p.click('#drop [data-act=home]'); await sleep(1500);
+  await p.click('#side [data-act=home]'); await sleep(1500);
 });
 if (want('03-panel-connect')) {
   const fake = await startFakePanel();
