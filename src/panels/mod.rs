@@ -130,11 +130,31 @@ pub enum PanelKind {
     SUi,
     #[serde(rename = "h-ui")]
     HUi,
+    #[serde(rename = "vpn-ui")]
+    VpnUi,
 }
 
-/// Every kind, in the order offered to operators.
+/// Kinds offered for new connections, in display order. Legacy X-UI 0.3.x
+/// is not offered any more; panels already stored with it keep working.
 pub const KINDS: &[PanelKind] = &[
     PanelKind::ThreeXui,
+    PanelKind::VpnUi,
+    PanelKind::AlirezaXui,
+    PanelKind::Marzban,
+    PanelKind::Rebecca,
+    PanelKind::Pasarguard,
+    PanelKind::Marzneshin,
+    PanelKind::Remnawave,
+    PanelKind::Hiddify,
+    PanelKind::SUi,
+    PanelKind::HUi,
+    PanelKind::Generic,
+];
+
+/// Every kind a stored panel may carry.
+pub const ALL_KINDS: &[PanelKind] = &[
+    PanelKind::ThreeXui,
+    PanelKind::VpnUi,
     PanelKind::XuiLegacy,
     PanelKind::AlirezaXui,
     PanelKind::Marzban,
@@ -163,9 +183,14 @@ impl PanelKind {
             Self::Hiddify => "hiddify",
             Self::SUi => "s-ui",
             Self::HUi => "h-ui",
+            Self::VpnUi => "vpn-ui",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
+        ALL_KINDS.iter().copied().find(|k| k.as_str() == s)
+    }
+    /// Only kinds that may be chosen for a new connection.
+    pub fn parse_new(s: &str) -> Option<Self> {
         KINDS.iter().copied().find(|k| k.as_str() == s)
     }
     pub fn label(self) -> &'static str {
@@ -182,11 +207,12 @@ impl PanelKind {
             Self::Hiddify => "Hiddify Manager",
             Self::SUi => "S-UI (alireza0/s-ui)",
             Self::HUi => "H-UI (jonssonyan/h-ui)",
+            Self::VpnUi => "VPN-UI (Sir-MmD/vpn-ui, 3X-UI based)",
         }
     }
     pub fn allowed(self) -> &'static [http::Allowed] {
         match self {
-            Self::ThreeXui => xui::ALLOWED,
+            Self::ThreeXui | Self::VpnUi => xui::ALLOWED,
             Self::Marzban => marzban::ALLOWED,
             Self::Generic => &[],
             Self::AlirezaXui => xui::ALLOWED_ALIREZA,
@@ -205,7 +231,7 @@ impl PanelKind {
             Self::ThreeXui => &[AuthMode::Password, AuthMode::Token],
             Self::Marzban => &[AuthMode::Password, AuthMode::Token],
             Self::Generic => &[AuthMode::Token],
-            Self::AlirezaXui | Self::XuiLegacy => &[AuthMode::Password],
+            Self::AlirezaXui | Self::XuiLegacy | Self::VpnUi => &[AuthMode::Password],
             Self::Rebecca | Self::Pasarguard | Self::Marzneshin | Self::HUi => {
                 &[AuthMode::Password, AuthMode::Token]
             }
@@ -222,12 +248,12 @@ impl PanelKind {
     }
 }
 
-pub const CATALOG: [CatalogEntry; 13] = [
+pub const CATALOG: [CatalogEntry; 14] = [
     CatalogEntry {
         id: "T01",
         name: "X-UI",
         kind: Some(PanelKind::XuiLegacy),
-        evidence: "Adapter for vaxilu/x-ui 0.3.x from the tagged 0.3.2 source: form login, POST xui/inbound/list, POST server/status. 0.3.x has no client accounts, so user counts stay unavailable. The 1.x rewrite (tags 1.0.0/1.0.1, December 2026) uses a different /api contract and is NOT covered. Controlled tests only.",
+        evidence: "Kept for panels already connected; not offered for new connections. Adapter for vaxilu/x-ui 0.3.x from the tagged 0.3.2 source: form login, POST xui/inbound/list, POST server/status. 0.3.x has no client accounts, so user counts stay unavailable. The 1.x rewrite (tags 1.0.0/1.0.1, December 2026) uses a different /api contract and is NOT covered. Controlled tests only.",
         next_action: "Confirm the installed line; a 1.x adapter needs a stable upstream API first.",
     },
     CatalogEntry {
@@ -313,6 +339,13 @@ pub const CATALOG: [CatalogEntry; 13] = [
         kind: Some(PanelKind::Generic),
         evidence: "Implemented: reviewed declarative mapping (GET-only paths on the configured origin, JSON Pointer fields, type and size checks, token as bearer or named header). Controlled tests only.",
         next_action: "Write and review a mapping for the target panel, then run Test & Connect.",
+    },
+    CatalogEntry {
+        id: "T14",
+        name: "VPN-UI",
+        kind: Some(PanelKind::VpnUi),
+        evidence: "Upstream identified as Sir-MmD/vpn-ui (\"an enhanced version of 3X-UI 2.9.3\"), read from its source on 2026-12-20: form login (username, password, twoFactorCode), GET panel/api/inbounds/list, POST panel/api/inbounds/onlines, GET panel/api/server/status; the API answers 404 without a session. Session cookie only, so password sign-in only. Uses the 3X-UI adapter. Other projects named VPN UI (for example an OpenVPN panel) are not covered. Controlled tests only.",
+        next_action: "Authorized read-only account on an owner VPN-UI panel for a live read.",
     },
 ];
 
@@ -651,7 +684,7 @@ pub async fn read(
             client.api_header = client.bearer.take().map(|t| (name.to_string(), t));
         }
         result = match (kind, spec) {
-            (PanelKind::ThreeXui, _) => xui::collect(&mut client).await,
+            (PanelKind::ThreeXui | PanelKind::VpnUi, _) => xui::collect(&mut client).await,
             (PanelKind::Marzban, _) => marzban::collect(&mut client).await,
             (PanelKind::Generic, Some(s)) => generic::collect(&mut client, s).await,
             (PanelKind::AlirezaXui, _) => {
@@ -697,7 +730,7 @@ async fn login(
             Ok(())
         }
         (
-            PanelKind::ThreeXui | PanelKind::AlirezaXui | PanelKind::XuiLegacy,
+            PanelKind::ThreeXui | PanelKind::AlirezaXui | PanelKind::XuiLegacy | PanelKind::VpnUi,
             Credentials::Password { username, password },
         ) => {
             session.cookie = Some(xui::login(client, username, password).await?);
@@ -1163,7 +1196,7 @@ pub fn suggest_base(kind: PanelKind, url: &str) -> Option<(String, &'static str)
         PanelKind::Pasarguard | PanelKind::Marzban | PanelKind::Marzneshin | PanelKind::Rebecca => {
             &["/dashboard", "/dashboard/login"]
         }
-        PanelKind::ThreeXui | PanelKind::AlirezaXui => &[
+        PanelKind::ThreeXui | PanelKind::AlirezaXui | PanelKind::VpnUi => &[
             "/panel",
             "/panel/inbounds",
             "/panel/settings",

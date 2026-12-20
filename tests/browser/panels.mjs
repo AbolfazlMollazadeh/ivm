@@ -74,6 +74,8 @@ check('advanced settings start collapsed', !(await p.locator('#pform details').g
 await p.selectOption('#pform [name=kind]', 's-ui');
 check('token-only S-UI offers only an API token', await p.locator('#pform [data-auth=token]').isVisible() && !(await p.locator('#pform [data-auth=password]').isVisible()));
 await p.fill('#pform [name=token]', 'synthetic-sui-token');
+const kindOpts = await p.locator('#pform [name=kind] option').evaluateAll((os) => os.map((o) => o.value));
+check('legacy X-UI is not offered; VPN-UI is', !kindOpts.includes('x-ui') && kindOpts.includes('vpn-ui'), kindOpts.join(','));
 await p.selectOption('#pform [name=kind]', 'alireza-x-ui');
 const az = await p.$eval('#pform', (f) => ({ tok: f.token.value, auth: f.auth.value, tokDisabled: f.querySelector('input[name=auth][value=token]').disabled, setHidden: f.querySelector('[data-authset]').hidden, pwVisible: !f.querySelector('[data-auth=password]').hidden }));
 check('switching S-UI -> Alireza: password only, token cleared and not selectable', az.tok === '' && az.auth === 'password' && az.tokDisabled && az.setHidden && az.pwVisible, JSON.stringify(az));
@@ -160,7 +162,7 @@ check('no horizontal overflow on iPhone', overflow <= 0, String(overflow));
 await p.screenshot({ path: path.join(outDir, 'panels-list-iphone.png'), fullPage: true });
 await p.locator('#panelsView [data-v=compat]').click();
 await p.waitForSelector('.ivm-cat');
-check('supported panels have their own view', (await p.locator('.ivm-cat details').count()) === 13);
+check('supported panels have their own view', (await p.locator('.ivm-cat details').count()) === 14);
 for (const mode of ['light']) {
   await p.goto(base + '/#panels');
   await p.evaluate(() => { localStorage.setItem('ivm-visual-v1', JSON.stringify({ mode: 'light', motion: true })); });

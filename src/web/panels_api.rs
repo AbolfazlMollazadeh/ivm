@@ -39,7 +39,7 @@ pub struct Proposal {
 
 impl Proposal {
     fn into_new(self) -> Result<(NewPanel, bool), PanelError> {
-        let kind = PanelKind::parse(&self.kind)
+        let kind = PanelKind::parse_new(&self.kind)
             .ok_or_else(|| PanelError::InvalidUrl("choose a supported panel type".into()))?;
         let (url, _) = panels::normalize_url(kind, &self.url);
         let creds = match self.auth.as_str() {

@@ -979,14 +979,14 @@ fn backoff_grows_and_caps() {
 }
 
 #[test]
-fn catalog_has_thirteen_rows_with_status() {
-    assert_eq!(CATALOG.len(), 13);
+fn catalog_has_fourteen_rows_with_status() {
+    assert_eq!(CATALOG.len(), 14);
     let ids: Vec<_> = CATALOG.iter().map(|c| c.id).collect();
     assert_eq!(
         ids,
         [
             "T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10", "T11", "T12",
-            "T13"
+            "T13", "T14"
         ]
     );
     assert!(
@@ -1457,7 +1457,7 @@ async fn hui_envelope_codes_and_json_sign_in() {
 
 #[test]
 fn every_kind_round_trips_and_declares_operations() {
-    for k in KINDS {
+    for k in ALL_KINDS {
         assert_eq!(PanelKind::parse(k.as_str()), Some(*k));
         assert!(!k.auth_modes().is_empty());
         assert!(*k == PanelKind::Generic || !k.allowed().is_empty());
@@ -1471,7 +1471,33 @@ fn every_kind_round_trips_and_declares_operations() {
         .filter(|c| c.kind.is_some())
         .map(|c| c.id)
         .collect();
-    assert_eq!(covered.len(), 13, "{covered:?}");
+    assert_eq!(covered.len(), 14, "{covered:?}");
+    // Legacy X-UI still parses for stored panels but is not offered.
+    assert_eq!(PanelKind::parse("x-ui"), Some(PanelKind::XuiLegacy));
+    assert_eq!(PanelKind::parse_new("x-ui"), None);
+    assert!(!KINDS.contains(&PanelKind::XuiLegacy));
+    assert_eq!(PanelKind::parse_new("vpn-ui"), Some(PanelKind::VpnUi));
+    assert_eq!(PanelKind::VpnUi.auth_modes(), &[super::AuthMode::Password]);
+}
+
+#[tokio::test]
+async fn vpn_ui_reads_through_the_3x_ui_session_contract() {
+    let p = start(Flavor::Xui2, "/vpn/").await;
+    let origin = Origin::parse(&p.url).unwrap();
+    let mut s = Session::default();
+    let o = read(
+        PanelKind::VpnUi,
+        &origin,
+        Some(&p.ca_pem),
+        &pw(),
+        &mut s,
+        None,
+        &lo(),
+    )
+    .await;
+    let snap = o.result.expect("vpn-ui read");
+    assert_eq!(snap.users.total, Some(5));
+    assert!(s.cookie.is_some());
 }
 
 #[test]

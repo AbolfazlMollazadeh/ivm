@@ -447,7 +447,7 @@ const KINDS=[
   ['rebecca','Rebecca',0,'Marzban-compatible API.'],
   ['3x-ui','3X-UI / MHSanaei',0,'Include the web base path if you set one.'],
   ['alireza-x-ui','Alireza X-UI',0,'Include the web base path if you set one.'],
-  ['x-ui','X-UI 0.3.x (vaxilu)',0,'User counts are not available on 0.3.x.'],
+  ['vpn-ui','VPN-UI (3X-UI based)',0,'Include the web base path if you set one. Password sign-in only.'],
   ['remnawave','Remnawave',1,'Create a read-only API token in Remnawave.'],
   ['hiddify','Hiddify Manager',1,'Include the admin proxy path; the key is the admin UUID.'],
   ['s-ui','S-UI',1,'Create an API token in S-UI settings.'],

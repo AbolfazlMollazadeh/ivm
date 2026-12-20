@@ -14,7 +14,7 @@ live-verified yet.
 
 | ID | Panel | Adapter | Sign-in | Metrics read | Online definition | Status |
 |----|-------|---------|---------|--------------|-------------------|--------|
-| T01 | X-UI (vaxilu) 0.3.x | `x-ui` | form session | inbound traffic, host CPU/memory, Xray state/version | not exposed | Controlled (tag 0.3.2 source). 1.x rewrite not covered |
+| T01 | X-UI (vaxilu) 0.3.x | `x-ui` | form session | inbound traffic, host CPU/memory, Xray state/version | not exposed | Controlled (tag 0.3.2 source). Existing connections only: no longer offered for new panels. 1.x rewrite not covered |
 | T02 | 3X-UI | `3x-ui` | form session (2.x) or scoped API token (v3) | users by status, online, inbound traffic, host, Xray | connected now (online list) | Controlled |
 | T03 | MHSanaei / Sanaei | `3x-ui` | as T02 | as T02 | as T02 | Alias of T02 |
 | T04 | Rebecca | `rebecca` (Marzban path) | OAuth2 form or token | users by status, online, bandwidth, host, core, nodes | Rebecca online window | Controlled (Go source) |
@@ -26,7 +26,12 @@ live-verified yet.
 | T10 | Alireza X-UI | `alireza-x-ui` | form session | as T02 under `/xui/API/` | connected now | Controlled |
 | T11 | S-UI | `s-ui` | API token (`Token` header, apiv2) | online count, CPU, memory, sing-box state | last 10-second stats cycle | Controlled |
 | T12 | H-UI | `h-ui` | JSON sign-in or token | online now, Hysteria2 state/version, host CPU/memory | users online now | Controlled |
+| T14 | VPN-UI (Sir-MmD/vpn-ui) | `vpn-ui` (3X-UI dialect) | form session only (API answers 404 without a session) | as T02 | connected now | Controlled (source read 2026-12-20; upstream identity inferred, see note) |
 | T13 | Generic REST | `generic` | token (Bearer or named header) | reviewed JSON Pointer mapping over ≤4 GET paths | as declared | Controlled |
+
+VPN-UI note: several projects use the name. IVM's adapter targets Sir-MmD/vpn-ui,
+which describes itself as an enhanced 3X-UI 2.9.3 and keeps its `panel/api`
+routes. An unrelated OpenVPN panel also named VPN UI is not supported.
 
 Upstream revisions read: PasarGuard 2b75db1 (2026-11-03), Marzneshin d3b25e2
 (2025-10-03), Rebecca adbb0f9 (2026-12-17), Remnawave 6853666 (2026-11-14),
