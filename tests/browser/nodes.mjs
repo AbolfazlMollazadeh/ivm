@@ -59,7 +59,9 @@ check('second copy is identical', (await p.evaluate(() => navigator.clipboard.re
 const w = fs.mkdtempSync(path.join(os.tmpdir(), 'ivm-node-'));
 execFileSync(bin, ['--config', `${w}/c.toml`, 'init', '--state-dir', `${w}/s`]);
 const server = join.match(/--server '([^']+)'/)[1], pin = join.match(/--ca-sha256 (\S+)/)[1];
-const out = execFileSync(bin, ['--config', `${w}/c.toml`, 'node', 'join', '--server', server, '--ca-sha256', pin, '--code-stdin'], { input: code + '\n', encoding: 'utf8' });
+// Map only the test process to root inside a temporary user namespace.
+const joinExec = process.getuid() === 0 ? [bin] : ['unshare', '-Ur', '--', bin];
+const out = execFileSync(joinExec[0], [...joinExec.slice(1), '--config', `${w}/c.toml`, 'node', 'join', '--server', server, '--ca-sha256', pin, '--code-stdin'], { input: code + '\n', encoding: 'utf8' });
 check('the node joins with the shown command and code', /Paired as "Edge 01"/.test(out), out.trim());
 const node = spawn(bin, ['--config', `${w}/c.toml`, 'run'], { stdio: 'ignore' });
 try {
