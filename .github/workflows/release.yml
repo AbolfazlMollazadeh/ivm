@@ -34,6 +34,18 @@ jobs:
           case "$RELEASE_TAG" in v[0-9]*) ;; *) echo "Invalid release tag" >&2; exit 1;; esac
           test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
           test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" = "$RELEASE_TAG"
+      - name: Check release signing key
+        env:
+          IVM_RELEASE_KEY: ${{ secrets.IVM_RELEASE_KEY }}
+        run: |
+          set -eu
+          test -n "$IVM_RELEASE_KEY" || { echo "IVM_RELEASE_KEY secret is missing" >&2; exit 1; }
+          umask 077; printf '%s\n' "$IVM_RELEASE_KEY" > "$RUNNER_TEMP/k.pem"
+          trap 'rm -f "$RUNNER_TEMP/k.pem" "$RUNNER_TEMP/release-key.pub"' EXIT
+          openssl pkey -in "$RUNNER_TEMP/k.pem" -passin pass: -pubout -out "$RUNNER_TEMP/release-key.pub" 2>/dev/null || { echo "Release signing key cannot be read" >&2; exit 1; }
+          PINNED=$(sed -n 's/^PINNED_KEY_SHA256="\([0-9a-f]*\)"/\1/p' install.sh)
+          ACTUAL=$(openssl pkey -pubin -in "$RUNNER_TEMP/release-key.pub" -outform DER | sha256sum | cut -d' ' -f1)
+          test -n "$PINNED" && test "$ACTUAL" = "$PINNED" || { echo "Release signing key does not match the pinned key" >&2; exit 1; }
       # The pinned external shoes engine needs Rust >= 1.91. This version was
       # used by the passing stable CI tests; IVM's 1.89 MSRV is tested separately.
       - run: rustup toolchain install 1.100.1 --profile minimal --target aarch64-unknown-linux-gnu && rustup default 1.100.1
@@ -52,11 +64,7 @@ jobs:
           set -eu
           test -n "$IVM_RELEASE_KEY" || { echo "IVM_RELEASE_KEY secret is missing"; exit 1; }
           umask 077; printf '%s\n' "$IVM_RELEASE_KEY" > "$RUNNER_TEMP/k.pem"
-          trap 'rm -f "$RUNNER_TEMP/k.pem" "$RUNNER_TEMP/release-key.pub"' EXIT
-          openssl pkey -in "$RUNNER_TEMP/k.pem" -passin pass: -pubout -out "$RUNNER_TEMP/release-key.pub" 2>/dev/null || { echo "Release signing key cannot be read" >&2; exit 1; }
-          PINNED=$(sed -n 's/^PINNED_KEY_SHA256="\([0-9a-f]*\)"/\1/p' install.sh)
-          ACTUAL=$(openssl pkey -pubin -in "$RUNNER_TEMP/release-key.pub" -outform DER | sha256sum | cut -d' ' -f1)
-          test -n "$PINNED" && test "$ACTUAL" = "$PINNED" || { echo "Release signing key does not match the pinned key" >&2; exit 1; }
+          trap 'rm -f "$RUNNER_TEMP/k.pem"' EXIT
           packaging/build-release.sh --target amd64 --target arm64 --sign-key "$RUNNER_TEMP/k.pem"
       - name: Verify artifacts and pinned key
         run: |
