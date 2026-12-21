@@ -264,3 +264,22 @@ select:focus,textarea:focus,
 .ivm-form select:focus,.ivm-form textarea:focus{border-color:var(--dim)}
 /* Selected choices already have a border; underline keyboard focus instead. */
 #sheet button[aria-pressed=true]:focus-visible{outline:none;text-decoration:underline;text-underline-offset:3px}
+
+/* ---- 1.0.4 shared form parts ---- */
+.tabs.full{width:100%;display:flex}.tabs.full button{flex:1;text-align:center;min-height:36px}
+.seglabel{color:var(--dim);font-size:13px;margin:14px 0 7px}
+.reveal{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .26s var(--ease),opacity .2s}
+.reveal>div{overflow:hidden;min-height:0;margin:0 -4px;padding:0 4px}.reveal.open{grid-template-rows:1fr;opacity:1}
+.steps{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:10px}
+.steps li{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:550;animation:appear .22s}
+.steps li small{margin-left:auto;font-variant-numeric:tabular-nums}
+.steps i{width:16px;height:16px;border-radius:50%;flex:none;display:grid;place-items:center;border:2px solid var(--line)}
+.steps .run i{border-top-color:var(--ink);animation:spin .8s linear infinite}
+.steps .ok i,.steps .fail i{border:0;color:var(--card);background:var(--green)}.steps .fail i{background:var(--red)}
+.steps .ok i:after{content:"";width:4px;height:8px;border:solid;border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
+.steps .fail i:after{content:"";width:8px;height:2px;background:currentColor;border-radius:2px}
+.steps .fail{color:var(--red)}@keyframes spin{to{transform:rotate(1turn)}}
+input[aria-invalid=true],input[aria-invalid=true]:focus{border-color:var(--red)!important}
+.pxgrid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:0 12px;margin-top:10px}.pxgrid label:nth-child(n+3){grid-column:span 1}
+.pxbtns{margin-top:16px}.pxbtns .danger{margin-left:auto}
+@media(max-width:480px){.pxgrid{grid-template-columns:minmax(0,1fr) 110px}.pxgrid label:nth-child(n+3){grid-column:1/-1}.pxbtns .btn{flex:1 1 40%;margin:0}}

@@ -550,6 +550,13 @@ fn telegram_menu(config_path: &Path, lang: Lang) -> Option<u8> {
             "حذف توکن",
         ));
     }
+    items.push(item(
+        "3",
+        "Connection",
+        "Direct or through a proxy",
+        "اتصال",
+        "مستقیم یا از راه پروکسی",
+    ));
     items.push(item("0", "Back", "", "بازگشت", ""));
     Some(
         match screen(lang, "Telegram Bot", "ربات تلگرام", Some(status), &items).as_str() {
@@ -570,6 +577,7 @@ fn telegram_menu(config_path: &Path, lang: Lang) -> Option<u8> {
                     exit::INTERNAL
                 }
             },
+            "3" => return telegram_proxy_menu(&cfg, lang),
             "2" if current.is_some() => {
                 if !confirm(
                     lang,
@@ -611,6 +619,270 @@ fn telegram_menu(config_path: &Path, lang: Lang) -> Option<u8> {
             _ => return None,
         },
     )
+}
+
+/// Telegram Bot > Connection: the optional proxy. Shows where Telegram goes,
+/// never a password.
+fn telegram_proxy_menu(cfg: &crate::config::Config, lang: Lang) -> Option<u8> {
+    use crate::telegram::{Route, proxy};
+    let open =
+        |mode| crate::storage::Db::open(&cfg.database_path(), mode).map_err(|e| e.to_string());
+    let stored = match open(crate::storage::OpenMode::ReadOnly).and_then(|db| proxy::stored(&db)) {
+        Ok(s) => s,
+        Err(e) => {
+            err(&crate::redact::redact(&e));
+            return Some(exit::INTERNAL);
+        }
+    };
+    let on = stored.as_ref().is_some_and(|s| s.enabled);
+    let mut rows = vec![(
+        "Connection",
+        "اتصال",
+        if on {
+            tui::tone(l(lang, "Proxy", "پروکسی"), tui::Tone::Good)
+        } else {
+            l(lang, "Direct", "مستقیم").to_string()
+        },
+    )];
+    if let Some(s) = &stored {
+        let login = match (s.username.is_empty(), s.has_password) {
+            (true, _) => l(lang, "None", "ندارد"),
+            (_, true) => l(lang, "User name and password", "نام کاربری و رمز"),
+            (_, false) => l(lang, "User name only", "فقط نام کاربری"),
+        };
+        rows.push(("Type", "نوع", tui::ltr(s.kind.label())));
+        rows.push(("Proxy", "پروکسی", tui::ltr(&s.endpoint())));
+        rows.push(("Login", "ورود", login.to_string()));
+    }
+    let mut items = vec![if stored.is_some() {
+        item(
+            "1",
+            "Change",
+            "Enter another proxy",
+            "تغییر",
+            "وارد کردن پروکسی دیگر",
+        )
+    } else {
+        item(
+            "1",
+            "Set Up",
+            "HTTP, HTTPS or SOCKS5",
+            "راه‌اندازی",
+            "HTTP، HTTPS یا SOCKS5",
+        )
+    }];
+    if stored.is_some() {
+        items.push(item(
+            "2",
+            "Test",
+            "Connect to Telegram now",
+            "آزمایش",
+            "اتصال به تلگرام",
+        ));
+        items.push(if on {
+            item(
+                "3",
+                "Turn Off",
+                "Connect directly, keep the proxy",
+                "خاموش کردن",
+                "اتصال مستقیم، پروکسی می‌ماند",
+            )
+        } else {
+            item(
+                "3",
+                "Turn On",
+                "Use this proxy",
+                "روشن کردن",
+                "استفاده از این پروکسی",
+            )
+        });
+        items.push(item(
+            "4",
+            "Remove",
+            "Delete the proxy and its password",
+            "حذف",
+            "حذف پروکسی و رمز آن",
+        ));
+    }
+    items.push(item("0", "Back", "", "بازگشت", ""));
+    let choice = screen(
+        lang,
+        "Telegram Connection",
+        "اتصال تلگرام",
+        Some(tui::rows(lang, tui::width(), &rows)),
+        &items,
+    );
+    let result = (|| -> Result<Option<String>, String> {
+        let key = crate::secrets::MasterKey::load(&cfg.key_path()).map_err(|e| e.to_string())?;
+        let check = |p: &proxy::Proxy| -> Result<String, String> {
+            out(l(
+                lang,
+                "Testing the proxy ...\n",
+                "در حال آزمایش پروکسی ...\n",
+            ));
+            let db = open(crate::storage::OpenMode::ReadOnly)?;
+            let token = crate::telegram::token(&db, &key);
+            drop(db);
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())?;
+            match rt.block_on(proxy::test(&Route::Proxy(Box::new(p.clone())), token)) {
+                Ok(r) => Ok(format!(
+                    "{} ({:.0} ms)",
+                    l(
+                        lang,
+                        "Connected to Telegram through the proxy",
+                        "اتصال به تلگرام از راه پروکسی برقرار شد"
+                    ),
+                    r.telegram_ms
+                )),
+                Err(crate::telegram::TgError::Unauthorized) => Ok(l(
+                    lang,
+                    "The proxy works, but Telegram rejected the stored bot token",
+                    "پروکسی کار می‌کند، اما تلگرام توکن ذخیره‌شده را نپذیرفت",
+                )
+                .to_string()),
+                Err(e) => Err(e.to_string()),
+            }
+        };
+        let current = || -> Result<proxy::Proxy, String> {
+            let settings = stored.clone().ok_or("no proxy is stored")?;
+            let db = open(crate::storage::OpenMode::ReadOnly)?;
+            let password =
+                proxy::stored_password(&db, &key, &settings).map_err(|e| e.to_string())?;
+            Ok(proxy::Proxy { settings, password })
+        };
+        match (choice.as_str(), stored.is_some()) {
+            ("1", _) => {
+                let p = ask_proxy(lang)?;
+                let msg = check(&p)?;
+                let mut db = open(crate::storage::OpenMode::ReadWriteMigrate)?;
+                proxy::save(&mut db, &key, &p)?;
+                Ok(Some(format!(
+                    "{msg}. {}",
+                    l(lang, "Saved and turned on.", "ذخیره و روشن شد.")
+                )))
+            }
+            ("2", true) => check(&current()?).map(Some),
+            ("3", true) => {
+                if !on {
+                    out(&format!("{}\n", check(&current()?)?));
+                }
+                let db = open(crate::storage::OpenMode::ReadWriteMigrate)?;
+                proxy::set_enabled(&db, !on)?;
+                Ok(Some(
+                    if on {
+                        l(
+                            lang,
+                            "The proxy is off. Telegram is reached directly.",
+                            "پروکسی خاموش است. اتصال به تلگرام مستقیم است.",
+                        )
+                    } else {
+                        l(lang, "The proxy is on.", "پروکسی روشن است.")
+                    }
+                    .into(),
+                ))
+            }
+            ("4", true) => {
+                if !confirm(
+                    lang,
+                    l(
+                        lang,
+                        "Remove the proxy and its password? Telegram will be reached directly.",
+                        "پروکسی و رمز آن حذف شود؟ اتصال به تلگرام مستقیم می‌شود.",
+                    ),
+                ) {
+                    return Ok(Some(String::new()));
+                }
+                let db = open(crate::storage::OpenMode::ReadWriteMigrate)?;
+                proxy::remove(&db)?;
+                Ok(Some(l(lang, "Proxy removed.", "پروکسی حذف شد.").into()))
+            }
+            _ => Ok(None),
+        }
+    })();
+    crate::ops::restore_ownership(cfg);
+    match result {
+        Ok(None) => None,
+        Ok(Some(m)) => {
+            if !m.is_empty() {
+                out(&format!("{m}\n"));
+            }
+            Some(exit::OK)
+        }
+        Err(e) => {
+            err(&format!(
+                "{} {}",
+                crate::redact::redact(&e),
+                l(lang, "(nothing was changed)", "(چیزی تغییر نکرد)")
+            ));
+            Some(exit::DEGRADED)
+        }
+    }
+}
+
+fn ask_proxy(lang: Lang) -> Result<crate::telegram::proxy::Proxy, String> {
+    use crate::telegram::proxy::{Proxy, ProxyKind, ProxySettings, password_ok};
+    let need = || l(lang, "cancelled", "لغو شد").to_string();
+    out(&format!(
+        "{}\n",
+        l(
+            lang,
+            "1 SOCKS5h (the proxy looks up Telegram)  2 SOCKS5  3 HTTP CONNECT  4 HTTPS",
+            "1 SOCKS5h (نام تلگرام را پروکسی پیدا می‌کند)  2 SOCKS5  3 HTTP CONNECT  4 HTTPS"
+        )
+    ));
+    let kind = match ask(l(lang, "Proxy type", "نوع پروکسی"), Some("1"))
+        .ok_or_else(need)?
+        .trim()
+    {
+        "1" => ProxyKind::Socks5h,
+        "2" => ProxyKind::Socks5,
+        "3" => ProxyKind::Http,
+        "4" => ProxyKind::Https,
+        _ => return Err(l(lang, "unknown proxy type", "نوع پروکسی نامعتبر است").into()),
+    };
+    let host = ask(l(lang, "Proxy host", "نشانی پروکسی"), None).ok_or_else(need)?;
+    let port = ask(l(lang, "Proxy port", "پورت پروکسی"), None)
+        .ok_or_else(need)?
+        .trim()
+        .parse()
+        .map_err(|_| "the port must be between 1 and 65535")?;
+    let username = ask(
+        l(
+            lang,
+            "User name (empty for none)",
+            "نام کاربری (خالی یعنی ندارد)",
+        ),
+        Some(""),
+    )
+    .unwrap_or_default();
+    let mut settings = ProxySettings {
+        enabled: true,
+        kind,
+        host,
+        port,
+        username,
+        has_password: false,
+    };
+    settings.validate()?;
+    let password = if settings.username.is_empty() {
+        None
+    } else {
+        let p = rpassword::prompt_password(l(
+            lang,
+            "Password (hidden, empty for none): ",
+            "رمز (نمایش داده نمی‌شود، خالی یعنی ندارد): ",
+        ))
+        .map_err(|e| e.to_string())?;
+        if !password_ok(&p) {
+            return Err("the password is not valid".into());
+        }
+        (!p.is_empty()).then(|| crate::redact::SecretString::new(p))
+    };
+    settings.has_password = password.is_some();
+    Ok(Proxy { settings, password })
 }
 
 fn update_menu(lang: Lang) -> Option<u8> {

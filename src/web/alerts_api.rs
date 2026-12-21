@@ -117,14 +117,17 @@ pub async fn telegram_get(State(st): State<AppState>, headers: HeaderMap) -> Res
             let status: Option<telegram::Status> =
                 crate::settings::get(c, telegram::SETTING_STATUS)?;
             let has_token = db.get_secret(telegram::TOKEN_ID).ok().flatten().is_some();
-            Ok::<_, rusqlite::Error>((s, status, has_token))
+            let proxy: Option<telegram::proxy::ProxySettings> =
+                crate::settings::get(c, telegram::proxy::SETTING_PROXY)?;
+            Ok::<_, rusqlite::Error>((s, status, has_token, proxy))
         })
         .await;
     match r {
-        Some(Ok((s, status, has_token))) => {
-            Json(json!({ "settings": s, "status": status, "token_stored": has_token }))
-                .into_response()
-        }
+        // The proxy without its password: only whether one is stored.
+        Some(Ok((s, status, has_token, proxy))) => Json(
+            json!({ "settings": s, "status": status, "token_stored": has_token, "proxy": proxy }),
+        )
+        .into_response(),
         _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
 }
@@ -221,6 +224,27 @@ pub async fn telegram_set(
     finish(st, key, token, t, lang).await
 }
 
+/// The token over the configured route (direct, or the Telegram proxy).
+async fn link(
+    st: &AppState,
+    key: &std::sync::Arc<crate::secrets::MasterKey>,
+    token: SecretString,
+) -> Option<telegram::Link> {
+    let key = key.clone();
+    let route = st
+        .with_db(move |db| telegram::proxy::route(db, &key))
+        .await?;
+    Some(telegram::Link { token, route })
+}
+
+fn tg_failed(e: &telegram::TgError) -> Response {
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(json!({ "error": "telegram_failed", "code": e.code(), "message": e.to_string() })),
+    )
+        .into_response()
+}
+
 /// Verify, send the test message, then store token and settings.
 async fn finish(
     st: AppState,
@@ -230,15 +254,12 @@ async fn finish(
     lang: crate::incidents::messages::Lang,
 ) -> Response {
     let observer = st.cfg().observer.label.clone();
-    let res = match telegram::setup(&token, t.chat_id, &observer, lang).await {
+    let Some(link) = link(&st, &key, token.clone()).await else {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+    };
+    let res = match telegram::setup(&link, t.chat_id, &observer, lang).await {
         Ok(r) => r,
-        Err(e) => {
-            return bad(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "telegram_failed",
-                e.to_string(),
-            );
-        }
+        Err(e) => return tg_failed(&e),
     };
     let s = telegram::Settings {
         enabled: true,
@@ -484,6 +505,7 @@ pub async fn telegram_pair_start(
     let Some(key) = st.secret_key() else {
         return err(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
     };
+    let key2 = key.clone();
     let p: PairIn = match serde_json::from_slice(&body) {
         Ok(p) => p,
         Err(e) => return bad(StatusCode::BAD_REQUEST, "invalid", e.to_string()),
@@ -526,7 +548,10 @@ pub async fn telegram_pair_start(
         },
     };
     let t = std::time::Duration::from_secs(15);
-    let me = match telegram::call(&token, "getMe", &json!({}), t).await {
+    let Some(link) = link(&st, &key2, token.clone()).await else {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+    };
+    let me = match telegram::call(&link, "getMe", &json!({}), t).await {
         Ok(m) if m["is_bot"] == true => m,
         Ok(_) => {
             return bad(
@@ -535,15 +560,9 @@ pub async fn telegram_pair_start(
                 "the token does not belong to a bot",
             );
         }
-        Err(e) => {
-            return bad(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "telegram_failed",
-                e.to_string(),
-            );
-        }
+        Err(e) => return tg_failed(&e),
     };
-    match telegram::call(&token, "getWebhookInfo", &json!({}), t).await {
+    match telegram::call(&link, "getWebhookInfo", &json!({}), t).await {
         Ok(h) if h["url"].as_str().is_some_and(|u| !u.is_empty()) => {
             return bad(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -552,13 +571,7 @@ pub async fn telegram_pair_start(
             );
         }
         Ok(_) => {}
-        Err(e) => {
-            return bad(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "telegram_failed",
-                e.to_string(),
-            );
-        }
+        Err(e) => return tg_failed(&e),
     }
     let bot = me["username"].as_str().unwrap_or("").to_string();
     if bot.is_empty() || !bot.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
@@ -598,10 +611,16 @@ pub async fn telegram_pair_get(State(st): State<AppState>, headers: HeaderMap) -
             .filter(|p| p.found.is_none() && now < p.expires_ms)
             .map(|p| (p.token.clone(), p.code.clone(), p.offset))
     };
-    if let Some((token, code, offset)) = poll {
+    let poll = match (poll, st.secret_key()) {
+        (Some((token, code, offset)), Some(key)) => {
+            link(&st, &key, token).await.map(|l| (l, code, offset))
+        }
+        _ => None,
+    };
+    if let Some((link, code, offset)) = poll {
         let body = json!({ "offset": offset, "timeout": 0, "allowed_updates": ["message"] });
         if let Ok(v) = telegram::call(
-            &token,
+            &link,
             "getUpdates",
             &body,
             std::time::Duration::from_secs(10),
@@ -691,6 +710,228 @@ pub async fn telegram_pair_cancel(State(st): State<AppState>, headers: HeaderMap
     }
     *pairing() = None;
     Json(json!({ "ok": true })).into_response()
+}
+
+// --------------------------------------------------------------- proxy
+// Only Telegram traffic uses it. The destination is always the Bot API host:
+// a request chooses the proxy, never where it connects to through it.
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProxyIn {
+    kind: telegram::proxy::ProxyKind,
+    host: String,
+    port: u16,
+    #[serde(default)]
+    username: String,
+    /// Omitted: reuse the stored password of the same proxy and account.
+    #[serde(default)]
+    password: Option<String>,
+    /// The operator cleared the password.
+    #[serde(default)]
+    no_password: bool,
+    /// Test only: "tunnel" stops after the proxy step.
+    #[serde(default)]
+    step: Option<String>,
+}
+
+/// One proxy test at a time.
+static PROXY_TEST: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+async fn proxy_from(
+    st: &AppState,
+    b: ProxyIn,
+) -> Result<
+    (
+        telegram::proxy::Proxy,
+        std::sync::Arc<crate::secrets::MasterKey>,
+    ),
+    Response,
+> {
+    let Some(key) = st.secret_key() else {
+        return Err(err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"));
+    };
+    let mut s = telegram::proxy::ProxySettings {
+        enabled: true,
+        kind: b.kind,
+        host: b.host,
+        port: b.port,
+        username: b.username,
+        has_password: false,
+    };
+    let invalid = |m: &str| bad(StatusCode::BAD_REQUEST, "invalid_proxy", m);
+    s.validate().map_err(invalid)?;
+    let entered = b.password.filter(|p| !p.is_empty());
+    if entered
+        .as_deref()
+        .is_some_and(|p| !telegram::proxy::password_ok(p))
+    {
+        return Err(invalid("the password is not valid"));
+    }
+    if entered.is_some() && s.username.is_empty() {
+        return Err(invalid("enter the user name for this password"));
+    }
+    if b.no_password || s.username.is_empty() {
+        return Ok((
+            telegram::proxy::Proxy {
+                settings: s,
+                password: None,
+            },
+            key,
+        ));
+    }
+    let entered = entered.map(SecretString::new);
+    let k = key.clone();
+    match st
+        .with_db(move |db| telegram::proxy::with_stored_password(db, &k, s, entered))
+        .await
+    {
+        Some(Ok(p)) => Ok((p, key)),
+        Some(Err(e)) => Err(tg_failed(&e.into())),
+        None => Err(err(StatusCode::SERVICE_UNAVAILABLE, "unavailable")),
+    }
+}
+
+async fn proxy_check(
+    st: &AppState,
+    p: &telegram::proxy::Proxy,
+    key: &std::sync::Arc<crate::secrets::MasterKey>,
+) -> Result<telegram::proxy::TestReport, telegram::TgError> {
+    let k = key.clone();
+    let token = st
+        .with_db(move |db| telegram::token(db, &k))
+        .await
+        .flatten();
+    telegram::proxy::test(&telegram::Route::Proxy(Box::new(p.clone())), token).await
+}
+
+/// Test the entered proxy without saving anything.
+pub async fn telegram_proxy_test(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(b): Json<ProxyIn>,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    let Ok(_one) = PROXY_TEST.try_acquire() else {
+        return err(StatusCode::TOO_MANY_REQUESTS, "test_running");
+    };
+    let tunnel_only = b.step.as_deref() == Some("tunnel");
+    let (p, key) = match proxy_from(&st, b).await {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    if tunnel_only {
+        let route = telegram::Route::Proxy(Box::new(p));
+        return match telegram::proxy::test_tunnel(&route).await {
+            Ok(ms) => Json(json!({ "ok": true, "tunnel_ms": ms })).into_response(),
+            Err(e) => tg_failed(&e),
+        };
+    }
+    match proxy_check(&st, &p, &key).await {
+        Ok(r) => Json(json!({ "ok": true, "report": r })).into_response(),
+        Err(e) => tg_failed(&e),
+    }
+}
+
+/// Save and use a proxy, but only one that reaches Telegram now.
+pub async fn telegram_proxy_set(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(b): Json<ProxyIn>,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    let Ok(_one) = PROXY_TEST.try_acquire() else {
+        return err(StatusCode::TOO_MANY_REQUESTS, "test_running");
+    };
+    let (p, key) = match proxy_from(&st, b).await {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    let report = match proxy_check(&st, &p, &key).await {
+        Ok(r) => Some(r),
+        // The proxy works; a rejected bot token is a separate problem.
+        Err(telegram::TgError::Unauthorized) => None,
+        Err(e) => return tg_failed(&e),
+    };
+    let settings = p.settings.clone();
+    match st
+        .with_db(move |db| telegram::proxy::save(db, &key, &p))
+        .await
+    {
+        Some(Ok(())) => {
+            Json(json!({ "ok": true, "proxy": settings, "report": report })).into_response()
+        }
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProxySwitch {
+    enabled: bool,
+}
+
+/// Turn the stored proxy on (after a check) or off, keeping its settings.
+pub async fn telegram_proxy_switch(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(b): Json<ProxySwitch>,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    let Some(key) = st.secret_key() else {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+    };
+    if b.enabled {
+        let k = key.clone();
+        let p = st
+            .with_db(move |db| {
+                let s = telegram::proxy::stored(db).ok().flatten()?;
+                Some(
+                    telegram::proxy::stored_password(db, &k, &s).map(|password| {
+                        telegram::proxy::Proxy {
+                            settings: s,
+                            password,
+                        }
+                    }),
+                )
+            })
+            .await
+            .flatten();
+        let p = match p {
+            Some(Ok(p)) => p,
+            Some(Err(e)) => return tg_failed(&e.into()),
+            None => return err(StatusCode::NOT_FOUND, "not_found"),
+        };
+        match proxy_check(&st, &p, &key).await {
+            Ok(_) | Err(telegram::TgError::Unauthorized) => {}
+            Err(e) => return tg_failed(&e),
+        }
+    }
+    match st
+        .with_db(move |db| telegram::proxy::set_enabled(db, b.enabled))
+        .await
+    {
+        Some(Ok(true)) => Json(json!({ "ok": true })).into_response(),
+        Some(Ok(false)) => err(StatusCode::NOT_FOUND, "not_found"),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+/// Forget the proxy and its password; Telegram is reached directly.
+pub async fn telegram_proxy_delete(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    match st.with_db(|db| telegram::proxy::remove(db)).await {
+        Some(Ok(())) => Json(json!({ "ok": true })).into_response(),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
 }
 
 #[derive(Deserialize)]

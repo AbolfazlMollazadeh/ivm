@@ -206,6 +206,7 @@ pub fn router(state: AppState) -> Router {
         .route("/subs.js", get(super::panel::subs_js))
         .route("/network.js", get(super::panel::network_js))
         .route("/nodes.js", get(super::panel::nodes_js))
+        .route("/tgproxy.js", get(super::panel::tgproxy_js))
         .route("/alerts.js", get(super::panel::alerts_js))
         .route("/timeline.js", get(super::panel::timeline_js))
         .route("/overview.js", get(super::panel::overview_js))
@@ -346,6 +347,16 @@ pub fn router(state: AppState) -> Router {
             get(super::alerts_api::telegram_pair_get)
                 .post(super::alerts_api::telegram_pair_start)
                 .delete(super::alerts_api::telegram_pair_cancel),
+        )
+        .route(
+            "/api/v1/telegram/proxy",
+            axum::routing::put(super::alerts_api::telegram_proxy_set)
+                .patch(super::alerts_api::telegram_proxy_switch)
+                .delete(super::alerts_api::telegram_proxy_delete),
+        )
+        .route(
+            "/api/v1/telegram/proxy/test",
+            post(super::alerts_api::telegram_proxy_test),
         )
         .route(
             "/api/v1/telegram/preview",

@@ -70,7 +70,7 @@ function render(animate=false){
  if(route==='server')out=U.stack('<div class="between">'+U.title('Mother server','<span id="serverState"></span>')+'</div><div class="cards" id="serverRes"></div><div class="cols">'+traffic(true)+U.box(U.title('System')+'<div id="resources"></div><div id="resMore"></div>')+'</div>');
  if(route==='network')out='<div id="netMonitors" aria-live="polite"></div>';
  if(route==='agents')out='<div id="agentsView" aria-live="polite"></div>';
- if(route==='bot')out='<div id="tgSetup"></div>';
+ if(route==='bot')out=U.stack('<div id="tgSetup"></div><div id="tgProxy"></div>');
  if(route==='panels')out='<div id="panelsView"></div>';
  if(route==='subs')out='<div id="subsView"></div>';
  if(route==='alerts')out=U.stack('<div id="incList" aria-live="polite"></div><div class="two"><section class="card pad" id="deliv"></section><section class="card pad" id="maint"></section></div>');

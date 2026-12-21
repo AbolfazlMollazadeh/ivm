@@ -381,9 +381,18 @@ pub fn telegram_setup(cfg: &Config, lang: Lang) -> Result<String, String> {
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
+    let route = {
+        let db = crate::storage::Db::open(&cfg.database_path(), crate::storage::OpenMode::ReadOnly)
+            .map_err(|e| e.to_string())?;
+        crate::telegram::proxy::route(&db, &key)
+    };
+    let link = crate::telegram::Link {
+        token: token.clone(),
+        route,
+    };
     let res = rt
         .block_on(crate::telegram::setup(
-            &token,
+            &link,
             chat,
             &cfg.observer.label,
             msg_lang,
