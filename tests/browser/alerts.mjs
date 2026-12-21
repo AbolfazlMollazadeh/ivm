@@ -120,7 +120,7 @@ await p.click('#side nav [data-act="home"]');
 const openN = (await (await p.request.get(base + '/api/v1/incidents')).json()).incidents.filter((x) => x.incident.state === 'open').length;
 await p.waitForFunction((n) => new RegExp('Open alerts\\D*' + n + '\\b').test(document.querySelector('#ovServices')?.innerText || ''), openN, { timeout: 20000 });
 check('home shows the open alert count from real incidents', true);
-check('saved sponsor does not appear on Overview', (await p.$$('#sponsorSlot, #inmWrap, .homeCols .ad')).length === 0 && !/Example Hosting|INMAPP/.test(await p.locator('.homeCols').innerText()));
+check('saved sponsor does not appear on Overview', (await p.$$('#sponsorSlot, #inmWrap, .homeCols .ad')).length === 0 && !/Example Hosting|INMAPP/.test((await p.locator('.homeCols').allInnerTexts()).join(' ')));
 await p.click('#side nav [data-act="alerts"]');
 await p.waitForTimeout(500);
 check('sponsor content stays off other pages (saved data kept)', !(await p.evaluate(() => document.body.innerText)).includes('Example Hosting') && (await (await p.request.get(base + '/api/v1/sponsor')).json()).name === 'Example Hosting');
