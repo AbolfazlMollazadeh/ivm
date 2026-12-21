@@ -52,7 +52,11 @@ jobs:
           set -eu
           test -n "$IVM_RELEASE_KEY" || { echo "IVM_RELEASE_KEY secret is missing"; exit 1; }
           umask 077; printf '%s\n' "$IVM_RELEASE_KEY" > "$RUNNER_TEMP/k.pem"
-          trap 'rm -f "$RUNNER_TEMP/k.pem"' EXIT
+          trap 'rm -f "$RUNNER_TEMP/k.pem" "$RUNNER_TEMP/release-key.pub"' EXIT
+          openssl pkey -in "$RUNNER_TEMP/k.pem" -passin pass: -pubout -out "$RUNNER_TEMP/release-key.pub" 2>/dev/null || { echo "Release signing key cannot be read" >&2; exit 1; }
+          PINNED=$(sed -n 's/^PINNED_KEY_SHA256="\([0-9a-f]*\)"/\1/p' install.sh)
+          ACTUAL=$(openssl pkey -pubin -in "$RUNNER_TEMP/release-key.pub" -outform DER | sha256sum | cut -d' ' -f1)
+          test -n "$PINNED" && test "$ACTUAL" = "$PINNED" || { echo "Release signing key does not match the pinned key" >&2; exit 1; }
           packaging/build-release.sh --target amd64 --target arm64 --sign-key "$RUNNER_TEMP/k.pem"
       - name: Verify artifacts and pinned key
         run: |
