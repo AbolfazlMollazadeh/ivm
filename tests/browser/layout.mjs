@@ -9,7 +9,7 @@ const [base, , code = '01258947'] = process.argv.slice(2);
 const ROUTES = ['home', 'server', 'server/cpu', 'agents', 'network', 'network/monitor/1', 'panels', 'panels/panel/1', 'panels/panel/1/node/3', 'subs', 'alerts', 'bot', 'settings'];
 let bad = 0, n = 0;
 const check = (name, ok, detail = '') => { n++; if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + detail : ''}`); };
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const first = await browser.newContext({ ignoreHTTPSErrors: true }), l = await first.newPage();
 await l.goto(base + '/login'); await l.fill('#pin-input', code); await l.waitForURL(base + '/');
 const storageState = await first.storageState(); await first.close();

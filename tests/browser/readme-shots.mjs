@@ -41,7 +41,7 @@ function sample(url, d) {
   return d;
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
 async function open(width, height, scheme = 'dark') {
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width, height }, deviceScaleFactor: 2, colorScheme: scheme, ...(width < 600 ? { isMobile: true, hasTouch: true } : {}) });
   const p = await ctx.newPage();

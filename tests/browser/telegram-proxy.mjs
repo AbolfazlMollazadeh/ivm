@@ -33,7 +33,7 @@ const socks = net.createServer(async s => {
 await new Promise(r => socks.listen(0, '127.0.0.1', r));
 const PORT = socks.address().port;
 
-const b = await chromium.launch(); const ctx = await b.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 900 } });
+const b = await chromium.launch({ channel: 'chrome', headless: true }); const ctx = await b.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 900 } });
 const page = await ctx.newPage(); const errors = []; page.on('pageerror', e => errors.push(e.message));
 const bodies = []; page.on('response', async r => { if (r.url().includes('/telegram')) bodies.push(await r.text().catch(() => '')) });
 try {

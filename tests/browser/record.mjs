@@ -28,7 +28,7 @@ const scenes = {
   },
   charts: async p => { await go(p, 'server'); for (const v of ['6H', '24H', '7D', '30D']) { await p.click(`[data-act=trange][data-v="${v}"]`); await sleep(1200); } },
 };
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
 async function record(name, width, height) {
   const dir = fs.mkdtempSync(path.join(out, '.rec-')), phone = width < 600;
   const opt = { ignoreHTTPSErrors: true, viewport: { width, height }, colorScheme: 'dark', isMobile: phone, hasTouch: phone };
