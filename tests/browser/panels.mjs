@@ -69,6 +69,16 @@ await p.screenshot({ path: path.join(outDir, 'panels-empty-iphone.png') });
 await p.locator('#panelsView [data-v=connect]').first().click();
 await p.waitForSelector('#pform');
 check('advanced settings start collapsed', !(await p.locator('#pform details').getAttribute('open')));
+await p.selectOption('#pform [name=kind]', 'remnawave');
+const authChoice = (method) => p.locator('#pform [name=auth][value=' + method + '] + span');
+check('Remnawave offers password and API token', await authChoice('password').isVisible() && await authChoice('token').isVisible());
+await authChoice('password').click();
+await p.fill('#pform [name=password]', 'synthetic-password');
+await authChoice('token').click();
+check('Remnawave token mode clears password', await p.isVisible('#pform [name=token]') && !(await p.inputValue('#pform [name=password]')));
+await p.fill('#pform [name=token]', 'synthetic-token');
+await authChoice('password').click();
+check('Remnawave password mode clears token', await p.isVisible('#pform [name=username]') && await p.isVisible('#pform [name=password]') && !(await p.inputValue('#pform [name=token]')));
 // Auth controls follow the backend's capabilities: a token typed for a
 // token-only panel must not survive a switch to the password-only Alireza X-UI.
 await p.selectOption('#pform [name=kind]', 's-ui');
