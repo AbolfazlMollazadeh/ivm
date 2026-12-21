@@ -14,7 +14,7 @@ try {
   for (const width of [390, 1200]) for (const mode of ['dark', 'light']) {
     const page = await browser.newPage({ viewport: { width, height: 844 }, reducedMotion: 'reduce' });
     await page.setContent(`<!doctype html><html data-mode="${mode}"><body>
-      <dialog id="sheet" aria-labelledby="sheetTitle"><div class="between"><h2 id="sheetTitle" tabindex="-1">Add monitor</h2><button class="btn square">Close</button></div>
+      <dialog id="sheet" aria-labelledby="sheetTitle"><div class="between"><h2 id="sheetTitle">Add monitor</h2><button class="btn square">Close</button></div>
       <div class="sheetbody"><form id="nform"><div>Protocol<div class="monitorChoices"><button type="button" aria-pressed="true">TCP connect</button><button type="button" aria-pressed="false">HTTP</button></div></div>
       <label>Host and port<input name="host" placeholder="example.com:443"></label></form>
       <form id="other" class="ivm-form"><label>Other<input name="other"></label><label>Choice<select><option>One</option></select></label><label>Note<textarea></textarea></label></form>
@@ -23,6 +23,7 @@ try {
     await page.addStyleTag({ path: path.join(panel, 'style.css') });
     await page.addStyleTag({ path: path.join(panel, 'ui.css') });
     const style = s => page.locator(s).evaluate(el => { const c = getComputedStyle(el); return { outline: c.outlineStyle, width: c.outlineWidth, border: c.borderTopColor, dim: c.getPropertyValue('--dim').trim(), decoration: c.textDecorationLine }; });
+    assert.equal(await page.locator("#sheetTitle").evaluate(el => el.hasAttribute("tabindex") || el === document.activeElement), false, "title stays outside the focus order");
     assert.equal((await style('#sheetTitle')).outline, 'none', 'dialog heading has no box');
     for (const selector of ['#nform input', '#other input', '#other select', '#other textarea']) {
       await page.locator(selector).focus();

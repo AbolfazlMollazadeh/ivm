@@ -253,9 +253,7 @@ html.glide #view{animation:vglide .28s ease-out both}@keyframes vglide{from{opac
 .nodeLog li{padding:10px 0;border-bottom:1px solid var(--line);font-size:13px}
 .nodeLog time{display:block;color:var(--dim);font-size:12px;font-variant-numeric:tabular-nums}
 .nodeLog small{margin:12px 0 6px}
-/* Keep the dialog's programmatically focused heading free of a focus box.
-   Text controls use their own border as the single focus indicator. */
-#sheetTitle:focus-visible{outline:none}
+/* Text controls use their own border as the single focus indicator. */
 input:not([type=radio]):not([type=checkbox]):focus-visible,
 select:focus-visible,textarea:focus-visible,
 .ivm-form input:not([type=radio]):not([type=checkbox]):focus-visible,

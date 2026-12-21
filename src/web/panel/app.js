@@ -150,7 +150,7 @@ setInterval(()=>{if(HIST.includes(trange)&&!document.hidden&&by('traffic')&&!U.i
 function details(){return U.stats([['Host',esc(d.host||'—')],['Last update',d.at?U.time(d.at,true,true):'—'],['Sample interval',d.interval?num(d.interval)+' s':'—'],['Dashboard',CHIP[state()][0]],['Times shown in',esc(U.zone())]])+'<p class="small">The dashboard refreshes every few seconds; each source is measured at its own interval.</p>'}
 function show(t,body){
  open=t==='Connection details'?'details':'';
- by('sheet').innerHTML='<div class="between"><h2 id="sheetTitle" tabindex="-1">'+t+'</h2>'+U.sq('data-act="close"','close','Close')+'</div><div id="sheetBody" class="sheetbody">'+body+'</div>';
+ by('sheet').innerHTML='<div class="between"><h2 id="sheetTitle">'+t+'</h2>'+U.sq('data-act="close"','close','Close')+'</div><div id="sheetBody" class="sheetbody">'+body+'</div>';
  if(!by('sheet').open)by('sheet').showModal();
 }
 by('sheet').onclose=()=>{open=''};

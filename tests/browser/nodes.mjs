@@ -83,6 +83,7 @@ try {
   await p.goto(base + '/#network');
   await p.waitForSelector('#netMonitors [data-nact=add]');
   await p.click('#netMonitors [data-nact=add]');
+  check('Add monitor heading does not take focus', await p.locator('#sheetTitle').evaluate(el => !el.hasAttribute('tabindex') && el !== document.activeElement && getComputedStyle(el).outlineStyle === 'none'));
   await p.waitForFunction(() => [...(document.querySelector('#nform [name=src]')?.options || [])].some((o) => o.textContent === 'Edge 01'), null, { timeout: 8000 });
   await p.click('[aria-label="Check from"] button:has-text("Edge 01")');
   check('Check from selects the paired node', (await p.inputValue('#nform [name=src]')) !== 'mother');
