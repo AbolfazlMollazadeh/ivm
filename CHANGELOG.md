@@ -3,6 +3,27 @@
 All notable changes to IVM (Intelligent VPN Monitor). Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.4]
+
+### Added
+- Optional proxy for Telegram traffic (SOCKS5h, SOCKS5, HTTP, HTTPS) in the dashboard and in `sudo ivm`. While it is on, IVM never falls back to a direct connection.
+- Edit monitors in place, with search, filters, an action menu and manual tests on the Network page.
+- Nodes page with separate sections for the Mother server, server nodes and VPN panel nodes. Pair a node with one copied command, follow each step, replace or withdraw a waiting command, rename and reconnect.
+- `ivm node status`, `ivm node logs` and `ivm node repair`.
+- Theme setting: system, light or dark. New installations follow the system; an existing choice is kept.
+
+### Changed
+- New sign-in page, theme transition, dialogs and Connect Panel flow. Reduced motion is respected.
+- Charts: axis labels, plain endpoints, no halos or dashed markers, and trends that start at the first reading.
+- READMEs rewritten in English and Persian with current screenshots.
+
+### Fixed
+- A node paired as root could not read its own pairing file and never sent a heartbeat. The files now belong to the service account, and older installations are repaired at start.
+- Node and configuration charts stayed empty until the next refresh.
+- Alerts, Telegram Bot and Settings were incomplete when opened directly or reloaded.
+- The header showed Offline before the first answer had arrived.
+- Remaining yellow outlines and glows. The neutral keyboard focus stays.
+
 ## [1.0.3] - 2026-12-21
 
 - Show node heartbeat timing and recorded sample gaps. Distinguish missing monitor results from successful checks.

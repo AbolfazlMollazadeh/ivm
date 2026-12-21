@@ -9,7 +9,8 @@
 | Subscription tests "waiting" | Approve a test destination you control on the Subscriptions page. |
 | Configuration "unsupported" | The variant is not testable (gRPC, Hysteria2 obfs, WARP reserved bytes…); it is never shown as healthy. |
 | Telegram "conflict" | Another client or a webhook receives the bot's updates; IVM will not take it over. |
-| Telegram unreachable | The server needs outbound HTTPS to api.telegram.org. Messages stay queued for 24 h. |
+| Telegram unreachable | The server needs outbound HTTPS to api.telegram.org, or a [proxy](TELEGRAM.md#proxy). Messages stay queued for 24 h. |
+| Server node paired but offline | On the node: `sudo ivm node status`, then `sudo ivm node logs`. `sudo ivm node repair` returns the pairing files to the service account and restarts it. |
 | Panel read "schema drift" or "unsupported version" | The panel's release answers differently from the documented contract IVM uses; report the panel name and version. |
 | Panel shows a field as "not reported" | The panel or account does not expose it; IVM never substitutes zero. |
 | WireGuard test "handshake failed" | Wrong keys or pre-shared key, UDP blocked, or the peer is down: there was no authenticated handshake response. |

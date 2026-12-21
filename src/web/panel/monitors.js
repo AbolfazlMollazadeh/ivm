@@ -113,7 +113,7 @@ const srcKey=x=>x.source?.kind==='node'?String(x.source.id):'mother';
 function matches(x){const t=x.target,q=filter.q.trim().toLowerCase();
   return (!q||t.name.toLowerCase().includes(q)||dest(t).toLowerCase().includes(q))&&(!filter.protocol||t.protocol===filter.protocol)&&(!filter.source||srcKey(x)===filter.source)&&(!filter.group||t.group===filter.group)&&(!filter.state||state(x).cat===filter.state)}
 function shell(){
-  return '<div id="netTop"></div><div id="netTools" class="mtools"><label class="msearch"><span class="sr">Search by name or destination</span>'+ic('search')+'<input id="netQ" type="search" autocomplete="off" spellcheck="false" placeholder="Search monitors" title="Search by name or destination" value="'+esc(filter.q)+'"></label>'
+  return '<div id="netTop"></div><div id="netTools" class="mtools"><label class="msearch"><span class="sr">Search by name or destination</span>'+ic('search')+'<input id="netQ" type="search" autocomplete="off" spellcheck="false" placeholder="Search" title="Search by name or destination" value="'+esc(filter.q)+'"></label>'
     +U.btn('data-mact="filters" aria-expanded="'+showFilters+'" aria-controls="netFilters"','<span class="lbl">Filters</span><i class="cnt" id="netFn" hidden></i>','filter','mfbtn')
     +U.btn('data-mact="runall"','<span class="lbl">Run tests</span>','play','mrun')+U.btn('data-mact="add"','<span>Add<span class="lbl2"> monitor</span></span>','add','primary')+'</div>'
     +'<div id="netFilters" class="mfilters'+(showFilters?' open':'')+'"></div><div id="netList"></div>';

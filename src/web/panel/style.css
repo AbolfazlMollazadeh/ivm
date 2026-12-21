@@ -513,7 +513,7 @@ main{padding-inline:max(env(safe-area-inset-left),0px) max(env(safe-area-inset-r
 .sbanner.unknown .sico{background:var(--lift);color:var(--muted)}
 .b30{display:grid;text-align:end;line-height:1.2}.b30 small{font-size:.66rem;letter-spacing:.06em;text-transform:uppercase}.b30 b{font-variant-numeric:tabular-nums;font-size:1rem}
 .mbr{display:none}
-.cgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:10px}
+.cgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px}
 .ccard2{display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"top" "st" "mid" "sp" "strip" "foot";gap:5px;align-items:center;text-align:start;background:var(--sur);border:1px solid var(--line);border-radius:16px;padding:12px;min-width:0;width:100%;transition:border-color var(--t),background var(--t)}
 .ccard2:hover{border-color:var(--gl)}
 .ccard2:focus-visible{outline:2px solid var(--dim);outline-offset:2px}

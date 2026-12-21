@@ -4,238 +4,315 @@
 
 <h1 align="center">IVM — Intelligent VPN Monitor</h1>
 
+<p align="center">Self-hosted monitoring for Linux servers, network paths, VPN panels and subscription configurations.<br>One dashboard, honest history, and alerts in Telegram.</p>
+
 <p align="center">
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases"><img src="https://img.shields.io/github/v/release/AbolfazlMollazadeh/ivm?label=release&color=D4AF37" alt="Latest release"></a>
+  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases/latest"><img src="https://img.shields.io/github/v/release/AbolfazlMollazadeh/ivm?label=release&color=D4AF37" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/AbolfazlMollazadeh/ivm?color=D4AF37" alt="License"></a>
-  <img src="https://img.shields.io/badge/platform-Linux%20amd64-555" alt="Platforms">
-  <a href="https://t.me/INMLABS"><img src="https://img.shields.io/badge/INM%20LABS-Telegram-1689ce?logo=telegram&amp;logoColor=white" alt="INM LABS on Telegram"></a>
+  <a href="#supported-systems"><img src="https://img.shields.io/badge/platform-Linux%20amd64-555" alt="Platform: Linux amd64"></a>
+  <a href="https://t.me/INMLABS"><img src="https://img.shields.io/badge/Telegram-INM%20LABS-1689ce?logo=telegram&amp;logoColor=white" alt="INM LABS on Telegram"></a>
 </p>
-
-<p align="center">Monitor your Linux servers, network connections, VPN panels and subscription configurations from one dashboard. Get alerts and recovery notices in Telegram.</p>
 
 <p align="center">
-  <a href="README_FA.md">راهنمای فارسی</a> ·
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases/latest">Latest release</a> ·
-  <a href="#tour">Screenshots</a> ·
-  <a href="#documentation">Documentation</a> ·
-  <a href="https://t.me/INMLABS">INM LABS · Telegram</a>
+  <b>English</b> · <a href="README_FA.md">فارسی</a>
 </p>
 
-## 1. Install IVM
+<p align="center">
+  Official Telegram channel: <a href="https://t.me/INMLABS"><b>t.me/INMLABS</b></a>
+</p>
 
-Run these commands over SSH on the Linux server that will host the dashboard. **Ubuntu 24.04 LTS (amd64)** is the tested setup. You need systemd, `sudo`, at least 128 MB of RAM for IVM, 200 MiB of free disk space and HTTPS access to GitHub.
+<p align="center">
+  <a href="assets/screenshots/overview.png"><img src="assets/screenshots/overview.png" alt="IVM Overview: navigation, open incident, network traffic and service health" width="100%"></a>
+</p>
 
-~~~bash
+<p align="center"><sub>Every screenshot shows the real dashboard with sample data.</sub></p>
+
+<p align="center">
+  <a href="#quick-installation">Install</a> ·
+  <a href="#key-features">Features</a> ·
+  <a href="#troubleshooting">Troubleshooting</a> ·
+  <a href="#documentation">Documentation</a>
+</p>
+
+## Quick installation
+
+Run this over SSH on the server that will host the dashboard:
+
+```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh)
-~~~
+```
 
-The installer downloads the latest stable package for your system, verifies its signature and checksum, then starts IVM as a systemd service. It uses a prebuilt package, so the server needs no Rust toolchain, Docker or Node.js.
+The installer downloads the latest stable package, verifies its signature and checksums, and starts IVM as a systemd service. No Rust, Docker or Node.js is needed.
+
+1. Answer **Y** at **Enable Web Panel?**, or enable it later with `sudo ivm` → **Web Panel**.
+2. Open the printed **Panel URL**, including its port and path.
+3. Sign in with the printed **Login Code**.
+
+<p align="center"><a href="assets/screenshots/login.png"><img src="assets/screenshots/login.png" alt="Sign-in page" width="80%"></a></p>
+
+> [!IMPORTANT]
+> Quick setup accepts connections from any address and requires sign-in. To limit access, open `sudo ivm` → **Settings** → **Advanced Web Settings** → **IP Restrictions**. IVM never changes your firewall.
 
 <details>
-<summary>Other Linux versions and installation options</summary>
+<summary>Installer options and inspection before running</summary>
 
-- Releases currently ship a Linux amd64 package. Builds target glibc 2.31 or newer. Ubuntu 22.04 and Debian 12/13 have limited installation evidence, and arm64 packages are pending. See the [compatibility matrix](docs/COMPATIBILITY.md) and [release assets](https://github.com/AbolfazlMollazadeh/ivm/releases).
-- Run the installer with `--help` for all options. Use `--version vX.Y.Z` to pick a release, `--prerelease` to allow a release candidate, or `--no-setup` to skip the dashboard prompt.
-- To inspect the installer, save it locally and open it before running the verification preview.
+| Option | Effect |
+| --- | --- |
+| `--version vX.Y.Z` | Install this exact release |
+| `--prerelease` | Allow a release candidate |
+| `--action A` | `install`, `update`, `reinstall`, `repair`, `rollback`, `uninstall` or `purge` |
+| `--no-setup` | Skip the setup wizard |
+| `--node` | Install as a server node without a dashboard |
+| `--offline DIR` | Install from verified local files |
+| `--dry-run` | Verify everything, change nothing |
 
-~~~bash
+```bash
 curl -fsSLo ivm-install.sh https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh
 less ivm-install.sh
 sudo bash ivm-install.sh --dry-run
-~~~
+```
 
-- For offline packages, manual signature verification or source builds, see the [installation guide](docs/INSTALL.md). The pinned release key fingerprint (SHA-256 of the DER public key) is `324064988d516df6f0a25898e240cbccfab44d1b71367583e750361e81abc8da`.
-
-</details>
-
-## 2. Open the dashboard
-
-1. Answer **Y** at **Enable Web Panel?** during installation. You can also enable it later with `sudo ivm` → **Web Panel** → **Install Web Panel**.
-2. Open the full **Panel URL** printed in the terminal, including the port and generated path. Save the **Login Code** shown during setup and enter it on the sign-in page.
-3. Open **Overview** for system health and active incidents. Open **Server** for CPU, memory, disk and traffic.
-
-> [!IMPORTANT]
-> Quick setup allows connections from any IP address and requires sign-in. To limit access, open `sudo ivm` → **Settings** → **Advanced Web Settings** → **IP Restrictions**. IVM leaves firewall rules to you. If the dashboard cannot be reached, check the panel port (usually `7780`) and your allowed IPs.
-
-Quick setup attempts to obtain a trusted Let's Encrypt certificate. The service uses a local certificate if the request fails. HTTP-01 validation requires inbound port `80`. To manage or import a certificate, open **Advanced Web Settings** → **Certificate**.
-
-<details>
-<summary>Installation, terminal menu and sign-in</summary>
-
-<p align="center"><a href="assets/screenshots/installation.png"><img src="assets/screenshots/installation.png" alt="Installer" width="100%"></a></p>
-
-<p align="center"><a href="assets/screenshots/terminal.png"><img src="assets/screenshots/terminal.png" alt="IVM menu" width="100%"></a></p>
-
-<p align="center"><a href="assets/screenshots/login.png"><img src="assets/screenshots/login.png" alt="Sign in" width="100%"></a></p>
+Manual verification and offline installation: [installation guide](docs/INSTALL.md). Release key fingerprint (SHA-256 of the DER public key):
+`324064988d516df6f0a25898e240cbccfab44d1b71367583e750361e81abc8da`
 
 </details>
 
-## 3. Choose what to monitor
+## Key features
 
-| I want to… | Where to start |
+| Area | What you get |
 | --- | --- |
-| Watch the server IVM runs on | Open **Server** for CPU, RAM, swap, disk, uptime and network traffic. This starts automatically. |
-| Check whether a host, port, DNS server or website responds | In **Network**, add an ICMP ping, TCP, UDP request/reply, DNS, HTTP or HTTPS check. Results include response time and, where applicable, packet loss and certificate status. |
-| Watch users, traffic and VPN node health | Open **VPN Panels** → **Connect Panel**. Pick your panel type, enter its HTTPS base address and provide the API token or account supported by that panel. **Test & Connect** shows which metrics are available. |
-| Check individual VPN configurations | In **Subscriptions**, add a subscription URL or paste configurations. Approve an HTTPS test destination you control, then use **Test All** or wait for the scheduled checks. |
-| Run checks from another server | Open **Nodes** → **Connect node**. Run the generated pairing command on the remote server and wait for its first heartbeat. Use the paired node as a check source to see how a destination behaves from that network. |
+| **Server** | CPU, memory, swap, disks, traffic, uptime and capacity advice |
+| **Network** | Ping, TCP, UDP, DNS, HTTP and HTTPS checks with latency, loss and events |
+| **Nodes** | Check the same destination from several servers, each paired with one command |
+| **VPN panels** | Users, traffic and node health through read-only panel APIs |
+| **Subscriptions** | Real HTTPS requests through each configuration, not just an open port |
+| **Alerts** | Incidents with separate opening and recovery conditions, silencing and maintenance windows |
+| **Telegram** | Alerts, a daily summary and a read-only status menu, optionally through a proxy |
 
-IVM uses read-only panel operations to collect metrics. Pairing a **server node** is a separate, optional setup for remote server metrics and network checks. A successful subscription test means IVM sent an HTTPS request through the configuration from the test server. Results can vary across networks.
+Gaps stay gaps: IVM never draws a line across missing data or counts an unmeasured check as a success.
 
-<details>
-<summary>Supported VPN panels</summary>
+## Architecture and deployment
 
-3X-UI (MHSanaei), Alireza X-UI, Marzban, Rebecca, PasarGuard, Marzneshin, Remnawave, Hiddify Manager, S-UI, H-UI, VPN-UI (Sir-MmD) and a configurable Generic REST adapter. Legacy vaxilu X-UI 0.3.x is limited to existing connections.
+IVM is one Rust service with an embedded SQLite database and an embedded dashboard.
 
-User counts, traffic and node metrics depend on the panel and account. The [panel compatibility matrix](docs/PANEL-COMPATIBILITY.md) lists sign-in methods, available metrics, versions and controlled-test coverage. Live verification is pending. Prefer a read-scoped token where the panel supports one.
+```text
+                        ┌────────────────────────────┐
+  Browser ── HTTPS ───▶ │  Mother server (IVM)       │ ── HTTPS ─▶ VPN panel APIs
+                        │  dashboard · checks · data │ ── tests ─▶ subscription configurations
+  Server nodes ─ HTTPS ▶│  alerts                    │ ── HTTPS ─▶ Telegram (direct or proxy)
+                        └────────────────────────────┘
+```
 
-</details>
+- **Single server:** install IVM and monitor that server, your destinations and your panels.
+- **With server nodes:** add other Linux servers as extra viewpoints. Nodes call the Mother; the Mother never opens connections to them.
+- **Without a dashboard:** the engine and Telegram work without the web panel.
 
-<details>
-<summary>Supported subscription formats and protocols</summary>
+More in [Architecture](docs/ARCHITECTURE.md).
 
-- **Imports** — Subscription URLs, pasted share links, base64 feeds, sing-box or Xray JSON, Clash/Mihomo YAML and WireGuard `.conf` files. Limits are 2 MiB per feed, 512 KiB for pasted text and 2,000 configurations per feed.
-- **Connection tests** — VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC v5, WireGuard, SOCKS5 and HTTP/HTTPS proxies. The [protocol compatibility matrix](docs/PROTOCOL-COMPATIBILITY.md) lists tested transports and gaps, including gRPC, XHTTP and HTTP/2.
-- **Results** — IVM refreshes subscriptions on a schedule and keeps the previous list if refresh fails. A test shows latency and the stage that failed. Health history distinguishes failed tests from missing or inconclusive results.
+## Server monitoring
 
-</details>
+**Server** starts by itself. Open a tile for its history, and compare a latency spike with CPU, memory, disk and traffic over the same time range.
 
-<a id="tour"></a>
+<p align="center"><a href="assets/screenshots/server.png"><img src="assets/screenshots/server.png" alt="Server page with resources and traffic" width="100%"></a></p>
 
-## Dashboard tour
+## Network monitoring
 
-These screenshots use sample data. Select an image to see it at full size.
+Choose **Network** → **Add monitor**, then the protocol, the destination and the server to check from. Search, filter, edit, pause and test monitors from the same list.
 
-### Overview · First start
+<p align="center"><a href="assets/screenshots/network.png"><img src="assets/screenshots/network.png" alt="Network monitors with status, latency and trends" width="100%"></a></p>
 
-Start with the Mother server. The first traffic reading needs two counter samples. Select a source to inspect a single panel or return to **All panels** for the combined view.
+Open a monitor for its latency history, events and the reason of the last failure. **Waiting** means that no result has arrived yet.
 
-<p align="center"><a href="assets/guide/home.png"><img src="assets/guide/home.png" alt="Overview · First start" width="100%"></a></p>
+<p align="center"><a href="assets/screenshots/network-detail.png"><img src="assets/screenshots/network-detail.png" alt="Latency history of one monitor" width="100%"></a></p>
 
-### Network · Compare two locations
+## Remote server nodes
 
-Open **Network → Add monitor**. Choose **Check from**, then the protocol and destination. For example, check the same HTTPS health URL from the Mother and a remote node. Give each check a distinct name and the same interval. Compare their latency and failures over the same time range.
+<p align="center"><a href="assets/screenshots/nodes.png"><img src="assets/screenshots/nodes.png" alt="Mother server, server nodes and VPN panel nodes" width="100%"></a></p>
 
-<p align="center"><a href="assets/guide/network.png"><img src="assets/guide/network.png" alt="Network · Compare two locations" width="100%"></a></p>
+1. Open **Nodes** → **Connect node** and enter a name and the node's outgoing address.
+2. Copy the command and run it as root on the other server. It installs IVM if needed and pairs the node. The code works once and expires.
+3. The dashboard shows each step until the first heartbeat arrives.
 
-### Nodes · Trace a missing heartbeat
+<p align="center"><a href="assets/screenshots/pairing.png"><img src="assets/screenshots/pairing.png" alt="Pairing a node, waiting for the remote server" width="100%"></a></p>
 
-1. Choose **Nodes → Connect node**. Enter a name and the expected outgoing IPv4 or IPv6 address.
-2. Select **Create join command** and **Copy**. Run the entire command as root on the remote node. Keep it private. Reopen a pending command in the same tab under **Waiting to join**.
-3. Wait for the first heartbeat. **Connection log** shows the last report, the offline threshold and gaps between retained samples. A missed heartbeat alone cannot identify the cause.
+If a node goes quiet, run these on the node:
 
-<p align="center"><a href="assets/guide/nodes.png"><img src="assets/guide/nodes.png" alt="Nodes · Trace a missing heartbeat" width="100%"></a></p>
+```bash
+sudo ivm node status    # pairing and last heartbeat
+sudo ivm node logs      # connection log
+sudo ivm node repair    # fix ownership of the pairing files and restart
+```
 
-On the remote node, compare the service log with the gap shown above.
+## VPN panel monitoring
 
-~~~bash
-sudo ivm node status
-sudo journalctl -u ivm -n 50 --no-pager
-~~~
+Choose **VPN Panels** → **Connect Panel**, pick the type, enter its HTTPS address and the API token or account that the panel supports. **Test & Connect** checks the connection before anything is stored.
 
-### Monitor details · Read the timeline
+<p align="center"><a href="assets/screenshots/panels.png"><img src="assets/screenshots/panels.png" alt="Connected VPN panels" width="100%"></a></p>
 
-**Waiting** means no result has arrived yet. Check the selected source and its last heartbeat. If the range is empty, widen it before drawing conclusions. A failed check has a recorded outcome in **Event history**.
+Each panel node has its own history of traffic, CPU, memory and outages.
 
-<p align="center"><a href="assets/guide/waiting.png"><img src="assets/guide/waiting.png" alt="Monitor details · Read the timeline" width="100%"></a></p>
+<p align="center"><a href="assets/screenshots/panel-node.png"><img src="assets/screenshots/panel-node.png" alt="Traffic history of a VPN panel node with an outage" width="100%"></a></p>
 
-### VPN Panels · Connect the right API
+**Supported:** 3X-UI, Alireza X-UI, Marzban, Rebecca, PasarGuard, Marzneshin, Remnawave, Hiddify Manager, S-UI, H-UI, VPN-UI and a configurable Generic REST adapter. **Remnawave** accepts an API token only. The [compatibility matrix](docs/PANEL-COMPATIBILITY.md) lists metrics, sign-in methods and what has been tested; tests so far used controlled servers.
 
-**Remnawave** uses an API token with access to statistics and nodes. Enter the root URL without `/auth/login`. Replace any previous password connection with a token. For **PasarGuard**, omit `/dashboard/#/`. For **3X-UI**, include your configured web base path once. Check the discovered node count after connecting.
+## Subscription monitoring
 
-<p align="center"><a href="assets/screenshots/panels.png"><img src="assets/screenshots/panels.png" alt="VPN Panels · Connect the right API" width="100%"></a></p>
+Add a subscription URL or paste configurations. A successful test means that an HTTPS request went through the configuration **from your server**; users on other networks may see different results.
 
-### Server · Investigate a spike
+<p align="center"><a href="assets/screenshots/subscriptions.png"><img src="assets/screenshots/subscriptions.png" alt="Subscription configurations with latency and availability" width="100%"></a></p>
 
-Match the time of a latency spike to CPU, memory, swap and disk readings. Use the same time window on both charts.
+- **Tests:** VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC v5, WireGuard, SOCKS5 and HTTP/HTTPS proxies. See the [protocol matrix](docs/PROTOCOL-COMPATIBILITY.md) for transports and gaps.
+- **Imports:** URLs, share links, base64, sing-box or Xray JSON, Clash/Mihomo YAML and WireGuard files.
 
-<p align="center"><a href="assets/guide/server.png"><img src="assets/guide/server.png" alt="Server · Investigate a spike" width="100%"></a></p>
-
-### Subscriptions · Inspect a configuration
-
-Add a private subscription URL, open a configuration and compare its latest check with its history. Keep links and configuration details out of public reports.
-
-<p align="center"><a href="assets/screenshots/subscriptions.png"><img src="assets/screenshots/subscriptions.png" alt="Subscriptions · Inspect a configuration" width="100%"></a></p>
-
-## 4. Get alerts in Telegram
+## Telegram bot
 
 1. Create a bot with **@BotFather** and copy its token.
-2. In the dashboard, open **Telegram Bot**, paste the token and select **Verify bot**. Open the bot's private chat and press **Start**, then confirm **Yes, this is me — connect** in IVM.
-3. Choose Persian or English in **Notifications**. You can also enable daily summaries or Persian Humor Mode. Send `/menu` to the bot to open the status menu.
+2. In **Telegram Bot**, paste the token and choose **Verify bot**.
+3. Press **Start** in the bot's private chat, then confirm in the dashboard.
 
-To pair with a numeric Telegram ID, use **Enter the chat ID manually instead** on the **Telegram Bot** page.
+Messages are available in English and Persian. Send `/menu` for a read-only status menu. The bot answers only the paired private chat. [Telegram guide](docs/TELEGRAM.md)
 
-In **Alerts**, review open incidents, acknowledge or silence them, and schedule maintenance windows. Alerts and recovery notices use separate thresholds so that a brief spike is less likely to trigger a notification. The bot's status commands are read-only. [Telegram setup and commands](docs/TELEGRAM.md)
+<p align="center"><a href="assets/screenshots/telegram.png"><img src="assets/screenshots/telegram.png" alt="Connected Telegram bot and message preview" width="100%"></a></p>
 
-<p align="center"><a href="assets/guide/bot.png"><img src="assets/guide/bot.png" alt="Telegram bot setup" width="100%"></a></p>
+## Telegram proxy
 
-### Alerts · Follow an incident
+If the server cannot reach Telegram, open **Telegram Bot** → **Connection to Telegram** → **Proxy**. SOCKS5h, SOCKS5, HTTP and HTTPS proxies are supported. The same settings are in `sudo ivm` → **Telegram Bot**.
 
-Check the affected resource and start time. Acknowledge an incident to record that someone is handling it. For planned work, schedule a maintenance window.
+- Only Telegram traffic uses the proxy.
+- While it is on, IVM never falls back to a direct connection.
+- The password is stored encrypted and never shown again.
 
-<p align="center"><a href="assets/screenshots/alerts.png"><img src="assets/screenshots/alerts.png" alt="Alerts · Follow an incident" width="100%"></a></p>
+<p align="center"><a href="assets/screenshots/proxy.png"><img src="assets/screenshots/proxy.png" alt="Telegram proxy settings" width="100%"></a></p>
 
-## Manage IVM
+## Alerts and incidents
 
-Open the management menu with `sudo ivm`.
+**Alerts** lists open and recovered incidents with the affected resource, the reason and a next step. Acknowledge an incident, silence it for an hour, or plan a maintenance window. Thresholds are adjustable.
 
-| Task | Menu or command |
-| --- | --- |
-| Manage the dashboard or Telegram | **Web Panel** or **Telegram Bot** |
-| See service status, restart it or read logs | **Service** |
-| Reset a lost login code | `sudo ivm auth reset` |
-| Back up or restore the database and settings | **Backup & Restore** · [Backup guide](docs/BACKUP-RESTORE.md) |
-| Update, repair or switch back to an installed release | **Update** · [Operations guide](docs/OPERATIONS.md) |
-| Remove IVM | **Uninstall** keeps monitoring data by default. Purge removes it after confirmation. |
+<p align="center"><a href="assets/screenshots/alerts.png"><img src="assets/screenshots/alerts.png" alt="Open incidents" width="100%"></a></p>
 
-Updates back up and verify your data first, retain existing dashboard settings and switch back if the new service fails to start. Backups contain credentials and encryption keys, so store them securely. Startup settings are in `/etc/ivm/config.toml`, and IVM stores its data under `/var/lib/ivm`.
+> [!NOTE]
+> A server that is offline cannot send its own alerts. Its history shows the gap after it returns.
 
-### Troubleshooting
+## Dashboard settings
 
-| What you see | What to check |
-| --- | --- |
-| The dashboard will not open | Use the full printed URL, then check firewall and IP restrictions. |
-| IVM reports a degraded service | Run `sudo ivm diagnose` or read recent logs with `sudo journalctl -u ivm -n 50`. |
-| IVM refuses a panel address | Private addresses require approval. Approve only a range you control. |
-| Subscription tests stay on Waiting | Approve a test destination you control in **Subscriptions**. |
-| Alerts stop while the host is offline | An offline IVM host cannot send alerts. Its dashboard shows a gap after it reconnects. |
+Theme (system, light or dark), time zone, login code, backup, alert thresholds, maintenance windows and location data are in **Settings**.
 
-[More troubleshooting steps](docs/TROUBLESHOOTING.md)
+<p align="center"><a href="assets/screenshots/settings.png"><img src="assets/screenshots/settings.png" alt="Dashboard settings" width="100%"></a></p>
 
-### Settings · Update an existing installation
+The dashboard is built for phones too:
 
-Use the **Update** menu in `sudo ivm` or run the following over SSH to request the latest stable release. Keep a backup before updating.
+<p align="center">
+  <img src="assets/screenshots/mobile-overview.png" alt="Overview on a phone" width="24%">
+  <img src="assets/screenshots/mobile-network.png" alt="Network on a phone" width="24%">
+  <img src="assets/screenshots/mobile-nodes.png" alt="Nodes on a phone" width="24%">
+  <img src="assets/screenshots/mobile-subscriptions.png" alt="Subscriptions on a phone" width="24%">
+</p>
 
-~~~bash
+## HTTPS and certificates
+
+The dashboard is HTTPS only. Quick setup requests a Let's Encrypt certificate, which needs inbound port `80`, and renews it automatically. If that fails, IVM uses a local certificate and says so; browsers will show a warning. Import your own certificate or request a new one in `sudo ivm` → **Settings** → **Advanced Web Settings** → **Certificate**, or inspect the current one:
+
+```bash
+sudo ivm tls show
+```
+
+## Backup and restore
+
+```bash
+sudo ivm backup create
+sudo ivm backup verify FILE
+sudo systemctl stop ivm
+sudo ivm backup restore FILE --yes
+sudo systemctl start ivm
+```
+
+A backup contains the database, settings, certificate and the **master key**. Store it like a password. [Backup guide](docs/BACKUP-RESTORE.md)
+
+## Update and rollback
+
+```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh) --action update
-~~~
+```
 
-<p align="center"><a href="assets/guide/settings.png"><img src="assets/guide/settings.png" alt="Settings · Update an existing installation" width="100%"></a></p>
+An update first writes and verifies a backup, keeps your settings and history, and returns to the previous version if the new one does not start. To go back later:
+
+```bash
+sudo ivm release list
+sudo ivm release rollback VERSION
+```
+
+Server nodes are updated with the same command, run on the node. [Operations guide](docs/OPERATIONS.md)
+
+## Troubleshooting
+
+| What you see | What to do |
+| --- | --- |
+| The dashboard does not open | Use the full printed URL (`sudo ivm web url`), then check the firewall and IP restrictions |
+| Lost login code | `sudo ivm auth reset` |
+| Degraded service | `sudo ivm diagnose` or `sudo journalctl -u ivm -n 50` |
+| A node stays offline | `sudo ivm node status` and `sudo ivm node logs` on the node |
+| A panel address is refused | Private addresses need your approval; approve only ranges you control |
+| Telegram cannot be reached | Test a proxy in **Telegram Bot** → **Connection to Telegram** |
+
+[More solutions](docs/TROUBLESHOOTING.md)
+
+## Supported systems
+
+| System | amd64 | arm64 |
+| --- | --- | --- |
+| Ubuntu 24.04 LTS | Tested | No package yet |
+| Ubuntu 22.04, Debian 12/13 | Limited evidence | No package yet |
+
+Packages target glibc 2.31 or newer. See the [compatibility matrix](docs/COMPATIBILITY.md) for the evidence behind each row.
+
+## Resource requirements
+
+- systemd and root access for installation
+- 200 MiB of free disk space for installation, plus room for history
+- HTTPS access to GitHub for installation and updates
+
+Raw samples are kept for 7 days, five-minute summaries for 30 days and hourly summaries for 365 days. Memory use depends on the number of checks, panels and configurations; the systemd unit limits it to 256 MB.
+
+## Security
+
+- The service runs as an unprivileged user; stored credentials are encrypted and redacted from logs.
+- The dashboard needs a login code, limits sign-in attempts and uses a private path.
+- Panel access is read-only, and destinations on private networks need approval.
+- Releases are signed, and the installer refuses a package that does not verify.
+
+Report a vulnerability privately as described in the [security policy](SECURITY.md). Background: [security review](docs/SECURITY-REVIEW.md) and [threat model](docs/THREAT-MODEL.md).
+
+## Development and testing
+
+Building needs Rust 1.89 or newer.
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+tests/browser/run.sh     # Node.js with Playwright and Chromium
+```
+
+See [Contributing](CONTRIBUTING.md) and the [test evidence](ACCEPTANCE.md).
 
 ## Documentation
 
 | Topic | Guides |
 | --- | --- |
-| Install and operate | [Installation](docs/INSTALL.md) · [Configuration](docs/CONFIGURATION.md) · [Example configuration](config/ivm.example.toml) · [Operations](docs/OPERATIONS.md) |
-| Compatibility | [Linux](docs/COMPATIBILITY.md) · [VPN panels](docs/PANEL-COMPATIBILITY.md) · [Protocols](docs/PROTOCOL-COMPATIBILITY.md) · [Test evidence](ACCEPTANCE.md) |
-| Security | [Security policy](SECURITY.md) · [Security review](docs/SECURITY-REVIEW.md) · [Threat model](docs/THREAT-MODEL.md) |
-| Project and contributions | [Architecture](docs/ARCHITECTURE.md) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Release process](RELEASE.md) · [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Support](SUPPORT.md) |
-
-<details>
-<summary>Data retention, security and resource use</summary>
-
-- **History** — Raw samples for 7 days, five-minute summaries for 30 days and hourly summaries for 365 days. Availability is based on observed results, and charts show gaps in the data.
-- **Security** — IVM runs under an unprivileged account. It stores credentials encrypted, redacts them from logs, rate-limits sign-in attempts and requires HTTPS for the dashboard. See the [security policy](SECURITY.md) for how to report a vulnerability privately.
-- **Resource use** — A short test of v1.0.0-rc.1 recorded 35.8 MB peak memory with three active checks and an open dashboard, and 42.5 MB with 2,000 configurations also stored. The test did not run those configurations.
-
-</details>
+| Use | [Installation](docs/INSTALL.md) · [Configuration](docs/CONFIGURATION.md) · [Operations](docs/OPERATIONS.md) · [Telegram](docs/TELEGRAM.md) · [Backup](docs/BACKUP-RESTORE.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) |
+| Compatibility | [Linux](docs/COMPATIBILITY.md) · [VPN panels](docs/PANEL-COMPATIBILITY.md) · [Protocols](docs/PROTOCOL-COMPATIBILITY.md) |
+| Project | [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Release process](RELEASE.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Support](SUPPORT.md) |
 
 ## License and credits
 
-[GNU Affero General Public License v3.0 only](LICENSE). Release packages include third-party license notices.
+[GNU Affero General Public License v3.0 only](LICENSE). Packages include third-party license notices.
 
 IVM is part of the INM project family and builds on [Tokio](https://tokio.rs), [rustls](https://github.com/rustls/rustls), [SQLite](https://sqlite.org) via rusqlite, [boringtun](https://github.com/cloudflare/boringtun), [smoltcp](https://github.com/smoltcp-rs/smoltcp), [quinn](https://github.com/quinn-rs/quinn) and the [shoes](https://github.com/cfal/shoes) protocol test engine.
 
----
+## Community
 
-**Follow IVM** · [INM LABS on Telegram](https://t.me/INMLABS) · [Release history](CHANGELOG.md)
+News, releases and announcements are posted in the official Telegram channel.
+
+<p align="center">
+  <a href="https://t.me/INMLABS"><img src="https://img.shields.io/badge/Join%20INM%20LABS%20on%20Telegram-1689ce?style=for-the-badge&amp;logo=telegram&amp;logoColor=white" alt="Join INM LABS on Telegram"></a>
+</p>

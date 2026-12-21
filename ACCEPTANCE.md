@@ -300,7 +300,7 @@ builds must come from Ubuntu 22.04 (release workflow). arm64: BLOCKED here.
 | glibc 2.31 floor (cargo-zigbuild) | IMPLEMENTED | highest symbol GLIBC_2.30 for `ivm` and `shoes`; executed on Ubuntu 24.04 only |
 | arm64 artifact | BLOCKED | no aarch64 Rust standard library or container registry reachable from this sandbox |
 | `sudo ivm` header and submenus, `ivm setup`, terminal Telegram setup | LOCALLY VERIFIED (menu, header, wizard in a pty); Telegram setup BLOCKED (api.telegram.org unreachable) | `console::tests`, pty runs |
-| README.md, README_FA.md, banners, screenshots | IMPLEMENTED | real lab captures (`tests/browser/screenshots.mjs`), rendered transcripts |
+| README.md, README_FA.md, banners, screenshots | IMPLEMENTED | real lab captures (`tests/browser/readme-shots.mjs` with synthetic data) |
 | Secret and privacy audit | DONE | `docs/PUBLIC-LAUNCH-AUDIT.md` |
 | Rust gate | LOCALLY VERIFIED | 182 tests (185 with test-hooks) passed, clippy `-D warnings`, cargo-deny clean |
 | Public installation from GitHub | NOT YET POSSIBLE | needs the public repository, the owner's release key pinned, and a published signed release |

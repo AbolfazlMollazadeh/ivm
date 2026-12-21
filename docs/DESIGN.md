@@ -1,23 +1,26 @@
-# IVM design direction
+# IVM design
 
-Initial direction for owner review (spec A04, U01-U03). No UI exists yet; the
-login and authenticated uptime view are Phase 2.
+* **Language:** the dashboard is English. Telegram messages, the terminal
+  menu and the guides are available in English and Persian.
+* **Palette:** near-black or near-white surfaces, one gold accent for the
+  brand, primary buttons and the selected item. Status colours always come
+  with text. No glows, halos or gradients behind content.
+* **Focus:** keyboard focus is a neutral outline, never gold, and never
+  removed (`tests/browser/focus-styles.mjs`).
+* **Theme:** system, light or dark (`src/web/assets/shell.js`), shared by the
+  sign-in page and the dashboard and applied before the first paint.
+* **Type:** bundled fonts only, tabular numerals for measurements.
+* **States:** loading, empty, waiting, stale, failed and unsupported are shown
+  as what they are. Gaps stay gaps; nothing unmeasured is green.
+* **Charts:** solid thin lines, faint horizontal grid, labelled axes. A line
+  is never drawn across missing data, a lone reading is a point, and outages
+  are bands. An entrance plays once, never on a refresh.
+* **Motion:** 150–350 ms, transform and opacity, for page changes, dialogs,
+  menus, theme and connection progress. It explains a change, stops in hidden
+  tabs and is off with `prefers-reduced-motion`.
+* **Layout:** 320 px and up without horizontal scrolling; dialogs become
+  bottom sheets on phones and stay above the keyboard.
 
-* **Identity:** plain "IVM" wordmark until the owner approves a logo. No old
-  or rejected logos, no stock dashboards, no marketing copy.
-* **Palette:** dark ink / navy-charcoal surfaces with restrained cool blue-teal
-  highlights; a light theme and system preference. Status always carries text
-  next to colour.
-* **Type:** system font stack bundled locally (no remote fonts). Tabular
-  numerals for metrics; PIN digits always left-to-right, including in RTL.
-* **Languages:** full English (LTR) and Persian (RTL) in dashboard, setup, CLI,
-  bot and guides. Persian and Arabic-Indic digits map to ASCII before PIN
-  validation on client and server.
-* **States:** loading, empty, stale, unavailable, unsupported, denied, error
-  and retry are first-class views. Gaps stay gaps; disconnected panels never
-  turn green.
-* **Motion:** login motion per A04 (curved dot travel 200-320 ms, wrong-PIN
-  scatter 650-850 ms), reduced-motion alternative, nothing decorative that
-  carries information.
-* **Six destinations only:** Overview, Server & Network, VPN Panels,
-  Subscriptions, Alerts & Telegram, Settings.
+Screenshots: `tests/browser/demo-data.py` fills a throwaway instance and
+`tests/browser/readme-shots.mjs` photographs it. Motion previews:
+`tests/browser/record.mjs`.

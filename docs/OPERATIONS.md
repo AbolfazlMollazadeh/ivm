@@ -38,5 +38,12 @@ backup: `sudo systemctl stop ivm && sudo ivm backup restore <file> --yes`.
 `sudo /usr/local/lib/ivm/uninstall.sh` keeps data; add `--purge` to delete
 `/var/lib/ivm` and `/etc/ivm`.
 
+## Server nodes
+On a node: `sudo ivm node status` (pairing, last heartbeat), `sudo ivm node
+logs` (starts, failures, recoveries), `sudo ivm node repair` (ownership of the
+pairing files, then restart) and `sudo ivm node leave` (forget the pairing;
+remove the node on the Mother as well). A node is updated with the installer,
+like the Mother.
+
 ## Troubleshooting
 See [TROUBLESHOOTING.md](TROUBLESHOOTING.md).

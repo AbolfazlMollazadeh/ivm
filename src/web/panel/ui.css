@@ -402,3 +402,7 @@ svg:has(>.stroke){animation:tlreveal .6s cubic-bezier(.2,.7,.2,1) backwards}
 /* A card that only holds a disclosure needs no extra space around it. */
 .card.only{padding-block:4px!important}#view .card.only .ivm-more>summary{margin:0;padding:6px 0}
 .statsRow>b{margin-left:auto;text-align:right}
+.center>.chip{margin-inline:auto}
+/* No empty box where a configuration name has no country. */
+.cgrid .noflag[aria-hidden]{display:none}
+.card.pad>.rows:first-child{margin-top:-6px}
