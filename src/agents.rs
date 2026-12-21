@@ -244,6 +244,16 @@ pub struct PendingView {
     pub name: String,
     pub created_ms: i64,
     pub expires_ms: i64,
+    /// The existing node this pairing reconnects, if any.
+    pub node: Option<i64>,
+}
+
+/// Pairings that reconnect an existing node: (pairing id, node id). Kept
+/// beside the pairings, so no schema change is needed.
+const REPAIRS: &str = "agent_repairs";
+
+fn repairs(conn: &Connection) -> Result<Vec<(i64, i64)>, AgentError> {
+    Ok(crate::settings::get(conn, REPAIRS)?.unwrap_or_default())
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -257,9 +267,12 @@ pub fn pending(conn: &Connection, now: UnixMillis) -> Result<Vec<PendingView>, A
     let mut st = conn.prepare(
         "SELECT rowid, name, created_ms, expires_ms FROM agent_pairings WHERE expires_ms > ?1 ORDER BY created_ms",
     )?;
+    let repairs = repairs(conn)?;
     let rows = st.query_map([now.0], |r| {
+        let id = r.get(0)?;
         Ok(PendingView {
-            id: r.get(0)?,
+            id,
+            node: repairs.iter().find(|x| x.0 == id).map(|x| x.1),
             name: r.get(1)?,
             created_ms: r.get(2)?,
             expires_ms: r.get(3)?,
@@ -282,15 +295,28 @@ pub fn withdraw(conn: &Connection, id: i64, now: UnixMillis) -> Result<bool, Age
 
 /// Create a pairing for a new node; returns the code (shown once) and
 /// expiry. `replaces` withdraws an earlier pairing in the same step, so the
-/// old and the new command are never valid together.
+/// old and the new command are never valid together. With `node`, joining
+/// reconnects that node: it keeps its id, monitors and history, and gets a
+/// new token, so whatever used the old one is signed out.
 pub fn create_pairing(
     conn: &mut Connection,
     name: &str,
     replaces: Option<i64>,
+    node: Option<i64>,
     now: UnixMillis,
 ) -> Result<NewPairing, AgentError> {
     let name = valid_name(name)?;
     let tx = conn.transaction()?;
+    if let Some(n) = node {
+        let known: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agents WHERE id = ?1)",
+            [n],
+            |r| r.get(0),
+        )?;
+        if !known {
+            return Err(AgentError::Invalid("This node no longer exists."));
+        }
+    }
     tx.execute("DELETE FROM agent_pairings WHERE expires_ms <= ?1", [now.0])?;
     if let Some(old) = replaces {
         tx.execute("DELETE FROM agent_pairings WHERE rowid = ?1", [old])?;
@@ -319,6 +345,11 @@ pub fn create_pairing(
         "INSERT INTO agent_pairings(rowid, code_hash, name, created_ms, expires_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![id, hash(&code), name, now.0, expires_ms],
     )?;
+    let mut map = repairs(&tx)?;
+    let open: Vec<i64> = self::pending(&tx, now)?.iter().map(|p| p.id).collect();
+    map.retain(|x| open.contains(&x.0));
+    map.extend(node.map(|n| (id, n)));
+    crate::settings::put(&tx, REPAIRS, &map)?;
     tx.execute(
         "INSERT INTO audit(at_ms, actor, action, subject, outcome) VALUES (?1, 'web', 'agent.pair', ?2, 'ok')",
         params![now.0, name],
@@ -332,16 +363,17 @@ pub fn create_pairing(
 }
 
 /// Which node used a pairing (this process only; for the page that waits).
-static JOINED: std::sync::Mutex<std::collections::VecDeque<(i64, i64)>> =
+static JOINED: std::sync::Mutex<std::collections::VecDeque<(i64, i64, i64)>> =
     std::sync::Mutex::new(std::collections::VecDeque::new());
 
-pub fn joined(pairing: i64) -> Option<i64> {
+/// The node and the time it joined.
+pub fn joined(pairing: i64) -> Option<(i64, i64)> {
     JOINED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .iter()
         .find(|x| x.0 == pairing)
-        .map(|x| x.1)
+        .map(|x| (x.1, x.2))
 }
 
 pub fn rename(conn: &Connection, agent: i64, name: &str) -> Result<bool, AgentError> {
@@ -421,18 +453,32 @@ pub fn join(
     };
     tx.execute("DELETE FROM agent_pairings WHERE code_hash = ?1", [&h])?;
     let token = new_token()?;
-    tx.execute(
-        "INSERT INTO agents(name, token_hash, hostname, version, last_addr, created_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![
-            name,
-            hash(&token),
-            clean_text(&req.hostname, 64),
-            clean_text(&req.version, 32),
-            addr,
-            now.0
-        ],
-    )?;
-    let id = tx.last_insert_rowid();
+    let hostname = clean_text(&req.hostname, 64);
+    let version = clean_text(&req.version, 32);
+    let again = repairs(&tx)?
+        .into_iter()
+        .find(|x| x.0 == pairing)
+        .map(|x| x.1);
+    let kept = match again {
+        Some(id) => tx.execute(
+            "UPDATE agents SET token_hash = ?2, hostname = ?3, version = ?4, last_addr = ?5 WHERE id = ?1",
+            params![id, hash(&token), hostname, version, addr],
+        )? > 0,
+        None => false,
+    };
+    let id = match again {
+        Some(id) if kept => id,
+        // Reconnecting a node that was removed meanwhile must not bring its
+        // identity back; the operator asked for that removal.
+        Some(_) => return Ok(None),
+        None => {
+            tx.execute(
+                "INSERT INTO agents(name, token_hash, hostname, version, last_addr, created_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![name, hash(&token), hostname, version, addr, now.0],
+            )?;
+            tx.last_insert_rowid()
+        }
+    };
     tx.execute(
         "INSERT INTO audit(at_ms, actor, action, subject, outcome) VALUES (?1, 'agent', 'agent.join', ?2, 'ok')",
         params![now.0, id.to_string()],
@@ -442,7 +488,7 @@ pub fn join(
         let mut j = JOINED
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        j.push_front((pairing, id));
+        j.push_front((pairing, id, now.0));
         j.truncate(64);
     }
     Ok(Some(JoinReply {

@@ -411,5 +411,6 @@ window.addEventListener('hashchange',()=>{const s=sub(),p=location.hash.slice(1)
   if(s!==was){was=s;reset();family='';moreEvents=false;range='24H';if(s)window.scrollTo(0,0);if(window.IVMFx?.enter)IVMFx.enter(by('view'),s?1:-1);refresh(true)}});
 document.addEventListener('ivm-render',e=>{if(e.detail!=='network'){clearTimeout(timer);return}was=sub();cats.clear();refresh(true)});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&root())refresh()});
+window.IVMMonitors={source(id){filter={...none,source:String(id)}}};
 if(root())refresh(true);
 })();

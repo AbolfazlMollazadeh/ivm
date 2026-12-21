@@ -16,7 +16,7 @@ fn req(code: &str) -> JoinRequest {
 }
 
 fn pair(db: &mut Db, name: &str, now: UnixMillis) -> (String, i64) {
-    let p = create_pairing(db.connection_mut(), name, None, now).unwrap();
+    let p = create_pairing(db.connection_mut(), name, None, None, now).unwrap();
     (p.code, p.expires_ms)
 }
 
@@ -205,8 +205,8 @@ fn agent_checks_are_not_duplicates_of_mother_checks_and_need_a_paired_node() {
 fn pending_pairings_can_be_withdrawn_or_replaced() {
     let (_d, mut db) = db();
     let now = UnixMillis(1_000_000);
-    let a = create_pairing(db.connection_mut(), "Edge", None, now).unwrap();
-    let b = create_pairing(db.connection_mut(), "Edge", Some(a.id), now).unwrap();
+    let a = create_pairing(db.connection_mut(), "Edge", None, None, now).unwrap();
+    let b = create_pairing(db.connection_mut(), "Edge", Some(a.id), None, now).unwrap();
     assert_ne!(a.id, b.id);
     let p = pending(db.connection(), now).unwrap();
     assert_eq!(p.iter().map(|x| x.id).collect::<Vec<_>>(), [b.id]);
@@ -217,10 +217,10 @@ fn pending_pairings_can_be_withdrawn_or_replaced() {
     let n = join(db.connection_mut(), &req(&b.code), "198.51.100.4", now)
         .unwrap()
         .unwrap();
-    assert_eq!(joined(b.id), Some(n.id));
+    assert_eq!(joined(b.id), Some((n.id, now.0)));
     assert!(pending(db.connection(), now).unwrap().is_empty());
 
-    let c = create_pairing(db.connection_mut(), "Other", None, now).unwrap();
+    let c = create_pairing(db.connection_mut(), "Other", None, None, now).unwrap();
     assert!(withdraw(db.connection(), c.id, now).unwrap());
     assert!(!withdraw(db.connection(), c.id, now).unwrap());
     let j = join(db.connection_mut(), &req(&c.code), "198.51.100.4", now).unwrap();
@@ -230,6 +230,38 @@ fn pending_pairings_can_be_withdrawn_or_replaced() {
     assert_eq!(list(db.connection(), now).unwrap()[0].name, "Edge 02");
     assert!(rename(db.connection(), n.id, "").is_err());
     assert!(!rename(db.connection(), 999, "x").unwrap());
+}
+
+#[test]
+fn reconnecting_keeps_the_node_and_replaces_its_token() {
+    let (_d, mut db) = db();
+    let now = UnixMillis(1_000_000);
+    let (code, _) = pair(&mut db, "Edge", now);
+    let old = join(db.connection_mut(), &req(&code), "198.51.100.4", now)
+        .unwrap()
+        .unwrap();
+    let monitor = target(&mut db, Some(old.id), "one.example");
+    let p = create_pairing(db.connection_mut(), "Edge", None, Some(old.id), now).unwrap();
+    assert_eq!(pending(db.connection(), now).unwrap()[0].node, Some(old.id));
+    // The current token works until the new command is used.
+    let auth = |db: &Db, t: &str| authenticate(db.connection(), t).unwrap();
+    assert_eq!(auth(&db, &old.token), Some(old.id));
+    let new = join(db.connection_mut(), &req(&p.code), "198.51.100.9", now)
+        .unwrap()
+        .unwrap();
+    assert_eq!(new.id, old.id);
+    assert_eq!(auth(&db, &old.token), None);
+    assert_eq!(auth(&db, &new.token), Some(old.id));
+    assert_eq!(list(db.connection(), now).unwrap().len(), 1);
+    assert_eq!(assignments(db.connection(), old.id).unwrap()[0].id, monitor);
+
+    // A node removed meanwhile does not come back.
+    let p = create_pairing(db.connection_mut(), "Edge", None, Some(old.id), now).unwrap();
+    remove(db.connection_mut(), old.id, now).unwrap();
+    let j = join(db.connection_mut(), &req(&p.code), "198.51.100.9", now).unwrap();
+    assert!(j.is_none());
+    assert!(list(db.connection(), now).unwrap().is_empty());
+    assert!(create_pairing(db.connection_mut(), "Edge", None, Some(old.id), now).is_err());
 }
 
 #[test]

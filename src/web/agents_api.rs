@@ -77,6 +77,9 @@ pub struct PairBody {
     /// "Generate new command": withdraw this pairing in the same step.
     #[serde(default)]
     replaces: Option<i64>,
+    /// Reconnect this existing node instead of adding one.
+    #[serde(default)]
+    node: Option<i64>,
 }
 
 pub async fn pair(
@@ -90,7 +93,13 @@ pub async fn pair(
     let name = b.name;
     let r = st
         .with_db(move |db| {
-            agents::create_pairing(db.connection_mut(), &name, b.replaces, UnixMillis::now())
+            agents::create_pairing(
+                db.connection_mut(),
+                &name,
+                b.replaces,
+                b.node,
+                UnixMillis::now(),
+            )
         })
         .await;
     let new = match r {
@@ -128,8 +137,9 @@ pub async fn pair_state(
     if let Err(r) = st.require(&headers, false).await {
         return r;
     }
-    if let Some(agent) = agents::joined(id) {
-        return Json(json!({ "state": "joined", "agent_id": agent })).into_response();
+    if let Some((agent, at)) = agents::joined(id) {
+        return Json(json!({ "state": "joined", "agent_id": agent, "joined_ms": at }))
+            .into_response();
     }
     match st
         .with_db(|db| agents::pending(db.connection(), UnixMillis::now()))
