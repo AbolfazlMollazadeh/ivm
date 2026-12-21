@@ -3,6 +3,10 @@
 All notable changes to IVM (Intelligent VPN Monitor). Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.2] - 2026-12-21
+
+- Remove redundant focus outlines on panel dialog titles and form controls while preserving visible keyboard focus.
+
 ## [1.0.1] - 2026-12-21
 
 - Pair a server node with one command and track the first heartbeat. The optional expected IP highlights mismatches.
