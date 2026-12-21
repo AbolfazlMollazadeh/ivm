@@ -38,6 +38,22 @@ produces in `dist/release/`:
   The installer verifies the package's own signature and hashes again and
   refuses to install anything that does not verify.
 
+## Publishing a stable release (owner)
+
+1. Merge the version bump and changelog entry; wait for green CI on `main`.
+   CI keeps an unsigned package of that exact commit.
+2. On a machine that holds the release key:
+
+   ```sh
+   KEY=/secure/ivm-release.key bash packaging/publish-release.sh vX.Y.Z
+   ```
+
+The script checks CI, revision, version, hashes and the pinned key, signs
+locally, asks once, publishes, then downloads and compares the release. It
+never replaces a tag or release. `DRYRUN=1` stops before publishing. The tag
+also starts `release.yml`, which fails harmlessly at its key check unless the
+key is stored as an Actions secret.
+
 ## Reproducibility
 
 The script refuses a modified tree, fixes `SOURCE_DATE_EPOCH` to the commit

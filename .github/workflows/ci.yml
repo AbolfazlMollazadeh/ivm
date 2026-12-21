@@ -106,6 +106,15 @@ jobs:
           umask 077; openssl genpkey -algorithm ed25519 -out "$RUNNER_TEMP/test.key"
           packaging/build-release.sh --target amd64 --out "$RUNNER_TEMP/rel" --sign-key "$RUNNER_TEMP/test.key"
       - run: sudo -E tests/installer/run.sh "$RUNNER_TEMP/rel" "$RUNNER_TEMP/test.key"
+      # Unsigned package of this exact commit. The owner signs it offline and
+      # publishes it with packaging/publish-release.sh; CI holds no key.
+      - name: Build the unsigned release package
+        run: packaging/build-release.sh --target amd64 --out "$RUNNER_TEMP/unsigned"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-release
+          path: ${{ runner.temp }}/unsigned
+          if-no-files-found: error
 
   arm64:
     name: arm64 cross build (run under QEMU)
