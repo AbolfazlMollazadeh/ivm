@@ -35,15 +35,25 @@ await p.waitForSelector('#agentsView [data-nd=join]');
 check('empty Nodes page says no node is paired', /No server node is paired yet/.test(await p.locator('#agentsView').innerText()));
 await p.click('#agentsView [data-nd=join]');
 await p.fill('#ndForm [name=name]', 'Edge 01');
+await p.fill('#ndForm [name=ip]', '999.0.0.1');
 await p.click('#ndForm button[type=submit]');
-await p.waitForSelector('#ndCode');
-const code = (await p.textContent('#ndCode')).trim();
-const join = (await p.textContent('#ndJoin')).trim();
-const install = (await p.textContent('#ndInstall')).trim();
-check('pairing shows install command, join command with pinned CA, and a one-time code', /install\.sh\) --node$/.test(install) && /^sudo ivm node join --server '.+' --ca-sha256 [0-9a-f]{64}$/.test(join) && /^[2-9A-HJ-NP-Z]{5}-[2-9A-HJ-NP-Z]{5}$/.test(code), join);
-check('the code is not part of the command (it is typed when asked)', !join.includes(code));
-await p.click('[data-nd=copy][data-v=ndJoin]');
-check('copy puts the join command on the clipboard', (await p.evaluate(() => navigator.clipboard.readText())) === join);
+check('reject invalid IP', !!(await p.textContent('#ndErr')));
+await p.fill('#ndForm [name=ip]', '127.0.0.1');
+await p.click('#ndForm button[type=submit]');
+await p.click('[data-nd=copy]');
+const join = await p.evaluate(() => navigator.clipboard.readText());
+execFileSync('bash', ['-n'], {input: join});
+const code = join.match(/--code-stdin <<< '([2-9A-HJ-NP-Z]{5}-[2-9A-HJ-NP-Z]{5})'/)?.[1];
+check('one command installs if needed and joins with pinned CA', !!code && join.includes('install.sh') && join.includes('--node --yes') && /--ca-sha256 [0-9a-f]{64}/.test(join));
+check('one copy action, code hidden from view', await p.locator('[data-nd=copy]').count() === 1 && !(await p.innerText('#sheet')).includes(code));
+
+await p.waitForSelector('#ndConnecting');
+check('copy opens connecting state', await p.isVisible('#ndConnecting') && !(await p.isVisible('#ndSetup')));
+await p.keyboard.press('Escape');
+await p.click('[data-nd=resume]');
+check('waiting row reopens the same command', await p.textContent('.nodeCommand code') === join);
+await p.click('[data-nd=copy]');
+check('second copy is identical', (await p.evaluate(() => navigator.clipboard.readText())) === join);
 
 // The node: a second local instance that runs the shown command.
 const w = fs.mkdtempSync(path.join(os.tmpdir(), 'ivm-node-'));
@@ -55,6 +65,8 @@ const node = spawn(bin, ['--config', `${w}/c.toml`, 'run'], { stdio: 'ignore' })
 try {
   await p.waitForFunction(() => /Node connected · heartbeat received/.test(document.getElementById('ndWait')?.textContent || ''), null, { timeout: 30000 });
   check('the pairing sheet confirms the first heartbeat', true);
+  await p.waitForSelector('[data-nd=resume]', {state:'detached'});
+  check('used command is gone', !(await p.locator('#ndSetup').count()));
   await p.keyboard.press('Escape');
   await p.waitForFunction(() => /Online/.test(document.querySelector('#agentsView [data-agent]')?.textContent || ''), null, { timeout: 15000 });
   const row = await p.locator('#agentsView [data-agent]').innerText();
@@ -69,7 +81,10 @@ try {
   await p.waitForSelector('#netMonitors [data-nact=add]');
   await p.click('#netMonitors [data-nact=add]');
   await p.waitForFunction(() => [...(document.querySelector('#nform [name=src]')?.options || [])].some((o) => o.textContent === 'Edge 01'), null, { timeout: 8000 });
-  check('Check from lists the paired node', true);
+  await p.click('[aria-label="Check from"] button:has-text("Edge 01")');
+  check('Check from selects the paired node', (await p.inputValue('#nform [name=src]')) !== 'mother');
+  await p.click('[aria-label="Protocol"] button:has-text("DNS query")');
+  check('inline DNS choice shows record type', await p.isVisible('#nform [name=record]'));
   await p.keyboard.press('Escape');
 } finally {
   node.kill('SIGTERM');

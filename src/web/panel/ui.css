@@ -184,3 +184,63 @@ html.glide #view{animation:vglide .28s ease-out both}@keyframes vglide{from{opac
 .rack>*,.panelNums>div{min-width:0}.pcard small{overflow-wrap:anywhere}
 
 .paircode{font-size:22px;letter-spacing:.12em;color:var(--text);font-weight:700}.warnline{color:var(--orange)}#agentsView code{overflow-wrap:anywhere}
+
+/* Node pairing */
+#sheet:has(.nodeLink) #sheetTitle{outline:none;overflow-wrap:anywhere}
+#sheet:has(.nodeLink) .sheetbody{padding:3px;overscroll-behavior:contain}
+.nodeLink{display:grid;grid-template-columns:minmax(0,1fr) minmax(36px,.75fr) minmax(0,1fr);text-align:center;margin:20px 0}
+.nodeLink i{display:grid;place-items:center;margin:0 auto 10px;width:60px;height:60px;border-radius:20px;border:1px solid var(--line);background:var(--lift)}
+.nodeLink svg{width:28px;height:28px}
+.nodeLink b,.nodeLink small,#ndSetup small{display:block;overflow-wrap:anywhere}
+.nodeLink small,#ndSetup small{font-size:12px;color:var(--dim);margin-top:5px}
+.nodeLink .wire{position:relative;margin-top:30px;height:1px;border-top:1px dashed var(--dim)}
+.nodeLink[data-state=pending] .wire{color:var(--gold);border-top:1px solid}
+.nodeLink[data-state] .wire:after{content:'';position:absolute;top:-4px;left:50%;width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 11px currentColor}
+.nodeLink[data-state=online] .wire{color:var(--green);border-top:2px solid}
+.nodeLink[data-state=online] i{border-color:var(--green);color:var(--green)}
+#ndWait{text-align:center;color:var(--gold);font-weight:650;margin-bottom:16px}
+.nodeLink[data-state=online]+#ndWait{color:var(--green)}
+#ndForm .nodeFields{background:var(--lift);border-radius:14px;border:1px solid var(--line)}
+#ndForm .nodeFields label{display:flex;align-items:center;padding:0 12px;white-space:nowrap}
+#ndForm .nodeFields label+label{border-top:1px solid var(--line)}
+#ndForm .nodeFields input{min-width:0;background:none;border:0;text-align:right;font-size:16px;outline-offset:-3px}
+#ndErr:empty,#ndNotice:empty{display:none}
+#ndErr,#ndNotice,#ndSetup .warnline{color:var(--orange)}
+.nodeCommand{display:flex;align-items:center;gap:8px;background:var(--bg);border:1px solid var(--line);padding:8px 8px 8px 14px;border-radius:14px;margin:12px 0}
+.nodeCommand code{min-width:0;overflow:auto;white-space:pre;flex:1;font-size:12px;user-select:all}
+.nodeCommand button{flex:none}
+@media(prefers-reduced-motion:no-preference){
+ .nodeLink[data-state=pending] .wire:after{animation:nodeTravel 1.65s ease-in-out infinite}
+ .nodeLink[data-state=online] i,.nodeLink[data-state=online]+#ndWait{animation:nodeReady .55s ease-out}
+}
+@keyframes nodeTravel{0%{left:0;opacity:0}25%,75%{opacity:1}100%{left:98%;opacity:0}}
+@keyframes nodeReady{from{transform:translateY(4px) scale(.93);opacity:.5}60%{transform:scale(1.04)}}
+
+#nform{padding:3px;grid-template-columns:minmax(0,1fr)}
+#nform select.choiceSource{position:absolute;width:1px;height:1px;padding:0;opacity:0;pointer-events:none}
+#nform .monitorChoices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:6px 0;max-height:160px;overflow:auto}
+#nform .monitorChoices button{border:1px solid var(--line);border-radius:11px;text-align:center;padding:8px 4px;min-height:44px;font-size:13px;font-weight:600;overflow-wrap:anywhere;outline-offset:-3px}
+#nform .monitorChoices button:only-child{grid-column:1/-1}
+#nform .monitorChoices button[aria-pressed=true]{color:var(--gold);border-color:currentColor;background:color-mix(in srgb,var(--gold) 9%,transparent)}
+#nsrcNote{display:block;margin:6px 0 14px}
+@media(prefers-reduced-motion:no-preference){
+ body,main,aside,.box,dialog,.tabs,.tabs button,.row,.ivm-form input,.ivm-form select,.monitorChoices button,.chip,.notice,.small,small,.stat,.dim{
+  transition:background-color .28s ease,color .24s ease,border-color .28s ease,box-shadow .28s ease,transform .2s ease
+ }
+}
+
+.plotNote{display:block;color:var(--dim);margin:0 0 12px}
+.histplot .scale span{max-width:22%;text-align:center;white-space:normal}
+.histplot .scale span:first-child{text-align:left}
+.histplot .scale span:last-child{text-align:right}
+.histplot .scale{align-items:flex-start;gap:3px}
+.plot .gapband{opacity:.52}
+.pendingNode{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 0 4px}
+.pendingNode>div{min-width:0;overflow-wrap:anywhere}
+.pendingNode b:before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:8px;background:var(--gold);box-shadow:0 0 8px color-mix(in srgb,var(--gold) 55%,transparent)}
+.pendingNode small{display:block;color:var(--dim);margin-top:4px}
+#ndConnecting{text-align:center}
+#ndSetup[hidden],#ndConnecting[hidden]{display:none}
+@media(prefers-reduced-motion:no-preference){
+ #ndConnecting:not([hidden]){animation:nodeReady .4s ease-out}
+}

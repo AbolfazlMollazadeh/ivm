@@ -69,15 +69,43 @@ async function renderMonitors(){
 }
 // "Check from": the Mother server or a paired server node (v1 design).
 let agents=[];
-async function sources(){const ls=await window.IVMNodes?.list?.().catch(()=>null);const f=by('nform');if(!f||!ls)return;agents=ls;
+// Inline choices keep the form visible on mobile. Dispatch the same change
+// event as the select so validation and preset handling stay in one place.
+function choices(select){
+  const group=document.createElement('div'),label=select.parentElement;
+  group.className='monitorChoices';group.setAttribute('role','group');
+  group.setAttribute('aria-label',label.firstChild.textContent.trim());
+  select.tabIndex=-1;select.setAttribute('aria-hidden','true');select.className='choiceSource';
+  label.after(group);
+  const note=label.querySelector('small');
+  if(note)group.after(note);
+  function sync(){
+    Array.from(group.children).forEach((button,i)=>button.setAttribute('aria-pressed',String(i===select.selectedIndex)));
+  }
+  select.addEventListener('change',sync);
+  return ()=>{
+    for(const option of Array.from(select.options).slice(group.childElementCount)){
+      const b=document.createElement('button');b.type='button';b.textContent=option.textContent;
+      b.onclick=()=>{select.value=option.value;select.dispatchEvent(new Event('change',{bubbles:true}))};
+      group.append(b);
+    }
+    sync();
+  };
+}
+async function sources(){
+  const f=by('nform'),update=choices(f.src);
+  choices(f.protocol)();update();
+  const ls=await window.IVMNodes?.list?.().catch(()=>null);
+  if(!f.isConnected||!ls)return;agents=ls;
   for(const a of ls){const o=document.createElement('option');o.value=a.id;o.textContent=a.name+(a.state==='online'?'':' ('+(a.state==='waiting'?'waiting for heartbeat':'offline')+')');f.src.append(o)}
+  update();
   if(ls.length)by('nsrcNote').textContent='A server node runs the check itself and reports results with its heartbeat.'}
 const nodeName=id=>(agents.find(a=>a.id===id)||{}).name||'#'+id;
 function form(){
   preset=2;
   return `<form id="nform" autocomplete="off" novalidate>
-    <label>Check from<select name="src"><option value="mother" selected>Mother server</option></select><small class="dim" id="nsrcNote">Checks run from this server. Pair a server under Nodes to check from there.</small></label>
-    <label>Protocol<select name="protocol">${Object.entries(PROTO).map(([k,l])=>`<option value="${k}"${k==='tcp'?' selected':''}>${l}</option>`).join('')}</select></label>
+    <div>Check from<select name="src"><option value="mother" selected>Mother server</option></select><small class="dim" id="nsrcNote">Checks run from this server. Pair a server under Nodes to check from there.</small></div>
+    <div>Protocol<select name="protocol">${Object.entries(PROTO).map(([k,l])=>`<option value="${k}"${k==='tcp'?' selected':''}>${l}</option>`).join('')}</select></div>
     <div class="opts" role="group" aria-label="Destination preset">${PROVIDERS.map((p,i)=>`<button type="button" class="btn${i===preset?' primary':''}" data-npreset="${i}" aria-pressed="${i===preset}">${p}</button>`).join('')}</div>
     <label><span data-hostlabel>Host and port</span><input name="host" required spellcheck="false" autocapitalize="off" inputmode="url" data-examples="example.com:443"></label>
     <p class="small" data-hint></p>
@@ -92,7 +120,7 @@ function form(){
       <label data-fam>Address family<select name="families"><option value="both">IPv4 and IPv6</option><option value="v4">IPv4</option><option value="v6">IPv6</option></select></label>
       <label>Timeout<select name="timeout_ms"><option value="2000">2 s</option><option value="5000" selected>5 s</option><option value="10000">10 s</option></select></label>
     </details>
-    <p class="small">Only add destinations you are allowed to test. Checks run from this server, within its rate limits.</p>
+    <p class="small">Only add destinations you are allowed to test. Checks run from the selected server.</p>
     <div id="nresult" role="status"></div>
     <button class="btn primary wide" type="submit">Add Monitor</button></form>`;
 }
