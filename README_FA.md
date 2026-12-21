@@ -42,7 +42,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/
 
 نصاب بستهٔ پایدار مناسب سرورت را از GitHub می‌گیرد، امضا و چک‌سامش را بررسی می‌کند و سرویس IVM را راه می‌اندازد. برای نصب این بسته به Rust، Docker یا Node.js نیازی نیست.
 
-برای نصب آفلاین، انتخاب نسخهٔ مشخص یا بررسی نصاب قبل از اجرا، [راهنمای نصب](docs/INSTALL.md) را ببین. بستهٔ فعلی برای Linux amd64 منتشر شده است. وضعیت Debian، نسخه‌های دیگر Ubuntu و arm64 در [جدول سازگاری](docs/COMPATIBILITY.md) آمده است.
+برای نصب آفلاین، انتخاب نسخهٔ مشخص یا بررسی نصاب قبل از اجرا، [راهنمای نصب](docs/fa/INSTALL.md) را ببین. بستهٔ فعلی برای Linux amd64 منتشر شده است. وضعیت Debian، نسخه‌های دیگر Ubuntu و arm64 در [جدول سازگاری](docs/fa/COMPATIBILITY.md) آمده است.
 
 <details>
 <summary>اثر انگشت کلید انتشار برای بررسی دستی</summary>
@@ -80,8 +80,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/
 <details>
 <summary>پنل‌ها، پروتکل‌ها و قالب‌های پشتیبانی‌شده</summary>
 
-- **پنل‌ها** شامل 3X-UI، Alireza X-UI، مرزبان، Rebecca، PasarGuard، مرزنشین، Remnawave، Hiddify Manager، S-UI، H-UI، VPN-UI و Generic REST هستند. نسخهٔ قدیمی vaxilu X-UI 0.3.x فقط برای اتصال‌های قبلی در دسترس است. نوع ورود و آمار قابل دریافت بسته به پنل فرق دارد. پوشش فعلی بر پایهٔ تست کنترل‌شده است. [جدول پنل‌ها](docs/PANEL-COMPATIBILITY.md)
-- **آزمایش اتصال** برای VLESS، VMess، Trojan، Shadowsocks، Hysteria2، TUIC v5، WireGuard، SOCKS5 و پراکسی HTTP/HTTPS در دسترس است. [جدول پروتکل‌ها و محدودیت ترنسپورت‌ها](docs/PROTOCOL-COMPATIBILITY.md)
+- **پنل‌ها** شامل 3X-UI، Alireza X-UI، مرزبان، Rebecca، PasarGuard، مرزنشین، Remnawave، Hiddify Manager، S-UI، H-UI، VPN-UI و Generic REST هستند. نسخهٔ قدیمی vaxilu X-UI 0.3.x فقط برای اتصال‌های قبلی در دسترس است. نوع ورود و آمار قابل دریافت بسته به پنل فرق دارد. پوشش فعلی بر پایهٔ تست کنترل‌شده است. [جدول پنل‌ها](docs/fa/PANEL-COMPATIBILITY.md)
+- **آزمایش اتصال** برای VLESS، VMess، Trojan، Shadowsocks، Hysteria2، TUIC v5، WireGuard، SOCKS5 و پراکسی HTTP/HTTPS در دسترس است. [جدول پروتکل‌ها و محدودیت ترنسپورت‌ها](docs/fa/PROTOCOL-COMPATIBILITY.md)
 - برای **ورودی اشتراک** می‌توانی URL، لینک تکی، base64، JSON سینگ‌باکس یا Xray، YAML کلش یا Mihomo و فایل WireGuard وارد کنی. IVM اشتراک را دوره‌ای تازه می‌کند و اگر تازه‌سازی ناموفق باشد فهرست قبلی را نگه می‌دارد.
 
 </details>
@@ -92,7 +92,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/
 2. در داشبورد وارد **Telegram Bot** شو، توکن را وارد کن و **Verify bot** را بزن.
 3. در گفت‌وگوی خصوصی با ربات **Start** را بزن و در داشبورد با **Yes, this is me — connect** اتصال را تأیید کن.
 
-در **Notifications** زبان فارسی یا انگلیسی را تنظیم کن. خلاصهٔ روزانه و حالت شوخی فارسی اختیاری‌اند. در تلگرام با `/menu` منوی وضعیت باز می‌شود. برای اتصال دستی هم گزینهٔ **Enter the chat ID manually instead** در همان صفحه هست. [راهنمای تلگرام](docs/TELEGRAM.md)
+در **Notifications** زبان فارسی یا انگلیسی را تنظیم کن. خلاصهٔ روزانه و حالت شوخی فارسی اختیاری‌اند. در تلگرام با `/menu` منوی وضعیت باز می‌شود. برای اتصال دستی هم گزینهٔ **Enter the chat ID manually instead** در همان صفحه هست. [راهنمای تلگرام](docs/fa/TELEGRAM.md)
 
 در **Alerts** می‌توانی رخدادها را ببینی، هشدار را موقتاً بی‌صدا کنی و برای بازه‌های نگهداری زمان تعیین کنی.
 
@@ -104,20 +104,20 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/
 | --- | --- |
 | وضعیت سرویس را ببینی یا آن را راه‌اندازی مجدد کنی | **Service** · برای گزارش تشخیص، `sudo ivm diagnose` را اجرا کن. |
 | کد ورود را بازیابی کنی | `sudo ivm auth reset` |
-| بکاپ بگیری یا آن را برگردانی | **Backup & Restore** · بکاپ شامل کلیدها و تنظیمات حساس است. [راهنمای بکاپ](docs/BACKUP-RESTORE.md) |
-| به‌روزرسانی، تعمیر یا بازگشت به نسخهٔ قبل را انجام بدهی | **Update** · نصاب پیش از به‌روزرسانی بکاپ می‌گیرد و آن را بررسی می‌کند. [راهنمای عملیات](docs/OPERATIONS.md) |
+| بکاپ بگیری یا آن را برگردانی | **Backup & Restore** · بکاپ شامل کلیدها و تنظیمات حساس است. [راهنمای بکاپ](docs/fa/BACKUP-RESTORE.md) |
+| به‌روزرسانی، تعمیر یا بازگشت به نسخهٔ قبل را انجام بدهی | **Update** · نصاب پیش از به‌روزرسانی بکاپ می‌گیرد و آن را بررسی می‌کند. [راهنمای عملیات](docs/fa/OPERATIONS.md) |
 | IVM را حذف کنی | **Uninstall** داده‌ها را به‌صورت پیش‌فرض نگه می‌دارد. حذف داده‌ها تأیید جداگانه می‌خواهد. |
 
-تنظیمات شروع در `/etc/ivm/config.toml` و داده‌ها در `/var/lib/ivm` قرار دارند. اگر اتصال پنل به‌دلیل آدرس خصوصی رد شد، فقط محدوده‌ای را تأیید کن که در اختیار خودت است. اگر آزمایش اشتراک روی **Waiting** مانده، مقصد آزمایشی را در **Subscriptions** تأیید کن. [عیب‌یابی کامل](docs/TROUBLESHOOTING.md)
+تنظیمات شروع در `/etc/ivm/config.toml` و داده‌ها در `/var/lib/ivm` قرار دارند. اگر اتصال پنل به‌دلیل آدرس خصوصی رد شد، فقط محدوده‌ای را تأیید کن که در اختیار خودت است. اگر آزمایش اشتراک روی **Waiting** مانده، مقصد آزمایشی را در **Subscriptions** تأیید کن. [عیب‌یابی کامل](docs/fa/TROUBLESHOOTING.md)
 
 ## مستندات
 
 | موضوع | راهنما |
 | --- | --- |
-| راه‌اندازی و ادارهٔ سرویس | [نصب](docs/INSTALL.md) · [تنظیمات](docs/CONFIGURATION.md) · [نمونهٔ تنظیمات](config/ivm.example.toml) · [عملیات](docs/OPERATIONS.md) |
-| سازگاری و آزمایش | [سیستم‌عامل](docs/COMPATIBILITY.md) · [پنل‌ها](docs/PANEL-COMPATIBILITY.md) · [پروتکل‌ها](docs/PROTOCOL-COMPATIBILITY.md) · [نتایج آزمایش](ACCEPTANCE.md) |
-| امنیت | [سیاست امنیت و گزارش خصوصی مشکلات](SECURITY.md) · [بررسی امنیتی](docs/SECURITY-REVIEW.md) · [مدل تهدید](docs/THREAT-MODEL.md) |
-| توسعه و مشارکت | [معماری](docs/ARCHITECTURE.md) · [نقشهٔ راه](ROADMAP.md) · [تغییرات نسخه‌ها](CHANGELOG.md) · [انتشار](RELEASE.md) · [مشارکت](CONTRIBUTING.md) · [اصول رفتاری](CODE_OF_CONDUCT.md) · [پشتیبانی](SUPPORT.md) |
+| راه‌اندازی و ادارهٔ سرویس | [نصب](docs/fa/INSTALL.md) · [تنظیمات](docs/fa/CONFIGURATION.md) · [نمونهٔ تنظیمات](docs/fa/CONFIGURATION.md#نمونه-تنظیمات) · [عملیات](docs/fa/OPERATIONS.md) |
+| سازگاری و آزمایش | [سیستم‌عامل](docs/fa/COMPATIBILITY.md) · [پنل‌ها](docs/fa/PANEL-COMPATIBILITY.md) · [پروتکل‌ها](docs/fa/PROTOCOL-COMPATIBILITY.md) · [نتایج آزمایش](docs/fa/ACCEPTANCE.md) |
+| امنیت | [سیاست امنیت و گزارش خصوصی مشکلات](docs/fa/SECURITY.md) · [بررسی امنیتی](docs/fa/SECURITY-REVIEW.md) · [مدل تهدید](docs/fa/THREAT-MODEL.md) |
+| توسعه و مشارکت | [معماری](docs/fa/ARCHITECTURE.md) · [نقشهٔ راه](docs/fa/ROADMAP.md) · [تغییرات نسخه‌ها](docs/fa/CHANGELOG.md) · [انتشار](docs/fa/RELEASE.md) · [مشارکت](docs/fa/CONTRIBUTING.md) · [اصول رفتاری](docs/fa/CODE_OF_CONDUCT.md) · [پشتیبانی](docs/fa/SUPPORT.md) |
 
 <details>
 <summary>تاریخچهٔ داده‌ها، منابع و حامی پروژه</summary>
