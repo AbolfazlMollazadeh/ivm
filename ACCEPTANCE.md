@@ -345,3 +345,21 @@ phones, systemd hosts, public ACME, live Telegram, live panels.
 | Browser suite | 248 checks, all passing (dashboard, overview, perf 300 cards, panels, monitoring, alerts, subs, login, server/network) |
 | Rust | fmt, clippy `-D warnings`, 193 + 10 + 15 tests passing |
 | Not verified here | Open Telegram on a physical iPhone Safari, live Telegram/panels, install on a real Ubuntu 22.04 host, owner signing |
+
+## v1.0.4 (2026-12-21, `claude/confident-faraday-k42pzj`)
+
+Ubuntu 24.04 amd64 container, Chromium, synthetic data and local servers only.
+
+| Check | Result |
+|-------|--------|
+| `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` | clean |
+| `cargo test --locked` | 258 passed, 1 ignored |
+| Browser suites (13, `tests/browser/`) | 436 of 436 checks; `perf` alone, because parallel load distorts its timing |
+| Every page at 320, 375, 390, 430, 768, 1024 and 1440 px, dark and light, reduced motion (`layout.mjs`) | 29 of 29 (included above) |
+| Pairing, heartbeat, repair and reconnect (`tests/agents/e2e.sh`) | 21 of 21 |
+| ACME against Pebble (`tests/acme/pebble.sh`, test-hooks build) | 17 of 17 |
+| Installer with a package signed by a throwaway key (`tests/installer/run.sh`) | 30 of 30 |
+| Upgrade from the published v1.0.3 package (signature checked) | login code, monitors, subscription, configurations, sponsor choice and history kept |
+
+Not tested: Safari/WebKit, real phones, live VPN panels, live Telegram
+delivery, public Let's Encrypt, arm64 hosts.

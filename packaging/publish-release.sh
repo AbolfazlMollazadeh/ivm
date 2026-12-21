@@ -37,7 +37,7 @@ unused "repos/$REPO/releases/tags/$TAG" "release $TAG"
 ok "$TAG is unused"
 
 SHA=$(gh api "repos/$REPO/commits/$BRANCH" --jq .sha)
-RUN=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+RUN=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
 [ -n "$RUN" ] || die "CI has not finished successfully for $BRANCH ($SHA)"
 ART=$(gh api "repos/$REPO/actions/runs/$RUN/artifacts" --jq '[.artifacts[] | select(.name == "unsigned-release" and .expired == false)][0].id // empty')
 [ -n "$ART" ] || die "CI run $RUN has no unsigned package; run it again"
