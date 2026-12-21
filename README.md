@@ -20,7 +20,8 @@
   <a href="README_FA.md">راهنمای فارسی</a> ·
   <a href="https://github.com/AbolfazlMollazadeh/ivm/releases/latest">Latest release</a> ·
   <a href="#screenshots">Screenshots</a> ·
-  <a href="#documentation">Documentation</a>
+  <a href="#documentation">Documentation</a> ·
+  <a href="https://t.me/INMLABS">Telegram channel</a>
 </p>
 
 ## 1. Install IVM
