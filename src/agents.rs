@@ -236,31 +236,168 @@ fn nonneg(v: Option<f64>) -> Option<f64> {
 
 // ------------------------------------------------------------------ store
 
-/// Create a pairing for a new node; returns the code (shown once) and expiry.
+/// A pairing that waits for its node. Never holds the code: only its hash
+/// is stored, so a lost command is replaced, not shown again.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct PendingView {
+    pub id: i64,
+    pub name: String,
+    pub created_ms: i64,
+    pub expires_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewPairing {
+    pub id: i64,
+    pub code: String,
+    pub expires_ms: i64,
+}
+
+pub fn pending(conn: &Connection, now: UnixMillis) -> Result<Vec<PendingView>, AgentError> {
+    let mut st = conn.prepare(
+        "SELECT rowid, name, created_ms, expires_ms FROM agent_pairings WHERE expires_ms > ?1 ORDER BY created_ms",
+    )?;
+    let rows = st.query_map([now.0], |r| {
+        Ok(PendingView {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            created_ms: r.get(2)?,
+            expires_ms: r.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Withdraw a pairing: its code stops working at once.
+pub fn withdraw(conn: &Connection, id: i64, now: UnixMillis) -> Result<bool, AgentError> {
+    let n = conn.execute("DELETE FROM agent_pairings WHERE rowid = ?1", [id])?;
+    if n > 0 {
+        conn.execute(
+            "INSERT INTO audit(at_ms, actor, action, subject, outcome) VALUES (?1, 'web', 'agent.withdraw', ?2, 'ok')",
+            params![now.0, id.to_string()],
+        )?;
+    }
+    Ok(n > 0)
+}
+
+/// Create a pairing for a new node; returns the code (shown once) and
+/// expiry. `replaces` withdraws an earlier pairing in the same step, so the
+/// old and the new command are never valid together.
 pub fn create_pairing(
-    conn: &Connection,
+    conn: &mut Connection,
     name: &str,
+    replaces: Option<i64>,
     now: UnixMillis,
-) -> Result<(String, i64), AgentError> {
+) -> Result<NewPairing, AgentError> {
     let name = valid_name(name)?;
-    conn.execute("DELETE FROM agent_pairings WHERE expires_ms <= ?1", [now.0])?;
-    let pending: i64 = conn.query_row("SELECT COUNT(*) FROM agent_pairings", [], |r| r.get(0))?;
+    let tx = conn.transaction()?;
+    tx.execute("DELETE FROM agent_pairings WHERE expires_ms <= ?1", [now.0])?;
+    if let Some(old) = replaces {
+        tx.execute("DELETE FROM agent_pairings WHERE rowid = ?1", [old])?;
+    }
+    let pending: i64 = tx.query_row("SELECT COUNT(*) FROM agent_pairings", [], |r| r.get(0))?;
     if pending >= MAX_PENDING {
         return Err(AgentError::Invalid(
-            "Too many pairings are waiting; let them expire or use one first.",
+            "Too many pairings are waiting; withdraw one or let them expire first.",
         ));
     }
     let code = new_code()?;
-    let exp = now.0 + PAIRING_TTL_MS;
-    conn.execute(
-        "INSERT INTO agent_pairings(code_hash, name, created_ms, expires_ms) VALUES (?1, ?2, ?3, ?4)",
-        params![hash(&code), name, now.0, exp],
+    let expires_ms = now.0 + PAIRING_TTL_MS;
+    // Ids are not reused within the process: a page that still watches a
+    // withdrawn pairing must not see the next one.
+    static LAST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+    let id = {
+        use std::sync::atomic::Ordering::SeqCst;
+        let prev = LAST.fetch_max(now.0, SeqCst);
+        if prev >= now.0 {
+            LAST.fetch_add(1, SeqCst) + 1
+        } else {
+            now.0
+        }
+    };
+    tx.execute(
+        "INSERT INTO agent_pairings(rowid, code_hash, name, created_ms, expires_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![id, hash(&code), name, now.0, expires_ms],
     )?;
-    conn.execute(
+    tx.execute(
         "INSERT INTO audit(at_ms, actor, action, subject, outcome) VALUES (?1, 'web', 'agent.pair', ?2, 'ok')",
         params![now.0, name],
     )?;
-    Ok((code, exp))
+    tx.commit()?;
+    Ok(NewPairing {
+        id,
+        code,
+        expires_ms,
+    })
+}
+
+/// Which node used a pairing (this process only; for the page that waits).
+static JOINED: std::sync::Mutex<std::collections::VecDeque<(i64, i64)>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+pub fn joined(pairing: i64) -> Option<i64> {
+    JOINED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .find(|x| x.0 == pairing)
+        .map(|x| x.1)
+}
+
+pub fn rename(conn: &Connection, agent: i64, name: &str) -> Result<bool, AgentError> {
+    let name = valid_name(name)?;
+    Ok(conn.execute(
+        "UPDATE agents SET name = ?2 WHERE id = ?1",
+        params![agent, name],
+    )? > 0)
+}
+
+/// Times without a heartbeat, newest first, from the stored samples. The
+/// Mother only knows that nothing arrived, never why.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Gap {
+    /// Last heartbeat before the gap.
+    pub from_ms: i64,
+    /// First heartbeat after it; none while it lasts.
+    pub to_ms: Option<i64>,
+}
+
+pub fn gaps(
+    conn: &Connection,
+    agent: i64,
+    from: i64,
+    now: UnixMillis,
+) -> Result<Vec<Gap>, AgentError> {
+    let mut st = conn.prepare(
+        "SELECT p, ts_ms FROM (SELECT ts_ms, LAG(ts_ms) OVER (ORDER BY ts_ms) p FROM agent_samples
+            WHERE agent_id = ?1 AND ts_ms >= ?2) WHERE ts_ms - p > ?3 ORDER BY ts_ms DESC LIMIT 30",
+    )?;
+    let mut out: Vec<Gap> = st
+        .query_map(params![agent, from, OFFLINE_AFTER_MS], |r| {
+            Ok(Gap {
+                from_ms: r.get(0)?,
+                to_ms: Some(r.get(1)?),
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    let last: Option<i64> = conn
+        .query_row(
+            "SELECT last_seen_ms FROM agents WHERE id = ?1",
+            [agent],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    if let Some(l) = last.filter(|l| now.0 - l > OFFLINE_AFTER_MS) {
+        out.insert(
+            0,
+            Gap {
+                from_ms: l,
+                to_ms: None,
+            },
+        );
+    }
+    Ok(out)
 }
 
 /// Use a pairing code once. `None` when it is unknown or expired.
@@ -272,14 +409,14 @@ pub fn join(
 ) -> Result<Option<JoinReply>, AgentError> {
     let tx = conn.transaction()?;
     let h = hash(&normalize_code(&req.code));
-    let name: Option<String> = tx
+    let found: Option<(i64, String)> = tx
         .query_row(
-            "SELECT name FROM agent_pairings WHERE code_hash = ?1 AND expires_ms > ?2",
+            "SELECT rowid, name FROM agent_pairings WHERE code_hash = ?1 AND expires_ms > ?2",
             params![h, now.0],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    let Some(name) = name else {
+    let Some((pairing, name)) = found else {
         return Ok(None);
     };
     tx.execute("DELETE FROM agent_pairings WHERE code_hash = ?1", [&h])?;
@@ -301,6 +438,13 @@ pub fn join(
         params![now.0, id.to_string()],
     )?;
     tx.commit()?;
+    {
+        let mut j = JOINED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        j.push_front((pairing, id));
+        j.truncate(64);
+    }
     Ok(Some(JoinReply {
         id,
         name,
@@ -364,6 +508,14 @@ pub fn heartbeat(
         .map(|a| (a.id, (a.interval_s, a.families)))
         .collect();
     let tx = conn.transaction()?;
+    let previous: Option<i64> = tx
+        .query_row(
+            "SELECT last_seen_ms FROM agents WHERE id = ?1",
+            [agent],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
     tx.execute(
         "UPDATE agents SET last_seen_ms = ?2, hostname = ?3, version = ?4, last_addr = ?5 WHERE id = ?1",
         params![
@@ -416,6 +568,13 @@ pub fn heartbeat(
             || !code_ok(&r.stage)
             || r.reason.as_deref().is_some_and(|x| !code_ok(x))
         {
+            continue;
+        }
+        // The agent learns about an edited check with the reply to this
+        // heartbeat: until then it still measured the old destination.
+        let edited = targets::measured_from(&tx, r.target_id)
+            .map_err(|_| AgentError::Invalid("targets unavailable"))?;
+        if edited > 0 && r.ts_ms >= edited && previous.is_none_or(|p| p < edited) {
             continue;
         }
         let detail = r.detail.as_deref().map(|d| clean_text(d, 200));

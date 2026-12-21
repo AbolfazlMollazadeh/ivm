@@ -774,6 +774,15 @@ async fn alerts_wait_for_the_proxy_and_never_go_direct() {
     let (_, link) = b.load().unwrap();
     assert!(matches!(link.route, Route::Broken));
 
+    // So are settings that cannot be read.
+    {
+        let g = lock(&b.db);
+        let good = proxy::stored(&g).unwrap();
+        crate::settings::put(g.connection(), proxy::SETTING_PROXY, &"damaged").unwrap();
+        assert!(matches!(proxy::route(&g, &b.key), Route::Broken));
+        crate::settings::put(g.connection(), proxy::SETTING_PROXY, &good).unwrap();
+    }
+
     // Off keeps the settings; removing forgets them.
     let g = lock(&b.db);
     assert!(proxy::set_enabled(&g, false).unwrap());

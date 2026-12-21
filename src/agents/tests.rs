@@ -15,6 +15,11 @@ fn req(code: &str) -> JoinRequest {
     }
 }
 
+fn pair(db: &mut Db, name: &str, now: UnixMillis) -> (String, i64) {
+    let p = create_pairing(db.connection_mut(), name, None, now).unwrap();
+    (p.code, p.expires_ms)
+}
+
 fn target(db: &mut Db, agent: Option<i64>, host: &str) -> i64 {
     let t = targets::NewTarget {
         name: host.into(),
@@ -56,7 +61,7 @@ fn result(target_id: i64, ts: i64) -> AgentResult {
 fn codes_are_one_time_expire_and_tolerate_typing() {
     let (_d, mut db) = db();
     let now = UnixMillis(1_000_000);
-    let (code, exp) = create_pairing(db.connection(), "Frankfurt 01", now).unwrap();
+    let (code, exp) = pair(&mut db, "Frankfurt 01", now);
     assert_eq!(exp, now.0 + PAIRING_TTL_MS);
     assert_eq!(code.len(), 11);
     let typed = code.to_lowercase().replace('-', " ");
@@ -70,7 +75,7 @@ fn codes_are_one_time_expire_and_tolerate_typing() {
             .is_none(),
         "second use refused"
     );
-    let (c2, _) = create_pairing(db.connection(), "Late", now).unwrap();
+    let (c2, _) = pair(&mut db, "Late", now);
     let late = UnixMillis(now.0 + PAIRING_TTL_MS + 1);
     assert!(
         join(db.connection_mut(), &req(&c2), "198.51.100.5", late)
@@ -100,11 +105,11 @@ fn codes_are_one_time_expire_and_tolerate_typing() {
 fn heartbeat_stores_samples_and_only_own_results() {
     let (_d, mut db) = db();
     let now = UnixMillis(10_000_000);
-    let (code, _) = create_pairing(db.connection(), "A", now).unwrap();
+    let (code, _) = pair(&mut db, "A", now);
     let a = join(db.connection_mut(), &req(&code), "198.51.100.4", now)
         .unwrap()
         .unwrap();
-    let (code2, _) = create_pairing(db.connection(), "B", now).unwrap();
+    let (code2, _) = pair(&mut db, "B", now);
     let b = join(db.connection_mut(), &req(&code2), "198.51.100.5", now)
         .unwrap()
         .unwrap();
@@ -173,7 +178,7 @@ fn heartbeat_stores_samples_and_only_own_results() {
 fn agent_checks_are_not_duplicates_of_mother_checks_and_need_a_paired_node() {
     let (_d, mut db) = db();
     let now = UnixMillis(1);
-    let (code, _) = create_pairing(db.connection(), "A", now).unwrap();
+    let (code, _) = pair(&mut db, "A", now);
     let a = join(db.connection_mut(), &req(&code), "198.51.100.4", now)
         .unwrap()
         .unwrap();
@@ -194,4 +199,123 @@ fn agent_checks_are_not_duplicates_of_mother_checks_and_need_a_paired_node() {
         agent_id: Some(999),
     };
     assert!(targets::add(db.connection_mut(), &t, now).is_err());
+}
+
+#[test]
+fn pending_pairings_can_be_withdrawn_or_replaced() {
+    let (_d, mut db) = db();
+    let now = UnixMillis(1_000_000);
+    let a = create_pairing(db.connection_mut(), "Edge", None, now).unwrap();
+    let b = create_pairing(db.connection_mut(), "Edge", Some(a.id), now).unwrap();
+    assert_ne!(a.id, b.id);
+    let p = pending(db.connection(), now).unwrap();
+    assert_eq!(p.iter().map(|x| x.id).collect::<Vec<_>>(), [b.id]);
+    // The replaced command stopped working; the new one is still good.
+    let j = join(db.connection_mut(), &req(&a.code), "198.51.100.4", now).unwrap();
+    assert!(j.is_none());
+    assert_eq!(joined(b.id), None);
+    let n = join(db.connection_mut(), &req(&b.code), "198.51.100.4", now)
+        .unwrap()
+        .unwrap();
+    assert_eq!(joined(b.id), Some(n.id));
+    assert!(pending(db.connection(), now).unwrap().is_empty());
+
+    let c = create_pairing(db.connection_mut(), "Other", None, now).unwrap();
+    assert!(withdraw(db.connection(), c.id, now).unwrap());
+    assert!(!withdraw(db.connection(), c.id, now).unwrap());
+    let j = join(db.connection_mut(), &req(&c.code), "198.51.100.4", now).unwrap();
+    assert!(j.is_none());
+
+    assert!(rename(db.connection(), n.id, " Edge 02 ").unwrap());
+    assert_eq!(list(db.connection(), now).unwrap()[0].name, "Edge 02");
+    assert!(rename(db.connection(), n.id, "").is_err());
+    assert!(!rename(db.connection(), 999, "x").unwrap());
+}
+
+#[test]
+fn gaps_and_edited_checks() {
+    let (_d, mut db) = db();
+    let t0 = 100_000_000;
+    let (code, _) = pair(&mut db, "A", UnixMillis(t0));
+    let a = join(
+        db.connection_mut(),
+        &req(&code),
+        "198.51.100.4",
+        UnixMillis(t0),
+    )
+    .unwrap()
+    .unwrap();
+    let mine = target(&mut db, Some(a.id), "one.example");
+    let mut beat = |at: i64, results: Vec<AgentResult>| {
+        let hb = Heartbeat {
+            hostname: "e".into(),
+            version: "1".into(),
+            metrics: Metrics::default(),
+            results,
+        };
+        heartbeat(
+            db.connection_mut(),
+            a.id,
+            &hb,
+            "198.51.100.4",
+            UnixMillis(at),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        beat(t0, vec![result(mine, t0)]),
+        1,
+        "first heartbeat counts"
+    );
+    beat(t0 + 30_000, vec![]);
+    beat(t0 + 630_000, vec![]);
+    let g = gaps(db.connection(), a.id, 0, UnixMillis(t0 + 640_000)).unwrap();
+    assert_eq!(
+        g,
+        [Gap {
+            from_ms: t0 + 30_000,
+            to_ms: Some(t0 + 630_000)
+        }]
+    );
+    let g = gaps(db.connection(), a.id, 0, UnixMillis(t0 + 900_000)).unwrap();
+    assert_eq!((g.len(), g[0].to_ms), (2, None), "a gap that still lasts");
+
+    // Edited at +650 s: the node hears about it at +660 s, so what it
+    // reports then was still measured on the old destination.
+    let mut t = targets::list(db.connection()).unwrap().remove(0);
+    t.host = "two.example".into();
+    let new = targets::NewTarget {
+        name: t.name,
+        group: t.group,
+        protocol: t.protocol,
+        host: t.host,
+        port: t.port,
+        path: None,
+        expect: None,
+        families: t.families,
+        interval_s: 60,
+        timeout_ms: 2000,
+        approved: true,
+        agent_id: Some(a.id),
+    };
+    let edit = UnixMillis(t0 + 650_000);
+    targets::update(db.connection_mut(), mine, &new, true, edit).unwrap();
+    let mut beat = |at: i64, results: Vec<AgentResult>| {
+        let hb = Heartbeat {
+            hostname: "e".into(),
+            version: "1".into(),
+            metrics: Metrics::default(),
+            results,
+        };
+        heartbeat(
+            db.connection_mut(),
+            a.id,
+            &hb,
+            "198.51.100.4",
+            UnixMillis(at),
+        )
+        .unwrap()
+    };
+    assert_eq!(beat(t0 + 660_000, vec![result(mine, t0 + 655_000)]), 0);
+    assert_eq!(beat(t0 + 690_000, vec![result(mine, t0 + 685_000)]), 1);
 }

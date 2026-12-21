@@ -204,14 +204,13 @@ impl NewTarget {
     }
 }
 
-pub fn add(conn: &mut Connection, t: &NewTarget, now: UnixMillis) -> Result<i64, TargetError> {
-    t.validate()?;
-    let tx = conn.transaction()?;
-    // The same check twice only doubles the traffic; reject it.
+/// The same check twice only doubles the traffic; reject it. Also refuses a
+/// server node that is not paired. `except` is the monitor being edited.
+fn acceptable(tx: &Connection, t: &NewTarget, except: Option<i64>) -> Result<(), TargetError> {
     let dup: Option<i64> = tx
         .query_row(
             "SELECT id FROM targets WHERE protocol = ?1 AND lower(host) = lower(?2) AND port IS ?3
-               AND path IS ?4 AND IFNULL(expect, '') = IFNULL(?5, '') AND families = ?6 AND agent_id IS ?7 LIMIT 1",
+               AND path IS ?4 AND IFNULL(expect, '') = IFNULL(?5, '') AND families = ?6 AND agent_id IS ?7 AND id IS NOT ?8 LIMIT 1",
             params![
                 t.protocol.as_str(),
                 t.host.trim(),
@@ -219,7 +218,8 @@ pub fn add(conn: &mut Connection, t: &NewTarget, now: UnixMillis) -> Result<i64,
                 t.path,
                 t.expect,
                 t.families.as_str(),
-                t.agent_id
+                t.agent_id,
+                except
             ],
             |r| r.get(0),
         )
@@ -235,6 +235,13 @@ pub fn add(conn: &mut Connection, t: &NewTarget, now: UnixMillis) -> Result<i64,
             return Err(TargetError::Invalid("this server node is not paired"));
         }
     }
+    Ok(())
+}
+
+pub fn add(conn: &mut Connection, t: &NewTarget, now: UnixMillis) -> Result<i64, TargetError> {
+    t.validate()?;
+    let tx = conn.transaction()?;
+    acceptable(&tx, t, None)?;
     tx.execute(
         "INSERT INTO targets(name, grp, protocol, host, port, path, expect, families, interval_s, timeout_ms, enabled, approved_at_ms, created_ms, agent_id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, ?11, ?12)",
@@ -254,6 +261,7 @@ pub fn add(conn: &mut Connection, t: &NewTarget, now: UnixMillis) -> Result<i64,
         ],
     )?;
     let id = tx.last_insert_rowid();
+    crate::settings::delete(&tx, &changes_key(id))?;
     tx.execute(
         "INSERT INTO target_schedule(target_id, interval_s, enabled, effective_from_ms) VALUES (?1, ?2, 1, ?3)",
         params![id, t.interval_s, now.0],
@@ -264,6 +272,166 @@ pub fn add(conn: &mut Connection, t: &NewTarget, now: UnixMillis) -> Result<i64,
     )?;
     tx.commit()?;
     Ok(id)
+}
+
+/// One edit of a monitor, kept with its history.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Change {
+    pub at_ms: i64,
+    pub fields: Vec<String>,
+    /// The monitor measures something else since then: earlier results stay
+    /// stored, but no longer count for its state, averages or alerts.
+    pub resets: bool,
+    /// What was measured before, for example "TCP example.com:443".
+    pub before: String,
+}
+
+const MAX_CHANGES: usize = 20;
+
+fn changes_key(id: i64) -> String {
+    format!("target_changes:{id}")
+}
+
+pub fn changes(conn: &Connection, id: i64) -> Result<Vec<Change>, TargetError> {
+    Ok(crate::settings::get(conn, &changes_key(id))?.unwrap_or_default())
+}
+
+/// Results before this time measured another destination (0: none).
+pub fn measured_from(conn: &Connection, id: i64) -> Result<i64, TargetError> {
+    Ok(changes(conn, id)?
+        .iter()
+        .rev()
+        .find(|c| c.resets)
+        .map_or(0, |c| c.at_ms))
+}
+
+impl Target {
+    /// "TCP example.com:443", "HTTPS example.com:443/health".
+    pub fn describe(&self) -> String {
+        let port = self.port.map_or(String::new(), |p| format!(":{p}"));
+        format!(
+            "{} {}{port}{}",
+            self.protocol.as_str().to_uppercase(),
+            self.host,
+            self.path.as_deref().unwrap_or("")
+        )
+    }
+
+    /// Changed fields, and whether the results stop being comparable.
+    pub fn diff(&self, t: &NewTarget) -> (Vec<&'static str>, bool) {
+        let some = |s: &Option<String>| s.clone().unwrap_or_default();
+        let list = [
+            ("protocol", self.protocol != t.protocol, true),
+            (
+                "destination",
+                !self.host.eq_ignore_ascii_case(t.host.trim()),
+                true,
+            ),
+            ("port", self.port != t.port, true),
+            ("path", some(&self.path) != some(&t.path), true),
+            (
+                "expected answer",
+                some(&self.expect) != some(&t.expect),
+                true,
+            ),
+            ("source", self.agent_id != t.agent_id, true),
+            // Results are stored per address family: these stay comparable.
+            ("address family", self.families != t.families, false),
+            ("name", self.name != t.name.trim(), false),
+            ("group", self.group != t.group, false),
+            ("interval", self.interval_s != t.interval_s, false),
+            ("timeout", self.timeout_ms != t.timeout_ms, false),
+        ];
+        let changed: Vec<_> = list.iter().filter(|x| x.1).collect();
+        (
+            changed.iter().map(|x| x.0).collect(),
+            changed.iter().any(|x| x.2),
+        )
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Edited {
+    NotFound,
+    Unchanged,
+    Saved,
+    /// Not applied: the operator must accept that results restart.
+    NeedsConfirm(Vec<String>),
+}
+
+/// Edit a monitor in place: its id, history and schedule history stay.
+pub fn update(
+    conn: &mut Connection,
+    id: i64,
+    t: &NewTarget,
+    confirmed: bool,
+    now: UnixMillis,
+) -> Result<Edited, TargetError> {
+    t.validate()?;
+    let tx = conn.transaction()?;
+    let Some(old) = list(&tx)?.into_iter().find(|x| x.id == id) else {
+        return Ok(Edited::NotFound);
+    };
+    acceptable(&tx, t, Some(id))?;
+    let (fields, resets) = old.diff(t);
+    if fields.is_empty() {
+        return Ok(Edited::Unchanged);
+    }
+    let fields: Vec<String> = fields.into_iter().map(String::from).collect();
+    if resets && !confirmed {
+        let measured: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM check_results WHERE target_id = ?1)",
+            [id],
+            |r| r.get(0),
+        )?;
+        if measured {
+            return Ok(Edited::NeedsConfirm(fields));
+        }
+    }
+    tx.execute(
+        "UPDATE targets SET name = ?2, grp = ?3, protocol = ?4, host = ?5, port = ?6, path = ?7, expect = ?8,
+            families = ?9, interval_s = ?10, timeout_ms = ?11, agent_id = ?12, approved_at_ms = ?13 WHERE id = ?1",
+        params![
+            id,
+            t.name.trim(),
+            t.group.as_str(),
+            t.protocol.as_str(),
+            t.host.trim(),
+            t.port,
+            t.path,
+            t.expect,
+            t.families.as_str(),
+            t.interval_s,
+            t.timeout_ms,
+            t.agent_id,
+            now.0
+        ],
+    )?;
+    if old.interval_s != t.interval_s {
+        tx.execute(
+            "INSERT OR REPLACE INTO target_schedule(target_id, interval_s, enabled, effective_from_ms) VALUES (?1, ?2, ?3, ?4)",
+            params![id, t.interval_s, old.enabled, now.0],
+        )?;
+    }
+    let mut all = changes(&tx, id)?;
+    all.push(Change {
+        at_ms: now.0,
+        fields,
+        resets,
+        before: old.describe(),
+    });
+    // Drop the oldest, but never the one that says what is measured now.
+    while all.len() > MAX_CHANGES {
+        let keep = all.iter().rposition(|c| c.resets);
+        all.remove(usize::from(keep == Some(0)));
+    }
+    crate::settings::put(&tx, &changes_key(id), &all)?;
+    tx.execute(
+        "INSERT INTO audit(at_ms, actor, action, subject, outcome) VALUES (?1, 'web', 'target.edit', ?2, 'ok')",
+        params![now.0, id.to_string()],
+    )?;
+    tx.commit()?;
+    Ok(Edited::Saved)
 }
 
 pub fn set_enabled(
@@ -295,6 +463,7 @@ pub fn set_enabled(
 
 /// Remove the local target and its history. Never touches anything remote.
 pub fn remove(conn: &Connection, id: i64) -> Result<bool, TargetError> {
+    crate::settings::delete(conn, &changes_key(id))?;
     Ok(conn.execute("DELETE FROM targets WHERE id = ?1", [id])? > 0)
 }
 
@@ -363,14 +532,20 @@ impl CheckResult {
     }
 }
 
-/// Store the final outcome for a slot (a retry replaces, never adds).
+/// Store the final outcome for a slot (a retry replaces, never adds). A
+/// check that `started` before the monitor was edited is dropped: it
+/// measured the previous destination.
 pub fn record(
     conn: &Connection,
     target: i64,
     slot: i64,
     r: &CheckResult,
+    started: UnixMillis,
     now: UnixMillis,
 ) -> Result<(), TargetError> {
+    if measured_from(conn, target)? > started.0 {
+        return Ok(());
+    }
     record_row(conn, target, slot, &r.row(), now)
 }
 
@@ -426,13 +601,15 @@ pub struct StoredResult {
     pub detail: Option<String>,
 }
 
+/// Latest result per family of what the monitor measures now.
 pub fn latest_results(conn: &Connection, target: i64) -> Result<Vec<StoredResult>, TargetError> {
+    let since = measured_from(conn, target)?;
     let mut st = conn.prepare(
         "SELECT family, slot_start_ms, ts_ms, outcome, stage, reason, latency_ms, rtt_avg_ms, jitter_ms, sent, received, detail
-         FROM check_results c WHERE target_id = ?1
+         FROM check_results c WHERE target_id = ?1 AND ts_ms >= ?2
            AND slot_start_ms = (SELECT MAX(slot_start_ms) FROM check_results WHERE target_id = c.target_id AND family = c.family)",
     )?;
-    let rows = st.query_map([target], |r| {
+    let rows = st.query_map([target, since], |r| {
         Ok(StoredResult {
             family: r.get(0)?,
             slot_start_ms: r.get(1)?,
@@ -456,12 +633,99 @@ pub fn last_success(
     conn: &Connection,
     target: i64,
     family: &str,
+    since: i64,
 ) -> Result<Option<i64>, TargetError> {
     Ok(conn.query_row(
-        "SELECT MAX(ts_ms) FROM check_results WHERE target_id = ?1 AND family = ?2 AND outcome = 'ok'",
-        params![target, family],
+        "SELECT MAX(ts_ms) FROM check_results WHERE target_id = ?1 AND family = ?2 AND outcome = 'ok' AND ts_ms >= ?3",
+        params![target, family, since],
         |r| r.get(0),
     )?)
+}
+
+/// Measured values of one window. Averages cover successful checks only;
+/// loss comes from the packets that were really sent.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct Stats {
+    pub ok: i64,
+    pub failed: i64,
+    pub unknown: i64,
+    pub avg_ms: Option<f64>,
+    pub min_ms: Option<f64>,
+    pub max_ms: Option<f64>,
+    pub jitter_ms: Option<f64>,
+    pub sent: Option<i64>,
+    pub received: Option<i64>,
+}
+
+pub fn stats(
+    conn: &Connection,
+    target: i64,
+    family: &str,
+    from: i64,
+) -> Result<Stats, TargetError> {
+    Ok(conn.query_row(
+        "SELECT IFNULL(SUM(outcome = 'ok'), 0), IFNULL(SUM(outcome = 'failed'), 0), IFNULL(SUM(outcome = 'unknown'), 0),
+                AVG(CASE WHEN outcome = 'ok' THEN COALESCE(rtt_avg_ms, latency_ms) END),
+                MIN(CASE WHEN outcome = 'ok' THEN COALESCE(rtt_min_ms, latency_ms) END),
+                MAX(CASE WHEN outcome = 'ok' THEN COALESCE(rtt_max_ms, latency_ms) END),
+                AVG(CASE WHEN outcome = 'ok' THEN jitter_ms END), SUM(sent), SUM(received)
+           FROM check_results WHERE target_id = ?1 AND family = ?2 AND ts_ms >= ?3",
+        params![target, family, from],
+        |r| {
+            Ok(Stats {
+                ok: r.get(0)?,
+                failed: r.get(1)?,
+                unknown: r.get(2)?,
+                avg_ms: r.get(3)?,
+                min_ms: r.get(4)?,
+                max_ms: r.get(5)?,
+                jitter_ms: r.get(6)?,
+                sent: r.get(7)?,
+                received: r.get(8)?,
+            })
+        },
+    )?)
+}
+
+/// Consecutive checks with the same outcome and reason.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Run {
+    pub from_ms: i64,
+    pub to_ms: i64,
+    pub outcome: String,
+    pub stage: String,
+    pub reason: Option<String>,
+    pub detail: Option<String>,
+    pub checks: i64,
+}
+
+/// Newest first; what changed and when, from stored results only.
+pub fn runs(
+    conn: &Connection,
+    target: i64,
+    family: &str,
+    from: i64,
+    limit: i64,
+) -> Result<Vec<Run>, TargetError> {
+    let mut st = conn.prepare(
+        "WITH r AS (SELECT slot_start_ms s, ts_ms, outcome, stage, reason, detail,
+                    LAG(outcome || ':' || IFNULL(reason, '')) OVER (ORDER BY slot_start_ms) p
+                FROM check_results WHERE target_id = ?1 AND family = ?2 AND ts_ms >= ?3),
+              g AS (SELECT *, SUM(p IS NULL OR p != outcome || ':' || IFNULL(reason, '')) OVER (ORDER BY s) n FROM r)
+         SELECT MIN(ts_ms), MAX(ts_ms), outcome, stage, reason, detail, COUNT(*) FROM g GROUP BY n ORDER BY n DESC LIMIT ?4",
+    )?;
+    let rows = st.query_map(params![target, family, from, limit], |r| {
+        Ok(Run {
+            from_ms: r.get(0)?,
+            to_ms: r.get(1)?,
+            outcome: r.get(2)?,
+            stage: r.get(3)?,
+            reason: r.get(4)?,
+            detail: r.get(5)?,
+            checks: r.get(6)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// Availability and coverage for one target and family over a window.
@@ -523,6 +787,149 @@ mod tests {
             approved: true,
             agent_id: None,
         }
+    }
+
+    #[test]
+    fn editing_keeps_the_monitor_and_its_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Db::open(&dir.path().join("t.db"), OpenMode::ReadWriteMigrate).unwrap();
+        let c = db.connection_mut();
+        let at = UnixMillis;
+        let id = add(c, &nt(), at(1_000)).unwrap();
+        let other = add(
+            c,
+            &NewTarget {
+                port: Some(54),
+                ..nt()
+            },
+            at(1_000),
+        )
+        .unwrap();
+        let ok = CheckResult::ok(Family::V4, "connect", 12.0);
+        record(c, id, 60_000, &ok, at(60_000), at(60_100)).unwrap();
+
+        // A new name or interval needs no confirmation and resets nothing.
+        let renamed = NewTarget {
+            name: "Renamed".into(),
+            interval_s: 30,
+            ..nt()
+        };
+        assert_eq!(
+            update(c, id, &renamed, false, at(70_000)).unwrap(),
+            Edited::Saved
+        );
+        assert_eq!(measured_from(c, id).unwrap(), 0);
+        assert_eq!(
+            update(c, id, &renamed, false, at(70_001)).unwrap(),
+            Edited::Unchanged
+        );
+        let n: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM target_schedule WHERE target_id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 2, "the old interval still explains the old slots");
+
+        // Another destination: explained first, applied only when accepted.
+        let moved = NewTarget {
+            host: "192.0.2.9".into(),
+            ..renamed.clone()
+        };
+        assert_eq!(
+            update(c, id, &moved, false, at(80_000)).unwrap(),
+            Edited::NeedsConfirm(vec!["destination".into()])
+        );
+        assert_eq!(
+            list(c).unwrap().iter().find(|t| t.id == id).unwrap().host,
+            "192.0.2.1"
+        );
+        assert_eq!(
+            update(c, id, &moved, true, at(80_000)).unwrap(),
+            Edited::Saved
+        );
+        assert_eq!(measured_from(c, id).unwrap(), 80_000);
+        assert_eq!(
+            changes(c, id).unwrap().last().unwrap().before,
+            "TCP 192.0.2.1:53"
+        );
+        // The old result is kept, but not used for the new destination.
+        assert_eq!(stats(c, id, "v4", 0).unwrap().ok, 1);
+        assert!(latest_results(c, id).unwrap().is_empty());
+        assert_eq!(stats(c, id, "v4", 80_000).unwrap(), Stats::default());
+        assert_eq!(last_success(c, id, "v4", 80_000).unwrap(), None);
+        // A check that was running during the edit is dropped.
+        record(c, id, 90_000, &ok, at(79_000), at(90_100)).unwrap();
+        assert!(latest_results(c, id).unwrap().is_empty());
+        record(c, id, 90_000, &ok, at(90_000), at(90_100)).unwrap();
+        assert_eq!(stats(c, id, "v4", 80_000).unwrap().ok, 1);
+
+        // Duplicates, bad values and unknown monitors are refused.
+        let same = NewTarget {
+            port: Some(54),
+            ..nt()
+        };
+        assert!(matches!(
+            update(c, id, &same, true, at(95_000)),
+            Err(TargetError::Duplicate(x)) if x == other
+        ));
+        assert!(
+            update(
+                c,
+                id,
+                &NewTarget {
+                    interval_s: 1,
+                    ..moved.clone()
+                },
+                true,
+                at(95_000)
+            )
+            .is_err()
+        );
+        assert_eq!(
+            update(c, 999, &moved, true, at(95_000)).unwrap(),
+            Edited::NotFound
+        );
+
+        // The change log is bounded and keeps the reset; removing clears it.
+        for i in 0..40i64 {
+            let t = NewTarget {
+                name: format!("n{i}"),
+                ..moved.clone()
+            };
+            update(c, id, &t, false, at(100_000 + i)).unwrap();
+        }
+        assert_eq!(changes(c, id).unwrap().len(), MAX_CHANGES);
+        assert_eq!(measured_from(c, id).unwrap(), 80_000);
+        remove(c, id).unwrap();
+        assert!(changes(c, id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn runs_group_equal_results_newest_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Db::open(&dir.path().join("t.db"), OpenMode::ReadWriteMigrate).unwrap();
+        let c = db.connection_mut();
+        let at = UnixMillis;
+        let id = add(c, &nt(), at(0)).unwrap();
+        let ok = CheckResult::ok(Family::V4, "connect", 5.0);
+        let bad = CheckResult::fail(Family::V4, "connect", "refused");
+        for (i, r) in [&ok, &ok, &bad, &bad, &bad, &ok].into_iter().enumerate() {
+            let t = 60_000 * (i as i64 + 1);
+            record(c, id, t, r, at(t), at(t)).unwrap();
+        }
+        let r = runs(c, id, "v4", 0, 10).unwrap();
+        assert_eq!(
+            r.iter()
+                .map(|x| (x.outcome.as_str(), x.checks))
+                .collect::<Vec<_>>(),
+            [("ok", 1), ("failed", 3), ("ok", 2)]
+        );
+        assert_eq!((r[1].from_ms, r[1].to_ms), (180_000, 300_000));
+        assert_eq!(r[1].reason.as_deref(), Some("refused"));
+        let s = stats(c, id, "v4", 0).unwrap();
+        assert_eq!((s.ok, s.failed, s.avg_ms), (3, 3, Some(5.0)));
     }
 
     #[test]
@@ -609,14 +1016,39 @@ mod tests {
             detail: None,
         };
         // A failure then a retry success in the same slot: one final outcome.
-        record(c, id, 0, &mk(CheckOutcome::Failed), UnixMillis(1)).unwrap();
-        record(c, id, 0, &mk(CheckOutcome::Ok), UnixMillis(2)).unwrap();
-        record(c, id, 60_000, &mk(CheckOutcome::Failed), UnixMillis(60_001)).unwrap();
+        record(
+            c,
+            id,
+            0,
+            &mk(CheckOutcome::Failed),
+            UnixMillis(1),
+            UnixMillis(1),
+        )
+        .unwrap();
+        record(
+            c,
+            id,
+            0,
+            &mk(CheckOutcome::Ok),
+            UnixMillis(2),
+            UnixMillis(2),
+        )
+        .unwrap();
+        record(
+            c,
+            id,
+            60_000,
+            &mk(CheckOutcome::Failed),
+            UnixMillis(60_001),
+            UnixMillis(60_001),
+        )
+        .unwrap();
         record(
             c,
             id,
             120_000,
             &mk(CheckOutcome::Unknown),
+            UnixMillis(120_001),
             UnixMillis(120_001),
         )
         .unwrap();
@@ -628,7 +1060,7 @@ mod tests {
         assert_eq!(cov.availability_pct, Some(50.0));
         assert_eq!(cov.coverage_pct, Some(20.0));
         assert_eq!(latest_results(c, id).unwrap()[0].outcome, "unknown");
-        assert_eq!(last_success(c, id, "v4").unwrap(), Some(2));
+        assert_eq!(last_success(c, id, "v4", 0).unwrap(), Some(2));
         // Disabling stops eligibility from that time on.
         set_enabled(c, id, false, UnixMillis(300_000)).unwrap();
         let cov = target_coverage(c, id, "v4", (0, 600_000)).unwrap();

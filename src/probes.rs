@@ -130,7 +130,7 @@ impl CheckResult {
             detail: None,
         }
     }
-    fn ok(family: Family, stage: &'static str, ms: f64) -> Self {
+    pub(crate) fn ok(family: Family, stage: &'static str, ms: f64) -> Self {
         let mut r = Self::new(family, CheckOutcome::Ok, stage, None);
         r.latency_ms = Some(ms);
         r

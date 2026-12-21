@@ -259,7 +259,11 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/api/v1/targets/{id}",
-            axum::routing::delete(super::monitor::delete_target),
+            axum::routing::delete(super::monitor::delete_target).put(super::monitor::edit_target),
+        )
+        .route(
+            "/api/v1/targets/{id}/details",
+            get(super::monitor::target_details),
         )
         .route("/api/v1/diagnosis", get(super::monitor::diagnosis))
         .route(
@@ -425,8 +429,12 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/agents", get(super::agents_api::list))
         .route("/api/v1/agents/pair", post(super::agents_api::pair))
         .route(
+            "/api/v1/agents/pair/{id}",
+            get(super::agents_api::pair_state).delete(super::agents_api::pair_withdraw),
+        )
+        .route(
             "/api/v1/agents/{id}",
-            axum::routing::delete(super::agents_api::remove),
+            axum::routing::delete(super::agents_api::remove).patch(super::agents_api::rename),
         )
         .route(
             "/api/v1/agents/{id}/history",

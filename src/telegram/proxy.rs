@@ -191,7 +191,7 @@ pub enum Route {
 
 /// The configured route. Unreadable settings are never treated as "direct".
 pub fn route(db: &Db, key: &MasterKey) -> Route {
-    match crate::settings::get::<ProxySettings>(db.connection(), SETTING_PROXY) {
+    match stored(db) {
         Ok(None) => Route::Direct,
         Ok(Some(s)) if !s.enabled => Route::Direct,
         Ok(Some(settings)) => match stored_password(db, key, &settings) {
@@ -202,8 +202,24 @@ pub fn route(db: &Db, key: &MasterKey) -> Route {
     }
 }
 
+/// The stored proxy without its password. Settings that exist but cannot be
+/// read are an error (`settings::get` alone would report "nothing stored").
 pub fn stored(db: &Db) -> Result<Option<ProxySettings>, String> {
-    crate::settings::get(db.connection(), SETTING_PROXY).map_err(|e| e.to_string())
+    let c = db.connection();
+    if let Some(s) = crate::settings::get(c, SETTING_PROXY).map_err(|e| e.to_string())? {
+        return Ok(Some(s));
+    }
+    let present: bool = c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM settings WHERE key = ?1)",
+            [SETTING_PROXY],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if present {
+        return Err(ProxyError::Settings.to_string());
+    }
+    Ok(None)
 }
 
 pub fn stored_password(
