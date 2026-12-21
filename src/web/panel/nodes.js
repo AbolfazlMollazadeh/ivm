@@ -74,6 +74,24 @@ async function list(){
 }
 function bucket(d,from,to,step,key){const m=new Map();for(const p of d){const v=p[key];if(!Number.isFinite(v))continue;const t=Math.floor(p.ts_ms/step)*step,c=m.get(t)||[0,0];c[0]+=v;c[1]++;m.set(t,c)}
   return {from_ms:from,to_ms:to,step_ms:step,points:[...m].map(([t,[s,n]])=>({t,v:s/n}))}}
+function connectionLog(a,h){
+  const offline=a.state==='offline',limit=h?.offline_after_ms;
+  const rows=[];
+  if(a.last_seen_ms)rows.push(['Last heartbeat',U.time(a.last_seen_ms,true,true)]);
+  if(limit)rows.push(['Offline threshold',limit/1000+' s']);
+  if(a.created_ms)rows.push(['Paired',U.time(a.created_ms,true,true)]);
+  const points=h?.points||[],gaps=[];
+  for(let i=points.length-1;i>0&&gaps.length<5;i--){
+    const start=points[i-1].ts_ms,end=points[i].ts_ms;
+    if(end-start>limit)gaps.push('<li><time>'+U.time(start,true,true)+' – '+U.time(end,true,true)+'</time>Gap between samples · '+Math.round((end-start)/1000)+' s</li>');
+  }
+  const status=offline?'No heartbeat for '+ago(a.last_seen_ms).replace(/ ago$/,'')+'. The cause is unknown. Check the IVM service and its logs on the node.':
+    a.state==='waiting'?'Paired. The Mother server has not received a heartbeat yet.':'Last heartbeat received '+ago(a.last_seen_ms)+'.';
+  return U.box(U.title('Connection log')+'<div class="nodeLog"><p class="'+(offline?'bad':'muted')+'">'+esc(status)+'</p>'
+    +(offline||a.state==='waiting'?'<code>sudo journalctl -u ivm -n 50 --no-pager</code>':'')
+    +U.stats(rows)+'<small>Sample history · '+esc(range)+'</small>'
+    +(gaps.length?'<ol>'+gaps.join('')+'</ol>':'<p class="small">'+(!limit?'History unavailable.':points.length<2?'Not enough samples to compare.':'No gaps over the offline threshold between recorded samples.')+'</p>')+'</div>');
+}
 async function detail(id){
   const my=++seq,r=range.toLowerCase();
   const [A,H]=await Promise.all([api('GET','api/v1/agents'),api('GET','api/v1/agents/'+id+'/history?range='+r)]);
@@ -84,6 +102,7 @@ async function detail(id){
   const d=h?bucket(h.points||[],h.from_ms,h.to_ms,h.step_ms,metric):null,D=U.dense(d,['v']);
   const chart=D.sets[0].some(Number.isFinite)?U.plot('agent',[D.sets[0]],D.times,'%',{hi:100,lo:0,label:esc(a.name)+' '+METRICS.find(m=>m[0]===metric)[1]+' usage'}):'<p class="empty small">No samples in this range yet.</p>';
   paint(U.stack(U.back('agents','Nodes')+U.title(U.flag(a.country?a.country.toLowerCase():'')+' '+esc(a.name),U.chip(t,c,'bg'))
+    +connectionLog(a,h)
     +U.histBox(U.tabs(METRICS,metric,v=>'data-ndm="'+v+'"'),range,v=>'data-ndr="'+v+'"','<div class="legend">'+U.stat(pct(l[metric]).replace('%',''),'%')+'</div>',chart,d?.from_ms,d?.to_ms)
     +'<div class="two">'+U.box(U.title('Node')+U.stats([['State',t],['Source','IVM agent'],['Last heartbeat',a.last_seen_ms?U.time(a.last_seen_ms,true)+' · '+ago(a.last_seen_ms):'Never'],['Host name',esc(a.hostname||'—')],['Connects from',esc(a.address||'—')],['Version',esc(a.version||'—')],['Network checks',String(a.checks)]]))
     +U.box(U.title('Resources',a.state==='online'?'':'<small class="dim">Last reported</small>')+U.stats([['CPU',pct(l.cpu_pct)],['Memory',pct(l.mem_pct)],['Disk /',pct(l.disk_pct)],['Swap',pct(l.swap_pct)],['Load (1 min)',Number.isFinite(l.load1)?l.load1.toFixed(2):'—'],['Download',mbps(l.rx_bps)],['Upload',mbps(l.tx_bps)],['Uptime',up(l.uptime_s)]]))+'</div>'

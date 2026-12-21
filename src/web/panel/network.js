@@ -179,12 +179,17 @@ async function renderDetail(first){
     const t=x.target,f=fam(x),h=await api('GET','api/v1/targets/'+t.id+'/history?range='+r+'&family='+(f.family||'v4'));if(my!==detailSeq||!screen())return;
     const d=h.status===200?h.body:null,D=U.dense(d,['v']),[c,cl]=monState(x),lr=f.latest||{};
     const marks=U.bands(d,p=>p.fail>0&&!p.ok,'Checks failed'),cov=f.coverage?.availability_pct;
-    const events=marks.slice(-8).reverse().map(m=>[U.time(m.from,true),'Checks failed for '+Math.max(1,Math.round((m.to-m.from)/60000))+' min']);
+    const points=d?.points||[],source=t.agent_id?nodeName(t.agent_id):'Mother server';
+    const events=points.filter(p=>p.fail||p.unknown).slice(-8).reverse().map(p=>[U.time(p.t,true),
+      [p.fail&&p.fail+' failed',p.unknown&&p.unknown+' unknown',p.ok&&p.ok+' passed'].filter(Boolean).join(' · ')]);
+    const empty=!d?'Check history unavailable.':!points.length?'No checks recorded in this range.':'No latency readings in this range.';
+    const hasChart=D.sets[0].some(Number.isFinite)||marks.length;
     const fams=x.families.length>1?U.tabs(x.families.map(z=>z.family),f.family,v=>'data-nfam="'+v+'"'):'';
     const extra=[];if(lr.sent)extra.push(['Packet loss',Math.round((1-(lr.received||0)/lr.sent)*100)+'%']);if(lr.jitter_ms!=null)extra.push(['Jitter',lr.jitter_ms.toFixed(1)+' ms']);if(lr.detail)extra.push(['Detail',esc(lr.detail)]);if(lr.reason&&lr.outcome!=='ok')extra.push(['Reason',esc(String(lr.reason).replace(/_/g,' '))]);
     const html=U.stack(U.back('network','Network')+U.title(esc(t.name),U.chip(c,cl,'bg'))
-      +U.histBox('<h2>Latency</h2>',range,v=>'data-nrange="'+v+'"','<div class="legend">'+U.stat(ms(D.sets[0].filter(Number.isFinite).at(-1)),'ms')+'</div>',D.sets[0].some(Number.isFinite)||marks.length?U.plot('mon',[D.sets[0]],D.times,'ms',{draw:first&&!IVMFx?.reduced?.(),marks,label:'Latency of '+t.name}):'<p class="empty small">No results in this range yet.</p>',d?.from_ms,d?.to_ms)
-      +'<div class="two">'+U.box(U.title('Event history')+(events.length?U.stats(events):'<p class="small">No failed checks in this window.</p>'))
+      +(hasChart?U.histBox('<h2>Latency</h2>',range,v=>'data-nrange="'+v+'"','<div class="legend">'+U.stat(ms(D.sets[0].filter(Number.isFinite).at(-1)),'ms')+'</div>',U.plot('mon',[D.sets[0]],D.times,'ms',{draw:first&&!IVMFx?.reduced?.(),marks,label:'Latency of '+t.name}),d?.from_ms,d?.to_ms)
+        :U.box('<div class="between wrap"><h2>Latency</h2>'+U.tabs(U.RANGES,range,v=>'data-nrange="'+v+'"')+'</div>'+'<p class="small">'+empty+'</p>'))
+      +'<div class="two">'+U.box(U.title('Event history')+'<p class="small">Check source · '+esc(source)+'</p>'+(events.length?U.stats(events):'<p class="small">'+(points.length?'No failed checks in this window.':empty)+'</p>'))
       +U.box(U.title('Monitor')+U.stats([['Protocol',esc(PROTO[t.protocol]||t.protocol)],['Destination',esc(t.host)+(t.port?':'+t.port:'')],['Group',esc(t.group)],['Checked every',every(t.interval_s)],['Last success',ago(f.last_success_ms)],['Availability',cov!=null?cov.toFixed(1)+'%':'—'],...extra])+fams)+'</div>'
       +'<div class="flex wrap" data-tid="'+t.id+'">'+(t.enabled?U.btn('data-nact="run"','Test now','play','primary'):'')+U.btn('data-nact="'+(t.enabled?'disable':'enable')+'"',t.enabled?'Pause':'Resume',t.enabled?'pause':'play')+U.btn('data-nact="remove"','Remove','trash')+'</div>');
     paint(sc,html);return}

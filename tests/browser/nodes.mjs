@@ -76,6 +76,7 @@ try {
   await p.click('#agentsView [data-agent]');
   await p.waitForFunction(() => /IVM agent/.test(document.getElementById('agentsView')?.textContent || ''), null, { timeout: 10000 });
   const det = await p.locator('#agentsView').innerText();
+  check('connection log shows the recorded heartbeat and server threshold', /Connection log/.test(det) && /Offline threshold/.test(det) && /Last heartbeat/.test(det));
   check('node page: state, source, host name, resources', /Online/.test(det) && /IVM agent/.test(det) && /Connects from\s*127\.0\.0\.1/.test(det) && /Disk \/\s*[\d.]+%/.test(det), det.slice(0, 300).replace(/\n/g, ' '));
   await p.screenshot({ path: path.join(outDir, 'node-detail.png') });
   // Network: check from the node.

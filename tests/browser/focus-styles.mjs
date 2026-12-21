@@ -22,17 +22,19 @@ try {
       <script>document.getElementById('sheet').showModal()</script></body></html>`);
     await page.addStyleTag({ path: path.join(panel, 'style.css') });
     await page.addStyleTag({ path: path.join(panel, 'ui.css') });
-    const style = s => page.locator(s).evaluate(el => { const c = getComputedStyle(el); return { outline: c.outlineStyle, width: c.outlineWidth, border: c.borderTopColor, gold: c.getPropertyValue('--gold').trim(), decoration: c.textDecorationLine }; });
+    const style = s => page.locator(s).evaluate(el => { const c = getComputedStyle(el); return { outline: c.outlineStyle, width: c.outlineWidth, border: c.borderTopColor, dim: c.getPropertyValue('--dim').trim(), decoration: c.textDecorationLine }; });
     assert.equal((await style('#sheetTitle')).outline, 'none', 'dialog heading has no box');
     for (const selector of ['#nform input', '#other input', '#other select', '#other textarea']) {
       await page.locator(selector).focus();
       const c = await style(selector);
       assert.equal(c.outline, 'none', `${selector}: no second focus outline`);
-      const gold = await page.evaluate(() => { const e=document.createElement('div'); e.style.color='var(--gold)'; document.body.append(e); const c=getComputedStyle(e).color; e.remove(); return c; });
-      assert.equal(c.border, gold, `${selector}: focus border remains visible`);
+      const dim = await page.evaluate(() => { const e=document.createElement('div'); e.style.color='var(--dim)'; document.body.append(e); const c=getComputedStyle(e).color; e.remove(); return c; });
+      assert.equal(c.border, dim, `${selector}: focus border remains visible`);
     }
     await page.locator('#ndForm input').focus();
-    assert.equal((await style('#ndForm input')).outline, 'solid', 'borderless node field keeps one focus ring');
+    assert.equal((await style('#ndForm input')).outline, 'none', 'node field has no inset ring');
+    assert.notEqual(await page.locator('#ndForm label').evaluate(el => getComputedStyle(el).backgroundColor),
+      await page.locator('.nodeFields').evaluate(el => getComputedStyle(el).backgroundColor), 'focused row is distinct');
     await page.locator('#nform button[aria-pressed=true]').focus();
     const selected = await style('#nform button[aria-pressed=true]');
     assert.equal(selected.outline, 'none', 'selected choice has no duplicate focus ring');
