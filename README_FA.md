@@ -7,13 +7,10 @@
 <h1 align="center">IVM — پایشگر هوشمند VPN</h1>
 
 <p align="center">
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases"><img src="https://img.shields.io/github/v/release/AbolfazlMollazadeh/ivm?include_prereleases&label=release&color=D4AF37" alt="آخرین نسخه"></a>
-  <img src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FAbolfazlMollazadeh%2Fivm%2Fmain%2FCargo.toml&query=%24.package%5B%27rust-version%27%5D&label=Rust&prefix=%E2%89%A5%20&color=87621F&logo=rust" alt="حداقل نسخه Rust">
+  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases"><img src="https://img.shields.io/github/v/release/AbolfazlMollazadeh/ivm?label=release&color=D4AF37" alt="آخرین نسخه"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/AbolfazlMollazadeh/ivm?color=D4AF37" alt="مجوز"></a>
   <img src="https://img.shields.io/badge/platform-Linux%20amd64-555" alt="سکوها">
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/stargazers"><img src="https://img.shields.io/github/stars/AbolfazlMollazadeh/ivm?color=F5D98E" alt="ستاره‌ها"></a>
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases"><img src="https://img.shields.io/github/downloads/AbolfazlMollazadeh/ivm/total?color=F5D98E&label=downloads" alt="دریافت‌ها"></a>
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/commits/main"><img src="https://img.shields.io/github/last-commit/AbolfazlMollazadeh/ivm?color=555" alt="آخرین تغییر"></a>
+  <a href="https://t.me/INMLABS"><img src="https://img.shields.io/badge/INM%20LABS-Telegram-1689ce?logo=telegram&amp;logoColor=white" alt="INM LABS on Telegram"></a>
 </p>
 
 **IVM** روی سرور لینوکسی خودت اجرا می‌شود. از یک داشبورد می‌بینی سرور چقدر منابع مصرف می‌کند، کدام مقصد شبکه پاسخ نمی‌دهد، پنل VPN در چه وضعی است و کدام کانفیگ اشتراک واقعاً وصل می‌شود. گزارش قطعی و وصل‌شدن دوباره را هم می‌توانی در تلگرام بگیری.
@@ -22,9 +19,9 @@
   <a href="README.md">English</a> ·
   <a href="#نصب-سریع">نصب سریع</a> ·
   <a href="#شروع-سریع">شروع سریع</a> ·
-  <a href="#تصاویر">تصاویر</a> ·
+  <a href="#tour">تصاویر</a> ·
   <a href="#مستندات">مستندات</a> ·
-  <a href="https://t.me/INMLABS">کانال تلگرام</a>
+  <a href="https://t.me/INMLABS">تلگرام INM LABS</a>
 </p>
 
 ---
@@ -66,6 +63,17 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/
 
 نصاب برای HTTPS تلاش می‌کند گواهی Let's Encrypt بگیرد. اگر گرفتن گواهی موفق نشود، داشبورد با گواهی محلی بالا می‌آید. برای اعتبارسنجی HTTP-01 باید پورت `80` از بیرون قابل دسترس باشد. تنظیمات گواهی در بخش **Certificate** منوی پیشرفته است.
 
+<details>
+<summary>تصاویر نصب، منوی ترمینال و ورود</summary>
+
+<p align="center"><a href="assets/screenshots/installation.png"><img src="assets/screenshots/installation.png" alt="Installer" width="100%"></a></p>
+
+<p align="center"><a href="assets/screenshots/terminal.png"><img src="assets/screenshots/terminal.png" alt="IVM menu" width="100%"></a></p>
+
+<p align="center"><a href="assets/screenshots/login.png"><img src="assets/screenshots/login.png" alt="Sign in" width="100%"></a></p>
+
+</details>
+
 ### از کدام بخش استفاده کنم؟
 
 | می‌خواهم… | در داشبورد اینجا بروم |
@@ -87,6 +95,65 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/
 
 </details>
 
+<a id="tour"></a>
+
+## راهنمای تصویری داشبورد
+
+تصاویر با داده‌های آزمایشی گرفته شده‌اند. برای دیدن جزئیات روی عکس بزنید.
+
+### نمای کلی در اولین اجرا
+
+از وضعیت سرور مادر شروع کنید. برای محاسبهٔ نرخ ترافیک دو نمونه لازم است. از **Overview source** یک پنل را انتخاب کنید یا با **All panels** به نمای تجمیعی برگردید.
+
+<p align="center"><a href="assets/guide/home.png"><img src="assets/guide/home.png" alt="نمای کلی در اولین اجرا" width="100%"></a></p>
+
+### شبکه و مقایسهٔ دو مسیر
+
+در **Network → Add monitor** از قسمت **Check from** مبدأ را انتخاب کنید. برای مقایسه، یک نشانی HTTPS را یک بار از سرور مادر و بار دیگر از نود ایران بررسی کنید. نام‌ها را متفاوت و فاصلهٔ بررسی‌ها را یکسان بگذارید. سپس تأخیر و خطاها را در یک بازهٔ زمانی مقایسه کنید.
+
+<p align="center"><a href="assets/guide/network.png"><img src="assets/guide/network.png" alt="شبکه و مقایسهٔ دو مسیر" width="100%"></a></p>
+
+### نودها و بررسی قطع ارتباط
+
+۱. در **Nodes → Connect node** نام نود را بنویسید. در صورت تمایل IP خروجی مورد انتظار را وارد کنید.
+
+۲. **Create join command** و سپس **Copy** را بزنید. دستور کامل را با کاربر root روی نود اجرا کنید و آن را خصوصی نگه دارید. تا پیش از اتصال می‌توانید در همان تب از **Waiting to join** دوباره دستور را ببینید.
+
+۳. منتظر اولین گزارش بمانید. بخش **Connection log** زمان آخرین گزارش، آستانهٔ آفلاین شدن و فاصله‌های بین نمونه‌های ثبت‌شده را نشان می‌دهد. از نرسیدن گزارش به‌تنهایی نمی‌شود علت قطعی را تشخیص داد.
+
+<p align="center"><a href="assets/guide/nodes.png"><img src="assets/guide/nodes.png" alt="نودها و بررسی قطع ارتباط" width="100%"></a></p>
+
+روی خود نود، زمان خطاهای سرویس را با بازهٔ قطع گزارش مقایسه کنید.
+
+~~~bash
+sudo ivm node status
+sudo journalctl -u ivm -n 50 --no-pager
+~~~
+
+### جزئیات مانیتور و تفسیر نتیجه
+
+**Waiting** یعنی هنوز نتیجه‌ای نرسیده است. مبدأ و آخرین گزارش نود را بررسی کنید. اگر نمودار خالی است، بازه را بزرگ‌تر کنید. نبود داده به معنی موفقیت تست نیست. خطاهای ثبت‌شده را در **Event history** ببینید.
+
+<p align="center"><a href="assets/guide/waiting.png"><img src="assets/guide/waiting.png" alt="جزئیات مانیتور و تفسیر نتیجه" width="100%"></a></p>
+
+### اتصال پنل‌ها
+
+برای **Remnawave** آدرس اصلی را بدون `/auth/login` وارد کنید. فقط توکن API با دسترسی خواندن آمار و نودها پذیرفته می‌شود. اتصال قبلی با رمز را به توکن تغییر دهید. برای **PasarGuard** بخش `/dashboard/#/` را حذف کنید. برای **3X-UI** مسیر تنظیم‌شدهٔ پنل را فقط یک بار وارد کنید. پس از اتصال، تعداد نودهای شناسایی‌شده را بررسی کنید.
+
+<p align="center"><a href="assets/screenshots/panels.png"><img src="assets/screenshots/panels.png" alt="اتصال پنل‌ها" width="100%"></a></p>
+
+### منابع سرور
+
+زمان جهش تأخیر را با مصرف پردازنده، حافظه، سواپ و دیسک تطبیق دهید. در هر دو نمودار یک بازهٔ یکسان انتخاب کنید.
+
+<p align="center"><a href="assets/guide/server.png"><img src="assets/guide/server.png" alt="منابع سرور" width="100%"></a></p>
+
+### اشتراک‌ها و وضعیت کانفیگ‌ها
+
+لینک خصوصی اشتراک را اضافه کنید. یک کانفیگ را باز کنید و آخرین نتیجه را با سابقهٔ آن مقایسه کنید. لینک اشتراک و مشخصات اتصال را در گزارش عمومی قرار ندهید.
+
+<p align="center"><a href="assets/screenshots/subscriptions.png"><img src="assets/screenshots/subscriptions.png" alt="اشتراک‌ها و وضعیت کانفیگ‌ها" width="100%"></a></p>
+
 ## ربات تلگرام
 
 1. در **@BotFather** ربات بساز و توکنش را بردار.
@@ -96,6 +163,14 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/
 در **Notifications** زبان فارسی یا انگلیسی را تنظیم کن. خلاصهٔ روزانه و حالت شوخی فارسی اختیاری‌اند. در تلگرام با `/menu` منوی وضعیت باز می‌شود. برای اتصال دستی هم گزینهٔ **Enter the chat ID manually instead** در همان صفحه هست. [راهنمای تلگرام](docs/fa/TELEGRAM.md)
 
 در **Alerts** می‌توانی رخدادها را ببینی، هشدار را موقتاً بی‌صدا کنی و برای بازه‌های نگهداری زمان تعیین کنی.
+
+<p align="center"><a href="assets/guide/bot.png"><img src="assets/guide/bot.png" alt="اتصال ربات تلگرام" width="100%"></a></p>
+
+### هشدارها و پیگیری رخداد
+
+منبع درگیر و زمان شروع را بررسی کنید. با تأیید هشدار مشخص کنید که پیگیری آغاز شده است. برای تعمیرات برنامه‌ریزی‌شده، بازهٔ نگه‌داری تعریف کنید.
+
+<p align="center"><a href="assets/screenshots/alerts.png"><img src="assets/screenshots/alerts.png" alt="هشدارها و پیگیری رخداد" width="100%"></a></p>
 
 ## نگه‌داری و رفع اشکال
 
@@ -111,6 +186,16 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/
 
 تنظیمات شروع در `/etc/ivm/config.toml` و داده‌ها در `/var/lib/ivm` قرار دارند. اگر اتصال پنل به‌دلیل آدرس خصوصی رد شد، فقط محدوده‌ای را تأیید کن که در اختیار خودت است. اگر آزمایش اشتراک روی **Waiting** مانده، مقصد آزمایشی را در **Subscriptions** تأیید کن. [عیب‌یابی کامل](docs/fa/TROUBLESHOOTING.md)
 
+### تنظیمات و به‌روزرسانی
+
+پیش از ارتقا نسخهٔ پشتیبان بگیرید. برای نصب آخرین نسخهٔ پایدار از گزینهٔ **Update** در `sudo ivm` یا دستور زیر روی سرور استفاده کنید.
+
+~~~bash
+bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh) --action update
+~~~
+
+<p align="center"><a href="assets/guide/settings.png"><img src="assets/guide/settings.png" alt="تنظیمات و به‌روزرسانی" width="100%"></a></p>
+
 ## مستندات
 
 | موضوع | راهنما |
@@ -121,11 +206,10 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/
 | توسعه و مشارکت | [معماری](docs/fa/ARCHITECTURE.md) · [نقشهٔ راه](docs/fa/ROADMAP.md) · [تغییرات نسخه‌ها](docs/fa/CHANGELOG.md) · [انتشار](docs/fa/RELEASE.md) · [مشارکت](docs/fa/CONTRIBUTING.md) · [اصول رفتاری](docs/fa/CODE_OF_CONDUCT.md) · [پشتیبانی](docs/fa/SUPPORT.md) |
 
 <details>
-<summary>تاریخچهٔ داده‌ها، منابع و حامی پروژه</summary>
+<summary>تاریخچهٔ داده‌ها و منابع</summary>
 
 - نمونه‌های خام ۷ روز، خلاصه‌های پنج‌دقیقه‌ای ۳۰ روز و خلاصه‌های ساعتی ۳۶۵ روز نگه‌داری می‌شوند. جاهای خالی در تاریخچه همان‌طور خالی نمایش داده می‌شوند.
 - در اندازه‌گیری کوتاه نسخهٔ آزمایشی `v1.0.0-rc.1`، اوج مصرف حافظه با سه بررسی فعال و داشبورد باز حدود ۳۶ مگابایت بود. با ذخیرهٔ ۲٬۰۰۰ کانفیگ بدون آزمایش آن‌ها به حدود ۴۳ مگابایت رسید.
-- بنر [INMAPP](https://t.me/inmapp) در داشبورد اختیاری است و دارایی تصویری آن همراه IVM نصب می‌شود. از **Settings** ← **Advanced** ← **Sponsorship** می‌توانی آن را مدیریت کنی. تماس برای حمایت [@aqabolbol](https://t.me/aqabolbol).
 
 </details>
 
@@ -135,32 +219,8 @@ IVM از خانوادهٔ پروژه‌های INM است و تحت [AGPL-3.0](LI
 
 این پروژه از [Tokio](https://tokio.rs)، [rustls](https://github.com/rustls/rustls)، [SQLite](https://sqlite.org) از طریق rusqlite، [boringtun](https://github.com/cloudflare/boringtun)، [smoltcp](https://github.com/smoltcp-rs/smoltcp)، [quinn](https://github.com/quinn-rs/quinn) و موتور آزمایش اتصال [shoes](https://github.com/cfal/shoes) استفاده می‌کند.
 
-## تصاویر
+---
 
-تصاویر از اجرای IVM با داده‌های آزمایشی گرفته شده‌اند. برای دیدن اندازهٔ کامل، روی تصویر بزن.
-
-<table>
-<tr>
-<td><a href="assets/screenshots/overview.png"><img src="assets/screenshots/overview.png" alt="صفحه نمای کلی: کاربران آنلاین، پردازنده، حافظه، تأخیر و اتلاف، نمودار ترافیک و سلامت سرویس‌ها"></a></td>
-<td><a href="assets/screenshots/network.png"><img src="assets/screenshots/network.png" alt="صفحه شبکه: نمودار منابع، ترافیک و سلامت میزبان"></a></td>
-</tr>
-<tr>
-<td><a href="assets/screenshots/panels.png"><img src="assets/screenshots/panels.png" alt="صفحه پنل‌ها: پنل 3X-UI متصل با کاربران کل، فعال، آنلاین، غیرفعال و منقضی"></a></td>
-<td><a href="assets/screenshots/subscriptions.png"><img src="assets/screenshots/subscriptions.png" alt="صفحه اشتراک‌ها: کانفیگ‌ها با پروتکل، وضعیت و مقصد آزمایش"></a></td>
-</tr>
-<tr>
-<td><a href="assets/screenshots/alerts.png"><img src="assets/screenshots/alerts.png" alt="صفحه هشدارها: رخدادها، تاریخچه ارسال و بازه‌های نگهداری"></a></td>
-<td><a href="assets/screenshots/settings.png"><img src="assets/screenshots/settings.png" alt="صفحه تنظیمات: تلگرام، آستانه‌های هشدار، حامی و اطلاعات سیستم"></a></td>
-</tr>
-<tr>
-<td><a href="assets/screenshots/terminal.png"><img src="assets/screenshots/terminal.png" alt="منوی ترمینال sudo ivm با سربرگ وضعیت زنده"></a></td>
-<td><a href="assets/screenshots/installation.png"><img src="assets/screenshots/installation.png" alt="خروجی نصب‌کننده تک‌خطی: تشخیص سیستم، بررسی امضا و چک‌سام"></a></td>
-</tr>
-<tr>
-<td><a href="assets/screenshots/login.png"><img src="assets/screenshots/login.png" alt="صفحه ورود با صفحه‌کلید کد ورود"></a></td>
-<td align="center"><a href="assets/screenshots/mobile.png"><img src="assets/screenshots/mobile.png" alt="نمای کلی روی گوشی" width="45%"></a></td>
-</tr>
-<tr><td colspan="2" align="center"><a href="assets/screenshots/telegram.png"><img src="assets/screenshots/telegram.png" alt="منوی وضعیت ربات تلگرام IVM" width="300"></a></td></tr>
-</table>
+**پیگیری اخبار IVM** · [کانال تلگرام INM LABS](https://t.me/INMLABS) · [تاریخچهٔ تغییرات](docs/fa/CHANGELOG.md)
 
 </div>

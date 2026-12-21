@@ -5,13 +5,10 @@
 <h1 align="center">IVM — Intelligent VPN Monitor</h1>
 
 <p align="center">
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases"><img src="https://img.shields.io/github/v/release/AbolfazlMollazadeh/ivm?include_prereleases&label=release&color=D4AF37" alt="Latest release"></a>
-  <img src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FAbolfazlMollazadeh%2Fivm%2Fmain%2FCargo.toml&query=%24.package%5B%27rust-version%27%5D&label=Rust&prefix=%E2%89%A5%20&color=87621F&logo=rust" alt="Minimum Rust version">
+  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases"><img src="https://img.shields.io/github/v/release/AbolfazlMollazadeh/ivm?label=release&color=D4AF37" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/AbolfazlMollazadeh/ivm?color=D4AF37" alt="License"></a>
   <img src="https://img.shields.io/badge/platform-Linux%20amd64-555" alt="Platforms">
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/stargazers"><img src="https://img.shields.io/github/stars/AbolfazlMollazadeh/ivm?color=F5D98E" alt="GitHub stars"></a>
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases"><img src="https://img.shields.io/github/downloads/AbolfazlMollazadeh/ivm/total?color=F5D98E&label=downloads" alt="Downloads"></a>
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/commits/main"><img src="https://img.shields.io/github/last-commit/AbolfazlMollazadeh/ivm?color=555" alt="Last commit"></a>
+  <a href="https://t.me/INMLABS"><img src="https://img.shields.io/badge/INM%20LABS-Telegram-1689ce?logo=telegram&amp;logoColor=white" alt="INM LABS on Telegram"></a>
 </p>
 
 <p align="center">Monitor your Linux servers, network connections, VPN panels and subscription configurations from one dashboard. Get alerts and recovery notices in Telegram.</p>
@@ -19,9 +16,9 @@
 <p align="center">
   <a href="README_FA.md">راهنمای فارسی</a> ·
   <a href="https://github.com/AbolfazlMollazadeh/ivm/releases/latest">Latest release</a> ·
-  <a href="#screenshots">Screenshots</a> ·
+  <a href="#tour">Screenshots</a> ·
   <a href="#documentation">Documentation</a> ·
-  <a href="https://t.me/INMLABS">Telegram channel</a>
+  <a href="https://t.me/INMLABS">INM LABS · Telegram</a>
 </p>
 
 ## 1. Install IVM
@@ -62,6 +59,17 @@ sudo bash ivm-install.sh --dry-run
 
 Quick setup attempts to obtain a trusted Let's Encrypt certificate. The service uses a local certificate if the request fails. HTTP-01 validation requires inbound port `80`. To manage or import a certificate, open **Advanced Web Settings** → **Certificate**.
 
+<details>
+<summary>Installation, terminal menu and sign-in</summary>
+
+<p align="center"><a href="assets/screenshots/installation.png"><img src="assets/screenshots/installation.png" alt="Installer" width="100%"></a></p>
+
+<p align="center"><a href="assets/screenshots/terminal.png"><img src="assets/screenshots/terminal.png" alt="IVM menu" width="100%"></a></p>
+
+<p align="center"><a href="assets/screenshots/login.png"><img src="assets/screenshots/login.png" alt="Sign in" width="100%"></a></p>
+
+</details>
+
 ## 3. Choose what to monitor
 
 | I want to… | Where to start |
@@ -92,6 +100,63 @@ User counts, traffic and node metrics depend on the panel and account. The [pane
 
 </details>
 
+<a id="tour"></a>
+
+## Dashboard tour
+
+These screenshots use sample data. Select an image to see it at full size.
+
+### Overview · First start
+
+Start with the Mother server. The first traffic reading needs two counter samples. Select a source to inspect a single panel or return to **All panels** for the combined view.
+
+<p align="center"><a href="assets/guide/home.png"><img src="assets/guide/home.png" alt="Overview · First start" width="100%"></a></p>
+
+### Network · Compare two locations
+
+Open **Network → Add monitor**. Choose **Check from**, then the protocol and destination. For example, check the same HTTPS health URL from the Mother and a remote node. Give each check a distinct name and the same interval. Compare their latency and failures over the same time range.
+
+<p align="center"><a href="assets/guide/network.png"><img src="assets/guide/network.png" alt="Network · Compare two locations" width="100%"></a></p>
+
+### Nodes · Trace a missing heartbeat
+
+1. Choose **Nodes → Connect node**. Enter a name and optionally the expected outgoing IP.
+2. Select **Create join command** and **Copy**. Run the entire command as root on the remote node. Keep it private. Reopen a pending command in the same tab under **Waiting to join**.
+3. Wait for the first heartbeat. **Connection log** shows the last report, the offline threshold and gaps between retained samples. A missed heartbeat alone cannot identify the cause.
+
+<p align="center"><a href="assets/guide/nodes.png"><img src="assets/guide/nodes.png" alt="Nodes · Trace a missing heartbeat" width="100%"></a></p>
+
+On the remote node, compare the service log with the gap shown above.
+
+~~~bash
+sudo ivm node status
+sudo journalctl -u ivm -n 50 --no-pager
+~~~
+
+### Monitor details · Read the timeline
+
+**Waiting** means no result has arrived yet. Check the selected source and its last heartbeat. If the range is empty, widen it before drawing conclusions. A failed check has a recorded outcome in **Event history**.
+
+<p align="center"><a href="assets/guide/waiting.png"><img src="assets/guide/waiting.png" alt="Monitor details · Read the timeline" width="100%"></a></p>
+
+### VPN Panels · Connect the right API
+
+**Remnawave** uses an API token with access to statistics and nodes. Enter the root URL without `/auth/login`. Replace any previous password connection with a token. For **PasarGuard**, omit `/dashboard/#/`. For **3X-UI**, include your configured web base path once. Check the discovered node count after connecting.
+
+<p align="center"><a href="assets/screenshots/panels.png"><img src="assets/screenshots/panels.png" alt="VPN Panels · Connect the right API" width="100%"></a></p>
+
+### Server · Investigate a spike
+
+Match the time of a latency spike to CPU, memory, swap and disk readings. Use the same time window on both charts.
+
+<p align="center"><a href="assets/guide/server.png"><img src="assets/guide/server.png" alt="Server · Investigate a spike" width="100%"></a></p>
+
+### Subscriptions · Inspect a configuration
+
+Add a private subscription URL, open a configuration and compare its latest check with its history. Keep links and configuration details out of public reports.
+
+<p align="center"><a href="assets/screenshots/subscriptions.png"><img src="assets/screenshots/subscriptions.png" alt="Subscriptions · Inspect a configuration" width="100%"></a></p>
+
 ## 4. Get alerts in Telegram
 
 1. Create a bot with **@BotFather** and copy its token.
@@ -101,6 +166,14 @@ User counts, traffic and node metrics depend on the panel and account. The [pane
 To pair with a numeric Telegram ID, use **Enter the chat ID manually instead** on the **Telegram Bot** page.
 
 In **Alerts**, review open incidents, acknowledge or silence them, and schedule maintenance windows. Alerts and recovery notices use separate thresholds so that a brief spike is less likely to trigger a notification. The bot's status commands are read-only. [Telegram setup and commands](docs/TELEGRAM.md)
+
+<p align="center"><a href="assets/guide/bot.png"><img src="assets/guide/bot.png" alt="Telegram bot setup" width="100%"></a></p>
+
+### Alerts · Follow an incident
+
+Check the affected resource and start time. Acknowledge an incident to record that someone is handling it. For planned work, schedule a maintenance window.
+
+<p align="center"><a href="assets/screenshots/alerts.png"><img src="assets/screenshots/alerts.png" alt="Alerts · Follow an incident" width="100%"></a></p>
 
 ## Manage IVM
 
@@ -129,6 +202,16 @@ Updates back up and verify your data first, retain existing dashboard settings a
 
 [More troubleshooting steps](docs/TROUBLESHOOTING.md)
 
+### Settings · Update an existing installation
+
+Use the **Update** menu in `sudo ivm` or run the following over SSH to request the latest stable release. Keep a backup before updating.
+
+~~~bash
+bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh) --action update
+~~~
+
+<p align="center"><a href="assets/guide/settings.png"><img src="assets/guide/settings.png" alt="Settings · Update an existing installation" width="100%"></a></p>
+
 ## Documentation
 
 | Topic | Guides |
@@ -147,43 +230,12 @@ Updates back up and verify your data first, retain existing dashboard settings a
 
 </details>
 
-<details>
-<summary>Project sponsorship</summary>
-
-The Overview can show a banner for **INMAPP** ([@inmapp](https://t.me/inmapp)). Its image ships with IVM and loads without third-party scripts or tracking. Manage or disable it in **Settings** → **Advanced** → **Sponsorship**. For sponsorship, contact [@aqabolbol](https://t.me/aqabolbol).
-
-</details>
-
 ## License and credits
 
 [GNU Affero General Public License v3.0 only](LICENSE). Release packages include third-party license notices.
 
 IVM is part of the INM project family and builds on [Tokio](https://tokio.rs), [rustls](https://github.com/rustls/rustls), [SQLite](https://sqlite.org) via rusqlite, [boringtun](https://github.com/cloudflare/boringtun), [smoltcp](https://github.com/smoltcp-rs/smoltcp), [quinn](https://github.com/quinn-rs/quinn) and the [shoes](https://github.com/cfal/shoes) protocol test engine.
 
-## Screenshots
+---
 
-These screenshots show IVM running in a test environment with sample users. Select an image to open it at full size.
-
-<table>
-<tr>
-<td><a href="assets/screenshots/overview.png"><img src="assets/screenshots/overview.png" alt="Overview page: top incident, server strip, network traffic chart, INMAPP banner, service health and node activity"></a></td>
-<td><a href="assets/screenshots/network.png"><img src="assets/screenshots/network.png" alt="Network page: monitors with protocol, interval, latency and trend"></a></td>
-</tr>
-<tr>
-<td><a href="assets/screenshots/panels.png"><img src="assets/screenshots/panels.png" alt="Panels page: a connected 3X-UI panel with total, active, online, disabled and expired users"></a></td>
-<td><a href="assets/screenshots/subscriptions.png"><img src="assets/screenshots/subscriptions.png" alt="Subscriptions page: configurations with protocol, status and the test destination"></a></td>
-</tr>
-<tr>
-<td><a href="assets/screenshots/alerts.png"><img src="assets/screenshots/alerts.png" alt="Alerts page: incidents, delivery history and maintenance windows"></a></td>
-<td><a href="assets/screenshots/settings.png"><img src="assets/screenshots/settings.png" alt="Settings page: appearance, monitoring, access and system groups"></a></td>
-</tr>
-<tr>
-<td><a href="assets/screenshots/terminal.png"><img src="assets/screenshots/terminal.png" alt="sudo ivm terminal menu with the live status header"></a></td>
-<td><a href="assets/screenshots/installation.png"><img src="assets/screenshots/installation.png" alt="One-line installer output: detection, signature and checksum verification"></a></td>
-</tr>
-<tr>
-<td><a href="assets/screenshots/login.png"><img src="assets/screenshots/login.png" alt="Sign-in page: Welcome back, masked access code field and Sign in button"></a></td>
-<td align="center"><a href="assets/screenshots/mobile.png"><img src="assets/screenshots/mobile.png" alt="Overview on a phone" width="45%"></a></td>
-</tr>
-<tr><td colspan="2" align="center"><a href="assets/screenshots/telegram.png"><img src="assets/screenshots/telegram.png" alt="IVM Telegram status menu" width="300"></a></td></tr>
-</table>
+**Follow IVM** · [INM LABS on Telegram](https://t.me/INMLABS) · [Release history](CHANGELOG.md)

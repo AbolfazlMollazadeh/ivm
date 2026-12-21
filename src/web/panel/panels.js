@@ -450,7 +450,7 @@ const KINDS=[
   ['3x-ui','3X-UI / MHSanaei',0,'Include the web base path if you set one.'],
   ['alireza-x-ui','Alireza X-UI',0,'Include the web base path if you set one.'],
   ['vpn-ui','VPN-UI (3X-UI based)',0,'Include the web base path if you set one. Password sign-in only.'],
-  ['remnawave','Remnawave',0,'Use your panel login or a read-only API token.'],
+  ['remnawave','Remnawave',0,'Use a Remnawave API token with read access to statistics and nodes.'],
   ['hiddify','Hiddify Manager',1,'Include the admin proxy path; the key is the admin UUID.'],
   ['s-ui','S-UI',1,'Create an API token in S-UI settings.'],
   ['h-ui','H-UI',0,'Include the web context path.'],
