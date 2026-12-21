@@ -47,7 +47,7 @@ const fake = https.createServer({ key: fs.readFileSync(path.join(dir, 'srv.key')
 await new Promise((r) => fake.listen(0, '127.0.0.1', r));
 const port = fake.address().port;
 
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const ctx = await browser.newContext({ ...devices['iPhone 13'], ignoreHTTPSErrors: true, colorScheme: 'dark' });
 const p = await ctx.newPage();
 const errors = [];
