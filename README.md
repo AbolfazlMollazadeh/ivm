@@ -4,6 +4,16 @@
 
 <h1 align="center">IVM — Intelligent VPN Monitor</h1>
 
+<p align="center">
+  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases"><img src="https://img.shields.io/github/v/release/AbolfazlMollazadeh/ivm?include_prereleases&label=release&color=D4AF37" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FAbolfazlMollazadeh%2Fivm%2Fmain%2FCargo.toml&query=%24.package%5B%27rust-version%27%5D&label=Rust&prefix=%E2%89%A5%20&color=87621F&logo=rust" alt="Minimum Rust version">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/AbolfazlMollazadeh/ivm?color=D4AF37" alt="License"></a>
+  <img src="https://img.shields.io/badge/platform-Linux%20amd64-555" alt="Platforms">
+  <a href="https://github.com/AbolfazlMollazadeh/ivm/stargazers"><img src="https://img.shields.io/github/stars/AbolfazlMollazadeh/ivm?color=F5D98E" alt="GitHub stars"></a>
+  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases"><img src="https://img.shields.io/github/downloads/AbolfazlMollazadeh/ivm/total?color=F5D98E&label=downloads" alt="Downloads"></a>
+  <a href="https://github.com/AbolfazlMollazadeh/ivm/commits/main"><img src="https://img.shields.io/github/last-commit/AbolfazlMollazadeh/ivm?color=555" alt="Last commit"></a>
+</p>
+
 <p align="center">Monitor your Linux servers, network connections, VPN panels and subscription configurations from one dashboard. Get alerts and recovery notices in Telegram.</p>
 
 <p align="center">
@@ -91,34 +101,6 @@ To pair with a numeric Telegram ID, use **Enter the chat ID manually instead** o
 
 In **Alerts**, review open incidents, acknowledge or silence them, and schedule maintenance windows. Alerts and recovery notices use separate thresholds so that a brief spike is less likely to trigger a notification. The bot's status commands are read-only. [Telegram setup and commands](docs/TELEGRAM.md)
 
-## Screenshots
-
-These screenshots show IVM running in a test environment with sample users. Select an image to open it at full size.
-
-<table>
-<tr>
-<td><a href="assets/screenshots/overview.png"><img src="assets/screenshots/overview.png" alt="Overview page: top incident, server strip, network traffic chart, INMAPP banner, service health and node activity"></a></td>
-<td><a href="assets/screenshots/network.png"><img src="assets/screenshots/network.png" alt="Network page: monitors with protocol, interval, latency and trend"></a></td>
-</tr>
-<tr>
-<td><a href="assets/screenshots/panels.png"><img src="assets/screenshots/panels.png" alt="Panels page: a connected 3X-UI panel with total, active, online, disabled and expired users"></a></td>
-<td><a href="assets/screenshots/subscriptions.png"><img src="assets/screenshots/subscriptions.png" alt="Subscriptions page: configurations with protocol, status and the test destination"></a></td>
-</tr>
-<tr>
-<td><a href="assets/screenshots/alerts.png"><img src="assets/screenshots/alerts.png" alt="Alerts page: incidents, delivery history and maintenance windows"></a></td>
-<td><a href="assets/screenshots/settings.png"><img src="assets/screenshots/settings.png" alt="Settings page: appearance, monitoring, access and system groups"></a></td>
-</tr>
-<tr>
-<td><a href="assets/screenshots/terminal.png"><img src="assets/screenshots/terminal.png" alt="sudo ivm terminal menu with the live status header"></a></td>
-<td><a href="assets/screenshots/installation.png"><img src="assets/screenshots/installation.png" alt="One-line installer output: detection, signature and checksum verification"></a></td>
-</tr>
-<tr>
-<td><a href="assets/screenshots/login.png"><img src="assets/screenshots/login.png" alt="Sign-in page: Welcome back, masked access code field and Sign in button"></a></td>
-<td align="center"><a href="assets/screenshots/mobile.png"><img src="assets/screenshots/mobile.png" alt="Overview on a phone" width="45%"></a></td>
-</tr>
-<tr><td colspan="2" align="center"><a href="assets/screenshots/telegram.png"><img src="assets/screenshots/telegram.png" alt="IVM Telegram status menu" width="300"></a></td></tr>
-</table>
-
 ## Manage IVM
 
 Open the management menu with `sudo ivm`.
@@ -165,17 +147,7 @@ Updates back up and verify your data first, retain existing dashboard settings a
 </details>
 
 <details>
-<summary>Project badges and sponsorship</summary>
-
-<p align="center">
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases"><img src="https://img.shields.io/github/v/release/AbolfazlMollazadeh/ivm?include_prereleases&label=release&color=D4AF37" alt="Latest release"></a>
-  <img src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FAbolfazlMollazadeh%2Fivm%2Fmain%2FCargo.toml&query=%24.package%5B%27rust-version%27%5D&label=Rust&prefix=%E2%89%A5%20&color=87621F&logo=rust" alt="Minimum Rust version">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/AbolfazlMollazadeh/ivm?color=D4AF37" alt="License"></a>
-  <img src="https://img.shields.io/badge/platform-Linux%20amd64-555" alt="Platforms">
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/stargazers"><img src="https://img.shields.io/github/stars/AbolfazlMollazadeh/ivm?color=F5D98E" alt="GitHub stars"></a>
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases"><img src="https://img.shields.io/github/downloads/AbolfazlMollazadeh/ivm/total?color=F5D98E&label=downloads" alt="Downloads"></a>
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/commits/main"><img src="https://img.shields.io/github/last-commit/AbolfazlMollazadeh/ivm?color=555" alt="Last commit"></a>
-</p>
+<summary>Project sponsorship</summary>
 
 The Overview can show a banner for **INMAPP** ([@inmapp](https://t.me/inmapp)). Its image ships with IVM and loads without third-party scripts or tracking. Manage or disable it in **Settings** → **Advanced** → **Sponsorship**. For sponsorship, contact [@aqabolbol](https://t.me/aqabolbol).
 
@@ -186,3 +158,31 @@ The Overview can show a banner for **INMAPP** ([@inmapp](https://t.me/inmapp)). 
 [GNU Affero General Public License v3.0 only](LICENSE). Release packages include third-party license notices.
 
 IVM is part of the INM project family and builds on [Tokio](https://tokio.rs), [rustls](https://github.com/rustls/rustls), [SQLite](https://sqlite.org) via rusqlite, [boringtun](https://github.com/cloudflare/boringtun), [smoltcp](https://github.com/smoltcp-rs/smoltcp), [quinn](https://github.com/quinn-rs/quinn) and the [shoes](https://github.com/cfal/shoes) protocol test engine.
+
+## Screenshots
+
+These screenshots show IVM running in a test environment with sample users. Select an image to open it at full size.
+
+<table>
+<tr>
+<td><a href="assets/screenshots/overview.png"><img src="assets/screenshots/overview.png" alt="Overview page: top incident, server strip, network traffic chart, INMAPP banner, service health and node activity"></a></td>
+<td><a href="assets/screenshots/network.png"><img src="assets/screenshots/network.png" alt="Network page: monitors with protocol, interval, latency and trend"></a></td>
+</tr>
+<tr>
+<td><a href="assets/screenshots/panels.png"><img src="assets/screenshots/panels.png" alt="Panels page: a connected 3X-UI panel with total, active, online, disabled and expired users"></a></td>
+<td><a href="assets/screenshots/subscriptions.png"><img src="assets/screenshots/subscriptions.png" alt="Subscriptions page: configurations with protocol, status and the test destination"></a></td>
+</tr>
+<tr>
+<td><a href="assets/screenshots/alerts.png"><img src="assets/screenshots/alerts.png" alt="Alerts page: incidents, delivery history and maintenance windows"></a></td>
+<td><a href="assets/screenshots/settings.png"><img src="assets/screenshots/settings.png" alt="Settings page: appearance, monitoring, access and system groups"></a></td>
+</tr>
+<tr>
+<td><a href="assets/screenshots/terminal.png"><img src="assets/screenshots/terminal.png" alt="sudo ivm terminal menu with the live status header"></a></td>
+<td><a href="assets/screenshots/installation.png"><img src="assets/screenshots/installation.png" alt="One-line installer output: detection, signature and checksum verification"></a></td>
+</tr>
+<tr>
+<td><a href="assets/screenshots/login.png"><img src="assets/screenshots/login.png" alt="Sign-in page: Welcome back, masked access code field and Sign in button"></a></td>
+<td align="center"><a href="assets/screenshots/mobile.png"><img src="assets/screenshots/mobile.png" alt="Overview on a phone" width="45%"></a></td>
+</tr>
+<tr><td colspan="2" align="center"><a href="assets/screenshots/telegram.png"><img src="assets/screenshots/telegram.png" alt="IVM Telegram status menu" width="300"></a></td></tr>
+</table>
