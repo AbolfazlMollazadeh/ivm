@@ -115,7 +115,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/
 
 ### نودها و بررسی قطع ارتباط
 
-۱. در **Nodes → Connect node** نام نود را بنویسید. در صورت تمایل IP خروجی مورد انتظار را وارد کنید.
+۱. در **Nodes → Connect node** نام نود را بنویسید. IP خروجی مورد انتظار نود (IPv4 یا IPv6) را هم وارد کنید.
 
 ۲. **Create join command** و سپس **Copy** را بزنید. دستور کامل را با کاربر root روی نود اجرا کنید و آن را خصوصی نگه دارید. تا پیش از اتصال می‌توانید در همان تب از **Waiting to join** دوباره دستور را ببینید.
 

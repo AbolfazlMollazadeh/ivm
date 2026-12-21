@@ -75,7 +75,7 @@ Quick setup attempts to obtain a trusted Let's Encrypt certificate. The service 
 | I want to… | Where to start |
 | --- | --- |
 | Watch the server IVM runs on | Open **Server** for CPU, RAM, swap, disk, uptime and network traffic. This starts automatically. |
-| Check whether a host, port, DNS server or website responds | In **Network**, add an ICMP ping, TCP, DNS, HTTP or HTTPS check. Results include response time and, where applicable, packet loss and certificate status. |
+| Check whether a host, port, DNS server or website responds | In **Network**, add an ICMP ping, TCP, UDP request/reply, DNS, HTTP or HTTPS check. Results include response time and, where applicable, packet loss and certificate status. |
 | Watch users, traffic and VPN node health | Open **VPN Panels** → **Connect Panel**. Pick your panel type, enter its HTTPS base address and provide the API token or account supported by that panel. **Test & Connect** shows which metrics are available. |
 | Check individual VPN configurations | In **Subscriptions**, add a subscription URL or paste configurations. Approve an HTTPS test destination you control, then use **Test All** or wait for the scheduled checks. |
 | Run checks from another server | Open **Nodes** → **Connect node**. Run the generated pairing command on the remote server and wait for its first heartbeat. Use the paired node as a check source to see how a destination behaves from that network. |
@@ -120,7 +120,7 @@ Open **Network → Add monitor**. Choose **Check from**, then the protocol and d
 
 ### Nodes · Trace a missing heartbeat
 
-1. Choose **Nodes → Connect node**. Enter a name and optionally the expected outgoing IP.
+1. Choose **Nodes → Connect node**. Enter a name and the expected outgoing IPv4 or IPv6 address.
 2. Select **Create join command** and **Copy**. Run the entire command as root on the remote node. Keep it private. Reopen a pending command in the same tab under **Waiting to join**.
 3. Wait for the first heartbeat. **Connection log** shows the last report, the offline threshold and gaps between retained samples. A missed heartbeat alone cannot identify the cause.
 
