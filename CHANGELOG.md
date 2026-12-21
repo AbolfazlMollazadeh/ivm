@@ -3,7 +3,13 @@
 All notable changes to IVM (Intelligent VPN Monitor). Versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [1.0.0] - unreleased (stable; signing and publication by the owner)
+## [1.0.1] - 2026-12-21
+
+- Pair a server node with one command and track the first heartbeat. The optional expected IP highlights mismatches.
+- Sign in to Remnawave with a username and password or an API token.
+- Improve mobile login and theme transitions, charts, network controls and panel URL hints.
+
+## [1.0.0]
 
 Version 1.0.0 is the first stable release. 1.0.0-rc.3 was never published;
 its changes below ship as part of 1.0.0.
