@@ -205,6 +205,8 @@ pub fn router(state: AppState) -> Router {
         .route("/panels.js", get(super::panel::panels_js))
         .route("/subs.js", get(super::panel::subs_js))
         .route("/network.js", get(super::panel::network_js))
+        .route("/pop.js", get(super::panel::pop_js))
+        .route("/monitors.js", get(super::panel::monitors_js))
         .route("/nodes.js", get(super::panel::nodes_js))
         .route("/tgproxy.js", get(super::panel::tgproxy_js))
         .route("/alerts.js", get(super::panel::alerts_js))
