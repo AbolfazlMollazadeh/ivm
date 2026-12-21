@@ -181,7 +181,8 @@ jobs:
 
   browser:
     name: browser login test (Chrome)
-    runs-on: ubuntu-24.04
+    # The disposable node join test maps the runner UID to namespace root.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal && rustup default stable
