@@ -1,28 +1,50 @@
 name: release
-# Builds signed release artifacts for a version tag and attaches them to a
-# DRAFT GitHub release. Publishing the draft is a manual owner decision.
-# Needs the repository secret IVM_RELEASE_KEY (PEM Ed25519 private key);
-# without it the job fails before anything is uploaded.
+# Build signed artifacts and attach them to a draft release. Publishing the
+# draft remains a manual decision. IVM_RELEASE_KEY must be the pinned key.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing version tag to build (for example v1.0.2)
+        required: true
+        type: string
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   build:
-    runs-on: ubuntu-22.04 # oldest supported GLIBC for the published binaries
+    runs-on: ubuntu-22.04
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - run: rustup toolchain install 1.89.0 --profile minimal --target aarch64-unknown-linux-gnu && rustup default 1.89.0
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+          fetch-depth: 0
+      - name: Validate tag and source version
+        run: |
+          set -eu
+          case "$RELEASE_TAG" in v[0-9]*) ;; *) echo "Invalid release tag" >&2; exit 1;; esac
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
+          test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" = "$RELEASE_TAG"
+      # The pinned external shoes engine needs Rust >= 1.91. This version was
+      # used by the passing stable CI tests; IVM's 1.89 MSRV is tested separately.
+      - run: rustup toolchain install 1.100.1 --profile minimal --target aarch64-unknown-linux-gnu && rustup default 1.100.1
       - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu qemu-user
-      - run: cargo install --locked cargo-cyclonedx --version 0.5.10 && cargo install --locked cargo-about --version 0.9.3 --features cli
-      - name: Tag matches Cargo.toml version
-        if: startsWith(github.ref, 'refs/tags/')
-        run: test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" = "${GITHUB_REF_NAME}"
+      - name: Install release tools
+        run: |
+          python3 -m pip install --user ziglang
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          cargo install --locked cargo-zigbuild
+          cargo install --locked cargo-cyclonedx --version 0.5.10
+          cargo install --locked cargo-about --version 0.9.3 --features cli
       - name: Build and sign
         env:
           IVM_RELEASE_KEY: ${{ secrets.IVM_RELEASE_KEY }}
@@ -30,12 +52,15 @@ jobs:
           set -eu
           test -n "$IVM_RELEASE_KEY" || { echo "IVM_RELEASE_KEY secret is missing"; exit 1; }
           umask 077; printf '%s\n' "$IVM_RELEASE_KEY" > "$RUNNER_TEMP/k.pem"
+          trap 'rm -f "$RUNNER_TEMP/k.pem"' EXIT
           packaging/build-release.sh --target amd64 --target arm64 --sign-key "$RUNNER_TEMP/k.pem"
-          rm -f "$RUNNER_TEMP/k.pem"
-      - name: Verify artifacts
+      - name: Verify artifacts and pinned key
         run: |
           set -eu
+          PINNED=$(sed -n 's/^PINNED_KEY_SHA256="\([0-9a-f]*\)"/\1/p' install.sh)
+          test -n "$PINNED"
           cd dist/release
+          test "$(openssl pkey -pubin -in RELEASE-KEY.pub -outform DER | sha256sum | cut -d' ' -f1)" = "$PINNED"
           openssl pkeyutl -verify -rawin -pubin -inkey RELEASE-KEY.pub -in SHA256SUMS -sigfile SHA256SUMS.sig
           sha256sum -c SHA256SUMS
           for t in ivm-v*-linux-*.tar.gz; do d=${t%.tar.gz}; tar -xzf "$t";
@@ -44,11 +69,15 @@ jobs:
           ./ivm-v*-linux-amd64/ivm --version
           QEMU_LD_PREFIX=/usr/aarch64-linux-gnu qemu-aarch64 ./ivm-v*-linux-arm64/ivm --version
       - name: Draft release
-        if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -eu
+          VERSION=${RELEASE_TAG#v}
+          awk -v h="## [$VERSION]" 'index($0,h)==1 {f=1; next} f && /^## / {exit} f {print}' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
+          test -s "$RUNNER_TEMP/release-notes.md"
           cd dist/release
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
-            --title "IVM $GITHUB_REF_NAME" --notes-file ../../docs/RELEASE-NOTES-v1.0.0.md \
-            ivm-v*-linux-*.tar.gz SHA256SUMS SHA256SUMS.sig SBOM.json THIRD-PARTY-LICENSES.html RELEASE-KEY.pub
+          gh release create "$RELEASE_TAG" --draft --verify-tag \
+            --title "IVM $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md" \
+            ivm-v*-linux-*.tar.gz SHA256SUMS SHA256SUMS.sig SBOM.json SBOM-shoes.json \
+            THIRD-PARTY-LICENSES.html THIRD-PARTY-LICENSES-shoes.html RELEASE-KEY.pub
