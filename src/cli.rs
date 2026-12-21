@@ -156,6 +156,10 @@ pub enum NodeAction {
     },
     /// Show the pairing and the last heartbeat.
     Status,
+    /// Show this node's connection log (starts, failures, recoveries).
+    Logs,
+    /// Give the pairing files back to the service account and restart it.
+    Repair,
     /// Forget the pairing on this server (remove it on the Mother as well).
     Leave,
 }
@@ -543,8 +547,12 @@ fn node_command(config_path: &std::path::Path, action: NodeAction) -> u8 {
     match action {
         NodeAction::Status => {
             match crate::node::load(&cfg) {
-                None => out("This server is not paired with a Mother server.\n"),
-                Some(n) => {
+                Err(e) => {
+                    err(&e);
+                    return exit::DEGRADED;
+                }
+                Ok(None) => out("This server is not paired with a Mother server.\n"),
+                Ok(Some(n)) => {
                     let st = crate::node::status(&cfg).unwrap_or_default();
                     let when = |t: Option<i64>| {
                         t.map(|t| crate::domain::UnixMillis(t).to_rfc3339())
@@ -565,9 +573,60 @@ fn node_command(config_path: &std::path::Path, action: NodeAction) -> u8 {
                     if let Some(e) = st.last_error {
                         out(&format!("  Last error ({}): {e}\n", when(st.last_error_ms)));
                     }
+                    if !crate::node::misowned(&cfg).is_empty() {
+                        err(
+                            "the service account cannot read the pairing files; run: sudo ivm node repair",
+                        );
+                        return exit::DEGRADED;
+                    }
                 }
             }
             exit::OK
+        }
+        NodeAction::Logs => {
+            let st = crate::node::status(&cfg).unwrap_or_default();
+            if st.events.is_empty() {
+                out("No node connection events are recorded on this server.\n");
+            }
+            for e in &st.events {
+                out(&format!(
+                    "{}  {:<9}  {}\n",
+                    crate::domain::UnixMillis(e.at_ms).to_rfc3339(),
+                    e.kind,
+                    e.detail.as_deref().unwrap_or("")
+                ));
+            }
+            out("Service log: journalctl -u ivm.service -n 100 --no-pager\n");
+            exit::OK
+        }
+        NodeAction::Repair => {
+            if crate::ops::euid() != Some(0) {
+                err("run: sudo ivm node repair");
+                return exit::CONFIG;
+            }
+            let bad = crate::node::misowned(&cfg);
+            crate::ops::restore_ownership(&cfg);
+            for p in &bad {
+                out(&format!("Repaired the owner of {}\n", p.display()));
+            }
+            if !crate::node::misowned(&cfg).is_empty() {
+                err("the owner of the pairing files could not be changed");
+                return exit::INTERNAL;
+            }
+            match crate::node::load(&cfg) {
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    out("This server is not paired with a Mother server.\n");
+                    return exit::OK;
+                }
+                Err(e) => {
+                    err(&e);
+                    return exit::DEGRADED;
+                }
+            }
+            let since = crate::domain::UnixMillis::now().0;
+            restart_note();
+            first_heartbeat(&cfg, since)
         }
         NodeAction::Leave => {
             if crate::ops::euid() != Some(0) {
@@ -581,7 +640,10 @@ fn node_command(config_path: &std::path::Path, action: NodeAction) -> u8 {
                     return exit::CONFIG;
                 }
             };
-            match crate::node::leave(&cfg, &db) {
+            let left = crate::node::leave(&cfg, &db);
+            drop(db);
+            crate::ops::restore_ownership(&cfg);
+            match left {
                 Ok(true) => {
                     out(
                         "Pairing removed on this server. Remove the node on the Mother as well (Nodes > the node > Remove).\n",
@@ -645,21 +707,26 @@ fn node_command(config_path: &std::path::Path, action: NodeAction) -> u8 {
                     return exit::INTERNAL;
                 }
             };
-            match rt.block_on(crate::node::join(
+            let joined = rt.block_on(crate::node::join(
                 &cfg,
                 &mut db,
                 &key,
                 &server,
                 ca_sha256.as_deref(),
                 &code,
-            )) {
+            ));
+            // Root opened the database: hand it back before the service starts.
+            drop(db);
+            crate::ops::restore_ownership(&cfg);
+            match joined {
                 Ok(n) => {
                     out(&format!(
                         "Paired as \"{}\". This server now reports its resources and runs the network checks the Mother assigns to it.\n",
                         n.name
                     ));
+                    let since = crate::domain::UnixMillis::now().0;
                     restart_note();
-                    exit::OK
+                    first_heartbeat(&cfg, since)
                 }
                 Err(e) => {
                     err(&format!("pairing failed: {e}. Nothing was changed."));
@@ -668,6 +735,35 @@ fn node_command(config_path: &std::path::Path, action: NodeAction) -> u8 {
             }
         }
     }
+}
+
+/// Wait for the first heartbeat after `since`, so a pairing that cannot work
+/// is noticed here and not later on the Mother. Only with the service.
+fn first_heartbeat(cfg: &Config, since: i64) -> u8 {
+    if !crate::ops::ivm_unit_installed() {
+        return exit::OK;
+    }
+    out("Waiting for the first heartbeat ...\n");
+    for _ in 0..30 {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let st = crate::node::status(cfg).unwrap_or_default();
+        if st.last_ok_ms.is_some_and(|t| t >= since) {
+            out("Connected: the Mother server accepted the first heartbeat.\n");
+            return exit::OK;
+        }
+        if st.last_error_ms.is_some_and(|t| t >= since)
+            && let Some(e) = st.last_error
+        {
+            err(&format!(
+                "paired, but the first heartbeat failed: {e}. The service keeps retrying; check: sudo ivm node logs"
+            ));
+            return exit::DEGRADED;
+        }
+    }
+    err(
+        "paired, but no heartbeat was sent within 30 seconds; check: sudo ivm node logs and journalctl -u ivm.service -n 50",
+    );
+    exit::DEGRADED
 }
 
 /// Restart the local IVM service so the node loop starts or stops.

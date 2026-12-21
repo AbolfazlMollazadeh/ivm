@@ -1630,7 +1630,9 @@ pub fn backup_command(config_path: &std::path::Path, action: crate::cli::BackupA
             {
                 return exit::OK;
             }
-            match crate::backup::restore(&cfg, config_path, &file) {
+            let restored = crate::backup::restore(&cfg, config_path, &file);
+            crate::ops::restore_ownership(&cfg);
+            match restored {
                 Ok(m) => {
                     out(&format!(
                         "Restored backup from {} (schema {}). Previous files kept as *.pre-restore. Start the service: sudo systemctl start ivm\n",

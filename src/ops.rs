@@ -42,14 +42,16 @@ pub fn restore_ownership(cfg: &Config) {
         db.with_extension("db-wal"),
         db.with_extension("db-shm"),
     ];
+    paths.extend(crate::node::files(cfg));
     let tls_dir = cfg.paths.state_dir.join("tls");
     if let Ok(rd) = std::fs::read_dir(&tls_dir) {
         paths.push(tls_dir.clone());
         paths.extend(rd.filter_map(|e| e.ok().map(|e| e.path())));
     }
     for p in paths {
-        if p.exists() {
-            let _ = std::os::unix::fs::chown(&p, Some(uid), Some(gid));
+        // Never through a link: only the entry itself is handed over.
+        if p.symlink_metadata().is_ok() {
+            let _ = std::os::unix::fs::lchown(&p, Some(uid), Some(gid));
         }
     }
 }

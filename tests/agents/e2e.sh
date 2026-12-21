@@ -35,6 +35,9 @@ WANT=$(openssl x509 -in "$CA" -outform DER | sha256sum | cut -d' ' -f1)
 [ "$(api GET /api/v1/agents | python3 -c 'import sys,json;print(len(json.load(sys.stdin)["agents"]))')" = 0 ]; check "a pairing alone adds no node" $?
 
 "$BIN" --config "$W/n.toml" init --state-dir "$W/n" >/dev/null
+# As installed: root pairs, an unprivileged account runs the service.
+SVC=nobody; chmod 711 "$W"; cp "$BIN" "$W/ivm"; chmod 755 "$W/ivm"; chmod 644 "$W/n.toml"; chown -R $SVC "$W/n"
+svc() { setpriv --reuid "$SVC" --regid "$(id -g $SVC)" --clear-groups -- "$W/ivm" --config "$W/n.toml" "$@"; }
 BAD=$(printf 'ab%.0s' $(seq 32))
 echo "$PCODE" | "$BIN" --config "$W/n.toml" node join --server "$M" --ca-sha256 "$BAD" --code-stdin >"$EV/02-wrong-pin.txt" 2>&1
 [ $? -ne 0 ] && grep -q "certificate was not accepted" "$EV/02-wrong-pin.txt" && [ ! -f "$W/n/node.json" ]; check "a wrong CA pin is refused before the code is sent" $?
@@ -43,6 +46,7 @@ echo "WRONG-CODE1" | "$BIN" --config "$W/n.toml" node join --server "$M" --ca-sh
 echo "$PCODE" | "$BIN" --config "$W/n.toml" node join --server "$M" --ca-sha256 "$FP" --code-stdin >"$EV/04-join.txt" 2>&1
 [ $? = 0 ] && grep -q 'Paired as "Edge 01"' "$EV/04-join.txt"; check "the node pairs with the one-time code" $?
 [ "$(stat -c %a "$W/n/node.json")" = 600 ] && ! grep -q "token" "$W/n/node.json"; check "node settings are private and hold no token (sealed in the node database)" $?
+[ "$(stat -c %U "$W/n/node.json" "$W"/n/ivm.db* | sort -u)" = $SVC ]; check "after pairing as root every node file belongs to the service account" $? "$(ls -l "$W/n")"
 "$BIN" --config "$W/n2.toml" init --state-dir "$W/n2" >/dev/null
 echo "$PCODE" | "$BIN" --config "$W/n2.toml" node join --server "$M" --ca-sha256 "$FP" --code-stdin >"$EV/05-reuse.txt" 2>&1
 [ $? -ne 0 ]; check "the code cannot be used twice" $?
@@ -54,7 +58,12 @@ TID=$(echo "$T" | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])'
 FC=$(api POST "/api/v1/targets/$TID/first" -o /dev/null -w '%{http_code}')
 [ "$FC" = 202 ]; check "the Mother does not run a node's check itself (first check queued, HTTP $FC)" $?
 
-"$BIN" --config "$W/n.toml" run 2>"$W/n.log" & NPID=$!; PIDS+=($NPID)
+# What 1.0.3 left behind: the service must say so, not claim "not paired".
+chown root "$W/n/node.json"
+"$BIN" --config "$W/n.toml" node status >"$EV/08a-misowned.txt" 2>&1; [ $? -ne 0 ] && grep -q "ivm node repair" "$EV/08a-misowned.txt"; check "node status names an unreadable pairing" $?
+svc run 2>"$W/n.log" & NPID=$!; PIDS+=($NPID)
+sleep 3; grep -q "node.json" "$W/n.log"; check "the service reports the unreadable pairing" $?
+"$BIN" --config "$W/n.toml" node repair >"$EV/08b-repair.txt" 2>&1; [ "$(stat -c %U:%a "$W/n/node.json")" = $SVC:600 ]; check "node repair gives the pairing back, still private" $?
 ok=1; for _ in $(seq 40); do
   S=$(api GET /api/v1/agents); echo "$S" >"$EV/06-agents.json"
   R=$(api GET "/api/v1/targets/$TID/history?range=6h")
@@ -64,6 +73,8 @@ done
 echo "$R" >"$EV/07-target-history.json"
 check "heartbeat: node online with CPU and memory, its check result stored on the Mother" $ok "$(tail -c 300 "$EV/06-agents.json")"
 "$BIN" --config "$W/n.toml" node status >"$EV/08-status.txt" 2>&1; grep -q "Last heartbeat: 20" "$EV/08-status.txt"; check "node status shows the last heartbeat" $?
+"$BIN" --config "$W/n.toml" node logs >"$EV/08c-logs.txt" 2>&1; grep -q " connected" "$EV/08c-logs.txt"; check "node logs show the connection" $?
+[ "$(stat -c %U "$W/n/node-status.json")" = $SVC ]; check "the service writes its own status" $?
 ! grep -qiE "token|$PCODE" "$W/n.log" "$W/m.log"; check "neither log contains the code or token" $?
 
 H=$(api GET "/api/v1/agents/$AID/history?range=6h" | python3 -c 'import sys,json;print(len(json.load(sys.stdin)["points"]))')
