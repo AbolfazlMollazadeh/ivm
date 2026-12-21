@@ -318,6 +318,16 @@ impl Fake {
             (Marzneshin, "GET", "api/system/stats/nodes") => {
                 s(403, r#"{"detail":"Access denied"}"#)
             }
+            (Remnawave, "POST", "api/auth/login") => {
+                let payload = serde_json::from_str::<serde_json::Value>(body).ok()?;
+                if header("authorization").is_none()
+                    && payload == serde_json::json!({"username":"admin","password":pw})
+                {
+                    s(200, r#"{"response":{"accessToken":"rw-token"}}"#)
+                } else {
+                    s(401, "{}")
+                }
+            }
             (Remnawave, _, _) if header("authorization").as_deref() != Some("Bearer rw-token") => {
                 s(401, r#"{"message":"Unauthorized","statusCode":401}"#)
             }
@@ -1460,6 +1470,42 @@ async fn marzneshin_counts_and_sudo_only_nodes() {
 }
 
 #[tokio::test]
+async fn remnawave_refreshes_only_cached_login() {
+    let p = start(Flavor::Remnawave, "/p/").await;
+    let origin = Origin::parse(&p.url).unwrap();
+    let mut session = Session {
+        bearer: Some(SecretString::new("expired")),
+        ..Default::default()
+    };
+    for attempt in 0..2 {
+        let o = read(
+            PanelKind::Remnawave,
+            &origin,
+            Some(&p.ca_pem),
+            &pw(),
+            &mut session,
+            None,
+            &lo(),
+        )
+        .await;
+        assert_eq!(o.result.as_ref().unwrap().users.online, Some(11));
+        if attempt == 0 {
+            assert_eq!(
+                ops(&o),
+                [
+                    "GET api/system/stats 401",
+                    "POST api/auth/login 200",
+                    "GET api/system/stats 200",
+                    "GET api/nodes 200"
+                ]
+            );
+        } else {
+            assert_eq!(ops(&o), ["GET api/system/stats 200", "GET api/nodes 200"]);
+        }
+    }
+}
+
+#[tokio::test]
 async fn remnawave_hiddify_sui_token_adapters() {
     let o = read_kind(PanelKind::Remnawave, Flavor::Remnawave, tok("rw-token")).await;
     let s = o.result.as_ref().expect("remnawave");
@@ -1484,9 +1530,21 @@ async fn remnawave_hiddify_sui_token_adapters() {
     );
     assert_eq!(s.remote_host.as_ref().unwrap().mem_pct, Some(25.0));
     let o = read_kind(PanelKind::Remnawave, Flavor::Remnawave, tok("bad")).await;
-    assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
+    assert_eq!(o.result.as_ref().unwrap_err(), &PanelError::BadCredentials);
+    assert_eq!(ops(&o), ["GET api/system/stats 401"]);
     let o = read_kind(PanelKind::Remnawave, Flavor::Remnawave, pw()).await;
-    assert_eq!(o.result.unwrap_err().kind(), "invalid_url", "token only");
+    assert_eq!(
+        ops(&o),
+        [
+            "POST api/auth/login 200",
+            "GET api/system/stats 200",
+            "GET api/nodes 200"
+        ]
+    );
+    assert_eq!(o.result.unwrap().users.online, Some(11));
+    let o = read_kind(PanelKind::Remnawave, Flavor::Remnawave, wrong_pw()).await;
+    assert_eq!(ops(&o), ["POST api/auth/login 401"]);
+    assert_eq!(o.result.unwrap_err(), PanelError::BadCredentials);
 
     let o = read_kind(PanelKind::Hiddify, Flavor::Hiddify, tok("hd-key")).await;
     let s = o.result.as_ref().expect("hiddify");

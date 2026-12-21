@@ -333,9 +333,9 @@
       $('#check').classList.add('on');
       setStatus(t('login.accepted'), 'ok');
       const go = () => { if (/\/login$/.test(location.pathname)) { location.replace('./'); return; } clearEntry(); $('#check').classList.remove('on'); wrap.classList.remove('accepted'); phase = 'ready'; setLocked(false); showApp(data && data.csrf); };
-      // Glide out while the next page loads: navigation is not delayed.
+      // Give the success transition a frame even on fast local networks.
       if (!reduceMotion()) { $('#login-view').classList.add('leaving'); try { sessionStorage.setItem('ivm-glide', '1'); } catch (e) { /* private mode */ } }
-      go();
+      if (reduceMotion()) go(); else setTimeout(go, 200);
     }
     function fmtWait(s) {
       const m = Math.floor(s / 60), sec = s % 60;

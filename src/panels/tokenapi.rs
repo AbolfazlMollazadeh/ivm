@@ -1,7 +1,8 @@
-//! Token-only read-only adapters: Remnawave, Hiddify Manager and S-UI.
+//! Read-only adapters: Remnawave, Hiddify Manager and S-UI.
 //!
 //! Remnawave (remnawave/backend at 6853666, 2026-11-14; `libs/contract`):
-//! * API token from the panel's API tokens page, sent as
+//! * POST api/auth/login exchanges username/password for response.accessToken.
+//!   Both that session token and operator-provided API tokens are sent as
 //!   `Authorization: Bearer` (JWT strategy, `fromAuthHeaderAsBearerToken`).
 //! * `GET api/system/stats`: memory, uptime, `users.statusCounts`
 //!   (ACTIVE, DISABLED, LIMITED, EXPIRED), `users.totalUsers`,
@@ -29,6 +30,11 @@ use super::http::{Allowed, Body, Client};
 use super::{Nodes, PanelError, RemoteHost, Snapshot, Users, json};
 
 pub const ALLOWED_REMNAWAVE: &[Allowed] = &[
+    Allowed {
+        method: "POST",
+        path: "api/auth/login",
+        semantics: "sign in with username and password",
+    },
     Allowed {
         method: "GET",
         path: "api/system/stats",
@@ -132,8 +138,44 @@ struct RwNode {
     xray_version: Option<String>,
 }
 
-pub async fn collect_remnawave(c: &mut Client) -> Result<Snapshot, PanelError> {
+pub async fn login_remnawave(
+    c: &mut Client,
+    username: &str,
+    password: &crate::redact::SecretString,
+) -> Result<crate::redact::SecretString, PanelError> {
+    #[derive(Deserialize)]
+    struct Login {
+        #[serde(rename = "accessToken")]
+        token: String,
+    }
+    let r = c
+        .send(
+            "POST",
+            "api/auth/login",
+            Body::JsonFields(vec![
+                ("username", crate::redact::SecretString::new(username)),
+                ("password", password.clone()),
+            ]),
+        )
+        .await?;
+    if r.status.as_u16() != 201 {
+        first_status(r.status.as_u16(), "Remnawave sign-in")?;
+    }
+    let reply: RwEnvelope<Login> = json(&r.body, "Remnawave sign-in")?;
+    let token = reply.response.token;
+    if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(PanelError::SchemaDrift(
+            "Invalid Remnawave sign-in token".into(),
+        ));
+    }
+    Ok(crate::redact::SecretString::new(token))
+}
+
+pub async fn collect_remnawave(c: &mut Client, cached_login: bool) -> Result<Snapshot, PanelError> {
     let r = c.send("GET", "api/system/stats", Body::Empty).await?;
+    if cached_login && r.status.as_u16() == 401 {
+        return Err(PanelError::SessionExpired);
+    }
     first_status(r.status.as_u16(), "system statistics")?;
     let s: RwEnvelope<RwStats> = json(&r.body, "system statistics")?;
     let s = s.response;

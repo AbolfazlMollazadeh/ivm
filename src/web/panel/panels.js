@@ -450,20 +450,22 @@ const KINDS=[
   ['3x-ui','3X-UI / MHSanaei',0,'Include the web base path if you set one.'],
   ['alireza-x-ui','Alireza X-UI',0,'Include the web base path if you set one.'],
   ['vpn-ui','VPN-UI (3X-UI based)',0,'Include the web base path if you set one. Password sign-in only.'],
-  ['remnawave','Remnawave',1,'Create a read-only API token in Remnawave.'],
+  ['remnawave','Remnawave',0,'Use your panel login or a read-only API token.'],
   ['hiddify','Hiddify Manager',1,'Include the admin proxy path; the key is the admin UUID.'],
   ['s-ui','S-UI',1,'Create an API token in S-UI settings.'],
   ['h-ui','H-UI',0,'Include the web context path.'],
   ['generic','Generic API',1,'Reviewed GET-only mapping with an API token.'],
 ];
-const URL_EXAMPLES='https://panel.example.com|https://panel.example.com:443/|https://panel.example.com:8443/custom-path/';
+const PATH_EXAMPLES={
+  '3x-ui':'your-path','alireza-x-ui':'your-path','vpn-ui':'your-path',
+  'hiddify':'admin-proxy-path','h-ui':'context-path','s-ui':'your-path'
+};
 function connectView(){
   return `<div class="pagehead"><a class="flex mini backlink" href="#panels" data-pact="go" data-v="list">${U.ic('back')}VPN Panels</a><h1>Connect Panel</h1></div>
   <section class="card pad full narrow" id="pcard"><form id="pform" class="ivm-form" autocomplete="off" novalidate>
     <label>Panel type<select name="kind">${KINDS.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></label>
     <label>Name<input name="name" maxlength="48" required placeholder="Main"></label>
-    <label>Panel address<input name="url" inputmode="url" spellcheck="false" autocapitalize="off" autocomplete="off" required data-examples="${URL_EXAMPLES}"><small>HTTPS uses port 443 automatically. Add a port only if yours is different.</small><small data-kindhint class="dim"></small><small data-urlnote role="status"></small></label>
-    <label>Web base path<input name="basepath" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="/your-path/"><small>Include the configured login prefix. Leave empty for root.</small></label>
+    <label>Panel address<input name="url" inputmode="url" spellcheck="false" autocapitalize="off" autocomplete="off" required><small data-kindhint hidden></small><small data-urlnote role="status"></small></label>
     <fieldset data-authset><legend>Sign in with</legend><div class="seg radios"><label><input type="radio" name="auth" value="password" checked><span>Password</span></label><label><input type="radio" name="auth" value="token"><span>API token</span></label></div></fieldset>
     <div data-auth="password"><label>User name<input name="username" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label>Password<input name="password" type="password" autocomplete="new-password"></label></div>
     <div data-auth="token" hidden><label>API token<input name="token" type="password" autocomplete="off" spellcheck="false"></label></div>
@@ -493,19 +495,16 @@ function applyKind(f){
   if(!modes.includes(f.auth.value))f.auth.value=modes[0];
   if(!modes.includes('token'))f.token.value='';
   if(!modes.includes('password')){f.username.value='';f.password.value=''}
-  f.querySelector('[data-kindhint]').textContent=k[3];
+  const path=PATH_EXAMPLES[k[0]],hint=f.querySelector('[data-kindhint]');
+  f.url.placeholder='https://panel.example.com'+(path?'/'+path+'/':'');
+  hint.textContent=path?({'hiddify':'The key is the admin UUID.','vpn-ui':'Password sign-in only.','s-ui':k[3]}[k[0]]||'')
+    :['pasarguard','marzban'].includes(k[0])?'':k[3];
+  hint.hidden=!hint.textContent;
   for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==f.auth.value;
 }
-// Address + optional base path field → the one URL IVM uses. A path in both
-// places that disagrees is never guessed.
-function fullUrl(f){const u=f.url.value.trim(),bp=(f.basepath?.value||'').trim().replace(/^\/+|\/+$/g,'');if(!bp||!u)return u;
-  try{const x=new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(u)?u:'https://'+u),cur=x.pathname.replace(/\/+$/,'');
-    if(cur&&cur!=='/'+bp)return {conflict:`The address already has the path ${cur}/ and the base path field says /${bp}/. Keep one of them.`};
-    x.pathname='/'+bp+'/';x.hash='';x.search='';return x.toString()}catch{return u}}
 let normTimer=0;
 async function normalize(f){
-  const note=f.querySelector('[data-urlnote]'),url=fullUrl(f);
-  if(url?.conflict){note.innerHTML=`<span class="ivm-warn">${esc(url.conflict)}</span>`;return {error:url.conflict}}
+  const note=f.querySelector('[data-urlnote]'),url=f.url.value.trim();
   if(!url){note.textContent='';return null}
   try{const r=await api('POST','api/v1/panels/normalize',{kind:f.kind.value,url});
     if(r.status!==200)return null;
@@ -529,7 +528,7 @@ async function connect(f){
   if(nb?.suggested&&f.dataset.keep!==nb.url){
     out.innerHTML=`<div class="notice nwarn"><span class="mark">${U.ic('warn')}</span><div class="grow"><b>Which address is the panel’s API base?</b><small>${esc(nb.url)} ${esc(nb.suggest_note)}. Nothing has been sent yet.</small><span class="controls"><button type="button" class="primary" data-pact="usebase" data-v="${esc(nb.suggested)}">Use ${esc(nb.suggested)}</button><button type="button" class="link" data-pact="keepbase" data-v="${esc(nb.url)}">Keep ${esc(nb.url)}</button></span></div></div>`;
     busy=false;btn.disabled=false;return}
-  const b={kind:f.kind.value,name:f.name.value.trim(),url:nb?.url||fullUrl(f),auth:f.auth.value,interval_s:+f.interval_s.value,ca_pem:f.ca_pem.value.trim()||null,spec:f.kind.value==='generic'?f.spec.value.trim():null,approve:true};
+  const b={kind:f.kind.value,name:f.name.value.trim(),url:nb?.url||f.url.value.trim(),auth:f.auth.value,interval_s:+f.interval_s.value,ca_pem:f.ca_pem.value.trim()||null,spec:f.kind.value==='generic'?f.spec.value.trim():null,approve:true};
   if(b.auth==='password'){b.username=f.username.value.trim();b.password=f.password.value}else b.token=f.token.value.trim();
   let host=by('plink');if(!host){host=document.createElement('div');host.id='plink';f.before(host)}
   f.hidden=true;host.scrollIntoView({block:'center',behavior:IVMFx.reduced()?'auto':'smooth'});
@@ -604,7 +603,7 @@ document.addEventListener('change',e=>{
   if(e.target.name==='kind'){applyKind(f);normalize(f)}
   if(e.target.name==='auth'){for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==f.auth.value;
     if(f.auth.value==='token')f.password.value='';else f.token.value=''}});
-document.addEventListener('input',e=>{if(e.target.form?.id==='pform'&&['url','basepath'].includes(e.target.name)){clearTimeout(normTimer);normTimer=setTimeout(()=>normalize(e.target.form),450)}});
+document.addEventListener('input',e=>{if(e.target.form?.id==='pform'&&e.target.name==='url'){clearTimeout(normTimer);normTimer=setTimeout(()=>normalize(e.target.form),450)}});
 document.addEventListener('submit',e=>{if(e.target.id==='pform'){e.preventDefault();connect(e.target)}
   if(e.target.id==='geoForm'){e.preventDefault();saveGeo(e.target)}});
 async function saveGeo(f){
@@ -619,7 +618,7 @@ document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-pact]');if(!b||!root()?.contains(b))return;
   const act=b.dataset.pact,v=b.dataset.v;if(b.tagName==='A')e.preventDefault();
   if(act==='go')return go(v,b.dataset.t);
-  if(act==='usebase'||act==='keepbase'){const f=by('pform');if(!f)return;if(act==='usebase'){f.url.value=v;if(f.basepath)f.basepath.value=''}f.dataset.keep=act==='keepbase'?v:'';by('presult').innerHTML='';return connect(f)}
+  if(act==='usebase'||act==='keepbase'){const f=by('pform');if(!f)return;if(act==='usebase'){f.url.value=v;}f.dataset.keep=act==='keepbase'?v:'';by('presult').innerHTML='';return connect(f)}
   if(act==='open')return go('panel:'+b.dataset.id);
   if(act==='nodepage')return go('node:'+b.dataset.id+':'+v);
   if(act==='tab'){tab=v;replaceHash();draw();return load()}
