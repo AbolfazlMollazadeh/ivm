@@ -30,7 +30,6 @@ macro_rules! asset {
 asset!(style, "style.css", "text/css; charset=utf-8");
 asset!(ui_css, "ui.css", "text/css; charset=utf-8");
 asset!(ui_js, "ui.js", "text/javascript; charset=utf-8");
-asset!(graphics, "graphics.js", "text/javascript; charset=utf-8");
 asset!(live, "live.js", "text/javascript; charset=utf-8");
 asset!(app, "app.js", "text/javascript; charset=utf-8");
 asset!(session_js, "session.js", "text/javascript; charset=utf-8");

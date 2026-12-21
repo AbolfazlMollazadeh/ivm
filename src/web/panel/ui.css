@@ -346,3 +346,46 @@ select.choiceSource{position:absolute;width:1px;height:1px;padding:0;margin:0;bo
 @keyframes nsig{0%{transform:translateX(-100%);opacity:0}18%,82%{opacity:1}100%{transform:none;opacity:0}}@keyframes nok{from{opacity:0;transform:scale(.6)}}
 @media(max-width:560px){.nwait{flex-wrap:wrap}.nwb{width:100%}.nwb .btn:not(.square){flex:1}.ngrid{gap:12px}.nfoot2{font-size:11.5px}}
 .nicon{display:grid;place-items:center;width:21px;color:var(--dim)}.nicon .ic{width:18px;height:18px}
+
+/* ------------------------------------------------ theme and page transitions
+   The theme change is a reveal from the control that was used (shell.js). While
+   it runs, colour transitions are off: the browser blends two finished pictures. */
+.themevt *, .themevt *::before, .themevt *::after { transition: none !important; view-transition-name: none !important; }
+.themevt::view-transition-old(root) { animation: none !important; z-index: 0; mix-blend-mode: normal; }
+.themevt::view-transition-new(root) { animation: themeReveal .46s cubic-bezier(.4,0,.2,1) both !important; z-index: 1; mix-blend-mode: normal; }
+@keyframes themeReveal { from { clip-path: circle(0 at var(--rx) var(--ry)); } to { clip-path: circle(var(--rr) at var(--rx) var(--ry)); } }
+.themefade, .themefade *, .themefade *::before, .themefade *::after { transition: background-color .28s ease, color .28s ease, border-color .28s ease, fill .28s ease, stroke .28s ease, stop-color .28s ease !important; }
+/* Sign-in and dashboard hand over to each other; the logo keeps its place. */
+@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }
+::view-transition-group(ivm-brand) { animation-duration: .42s; animation-timing-function: cubic-bezier(.2,.8,.2,1); }
+aside .brand { view-transition-name: ivm-brand; }
+@media (max-width: 970px) { aside .brand { view-transition-name: none; } .top .brand { view-transition-name: ivm-brand; } }
+/* Dialogs open and close with the same short motion; on phones they are
+   sheets that rise from the bottom edge and stay above the keyboard. */
+#sheet{animation:none;opacity:0;transform:translateY(10px) scale(.98);transition:opacity .16s ease-in,transform .18s ease-in,overlay .18s allow-discrete,display .18s allow-discrete,background-color .28s,border-color .28s}
+#sheet:not([open]){pointer-events:none}
+#sheet[open]{animation:none;opacity:1;transform:none;transition:opacity .2s ease-out,transform .3s cubic-bezier(.2,.9,.25,1),overlay .3s allow-discrete,display .3s allow-discrete,background-color .28s,border-color .28s}
+@starting-style{#sheet[open]{opacity:0;transform:translateY(14px) scale(.98)}}
+#sheet::backdrop{animation:none;opacity:0;transition:opacity .18s ease-in,overlay .18s allow-discrete,display .18s allow-discrete}
+#sheet[open]::backdrop{opacity:1;transition:opacity .24s ease-out,overlay .24s allow-discrete,display .24s allow-discrete}
+@starting-style{#sheet[open]::backdrop{opacity:0}}
+@media(max-width:520px){
+ #sheet{opacity:1;transform:translateY(100%);transition-duration:.22s;margin-bottom:var(--kb,0px);max-height:calc(var(--vvh,100dvh) - 28px)}
+ #sheet[open]{transition-duration:.34s}
+ @starting-style{#sheet[open]{opacity:1;transform:translateY(100%)}}
+}
+@media(prefers-reduced-motion:reduce){#sheet,#sheet[open],#sheet::backdrop,#sheet[open]::backdrop{transition:none}}
+/* Disclosure rows open to their content height where the browser can. */
+@supports (interpolate-size:allow-keywords){@media(prefers-reduced-motion:no-preference){
+ :root{interpolate-size:allow-keywords}
+ #view details::details-content{height:0;overflow:clip;opacity:0;transition:height .26s cubic-bezier(.2,.8,.2,1),opacity .2s,content-visibility .26s allow-discrete}
+ #view details[open]::details-content{height:auto;opacity:1}
+}}
+.themeset{flex-wrap:wrap;padding:10px 0}
+/* Connect Panel */
+#pform{display:grid;gap:16px}#pform>*{margin:0}#pform [data-auth]:not([hidden]){display:grid;gap:16px}#pform label{margin:0}#pform fieldset{margin:0;padding:0;border:0}
+#pform .urlnote:empty{display:none}#pform .urlnote{color:var(--dim);line-height:1.5;margin-top:-8px}
+#pform .ivm-more>summary{margin:0;min-height:36px;padding:0}#pform .ivm-more label{margin-bottom:14px}
+.fxmsg .fxline:first-child{font-weight:500}.fxlink[data-state=fail] .fxlines{max-width:420px;color:var(--dim);line-height:1.5}.fxlink[data-state=fail] .fxlines b{color:var(--ink);font-weight:550}
+.seg label:has(input:focus-visible) input{outline:none}
+.ivm-form :is(input:not([type=radio]):not([type=checkbox]),select,textarea){margin:0}

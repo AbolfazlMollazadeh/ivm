@@ -36,7 +36,7 @@ resetPin('01258947');
 {
   const { ctx, p, logins, errors } = await page({ viewport: { width: 1280, height: 860 }, colorScheme: 'dark' });
   check('label "Login code" bound to the logical input', await p.getByLabel('Enter your access code').count() === 1);
-  check('approved design: one masked code field, no keypad or cells', (await p.getAttribute('#pin-input', 'type')) === 'password' && !(await p.locator('#keypad').isVisible()) && !(await p.locator('#cells').isVisible()));
+  check('approved design: one masked code field, no keypad or cells', (await p.getAttribute('#pin-input', 'type')) === 'password' && (await p.locator('.login-view input').count()) === 1);
   // Author link: centered just below the card, above the theme selector.
   const gh = await p.$eval('.login-view .gh', (a) => { const r = a.getBoundingClientRect(), c = document.querySelector('.login-view .card').getBoundingClientRect(), t = document.querySelector('.login-view .prefs').getBoundingClientRect();
     return { href: a.href, target: a.target, rel: a.rel, text: a.textContent.trim(), h: r.height, below: r.top >= c.bottom - 1 && r.top - c.bottom < 40, above: r.bottom <= t.top + 1, centered: Math.abs((r.left + r.right) / 2 - (c.left + c.right) / 2) < 3, ext: !!a.querySelector('img') }; });
@@ -49,6 +49,11 @@ resetPin('01258947');
   await p.keyboard.type('0125894', { delay: 15 });
   await p.waitForTimeout(140);
   await shot(p, 'login-desktop-entering');
+  check('progress line follows the entry', await p.evaluate(() => Math.abs(new DOMMatrix(document.getElementById('pin-fill').style.transform).a - 7 / 8) < .01));
+  await p.click('#reveal');
+  check('show reveals the entry, keeps focus and sends nothing', (await p.getAttribute('#pin-input', 'type')) === 'text' && (await p.inputValue('#pin-input')) === '0125894' && (await p.evaluate(() => document.activeElement.id)) === 'pin-input');
+  await p.click('#reveal');
+  check('hide masks it again', (await p.getAttribute('#pin-input', 'type')) === 'password' && (await p.getAttribute('#reveal', 'aria-pressed')) === 'false');
   check('no request before the code is complete', logins.length === 0);
   check('entered digits are never shown in clear', !/\d/.test(await p.locator('#pin-wrap').innerText()));
   await p.keyboard.type('7');
@@ -81,15 +86,13 @@ resetPin('01258947');
   await p.keyboard.type('7304168', { delay: 40 });
   await p.keyboard.type('3');
   await p.waitForSelector('#pin-wrap.wrong', { timeout: 8000 });
-  const glyphs = await p.locator('.glyph').count();
-  await p.waitForTimeout(120);
-  await shot(p, 'login-wrong-scatter');
-  check('wrong code scatters all masked glyphs', glyphs === 8, `glyphs ${glyphs}`);
+  check('wrong code: field and heartbeat turn red, the reason is shown at once', await p.evaluate(() => getComputedStyle(document.getElementById('pin-wrap')).animationName === 'lgShake' && /not accepted/.test(document.getElementById('pin-status').textContent)));
+  await shot(p, 'login-wrong');
   await p.waitForFunction(() => !document.querySelector('#pin-wrap.wrong'), null, { timeout: 3000 });
   await p.waitForTimeout(50);
   const focused = await p.evaluate(() => document.activeElement && document.activeElement.id);
   const val = await p.inputValue('#pin-input');
-  check('after rejection: cleared, focused, particles cleaned up', focused === 'pin-input' && val === '' && (await p.locator('.glyph').count()) === 0);
+  check('after rejection: cleared, focused and ready again', focused === 'pin-input' && val === '' && (await p.getAttribute('#pin-input', 'readonly')) === null);
   check('wrong PIN: exactly one request', logins.length === 1);
   await ctx.close();
 }
@@ -115,7 +118,7 @@ resetPin('01258947');
   check('no language toggle and no Arabic-script text', (await p.locator('[data-action="lang"]').count()) === 0 && !/[\u0600-\u06FF]/.test(await p.evaluate(() => document.body.innerText)));
   check('phone: numeric keyboard for the access code', (await p.getAttribute('#pin-input', 'inputmode')) === 'numeric');
   await shot(p, 'login-phone');
-  check('reduced motion: no card lift and no golden pulse', await p.evaluate(() => getComputedStyle(document.querySelector('.login-view .card')).animationName === 'none' && getComputedStyle(document.querySelector('.login-view .beat .pulse')).display === 'none'));
+  check('reduced motion: no entrance and no travelling pulse', await p.evaluate(() => ['.card', '.brand span', '.lead', '.pin-wrap', '.pw-submit'].every((q) => getComputedStyle(document.querySelector('.login-view ' + q)).animationName === 'none') && getComputedStyle(document.querySelector('.login-view .beat .pulse')).display === 'none'));
   check('reduced motion: heartbeat and shake animations off', await p.evaluate(() => getComputedStyle(document.querySelector('.login-view .beat path') || document.body).animationName === 'none'));
   await p.tap('#pin-input');
   await p.keyboard.type('01258947', { delay: 10 });
@@ -169,7 +172,7 @@ resetPin('01258947');
   resetPin('Gold-Panel-2026');
   const { ctx, p, logins } = await page();
   await p.waitForSelector('#pw-submit:not([hidden])', { timeout: 8000 });
-  check('password mode hides the keypad and cells', !(await p.locator('#keypad').isVisible()) && !(await p.locator('#cells').isVisible()));
+  check('password mode: text keyboard, password manager allowed', (await p.getAttribute('#pin-input', 'inputmode')) === 'text' && (await p.getAttribute('#pin-input', 'autocomplete')) === 'current-password');
   check('password field is masked', (await p.getAttribute('#pin-input', 'type')) === 'password' && (await p.locator('.pin-label').innerText()) === 'Password');
   await p.focus('#pin-input');
   await p.keyboard.type('Gold-Panel-2026', { delay: 5 });
@@ -179,6 +182,50 @@ resetPin('01258947');
   check('password sign-in: one request', logins.length === 1);
   await ctx.close();
   resetPin('01258947');
+}
+
+// 8. Theme: one remembered choice for both pages, no flash, both directions.
+{
+  const { ctx, p, errors } = await page({ viewport: { width: 1024, height: 800 }, colorScheme: 'light' });
+  const mode = () => p.evaluate(() => document.documentElement.dataset.mode);
+  check('theme follows the system by default', (await mode()) === 'light');
+  await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForFunction(() => document.documentElement.dataset.mode === 'dark');
+  check('a system change is followed while the page is open', true);
+  await p.click('[data-action=theme]'); await p.click('[data-action=theme]'); // dark, then light
+  await p.waitForFunction(() => document.documentElement.dataset.mode === 'light');
+  await p.waitForFunction(() => !document.documentElement.classList.contains('themevt'));
+  await p.focus('#pin-input'); await p.keyboard.type('01258947');
+  await p.waitForURL(base + '/'); await p.waitForSelector('#side nav');
+  check('the choice made at sign-in is kept in the dashboard', (await mode()) === 'light');
+  const before = await p.evaluate(() => document.querySelector('#bar').getBoundingClientRect().height);
+  await p.click('#bar [data-act=theme]');
+  await p.waitForFunction(() => document.documentElement.dataset.mode === 'dark' && !document.documentElement.classList.contains('themevt'), null, { timeout: 3000 });
+  check('switching back moves nothing', (await p.evaluate(() => document.querySelector('#bar').getBoundingClientRect().height)) === before);
+  await p.click('#side nav [data-act="settings"]');
+  await p.click('#themePref [data-v=system]');
+  await p.emulateMedia({ colorScheme: 'light' });
+  await p.waitForFunction(() => document.documentElement.dataset.mode === 'light');
+  check('Settings can return to the system theme', (await p.getAttribute('#themePref [data-v=system]', 'aria-pressed')) === 'true');
+  await p.reload(); await p.waitForSelector('#side nav');
+  check('the theme is set before the page is drawn', (await mode()) === 'light' && await p.evaluate(() => (() => { const e = document.querySelector('head script[src="assets/shell.js"]'); return !!e && !e.defer && !e.async; })()));
+  check('theme changes raise no page error', errors.length === 0, errors.join(' | '));
+  await ctx.close();
+}
+// 9. An upgraded browser keeps the dashboard theme chosen before 1.0.4.
+{
+  const { ctx, p } = await page({ colorScheme: 'light' });
+  await p.evaluate(() => { localStorage.clear(); localStorage.setItem('ivm-visual-v1', JSON.stringify({ mode: 'dark', motion: true })); });
+  await p.reload();
+  check('the earlier dashboard theme is migrated', (await p.evaluate(() => document.documentElement.dataset.mode + localStorage.getItem('ivm.theme'))) === 'darkdark');
+  await ctx.close();
+}
+// 10. Little room (on-screen keyboard, small phones): the form stays reachable.
+for (const [w, h] of [[390, 420], [375, 330], [320, 568], [844, 390]]) {
+  const { ctx, p } = await page({ viewport: { width: w, height: h } });
+  await p.focus('#pin-input'); await p.keyboard.type('0125'); await p.waitForTimeout(700);
+  const r = await p.evaluate(() => ({ b: document.getElementById('pw-submit').getBoundingClientRect().bottom, t: document.getElementById('pin-input').getBoundingClientRect().top, over: document.documentElement.scrollWidth - innerWidth }));
+  check(`${w}×${h}: field and button are both visible`, r.t >= 0 && r.b <= h && r.over <= 0, JSON.stringify(r));
+  await ctx.close();
 }
 
 await browser.close();

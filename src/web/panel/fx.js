@@ -17,6 +17,7 @@ const media=matchMedia('(prefers-reduced-motion: reduce)');
 const reduced=()=>media.matches||document.documentElement.classList.contains('noMotion');
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ease=t=>1-Math.pow(1-t,3);
+const ease2=t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
 
 // ---- shared scheduler -------------------------------------------------------
 const jobs=new Set();let raf=0;
@@ -48,26 +49,28 @@ const PATH=`M${AX} ${Y} C ${AX+70} ${Y-30}, ${BX-70} ${Y-30}, ${BX} ${Y}`;
 function link(host,o={}){
   const id='fx'+Math.random().toString(36).slice(2,8);
   host.innerHTML=`<div class="fxlink" data-state="run" role="status" aria-live="polite">
-<svg class="fxsvg" viewBox="0 0 ${W} ${H}" aria-hidden="true"><defs><linearGradient id="${id}g" x1="0" x2="1"><stop offset="0" class="fxs1"/><stop offset=".5" class="fxs0"/><stop offset="1" class="fxs1"/></linearGradient><radialGradient id="${id}r"><stop offset="0" class="fxs2"/><stop offset=".35" class="fxs0"/><stop offset="1" class="fxs3"/></radialGradient></defs>
+<svg class="fxsvg" viewBox="0 0 ${W} ${H}" aria-hidden="true"><defs><linearGradient id="${id}g" x1="0" x2="1"><stop offset="0" class="fxs1"/><stop offset=".5" class="fxs0"/><stop offset="1" class="fxs1"/></linearGradient></defs>
 <path class="fxtrack" d="${PATH}"/><path class="fxwire" d="${PATH}" stroke="url(#${id}g)" pathLength="100"/>
+<circle class="fxpulse" r="3.5"/><circle class="fxpulse back" r="3"/>
 <g class="fxend fxa" transform="translate(${AX} ${Y})"><circle r="19" class="fxdisc"/>${GLYPH.ivm}</g>
-<g class="fxend fxb" transform="translate(${BX} ${Y})"><circle r="25" class="fxhalo"/><circle r="19" class="fxdisc"/><g class="fxglyph">${GLYPH[o.kind]||GLYPH.panel}</g><path class="fxcheck" d="M-7 0l5 5 9-10" pathLength="100"/><path class="fxcross" d="M-6-6 6 6M6-6-6 6" pathLength="100"/></g>
-<circle class="fxpulse" r="9" fill="url(#${id}r)" cx="-50" cy="-50"/><circle class="fxpulse back" r="7" fill="url(#${id}r)" cx="-50" cy="-50"/>
+<g class="fxend fxb" transform="translate(${BX} ${Y})"><circle r="19" class="fxdisc"/><g class="fxglyph">${GLYPH[o.kind]||GLYPH.panel}</g><path class="fxcheck" d="M-7 0l5 5 9-10" pathLength="100"/><path class="fxcross" d="M-6-6 6 6M6-6-6 6" pathLength="100"/></g>
 <text class="fxlab" x="${AX}" y="${H-4}" text-anchor="middle">${esc(o.from||'IVM')}</text><text class="fxlab" x="${BX}" y="${H-4}" text-anchor="middle">${esc(o.to||'')}</text></svg>
 <div class="fxmsg"><b class="fxtitle"></b><ol class="fxsteps"></ol><div class="fxlines"></div></div></div>`;
   const box=host.firstElementChild,svg=box.querySelector('svg'),path=svg.querySelector('.fxtrack'),
     [p1,p2]=svg.querySelectorAll('.fxpulse'),steps=box.querySelector('.fxsteps'),title=box.querySelector('.fxtitle'),lines=box.querySelector('.fxlines');
   const len=path.getTotalLength();let mode='run',t0=performance.now(),stop=null,ret=false;
-  const at=(el,u)=>{const p=path.getPointAtLength(len*Math.max(0,Math.min(1,u)));el.setAttribute('cx',p.x);el.setAttribute('cy',p.y)};
-  const hide=el=>{el.setAttribute('cx',-50);el.setAttribute('cy',-50)};
+  // The signal is drawn under the two discs and never leaves the line.
+  const at=(el,u)=>{const p=path.getPointAtLength(len*Math.max(0,Math.min(1,u)));el.setAttribute('transform',`translate(${p.x} ${p.y})`);el.style.opacity=1};
+  const hide=el=>{el.style.opacity=0};
   function loop(now){
     if(!box.isConnected)return false;
     const t=(now-t0)/1000;
-    if(mode==='run'){at(p1,(t%1.25)/1.1);hide(p2);return true}
+    if(mode==='run'){at(p1,ease2(Math.min(1,(t%1.4)/1.1)));hide(p2);return true}
     if(mode==='ok'){const k=Math.min(1,t/.5);at(p1,k);if(ret&&t>.5){const r=Math.min(1,(t-.5)/.5);at(p2,1-r);if(r>=1){hide(p1);hide(p2);return false}return true}if(k>=1&&!ret){hide(p1);return false}return true}
     if(mode==='fail'){const k=Math.min(1,t/.45);at(p1,k*.55);if(k>=1){hide(p1);return false}return true}
     return false;
   }
+  const settle=c=>steps.querySelectorAll('li.cur').forEach(li=>{li.className=c;li.textContent=li.dataset.t.replace(/…$/,'')});
   const go=()=>{t0=performance.now();stop?.();if(reduced()){hide(p1);hide(p2);return}stop=tick(loop)};
   go();
   const api={el:box,
@@ -76,12 +79,12 @@ function link(host,o={}){
     step(text,done=null){
       let li=[...steps.children].find(x=>x.dataset.t===text);
       if(!li){li=document.createElement('li');li.dataset.t=text;li.textContent=text;steps.append(li)}
-      li.className=done===true?'ok':done===false?'bad':'cur';return api},
+      li.className=done===true?'ok':done===false?'bad':'cur';if(done!==null)li.textContent=text.replace(/…$/,'');return api},
     ok({title:t,lines:l=[],back=false}={}){mode='ok';ret=back;box.dataset.state='ok';if(t)title.textContent=t;
-      steps.querySelectorAll('li.cur').forEach(li=>li.className='ok');
+      settle('ok');
       lines.innerHTML=l.map((x,i)=>`<span class="fxline" data-i="${i}">${x}</span>`).join('');go();return api},
     fail({title:t,lines:l=[]}={}){mode='fail';box.dataset.state='fail';if(t)title.textContent=t;
-      steps.querySelectorAll('li.cur').forEach(li=>li.className='bad');
+      settle('bad');
       lines.innerHTML=l.map(x=>`<span class="fxline">${x}</span>`).join('');go();return api},
     run(t){mode='run';box.dataset.state='run';if(t)title.textContent=t;lines.innerHTML='';go();return api},
   };

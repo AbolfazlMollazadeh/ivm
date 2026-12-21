@@ -737,8 +737,8 @@ main{padding-left:max(0px,env(safe-area-inset-left));padding-right:max(0px,env(s
 /* connection animation */
 .fxlink{display:grid;justify-items:center;gap:6px;padding:8px 0 4px;text-align:center}
 .fxsvg{width:min(320px,100%);height:auto;overflow:hidden}
-.fxs0{stop-color:var(--gold)}.fxs1{stop-color:var(--gold);stop-opacity:.15}.fxs2{stop-color:#fff6cf}.fxs3{stop-color:var(--gold);stop-opacity:0}
-.fxtrack{fill:none;stroke:var(--line);stroke-width:2;stroke-dasharray:3 5}
+.fxs0{stop-color:var(--gold)}.fxs1{stop-color:var(--gold);stop-opacity:.15}.fxpulse{fill:var(--gold);opacity:0}
+.fxtrack{fill:none;stroke:var(--line);stroke-width:2}
 .fxwire{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-dasharray:100;stroke-dashoffset:100;transition:stroke-dashoffset .5s var(--ease)}
 .fxlink[data-state=ok] .fxwire{stroke-dashoffset:0}
 .fxlink[data-state=fail] .fxwire{stroke-dashoffset:45;stroke:var(--bad)}
@@ -746,9 +746,6 @@ main{padding-left:max(0px,env(safe-area-inset-left));padding-right:max(0px,env(s
 .fxa .fxdisc{stroke:var(--gl)}
 .fxbars{fill:var(--gold)}
 .fxln{fill:none;stroke:var(--muted);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round;transition:opacity .2s}
-.fxhalo{fill:none;stroke:var(--gold);stroke-width:1;opacity:0}
-.fxlink[data-state=run] .fxhalo{animation:fxbreath 1.25s ease-in-out infinite}
-@keyframes fxbreath{50%{opacity:.45}}
 .fxcheck,.fxcross{fill:none;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:100;stroke-dashoffset:100}
 .fxcheck{stroke:var(--ok)}.fxcross{stroke:var(--bad)}
 .fxlink[data-state=ok] .fxb .fxdisc{fill:color-mix(in srgb,var(--ok) 16%,var(--sur));stroke:var(--ok)}
@@ -756,10 +753,8 @@ main{padding-left:max(0px,env(safe-area-inset-left));padding-right:max(0px,env(s
 .fxlink[data-state=ok] .fxcheck{animation:fxdraw .45s .45s var(--ease) forwards}
 .fxlink[data-state=fail] .fxb .fxdisc{fill:color-mix(in srgb,var(--bad) 14%,var(--sur));stroke:var(--bad)}
 .fxlink[data-state=fail] .fxcross{animation:fxdraw .35s .35s var(--ease) forwards}
-.fxlink[data-state=ok] .fxhalo{stroke:var(--ok);animation:fxburst .7s .5s ease-out both}
 @keyframes fxdraw{to{stroke-dashoffset:0}}
-@keyframes fxburst{from{opacity:.7;transform:scale(.8)}to{opacity:0;transform:scale(1.6)}}
-.fxhalo{transform-box:fill-box;transform-origin:center}
+.fxb{transform-box:fill-box}
 .fxlab{fill:var(--muted);font-size:10px;font-family:IV,sans-serif}
 .fxmsg{display:grid;gap:6px;justify-items:center}
 .fxtitle{font-size:1.05rem;font-weight:650}

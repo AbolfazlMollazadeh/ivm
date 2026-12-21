@@ -171,7 +171,7 @@ await p.click('[data-ovtoggle]');
 await p.waitForTimeout(400);
 const attn = await p.locator('#attn').innerText();
 check('overview leads with an active problem, not a green summary', (await p.locator('#attn .attnlead.bad, #attn .attnlead.warn').count()) === 1 && (await p.locator('#attn .nok').count()) === 0 && /offline/.test(attn.split('\n').slice(0, 3).join(' ')), attn.slice(0, 120));
-check('overview lists the recent Germany 01 incident', /Germany 01 recovered\s*at (Sat \d+ · )?03:24 after 12 min observed offline/.test(attn), attn);
+check('overview lists the recent Germany 01 incident', /Germany 01 recovered\s*at (\w{3} \d+ · )?03:24 after 12 min observed offline/.test(attn), attn);
 await p.locator('#attn a', { hasText: 'Germany 01 recovered' }).click();
 await p.waitForSelector('#nChart svg', { timeout: 15000 });
 const h = await p.evaluate(() => location.hash);

@@ -17,7 +17,6 @@ html[data-theme="light"] {
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; }
-html { background: var(--bg); }
 body {
   font-family: var(--font); color: var(--text); background: radial-gradient(1200px 600px at 50% -10%, var(--bg2), var(--bg)) fixed;
   transition: background-color var(--t), color var(--t);
@@ -32,69 +31,6 @@ body {
 .wordmark { font-weight: 800; letter-spacing: .32em; font-size: 1.6rem; text-align: center; padding-left: .32em;
   color: var(--accent); text-decoration: none; }
 .wordmark.small { font-size: 1.05rem; text-align: start; }
-
-/* ---------------------------------------------------------------- login */
-.login-view { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 1.25rem; gap: 1rem; grid-template-rows: 1fr auto; }
-.card { width: min(100%, 360px); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
-  padding: 1.6rem 1.4rem 1.2rem; box-shadow: 0 20px 60px rgba(0,0,0,.25); align-self: center; }
-.pin-label { display: block; text-align: center; margin: 1.1rem 0 .7rem; font-weight: 600; }
-.pin-wrap { position: relative; }
-.pin-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; padding: 0; margin: 0;
-  font-size: 16px; /* prevents iOS zoom */ caret-color: transparent; color: transparent; background: transparent; cursor: text; z-index: 2; }
-.cells { display: grid; grid-template-columns: repeat(6, 1fr); gap: .5rem; }
-.cell { height: 3.2rem; border-radius: 10px; background: var(--cell); border: 1px solid var(--line); display: grid; place-items: center;
-  font: 600 1.35rem var(--mono); position: relative; transition: border-color var(--t), box-shadow var(--t), background-color var(--t); }
-.cells.many { gap: .3rem; }
-.cells.many .cell { height: 2.8rem; }
-.pin-wrap.password .pin-input { position: static; opacity: 1; height: 3.2rem; padding: 0 .9rem; border-radius: 10px;
-  border: 1px solid var(--line); background: var(--cell); color: var(--text); font: inherit; font-size: 1.05rem; }
-.pin-wrap.password .pin-input:focus { outline: none; border-color: var(--muted); box-shadow: none; }
-.pw-submit { width: 100%; margin-top: .9rem; height: 2.9rem; border-radius: 10px; border: 0; background: var(--accent);
-  color: #111; font: inherit; font-weight: 700; cursor: pointer; }
-.login-view [hidden] { display: none !important; }
-.cell.active { border-color: var(--accent); }
-.pin-wrap.focused .cell.active { box-shadow: none; }
-.cell.filled::after { content: ""; width: .62rem; height: .62rem; border-radius: 50%; background: var(--text); }
-.cell.filled.revealed::after { display: none; }
-.cell.settle { animation: settle 420ms ease-out; }
-.cell.rise { animation: rise 220ms ease-out; }
-@keyframes settle { 0% { box-shadow: 0 0 0 0 var(--glow); } 40% { box-shadow: 0 0 0 6px var(--glow); } 100% { box-shadow: 0 0 0 0 transparent; } }
-@keyframes rise { 0% { transform: translateY(5px); } 100% { transform: translateY(0); } }
-.pin-wrap.wrong .cell { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, var(--cell)); }
-.pin-wrap.verifying .cell { border-color: var(--accent); animation: pulse 1.1s ease-in-out infinite; }
-@keyframes pulse { 50% { box-shadow: 0 0 0 3px var(--glow); } }
-.check { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; opacity: 0; transition: opacity 160ms; }
-.check.on { opacity: 1; }
-.check.on::after { content: ""; width: 2.6rem; height: 2.6rem; border-radius: 50%; background: var(--ok);
-  -webkit-mask: radial-gradient(circle, #000 98%, transparent 100%); }
-.check.on::before { content: "\2713"; position: absolute; z-index: 1; color: #fff; font-size: 1.5rem; font-weight: 800; }
-.pin-wrap.accepted .cells { opacity: .25; transition: opacity 200ms; }
-@media (prefers-reduced-motion: reduce) {
-  .cell.settle, .cell.rise, .pin-wrap.verifying .cell { animation: none; }
-}
-.hint { text-align: center; color: var(--muted); font-size: .9rem; margin: .7rem 0 0; }
-.status { text-align: center; min-height: 1.3rem; font-size: .9rem; margin: .45rem 0 0; }
-.status.bad { color: var(--bad); } .status.warn { color: var(--warn); } .status.ok { color: var(--ok); }
-.row { display: flex; justify-content: center; margin-top: .2rem; }
-.link-btn { background: none; border: 0; color: var(--accent); font: inherit; font-size: .9rem; padding: .4rem .6rem; border-radius: 8px; cursor: pointer; }
-.link-btn:hover { text-decoration: underline; }
-.keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin-top: .9rem; }
-.keypad button { height: 3.1rem; border-radius: 12px; border: 1px solid var(--line); background: var(--bg2); color: var(--text);
-  font: 600 1.25rem var(--mono); cursor: pointer; touch-action: manipulation; transition: transform 80ms, background-color var(--t); }
-.keypad button:active { transform: scale(.96); }
-.keypad button:disabled { opacity: .45; cursor: default; }
-.keypad .del { font-family: var(--font); }
-.prefs { display: flex; gap: .5rem; justify-content: center; }
-.particles { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
-.dot { position: fixed; width: .62rem; height: .62rem; margin: -.31rem 0 0 -.31rem; border-radius: 50%; background: var(--accent); box-shadow: 0 0 12px var(--glow); left: 0; top: 0; will-change: transform; }
-.glyph { position: fixed; left: 0; top: 0; width: .62rem; height: .62rem; margin: -.31rem 0 0 -.31rem; border-radius: 50%; background: var(--bad); will-change: transform, opacity; }
-@media (max-height: 560px) and (orientation: landscape) {
-  .login-view { place-items: start center; }
-  .card { display: grid; grid-template-columns: 1fr 1fr; column-gap: 1.2rem; width: min(100%, 680px); }
-  .card > .intro, .card > .wordmark, .card > .pin-label, .card > .pin-wrap, .card > .hint, .card > .status, .card > .row { grid-column: 1; }
-  .keypad { grid-column: 2; grid-row: 1 / span 6; margin-top: 0; }
-  .keypad button { height: 2.5rem; }
-}
 
 /* ----------------------------------------------------------------- app */
 .app-view { min-height: 100vh; }
@@ -159,102 +95,118 @@ details summary { cursor: pointer; color: var(--accent); margin-top: .8rem; }
 .form .status { grid-column: 1 / -1; text-align: start; }
 button.primary { background: var(--accent); color: #090a0d; border: 0; border-radius: 8px; padding: .55rem 1rem; font: inherit; font-weight: 600; cursor: pointer; }
 
-/* Login intro (~1.4 s, once per page load): a gold signal travels between
-   points, traces a waveform and resolves into the three bars. Decorative;
-   the form is usable from the first frame. */
-.intro { display: flex; justify-content: center; height: 48px; }
-.intro svg { overflow: visible; }
-.intro .wave { fill: none; stroke: #ffbf24; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round;
-  stroke-dasharray: 200; stroke-dashoffset: 200; animation: iwave .9s cubic-bezier(.5,0,.3,1) forwards, ifade .3s .95s ease-out forwards; }
-.intro .sig { fill: #ffe08a; offset-path: path('M4 36 H42 L52 14 L64 42 L74 22 L82 30 H164'); offset-rotate: 0deg;
-  animation: isig .9s cubic-bezier(.5,0,.3,1) forwards, ifade .2s .9s forwards; filter: drop-shadow(0 0 4px #ffbf24); }
-.intro .bars path { transform-box: fill-box; transform-origin: 50% 100%; transform: scaleY(0); opacity: 0;
-  animation: ibar .38s cubic-bezier(.2,.9,.3,1.2) forwards; }
-.intro .b1 { fill: #ffb400; animation-delay: .9s !important; }
-.intro .b2 { fill: #ffc630; animation-delay: .98s !important; }
-.intro .b3 { fill: #ffdb69; animation-delay: 1.06s !important; }
-.intro .itext { font-family: inherit; font-weight: 800; font-size: 25px; letter-spacing: .14em; fill: var(--text); opacity: 0; animation: ifadein .3s 1.12s forwards; }
-@keyframes iwave { to { stroke-dashoffset: 0; } }
-@keyframes isig { from { offset-distance: 0%; } to { offset-distance: 100%; } }
-@keyframes ifade { to { opacity: 0; } }
-@keyframes ifadein { to { opacity: 1; } }
-@keyframes ibar { to { transform: none; opacity: 1; } }
-@media (prefers-reduced-motion: reduce) {
-  .intro .wave, .intro .sig { display: none; }
-  .intro .bars path, .intro .itext { animation: none; transform: none; opacity: 1; }
-}
-
-/* ------------------------------------------------ approved sign-in design */
-:root { --font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; }
-html[data-theme="dark"] { --bg: #08090b; --bg2: #08090b; --card: #111216; --line: #ffffff17; --text: #f7f7f8; --muted: #8b8f99; --accent: #ffc346; --glow: #ffc34640; }
-html[data-theme="light"] { --bg: #f6f6f3; --bg2: #f6f6f3; --card: #fff; --line: #1b1d2214; --text: #17181c; --muted: #6e717a; --accent: #b77800; --glow: #b7780033; }
+/* ------------------------------------------------------- shared base tokens */
+:root { --font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; --spring: cubic-bezier(.2,.8,.2,1); }
+html[data-theme="dark"] { color-scheme: dark; --bg: #08090b; --bg2: #131418; --card: #111216; --line: #ffffff1c; --text: #f7f7f8; --muted: #9a9da6; --accent: #ffc346; --ok: #3ecf97; --bad: #ff7a6e; --warn: #f2b84a; }
+html[data-theme="light"] { color-scheme: light; --bg: #f6f6f3; --bg2: #eeeeea; --card: #fff; --line: #1b1d2224; --text: #17181c; --muted: #61646d; --accent: #9a6200; --ok: #0f7a57; --bad: #bb3a30; --warn: #8a5a00; }
+html { background: var(--bg); }
 body { background: var(--bg); font-size: 14px; }
-.login-view .card { max-width: 380px; width: 100%; padding: 32px; text-align: center; border-radius: 17px; box-shadow: none; }
-.login-view .brand { display: flex; align-items: center; justify-content: center; gap: 9px; margin: 15px 0; font-size: 25px; font-weight: 730; letter-spacing: -1px; }
-.login-view .logo { width: 33px; height: 27px; }
-.login-view .logo path { animation: lrise .8s both; transform-origin: bottom; }
-.login-view .logo path:nth-child(2) { animation-delay: .08s; } .login-view .logo path:nth-child(3) { animation-delay: .16s; }
-.login-view .beat { width: 100%; height: 60px; display: block; }
-.login-view .beat path { fill: none; stroke: #ffc44b; stroke-width: 2; stroke-dasharray: 1; stroke-dashoffset: 1; animation: ldraw 1.4s .2s ease-out forwards; }
-.login-view h1 { font-size: 17px; margin: 16px auto 6px; }
-.login-view .pin-label { margin: 0 0 14px; font-weight: 400; color: var(--muted); }
-.login-view .pin-wrap .cells, .login-view .keypad, .login-view .pin-wrap .check { display: none !important; }
-.login-view .pin-input, .login-view .pin-wrap.password .pin-input { position: static; opacity: 1; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 11px; padding: 12px 10px; margin: 7px 0 15px; background: var(--bg); color: var(--text); font: inherit; font-size: 21px; text-align: center; letter-spacing: .32em; }
-.login-view .pin-input:focus { outline: none; border-color: var(--muted); box-shadow: none; }
-.login-view .pin-wrap.wrong .pin-input { border-color: var(--bad); animation: lshake .32s; }
-.login-view .pin-wrap.verifying .pin-input { border-color: var(--accent); }
-.login-view .pw-submit { display: flex; width: 100%; align-items: center; justify-content: center; min-height: 40px; border-radius: 11px; border: 1px solid #ffc346; background: #ffc346; color: #1b1505; font: inherit; font-weight: 600; font-size: 13px; cursor: pointer; }
-.login-view .pw-submit:hover { filter: brightness(1.09); }
-.login-view .hint, .login-view .status { font-size: 12px; color: var(--muted); margin: 12px 0 0; }
-.login-view .status.warn, .login-view .status.bad { color: var(--bad); }
-.login-view .row { justify-content: center; margin-top: 8px; }
-@keyframes ldraw { to { stroke-dashoffset: 0; } }
-@keyframes lrise { from { transform: scaleY(0); opacity: 0; } }
-@keyframes lshake { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
-@media (prefers-reduced-motion: reduce) { .login-view .beat path { animation: none; stroke-dashoffset: 0; } .login-view .logo path, .login-view .pin-wrap.wrong .pin-input { animation: none; } }
-.login-view .pw-submit svg{width:16px;height:16px;margin-right:7px;fill:none;stroke:currentColor;stroke-width:2}.login-view .pin-input::placeholder{color:var(--muted);letter-spacing:.32em}.login-view .pin-input:focus::placeholder{color:transparent}
+.link-btn { background: none; border: 0; color: var(--accent); font: inherit; padding: .4rem .6rem; border-radius: 8px; cursor: pointer; }
 
-/* Sign-in layout and reduced motion. */
-.login-view { display: flex; flex-direction: column; align-items: center; gap: .6rem; }
-.login-view > .card { margin-top: auto; flex: none;  }
-.login-view > .prefs { margin-top: auto; }
-.login-view .gh { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 12px; border-radius: 10px; color: var(--muted); font-size: 12.5px; text-decoration: none; transition: color .15s; }
+/* ------------------------------------------------------------------ sign-in
+   One column on the page background. The heartbeat line runs across the whole
+   screen behind it. --vvh (shell.js) is the height that is really visible, so
+   the form stays above an on-screen keyboard and browser bars. */
+body:has(.login-view:not([hidden])) { overflow-x: clip; }
+.login-view { box-sizing: border-box; min-height: 100svh; min-height: var(--vvh, 100svh); display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: max(20px, env(safe-area-inset-top)) max(22px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(22px, env(safe-area-inset-left)); }
+.login-view .card { width: 100%; max-width: 336px; margin: auto 0 0; padding: 12px 0; text-align: center; flex: none; }
+.login-view .brand { display: flex; align-items: center; justify-content: center; gap: 11px; font-size: 32px; font-weight: 740; letter-spacing: -1.2px; line-height: 1; }
+.login-view .logo { width: 42px; height: 34px; }
+.login-view .line { display: flex; align-items: center; width: 100vw; margin: 18px 0 20px calc(50% - 50vw); height: 60px; color: var(--accent); }
+.login-view .line i { flex: 1; height: 2px; background: linear-gradient(90deg, transparent, currentColor 85%); transform-origin: 0 50%; }
+.login-view .line .tail { background: linear-gradient(270deg, transparent, currentColor 85%); }
+.login-view .beat { width: 180px; height: 60px; flex: none; overflow: visible; }
+.login-view .beat path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: butt; stroke-dasharray: 1; }
+.login-view .beat .pulse { stroke: color-mix(in srgb, currentColor 40%, var(--text)); stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: .1 1.2; stroke-dashoffset: .1; opacity: 0; }
+.login-view h1 { font-size: 20px; font-weight: 660; letter-spacing: -.3px; margin: 0 0 6px; }
+.login-view .pin-label { display: block; color: var(--muted); font-size: 14px; }
+.login-view .pin-wrap { position: relative; margin: 20px 0 12px; border-radius: 13px; overflow: clip; }
+.login-view .pin-input { display: block; width: 100%; height: 54px; margin: 0; padding: 0 50px; border: 1px solid var(--line); border-radius: 13px; background: var(--card); color: var(--text);
+  font: 600 20px var(--font); font-variant-numeric: tabular-nums; text-align: center; letter-spacing: .3em; text-indent: .3em; appearance: none; transition: border-color .18s; }
+.login-view .pin-input.long, .login-view .password .pin-input { font-size: 16px; letter-spacing: .06em; text-indent: 0; font-weight: 500; }
+.login-view .pin-input::placeholder { color: var(--muted); opacity: .5; }
+.login-view .pin-input:focus { outline: none; border-color: var(--muted); }
+.login-view .fill { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent); transform: scaleX(0); transform-origin: 0 50%; transition: transform .22s var(--spring), background-color .18s; pointer-events: none; }
+.login-view .reveal { position: absolute; right: 5px; top: 5px; width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 10px; background: none; color: var(--muted); cursor: pointer; }
+.login-view .reveal svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.login-view .reveal .slash { stroke-dasharray: 1; stroke-dashoffset: 0; transition: stroke-dashoffset .2s var(--spring); }
+.login-view .reveal[aria-pressed="true"] .slash { stroke-dashoffset: 1; }
+.login-view .pw-submit { display: grid; place-items: center; width: 100%; height: 50px; border: 0; border-radius: 13px; background: #ffc346; color: #1b1505; font: 650 15px var(--font); cursor: pointer; transition: transform .16s var(--spring), background-color .2s; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.login-view .pw-submit > * { grid-area: 1/1; transition: opacity .16s, transform .22s var(--spring); }
+.login-view .pw-submit svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+.login-view .pw-submit .spin { stroke-dasharray: 28 72; }
+.login-view .pw-submit .tick { stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset .24s ease-out; }
+@media (hover: hover) { .login-view .pw-submit:hover { background: #ffcd63; } .login-view .reveal:hover, .login-view .gh:hover, .login-view .link-btn:hover { color: var(--text); } }
+.login-view .pw-submit:active { transform: scale(.98); }
+/* The hint and the status share one place, so a message never moves the form. */
+.login-view .notes { display: grid; margin-top: 14px; min-height: 40px; font-size: 13px; line-height: 1.5; }
+.login-view .notes p { grid-area: 1/1; margin: 0; color: var(--muted); transition: opacity .16s; overflow-wrap: anywhere; }
+.login-view .notes.said .hint { opacity: 0; }
+.login-view .notes .bad { color: var(--bad); } .login-view .notes .warn { color: var(--warn); } .login-view .notes .ok { color: var(--ok); }
+.login-view .gh, .login-view .prefs .link-btn { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 12px; border-radius: 10px; color: var(--muted); font-size: 13px; text-decoration: none; }
 .login-view .gh svg { width: 15px; height: 15px; fill: currentColor; flex: none; }
-.login-view .gh:hover, .login-view .gh:focus-visible { color: var(--accent); }
-.login-view .gh:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
-.login-view .beat .pulse { stroke: #ffe185; stroke-width: 3; stroke-linecap: round; stroke-dasharray: .07 1.2; stroke-dashoffset: .07; opacity: 0; filter: drop-shadow(0 0 4px #ffc346); }
-.login-view.leaving > .card { transition: transform .22s ease-in, opacity .22s ease-in; transform: translateY(-8px); opacity: 0; }
-@media (prefers-reduced-motion: reduce) {
-  .login-view > .card, .login-view .beat .pulse { animation: none; }
-  .login-view .beat .pulse { display: none; }
-  .login-view.leaving > .card { transition: none; transform: none; opacity: 1; }
-}
-@media (max-height: 560px) and (orientation: landscape) { .login-view > .card { margin-top: 0; } }
+.login-view .prefs { margin-top: auto; }
+.login-view .notes { min-height: 42px; }
+/* states */
+.login-view[data-phase="verifying"] .lbl, .login-view[data-phase="accepted"] .lbl { opacity: 0; transform: translateY(-6px); }
+.login-view[data-phase="verifying"] .spin { opacity: 1; }
+.login-view[data-phase="accepted"] .tick { opacity: 1; stroke-dashoffset: 0; }
+.login-view[data-phase="accepted"] .pw-submit { background: #3ecf97; color: #04130d; }
+.login-view[data-phase="accepted"] .line, .login-view[data-phase="accepted"] .fill { color: var(--ok); }
+.login-view[data-phase="accepted"] .fill { background: var(--ok); }
+.login-view[data-phase="limited"] .pw-submit { background: var(--bg2); color: var(--muted); cursor: default; }
+.login-view .pin-wrap.wrong .pin-input { border-color: var(--bad); }
+.login-view .pin-wrap.wrong .fill { background: var(--bad); }
+.login-view[data-phase="wrong"] .line { color: var(--bad); }
+/* on-screen keyboard and short screens */
+.short .login-view { padding-top: 10px; padding-bottom: 6px; gap: 0; }
+.short .login-view .card { padding: 4px 0; }
+.short .login-view .brand { font-size: 24px; } .short .login-view .logo { width: 31px; height: 25px; }
+.short .login-view .line { height: 40px; margin-top: 8px; margin-bottom: 8px; } .short .login-view .beat { width: 120px; height: 40px; }
+.short .login-view h1 { font-size: 17px; margin-bottom: 2px; } .short .login-view .pin-wrap { margin: 12px 0 10px; } .short .login-view .notes { margin-top: 10px; }
+.kb .login-view .gh, .kb .login-view .prefs, .tiny .login-view .gh, .tiny .login-view .prefs { display: none; }
+.kb .login-view { min-height: 0; height: var(--vvh); }
+.tiny .login-view h1, .tiny .login-view .line { display: none; } .tiny .login-view .pin-label { margin-top: 10px; }
 
-/* Sign-in choreography. The field stays interactive during the reveal. */
-.login-view .pin-wrap .pin-input{font-size:16px;min-height:48px;scroll-margin-block:72px}
-.login-view .card{background:radial-gradient(ellipse at 50% 0%,color-mix(in srgb,var(--accent) 7%,transparent),transparent 60%),var(--card)}
-.login-view .pin-wrap.focused .pin-input{box-shadow:none}
-.login-view .beat{overflow:visible}
-.login-view .beat path:first-child{stroke:var(--accent);stroke-linejoin:round}
-.login-view .pin-wrap.accepted .pin-input{border-color:var(--ok,#32b88d)}
-@media(max-width:440px),(max-height:620px){
- .login-view .card{padding:clamp(16px,5vw,24px)}
- .login-view .brand{margin:6px 0}
- .login-view .beat{height:48px}
+@media (prefers-reduced-motion: no-preference) {
+  .login-view .brand span { animation: lgIn .4s .14s var(--spring) backwards; }
+  .login-view .logo path { transform-box: fill-box; transform-origin: 50% 100%; animation: lgBar .42s var(--spring) backwards; }
+  .login-view .logo path:nth-child(2) { animation-delay: .07s; } .login-view .logo path:nth-child(3) { animation-delay: .14s; }
+  .login-view .lead { animation: lgLine .26s .2s ease-in backwards; }
+  .login-view .beat path:first-child { animation: lgDraw .42s .46s linear backwards; }
+  .login-view .tail { animation: lgLine .3s .88s ease-out backwards; }
+  .login-view .beat .pulse { animation: lgPulse 4.2s 1.5s cubic-bezier(.45,.05,.4,1) infinite; }
+  .login-view .welcome { animation: lgIn .4s .42s var(--spring) backwards; }
+  .login-view .pin-wrap { animation: lgIn .4s .5s var(--spring) backwards; }
+  .login-view .pw-submit { animation: lgIn .4s .58s var(--spring) backwards; }
+  .login-view .notes, .login-view .gh, .login-view .prefs { animation: lgFade .4s .7s backwards; }
+  .login-view.settled .pin-wrap, .login-view.settled .pw-submit, .login-view.settled .welcome { animation: none; }
+  .login-view .pin-wrap.wrong { animation: lgShake .36s ease-out !important; }
+  .login-view .line { transition: color .2s; }
+  .login-view[data-phase="verifying"] .spin { animation: lgSpin .8s linear infinite; }
+  .login-view[data-phase="verifying"] .pulse { animation-duration: 1.4s; animation-delay: 0s; }
+  .login-view.leaving .card, .login-view.leaving .gh, .login-view.leaving .prefs { animation: none; transition: transform .22s ease-in, opacity .22s ease-in; opacity: 0; transform: scale(.985); }
 }
-@media(prefers-reduced-motion:no-preference){
- body:has(.login-view),.login-view,.login-view .card,.login-view .pin-wrap .pin-input,.login-view .gh,.login-view .pin-label,.login-view .prefs button{
-  transition:background-color .28s ease,color .25s ease,border-color .25s ease,box-shadow .24s ease
- }
- .login-view > .card{animation:ivmEnter .54s cubic-bezier(.2,.8,.2,1) backwards}
- .login-view .beat .pulse{animation:ivmTrace 3.2s .75s ease-in-out infinite both}
- .login-view .beat path:first-child{animation-duration:.95s;animation-delay:.06s}
- .login-view .brand{animation:ivmEnter .56s .06s backwards}
- .login-view .pw-submit{animation:ivmEnter .42s .17s backwards}
- .login-view.leaving > .card{animation:ivmExit .2s ease-in both}
- .login-view.leaving .beat path{stroke:#42d7a4}
-}
-@keyframes ivmEnter{from{opacity:0;transform:translateY(14px)}}
-@keyframes ivmExit{from{opacity:1;transform:none}to{opacity:0;transform:translateY(-10px) scale(.98)}}
-@keyframes ivmTrace{0%{opacity:0;stroke-dashoffset:.08}9%,43%{opacity:1}55%,100%{opacity:0;stroke-dashoffset:-1.08}}
+@media (prefers-reduced-motion: reduce) { .login-view .beat .pulse { display: none; } .login-view * { transition: none !important; } }
+@keyframes lgIn { from { opacity: 0; transform: translateY(8px); } }
+@keyframes lgFade { from { opacity: 0; } }
+@keyframes lgBar { from { opacity: 0; transform: scaleY(.1); } }
+@keyframes lgLine { from { transform: scaleX(0); } }
+@keyframes lgDraw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes lgPulse { 0% { opacity: 0; stroke-dashoffset: .1; } 6%, 26% { opacity: 1; } 34%, 100% { opacity: 0; stroke-dashoffset: -1.05; } }
+@keyframes lgShake { 20% { transform: translateX(-7px); } 45% { transform: translateX(5px); } 70% { transform: translateX(-3px); } }
+@keyframes lgSpin { to { transform: rotate(1turn); } }
+
+/* ------------------------------------------------ theme and page transitions
+   The theme change is a reveal from the control that was used (shell.js). While
+   it runs, colour transitions are off: the browser blends two finished pictures. */
+.themevt *, .themevt *::before, .themevt *::after { transition: none !important; view-transition-name: none !important; }
+.themevt::view-transition-old(root) { animation: none !important; z-index: 0; mix-blend-mode: normal; }
+.themevt::view-transition-new(root) { animation: themeReveal .46s cubic-bezier(.4,0,.2,1) both !important; z-index: 1; mix-blend-mode: normal; }
+@keyframes themeReveal { from { clip-path: circle(0 at var(--rx) var(--ry)); } to { clip-path: circle(var(--rr) at var(--rx) var(--ry)); } }
+.themefade, .themefade *, .themefade *::before, .themefade *::after { transition: background-color .28s ease, color .28s ease, border-color .28s ease, fill .28s ease, stroke .28s ease, stop-color .28s ease !important; }
+/* Sign-in and dashboard hand over to each other; the logo keeps its place. */
+@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }
+::view-transition-group(ivm-brand) { animation-duration: .42s; animation-timing-function: cubic-bezier(.2,.8,.2,1); }
+.login-view .brand { view-transition-name: ivm-brand; }

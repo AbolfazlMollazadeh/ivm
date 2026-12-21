@@ -5,6 +5,7 @@ use axum::response::IntoResponse;
 
 const INDEX: &str = include_str!("assets/index.html");
 const JS: &str = include_str!("assets/app.js");
+const SHELL_JS: &str = include_str!("assets/shell.js");
 const CSS: &str = include_str!("assets/app.css");
 const MONITOR_JS: &str = include_str!("assets/monitor.js");
 
@@ -16,6 +17,13 @@ pub async fn js() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         JS,
+    )
+}
+
+pub async fn shell_js() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        SHELL_JS,
     )
 }
 

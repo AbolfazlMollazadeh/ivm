@@ -1,48 +1,78 @@
-// Regression test for sheet focus styling. Run: node tests/browser/focus-styles.mjs
-// No running IVM server is required: the fixture uses the production styles
-// and representative sheet markup, with synthetic values only.
+// Focus and outline audit of the running application.
+// Every control reachable with Tab, on every page and in the main dialogs, in
+// both themes, must show one neutral focus indicator: no gold ring, no glow,
+// and no second outline around a field that already marks focus with its border.
+// Usage: node tests/browser/focus-styles.mjs <base-url> <evidence-dir>
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
-import assert from 'node:assert/strict';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
-const here = path.dirname(fileURLToPath(import.meta.url));
-const panel = path.resolve(here, '../../src/web/panel');
-const browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: 'chrome' }), args: ['--no-sandbox'] });
-try {
-  for (const width of [390, 1200]) for (const mode of ['dark', 'light']) {
-    const page = await browser.newPage({ viewport: { width, height: 844 }, reducedMotion: 'reduce' });
-    await page.setContent(`<!doctype html><html data-mode="${mode}"><body>
-      <dialog id="sheet" aria-labelledby="sheetTitle"><div class="between"><h2 id="sheetTitle">Add monitor</h2><button class="btn square">Close</button></div>
-      <div class="sheetbody"><form id="nform"><div>Protocol<div class="monitorChoices"><button type="button" aria-pressed="true">TCP connect</button><button type="button" aria-pressed="false">HTTP</button></div></div>
-      <label>Host and port<input name="host" placeholder="example.com:443"></label></form>
-      <form id="other" class="ivm-form"><label>Other<input name="other"></label><label>Choice<select><option>One</option></select></label><label>Note<textarea></textarea></label></form>
-      <form id="ndForm" class="ivm-form"><div class="nodeFields"><label>Node name<input name="name" placeholder="Iran 02"></label></div></form></div></dialog>
-      <script>document.getElementById('sheet').showModal()</script></body></html>`);
-    await page.addStyleTag({ path: path.join(panel, 'style.css') });
-    await page.addStyleTag({ path: path.join(panel, 'ui.css') });
-    const style = s => page.locator(s).evaluate(el => { const c = getComputedStyle(el); return { outline: c.outlineStyle, width: c.outlineWidth, border: c.borderTopColor, dim: c.getPropertyValue('--dim').trim(), decoration: c.textDecorationLine }; });
-    assert.equal(await page.locator("#sheetTitle").evaluate(el => el.hasAttribute("tabindex") || el === document.activeElement), false, "title stays outside the focus order");
-    assert.equal((await style('#sheetTitle')).outline, 'none', 'dialog heading has no box');
-    for (const selector of ['#nform input', '#other input', '#other select', '#other textarea']) {
-      await page.locator(selector).focus();
-      const c = await style(selector);
-      assert.equal(c.outline, 'none', `${selector}: no second focus outline`);
-      const dim = await page.evaluate(() => { const e=document.createElement('div'); e.style.color='var(--dim)'; document.body.append(e); const c=getComputedStyle(e).color; e.remove(); return c; });
-      assert.equal(c.border, dim, `${selector}: focus border remains visible`);
-    }
-    await page.locator('#ndForm input').focus();
-    assert.equal((await style('#ndForm input')).outline, 'none', 'node field has no inset ring');
-    assert.notEqual(await page.locator('#ndForm label').evaluate(el => getComputedStyle(el).backgroundColor),
-      await page.locator('.nodeFields').evaluate(el => getComputedStyle(el).backgroundColor), 'focused row is distinct');
-    await page.locator('#nform button[aria-pressed=true]').focus();
-    const selected = await style('#nform button[aria-pressed=true]');
-    assert.equal(selected.outline, 'none', 'selected choice has no duplicate focus ring');
-    assert.match(selected.decoration, /underline/, 'selected choice keeps visible keyboard focus');
-    await page.locator('#nform button[aria-pressed=false]').focus();
-    assert.equal((await style('#nform button[aria-pressed=false]')).outline, 'solid', 'unselected choice keeps keyboard focus ring');
-    console.log(`PASS ${mode} ${width}px`);
-    await page.close();
+const [base] = process.argv.slice(2);
+let bad = 0;
+const check = (name, ok, detail = '') => { if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + detail : ''}`); };
+const browser = await chromium.launch({ headless: true, channel: 'chrome' });
+
+// Runs in the page: describe the focused element.
+const probe = () => {
+  const e = document.activeElement;
+  if (!e || e === document.body) return null;
+  const rgb = (c) => { const m = c.match(/[\d.]+/g); return m ? m.map(Number) : [0, 0, 0, 0]; };
+  const see = (c) => { const v = rgb(c); return v.length < 4 || v[3] > 0.05; };
+  // Warm and saturated, as the brand gold is in either theme.
+  const gold = (c) => { const [r, g, b] = rgb(c); const k = r <= 1 && g <= 1 && b <= 1 ? 255 : 1; return see(c) && (r - b) * k > 60 && (r - b) > (r - g); };
+  const boxes = [getComputedStyle(e), getComputedStyle(e, '::after'), getComputedStyle(e, '::before')];
+  const next = e.nextElementSibling; if (/^(checkbox|radio)$/.test(e.type) && next) boxes.push(getComputedStyle(next));
+  const label = e.closest('label'); if (label) boxes.push(getComputedStyle(label));
+  const rings = boxes.filter((s) => s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0);
+  const shadows = boxes.filter((s) => s.boxShadow !== 'none').map((s) => s.boxShadow);
+  const own = boxes[0], field = /^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName) && !/^(checkbox|radio)$/.test(e.type);
+  const colours = [...rings.map((s) => s.outlineColor), ...shadows.map((s) => (s.match(/(rgba?|color)\([^)]*\)/) || [''])[0])];
+  return {
+    id: (e.id && '#' + e.id) || e.getAttribute('data-act') || e.getAttribute('aria-label') || e.className || e.tagName,
+    text: (e.textContent || e.name || '').trim().slice(0, 24), field, rings: rings.length,
+    gold: colours.some(gold) || (field && gold(own.borderTopColor)),
+    marked: rings.length > 0 || shadows.some((s) => s.includes('inset')) || /underline/.test(own.textDecorationLine) || (field && see(own.borderTopColor)) || own.backgroundColor !== 'rgba(0, 0, 0, 0)',
+    key: e.outerHTML.slice(0, 200),
+  };
+};
+async function walk(p, where) {
+  const seen = new Set(), wrong = [];
+  let n = 0;
+  for (let i = 0; i < 70; i++) {
+    await p.keyboard.press('Tab');
+    const s = await p.evaluate(probe);
+    if (!s) continue;
+    if (seen.has(s.key)) { if (n > 2) break; continue; }
+    seen.add(s.key); n++;
+    if (s.gold) wrong.push(`gold: ${s.id} ${s.text}`);
+    if (s.field && s.rings) wrong.push(`second outline: ${s.id}`);
+    if (s.rings > 1) wrong.push(`two rings: ${s.id}`);
+    if (!s.marked) wrong.push(`no visible focus: ${s.id} ${s.text}`);
   }
-} finally { await browser.close(); }
+  check(`${where}: ${n} controls, one neutral focus indicator each`, n > 0 && !wrong.length, wrong.join(' | '));
+}
+const headings = (p, where) => p.evaluate(() => [...document.querySelectorAll('h1,h2,h3,#sheetTitle')].filter((h) => h.offsetParent).filter((h) => { const s = getComputedStyle(h); return s.outlineStyle !== 'none' || s.boxShadow !== 'none' || h === document.activeElement; }).map((h) => h.textContent)).then((x) => check(`${where}: headings carry no box and take no focus`, !x.length, x.join('|')));
+
+let state;
+{ const ctx = await browser.newContext({ ignoreHTTPSErrors: true }); const p = await ctx.newPage();
+  await p.goto(base + '/login'); await walk(p, 'sign-in');
+  await p.focus('#pin-input'); await p.keyboard.type('01258947'); await p.waitForURL(base + '/'); state = await ctx.storageState(); await ctx.close(); }
+
+await Promise.all([['dark', 1280], ['light', 390]].map(async ([mode, width]) => {
+  const ctx = await browser.newContext({ ignoreHTTPSErrors: true, storageState: state, viewport: { width, height: 860 }, colorScheme: mode, reducedMotion: 'reduce' });
+  const p = await ctx.newPage(); p.setDefaultTimeout(8000);
+  for (const page of ['home', 'server', 'agents', 'network', 'panels', 'subs', 'panels/connect', 'subs/add', 'alerts', 'bot', 'settings']) {
+    await p.goto(base + '/#' + page); await p.reload(); await p.waitForSelector('#view > *'); await p.waitForTimeout(500);
+    await walk(p, `${mode} ${width} ${page}`); await headings(p, `${mode} ${page}`);
+  }
+  // Dialogs opened from their own buttons.
+  for (const [page, button] of [['network', '#netMonitors [data-mact=add]:visible'], ['agents', '#agentsView [data-nd=join]:visible']]) {
+    await p.goto(base + '/#' + page); await p.reload(); await p.waitForTimeout(700);
+    const b = p.locator(button).first();
+    if (!(await b.count())) { check(`${mode} ${page}: dialog button found`, false); continue; }
+    await b.click(); await p.waitForSelector('#sheet[open]');
+    await headings(p, `${mode} ${page} dialog`); await walk(p, `${mode} ${page} dialog`);
+  }
+  await ctx.close();
+}));
+await browser.close();
+process.exit(bad ? 1 : 0);

@@ -647,7 +647,6 @@ fn dashboard_assets_and_overview_contract() {
         ("/style.css", "text/css"),
         ("/app.js", "text/javascript"),
         ("/live.js", "text/javascript"),
-        ("/graphics.js", "text/javascript"),
         ("/session.js", "text/javascript"),
         ("/en.woff", "font/woff"),
         ("/en-bold.woff", "font/woff"),
