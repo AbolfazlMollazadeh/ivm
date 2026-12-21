@@ -235,8 +235,7 @@ impl PanelKind {
             Self::Rebecca | Self::Pasarguard | Self::Marzneshin | Self::HUi => {
                 &[AuthMode::Password, AuthMode::Token]
             }
-            Self::Remnawave => &[AuthMode::Password, AuthMode::Token],
-            Self::Hiddify | Self::SUi => &[AuthMode::Token],
+            Self::Remnawave | Self::Hiddify | Self::SUi => &[AuthMode::Token],
         }
     }
     /// Header that carries the token when it is not `Authorization: Bearer`.
@@ -310,7 +309,7 @@ pub const CATALOG: [CatalogEntry; 14] = [
         id: "T09",
         name: "Remnawave",
         kind: Some(PanelKind::Remnawave),
-        evidence: "Adapter from remnawave/backend contract (6853666, 2026-11-14): POST api/auth/login or API token as Bearer, GET api/system/stats (status counts, onlineNow = 30 s), GET api/nodes (isConnected). Controlled tests only.",
+        evidence: "Adapter from remnawave/backend contract (6853666, 2026-11-14): API token as Bearer, GET api/system/stats (status counts, onlineNow = 30 s), GET api/nodes (isConnected). Controlled tests only.",
         next_action: "Authorized live read with a stats/nodes read-scoped token.",
     },
     CatalogEntry {
@@ -737,13 +736,7 @@ pub async fn read(
             (PanelKind::Rebecca, _) => marzban::collect_as(&mut client, "Rebecca").await,
             (PanelKind::Pasarguard, _) => fastapi::collect_pasarguard(&mut client).await,
             (PanelKind::Marzneshin, _) => fastapi::collect_marzneshin(&mut client).await,
-            (PanelKind::Remnawave, _) => {
-                tokenapi::collect_remnawave(
-                    &mut client,
-                    matches!(creds, Credentials::Password { .. }) && !fresh,
-                )
-                .await
-            }
+            (PanelKind::Remnawave, _) => tokenapi::collect_remnawave(&mut client).await,
             (PanelKind::Hiddify, _) => tokenapi::collect_hiddify(&mut client).await,
             (PanelKind::SUi, _) => tokenapi::collect_sui(&mut client).await,
             (PanelKind::HUi, _) => tokenapi::collect_hui(&mut client).await,
@@ -803,13 +796,12 @@ async fn login(
             session.bearer = Some(tokenapi::login_hui(client, username, password).await?);
             Ok(())
         }
-        (PanelKind::Remnawave, Credentials::Password { username, password }) => {
-            session.bearer = Some(tokenapi::login_remnawave(client, username, password).await?);
-            Ok(())
-        }
-        (PanelKind::Hiddify | PanelKind::SUi, Credentials::Password { .. }) => Err(
-            PanelError::InvalidUrl("this panel is read with an API token".into()),
-        ),
+        (
+            PanelKind::Remnawave | PanelKind::Hiddify | PanelKind::SUi,
+            Credentials::Password { .. },
+        ) => Err(PanelError::InvalidUrl(
+            "this panel is read with an API token".into(),
+        )),
         (PanelKind::Generic, Credentials::Password { .. }) => Err(PanelError::InvalidUrl(
             "the generic adapter uses an API token".into(),
         )),

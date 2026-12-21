@@ -26,7 +26,7 @@ body {
 @media (prefers-reduced-motion: reduce) { body, .card, .cell { transition: none !important; } }
 [hidden] { display: none !important; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
 .noscript { padding: 2rem; text-align: center; }
 
 .wordmark { font-weight: 800; letter-spacing: .32em; font-size: 1.6rem; text-align: center; padding-left: .32em;
@@ -48,12 +48,12 @@ body {
 .cells.many .cell { height: 2.8rem; }
 .pin-wrap.password .pin-input { position: static; opacity: 1; height: 3.2rem; padding: 0 .9rem; border-radius: 10px;
   border: 1px solid var(--line); background: var(--cell); color: var(--text); font: inherit; font-size: 1.05rem; }
-.pin-wrap.password .pin-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--glow); }
+.pin-wrap.password .pin-input:focus { outline: none; border-color: var(--muted); box-shadow: none; }
 .pw-submit { width: 100%; margin-top: .9rem; height: 2.9rem; border-radius: 10px; border: 0; background: var(--accent);
   color: #111; font: inherit; font-weight: 700; cursor: pointer; }
 .login-view [hidden] { display: none !important; }
 .cell.active { border-color: var(--accent); }
-.pin-wrap.focused .cell.active { box-shadow: 0 0 0 3px var(--glow); }
+.pin-wrap.focused .cell.active { box-shadow: none; }
 .cell.filled::after { content: ""; width: .62rem; height: .62rem; border-radius: 50%; background: var(--text); }
 .cell.filled.revealed::after { display: none; }
 .cell.settle { animation: settle 420ms ease-out; }
@@ -200,7 +200,7 @@ body { background: var(--bg); font-size: 14px; }
 .login-view .pin-label { margin: 0 0 14px; font-weight: 400; color: var(--muted); }
 .login-view .pin-wrap .cells, .login-view .keypad, .login-view .pin-wrap .check { display: none !important; }
 .login-view .pin-input, .login-view .pin-wrap.password .pin-input { position: static; opacity: 1; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 11px; padding: 12px 10px; margin: 7px 0 15px; background: var(--bg); color: var(--text); font: inherit; font-size: 21px; text-align: center; letter-spacing: .32em; }
-.login-view .pin-input:focus { outline: none; border-color: var(--accent); box-shadow: none; }
+.login-view .pin-input:focus { outline: none; border-color: var(--muted); box-shadow: none; }
 .login-view .pin-wrap.wrong .pin-input { border-color: var(--bad); animation: lshake .32s; }
 .login-view .pin-wrap.verifying .pin-input { border-color: var(--accent); }
 .login-view .pw-submit { display: flex; width: 100%; align-items: center; justify-content: center; min-height: 40px; border-radius: 11px; border: 1px solid #ffc346; background: #ffc346; color: #1b1505; font: inherit; font-weight: 600; font-size: 13px; cursor: pointer; }
@@ -221,7 +221,7 @@ body { background: var(--bg); font-size: 14px; }
 .login-view .gh { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 12px; border-radius: 10px; color: var(--muted); font-size: 12.5px; text-decoration: none; transition: color .15s; }
 .login-view .gh svg { width: 15px; height: 15px; fill: currentColor; flex: none; }
 .login-view .gh:hover, .login-view .gh:focus-visible { color: var(--accent); }
-.login-view .gh:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.login-view .gh:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
 .login-view .beat .pulse { stroke: #ffe185; stroke-width: 3; stroke-linecap: round; stroke-dasharray: .07 1.2; stroke-dashoffset: .07; opacity: 0; filter: drop-shadow(0 0 4px #ffc346); }
 .login-view.leaving > .card { transition: transform .22s ease-in, opacity .22s ease-in; transform: translateY(-8px); opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
@@ -234,7 +234,7 @@ body { background: var(--bg); font-size: 14px; }
 /* Sign-in choreography. The field stays interactive during the reveal. */
 .login-view .pin-wrap .pin-input{font-size:16px;min-height:48px;scroll-margin-block:72px}
 .login-view .card{background:radial-gradient(ellipse at 50% 0%,color-mix(in srgb,var(--accent) 7%,transparent),transparent 60%),var(--card)}
-.login-view .pin-wrap.focused .pin-input{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 14%,transparent)}
+.login-view .pin-wrap.focused .pin-input{box-shadow:none}
 .login-view .beat{overflow:visible}
 .login-view .beat path:first-child{stroke:var(--accent);stroke-linejoin:round}
 .login-view .pin-wrap.accepted .pin-input{border-color:var(--ok,#32b88d)}

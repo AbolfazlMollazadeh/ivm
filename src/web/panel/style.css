@@ -7,7 +7,7 @@ body{margin:0;background:var(--bg);color:var(--text);font-size:1rem;line-height:
 button,a,input,select{font:inherit;color:inherit}
 button{border:0;cursor:pointer;background:none;padding:0;touch-action:manipulation;transition:background var(--t),transform .16s ease,color var(--t),border-color var(--t)}
 button:active{transform:scale(.956)}
-button:focus-visible,canvas:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+button:focus-visible,canvas:focus-visible{outline:2px solid var(--dim);outline-offset:3px}
 svg{display:block;flex-shrink:0}svg.i{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 h1,h2,h3,p{margin:0}h1{font-size:1.45rem;letter-spacing:-.03em}h2{font-size:1.05rem}h3{font-size:1rem}
 small,.small{font-size:.8125rem;color:var(--muted)}
@@ -284,7 +284,7 @@ dialog{padding:18px;max-height:90dvh}
 .ivm-form legend{font-size:.9rem;color:var(--muted);margin-bottom:6px}
 .ivm-form input:not([type=radio]):not([type=checkbox]),.ivm-form select,.ivm-form textarea{background:var(--lift);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;min-height:44px;width:100%;max-width:100%}
 .ivm-form textarea{font-family:ui-monospace,monospace;font-size:.8rem;resize:vertical}
-.ivm-form input:focus-visible,.ivm-form select:focus-visible,.ivm-form textarea:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
+.ivm-form input:focus-visible,.ivm-form select:focus-visible,.ivm-form textarea:focus-visible{outline:2px solid var(--dim);outline-offset:1px}
 .ivm-form small{color:var(--dim);font-size:.8rem}
 .ivm-form input[type=radio],.ivm-form input[type=checkbox]{accent-color:var(--gold);width:18px;height:18px;margin:0;flex:none}
 .ivmx .controls button:not(.primary){border:1px solid var(--line);border-radius:12px;padding:10px 16px;min-height:44px;background:transparent;color:var(--text)}
@@ -401,7 +401,7 @@ main{padding-inline:max(env(safe-area-inset-left),0px) max(env(safe-area-inset-r
 .seg [aria-pressed=true],.seg [aria-selected=true],.seg label:has(input:checked){background:var(--sur);color:var(--text);box-shadow:0 1px 2px #0004}
 .seg button:disabled{opacity:.4;cursor:default}
 .seg.radios input{position:absolute;opacity:0;pointer-events:none}
-.seg label:has(input:focus-visible){outline:2px solid var(--gold)}
+.seg label:has(input:focus-visible){outline:2px solid var(--dim)}
 .nlist .cardHead h2{font-size:1.05rem}
 .nrows{display:grid;margin:4px -8px 0}
 .nrow{display:flex;align-items:center;gap:12px;padding:10px 8px;border-radius:12px;text-align:start;width:100%;min-height:58px}
@@ -436,7 +436,7 @@ main{padding-inline:max(env(safe-area-inset-left),0px) max(env(safe-area-inset-r
 .datepick{position:relative;display:inline-flex;align-items:center;min-height:34px;padding:0 10px;border-radius:9px;font-size:.84rem;font-weight:650;background:var(--sur);color:var(--text);cursor:pointer;min-width:52px;justify-content:center}
 .seg.win button{font-size:1.05rem;padding:4px 10px}
 .datepick input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer;font-size:16px}
-.datepick input:focus-visible+span{outline:2px solid var(--gold);outline-offset:4px;border-radius:4px}
+.datepick input:focus-visible+span{outline:2px solid var(--dim);outline-offset:4px;border-radius:4px}
 .link.live{min-height:34px;padding:4px 6px}
 .metricrow{margin:4px 0 6px;flex-wrap:wrap}
 .tlegend{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:2px 14px;margin:8px 0 4px;font-size:.82rem}
@@ -446,7 +446,7 @@ main{padding-inline:max(env(safe-area-inset-left),0px) max(env(safe-area-inset-r
 .lg.gold i{background:var(--gold)}.lg.cool i{background:var(--cool)}.lg.base i{background:none;border-top:2px dashed var(--muted);height:0}
 .lg.gold,.lg.cool,.lg.base{color:var(--text)}
 .tlwrap{position:relative;margin:4px 0 0;min-height:200px;outline:none;border-radius:8px;touch-action:pan-y}
-.tlwrap:focus-visible{outline:2px solid var(--gold);outline-offset:4px}
+.tlwrap:focus-visible{outline:2px solid var(--dim);outline-offset:4px}
 .tlsvg{display:block;overflow:visible;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 .tlsvg .yt path{stroke:var(--line);stroke-width:1}
 .tlsvg text{fill:var(--dim);font-size:10.5px;font-family:IV,sans-serif;font-variant-numeric:tabular-nums}
@@ -516,7 +516,7 @@ main{padding-inline:max(env(safe-area-inset-left),0px) max(env(safe-area-inset-r
 .cgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:10px}
 .ccard2{display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"top" "st" "mid" "sp" "strip" "foot";gap:5px;align-items:center;text-align:start;background:var(--sur);border:1px solid var(--line);border-radius:16px;padding:12px;min-width:0;width:100%;transition:border-color var(--t),background var(--t)}
 .ccard2:hover{border-color:var(--gl)}
-.ccard2:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.ccard2:focus-visible{outline:2px solid var(--dim);outline-offset:2px}
 .ctop{grid-area:top;display:flex;align-items:center;gap:7px;min-width:0}
 .ctop b{font-weight:650;font-size:.9rem;min-width:0}
 .cflag{font-size:1.05rem;line-height:1;flex-shrink:0}
@@ -653,7 +653,7 @@ main{padding-left:max(0px,env(safe-area-inset-left));padding-right:max(0px,env(s
 .inm{position:relative;display:flex;align-items:center;gap:16px;height:164px;padding:0 22px;overflow:hidden;isolation:isolate;border-radius:var(--rad);border:1px solid #3a2f19;color:#f7f3ea;text-decoration:none;background:radial-gradient(120% 140% at 85% 50%,#2a2010 0%,#14120e 45%,#0b0b0c 100%);transition:border-color .25s,transform .25s var(--ease),box-shadow .25s}
 .inm:hover{border-color:#6b5428;box-shadow:0 10px 30px -18px #ffbf2466}
 .inm:active{transform:scale(.99)}
-.inm:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+.inm:focus-visible{outline:2px solid var(--dim);outline-offset:3px}
 .inmlogo{width:84px;height:84px;border-radius:50%;flex-shrink:0;box-shadow:0 0 0 1px #ffc75a40,0 6px 24px -6px #ffb40055;z-index:1}
 .inmart{position:absolute;inset:0 0 0 auto;width:min(72%,540px);height:100%;z-index:-1;-webkit-mask-image:linear-gradient(90deg,transparent,#000 30%);mask-image:linear-gradient(90deg,transparent,#000 30%)}
 .inmtext{position:relative;flex:1;min-width:0;height:64px;z-index:1}
@@ -736,7 +736,7 @@ main{padding-left:max(0px,env(safe-area-inset-left));padding-right:max(0px,env(s
 .ustrip i{border-radius:2px;transition:background-color .4s}
 /* connection animation */
 .fxlink{display:grid;justify-items:center;gap:6px;padding:8px 0 4px;text-align:center}
-.fxsvg{width:min(320px,100%);height:auto;overflow:visible}
+.fxsvg{width:min(320px,100%);height:auto;overflow:hidden}
 .fxs0{stop-color:var(--gold)}.fxs1{stop-color:var(--gold);stop-opacity:.15}.fxs2{stop-color:#fff6cf}.fxs3{stop-color:var(--gold);stop-opacity:0}
 .fxtrack{fill:none;stroke:var(--line);stroke-width:2;stroke-dasharray:3 5}
 .fxwire{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-dasharray:100;stroke-dashoffset:100;transition:stroke-dashoffset .5s var(--ease)}

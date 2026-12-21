@@ -149,6 +149,7 @@ pub async fn history(
         Some(Ok(points)) => Json(json!({
             "range": range, "from_ms": now - span, "to_ms": now, "step_ms": step,
             "expected_ms": agents::HEARTBEAT_S * 1000, "points": points,
+            "offline_after_ms": agents::OFFLINE_AFTER_MS,
         }))
         .into_response(),
         Some(Err(e)) => agent_err(e),

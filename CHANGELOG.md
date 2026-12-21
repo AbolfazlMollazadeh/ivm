@@ -3,6 +3,12 @@
 All notable changes to IVM (Intelligent VPN Monitor). Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.2] - 2026-12-21
+
+- Show node heartbeat timing and recorded sample gaps. Distinguish missing monitor results from successful checks.
+- Use neutral focus indicators and keep connection animations inside their diagrams.
+- Remnawave now requires an API token. Replace any saved password connection with a token.
+
 ## [1.0.1] - 2026-12-21
 
 - Pair a server node with one command and track the first heartbeat. The optional expected IP highlights mismatches.
