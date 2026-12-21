@@ -8,6 +8,7 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 EVIDENCE=${1:-"$ROOT/docs/evidence/phase-2"}
 cd "$ROOT"
+node tests/browser/focus-styles.mjs
 cargo build --locked
 BIN="$ROOT/target/debug/ivm"
 WORK=$(mktemp -d)
