@@ -96,34 +96,6 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/
 
 در **Alerts** می‌توانی رخدادها را ببینی، هشدار را موقتاً بی‌صدا کنی و برای بازه‌های نگهداری زمان تعیین کنی.
 
-## تصاویر
-
-تصاویر از اجرای IVM با داده‌های آزمایشی گرفته شده‌اند. برای دیدن اندازهٔ کامل، روی تصویر بزن.
-
-<table>
-<tr>
-<td><a href="assets/screenshots/overview.png"><img src="assets/screenshots/overview.png" alt="صفحه نمای کلی: کاربران آنلاین، پردازنده، حافظه، تأخیر و اتلاف، نمودار ترافیک و سلامت سرویس‌ها"></a></td>
-<td><a href="assets/screenshots/network.png"><img src="assets/screenshots/network.png" alt="صفحه شبکه: نمودار منابع، ترافیک و سلامت میزبان"></a></td>
-</tr>
-<tr>
-<td><a href="assets/screenshots/panels.png"><img src="assets/screenshots/panels.png" alt="صفحه پنل‌ها: پنل 3X-UI متصل با کاربران کل، فعال، آنلاین، غیرفعال و منقضی"></a></td>
-<td><a href="assets/screenshots/subscriptions.png"><img src="assets/screenshots/subscriptions.png" alt="صفحه اشتراک‌ها: کانفیگ‌ها با پروتکل، وضعیت و مقصد آزمایش"></a></td>
-</tr>
-<tr>
-<td><a href="assets/screenshots/alerts.png"><img src="assets/screenshots/alerts.png" alt="صفحه هشدارها: رخدادها، تاریخچه ارسال و بازه‌های نگهداری"></a></td>
-<td><a href="assets/screenshots/settings.png"><img src="assets/screenshots/settings.png" alt="صفحه تنظیمات: تلگرام، آستانه‌های هشدار، حامی و اطلاعات سیستم"></a></td>
-</tr>
-<tr>
-<td><a href="assets/screenshots/terminal.png"><img src="assets/screenshots/terminal.png" alt="منوی ترمینال sudo ivm با سربرگ وضعیت زنده"></a></td>
-<td><a href="assets/screenshots/installation.png"><img src="assets/screenshots/installation.png" alt="خروجی نصب‌کننده تک‌خطی: تشخیص سیستم، بررسی امضا و چک‌سام"></a></td>
-</tr>
-<tr>
-<td><a href="assets/screenshots/login.png"><img src="assets/screenshots/login.png" alt="صفحه ورود با صفحه‌کلید کد ورود"></a></td>
-<td align="center"><a href="assets/screenshots/mobile.png"><img src="assets/screenshots/mobile.png" alt="نمای کلی روی گوشی" width="45%"></a></td>
-</tr>
-<tr><td colspan="2" align="center"><a href="assets/screenshots/telegram.png"><img src="assets/screenshots/telegram.png" alt="منوی وضعیت ربات تلگرام IVM" width="300"></a></td></tr>
-</table>
-
 ## نگه‌داری و رفع اشکال
 
 منوی مدیریت را با `sudo ivm` باز کن.
@@ -161,5 +133,33 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/
 IVM از خانوادهٔ پروژه‌های INM است و تحت [AGPL-3.0](LICENSE) منتشر می‌شود. بسته‌های انتشار متن مجوز اجزای شخص ثالث را هم دارند.
 
 این پروژه از [Tokio](https://tokio.rs)، [rustls](https://github.com/rustls/rustls)، [SQLite](https://sqlite.org) از طریق rusqlite، [boringtun](https://github.com/cloudflare/boringtun)، [smoltcp](https://github.com/smoltcp-rs/smoltcp)، [quinn](https://github.com/quinn-rs/quinn) و موتور آزمایش اتصال [shoes](https://github.com/cfal/shoes) استفاده می‌کند.
+
+## تصاویر
+
+تصاویر از اجرای IVM با داده‌های آزمایشی گرفته شده‌اند. برای دیدن اندازهٔ کامل، روی تصویر بزن.
+
+<table>
+<tr>
+<td><a href="assets/screenshots/overview.png"><img src="assets/screenshots/overview.png" alt="صفحه نمای کلی: کاربران آنلاین، پردازنده، حافظه، تأخیر و اتلاف، نمودار ترافیک و سلامت سرویس‌ها"></a></td>
+<td><a href="assets/screenshots/network.png"><img src="assets/screenshots/network.png" alt="صفحه شبکه: نمودار منابع، ترافیک و سلامت میزبان"></a></td>
+</tr>
+<tr>
+<td><a href="assets/screenshots/panels.png"><img src="assets/screenshots/panels.png" alt="صفحه پنل‌ها: پنل 3X-UI متصل با کاربران کل، فعال، آنلاین، غیرفعال و منقضی"></a></td>
+<td><a href="assets/screenshots/subscriptions.png"><img src="assets/screenshots/subscriptions.png" alt="صفحه اشتراک‌ها: کانفیگ‌ها با پروتکل، وضعیت و مقصد آزمایش"></a></td>
+</tr>
+<tr>
+<td><a href="assets/screenshots/alerts.png"><img src="assets/screenshots/alerts.png" alt="صفحه هشدارها: رخدادها، تاریخچه ارسال و بازه‌های نگهداری"></a></td>
+<td><a href="assets/screenshots/settings.png"><img src="assets/screenshots/settings.png" alt="صفحه تنظیمات: تلگرام، آستانه‌های هشدار، حامی و اطلاعات سیستم"></a></td>
+</tr>
+<tr>
+<td><a href="assets/screenshots/terminal.png"><img src="assets/screenshots/terminal.png" alt="منوی ترمینال sudo ivm با سربرگ وضعیت زنده"></a></td>
+<td><a href="assets/screenshots/installation.png"><img src="assets/screenshots/installation.png" alt="خروجی نصب‌کننده تک‌خطی: تشخیص سیستم، بررسی امضا و چک‌سام"></a></td>
+</tr>
+<tr>
+<td><a href="assets/screenshots/login.png"><img src="assets/screenshots/login.png" alt="صفحه ورود با صفحه‌کلید کد ورود"></a></td>
+<td align="center"><a href="assets/screenshots/mobile.png"><img src="assets/screenshots/mobile.png" alt="نمای کلی روی گوشی" width="45%"></a></td>
+</tr>
+<tr><td colspan="2" align="center"><a href="assets/screenshots/telegram.png"><img src="assets/screenshots/telegram.png" alt="منوی وضعیت ربات تلگرام IVM" width="300"></a></td></tr>
+</table>
 
 </div>
