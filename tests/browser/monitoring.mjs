@@ -77,6 +77,8 @@ await p.click('.nrow:has-text("Germany 01")');
 await p.waitForSelector('#nChart svg.tlsvg');
 await p.waitForFunction(() => /Recovered|Offline|Download|No incidents/.test(document.getElementById('nSum').textContent));
 check('node page opens with chart', true, `${Date.now() - t0} ms`);
+await p.waitForTimeout(900);
+check('the first drawing of the chart is visible', await p.evaluate(() => { for (let e = document.querySelector('#nChart .ln'); e && e.id !== 'view'; e = e.parentElement) if (+getComputedStyle(e).opacity < 0.99) return false; return true; }));
 const sum = await p.textContent('#nSum');
 check('summary: recovered at 03:24 after 12 min observed offline', /Recovered at (\w+ \d+ · )?03:24 after 12 min observed offline/.test(sum), sum.trim());
 const geo = await p.evaluate(() => { const c = document.getElementById('nChart').getBoundingClientRect(); const s = document.getElementById('nSum').getBoundingClientRect(); return { chartTop: c.top, chartBottom: c.bottom, vh: innerHeight, sumBottom: s.bottom }; });

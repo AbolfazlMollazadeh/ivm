@@ -357,7 +357,7 @@ function nodeSkeleton(){
   </section>
   <section class="card pad full">${U.title('Event history','<small id="nEvCount"></small>')}<div id="nEvents"></div></section>
   <section class="card pad full" id="nGeo" hidden></section>
-  <section class="card pad full"><details class="ivm-more" id="nDetails"><summary>Node details</summary><div id="nTech"></div></details></section></div>`;
+  <section class="card pad full only"><details class="ivm-more" id="nDetails"><summary>Node details</summary><div id="nTech"></div></details></section></div>`;
 }
 let geoOpen=false,geoMsg='';
 function geoForm(n){

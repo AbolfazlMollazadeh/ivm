@@ -8,7 +8,6 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 EVIDENCE=${1:-"$ROOT/docs/evidence/phase-2"}
 cd "$ROOT"
-node tests/browser/focus-styles.mjs
 cargo build --locked
 BIN="$ROOT/target/debug/ivm"
 WORK=$(mktemp -d)
@@ -30,6 +29,7 @@ i=0
 until (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; do
   i=$((i + 1)); [ $i -gt 100 ] && { cat "$WORK/engine.log"; exit 1; }; sleep 0.1
 done
+node tests/browser/focus-styles.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 node tests/browser/dashboard.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 node tests/browser/overview.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 node tests/browser/perf.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" 300

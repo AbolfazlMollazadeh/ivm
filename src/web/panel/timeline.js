@@ -63,7 +63,7 @@ function spark(vals,{w=96,h=28,cls='spark',fill=true,label='',states=null,end=tr
   const d=runs.map(curve).join('');
   const a=fill?runs.filter(r=>r.length>1).map(r=>curve(r)+`L${f(r.at(-1)[0])} ${h}L${f(r[0][0])} ${h}Z`).join(''):'';
   const last=v[n-1]!=null?[(n-1)*dx,h-3-(v[n-1]-lo)*k]:null;
-  return `<svg class="${cls}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" ${label?`role="img" aria-label="${esc(label)}"`:'aria-hidden="true"'}>${a?`<path class="a" fill="url(#ivmSparkFill)" d="${a}"/>`:''}<path class="l" d="${d}"/>${marks}${end&&last?`<path class="eh" d="M${f(last[0]-.01)} ${f(last[1])}h.01"/><path class="e" d="M${f(last[0]-.01)} ${f(last[1])}h.01"/>`:''}</svg>`;
+  return `<svg class="${cls}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" ${label?`role="img" aria-label="${esc(label)}"`:'aria-hidden="true"'}>${a?`<path class="a" fill="url(#ivmSparkFill)" d="${a}"/>`:''}<path class="l" d="${d}"/>${marks}${end&&last?`<path class="e" d="M${f(last[0]-.01)} ${f(last[1])}h.01"/>`:''}</svg>`;
 }
 // Segmented availability strip: one segment per slot, worst state wins.
 function strip(segs,{cls='ustrip',label=''}={}){
@@ -135,17 +135,19 @@ function render(el,cfg){
   const gid='tg'+(st.gid||(st.gid=++GID));
   const defs=`<defs>${cfg.series.filter(s=>s.area).map((s,k)=>`<linearGradient id="${gid}${k}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" class="gs0 ${s.cls}"/><stop offset="1" class="gs1 ${s.cls}"/></linearGradient>`).join('')}</defs>`;
   let ai=0;
-  const lines=cfg.series.map(s=>(s.area?`<path class="ar ${s.cls}" fill="url(#${gid}${ai++})" d="${area(s.get)}"/>`:'')+`<path class="ln ${s.cls}" d="${path(s.get)}"/>`).join('');
-  // Live endpoint: the newest real point of each series glows when it is recent.
+  // A value with no neighbour has no line; it is shown as a point.
+  const alone=s=>runs(s.get).filter(r=>r.length===1).map(r=>`<circle class="pt ${s.cls}" cx="${r[0][0].toFixed(1)}" cy="${r[0][1].toFixed(1)}" r="1.8"/>`).join('');
+  const lines=cfg.series.map(s=>(s.area?`<path class="ar ${s.cls}" fill="url(#${gid}${ai++})" d="${area(s.get)}"/>`:'')+`<path class="ln ${s.cls}" d="${path(s.get)}"/>`+alone(s)).join('');
+  // Live endpoint: one plain dot on the newest real point when it is recent.
   let ends='';
-  if(cfg.live&&buckets.length){const lb=buckets.at(-1);if(to-(lb.t+bw)<=bw*2)for(const s of cfg.series){const v=s.get(lb);if(v!=null)ends+=`<g class="tlend ${s.cls}" transform="translate(${x(lb.t+bw/2).toFixed(1)} ${y(v).toFixed(1)})"><circle class="halo" r="7"/><circle r="3.2"/></g>`}}
+  if(cfg.live&&buckets.length){const lb=buckets.at(-1);if(to-(lb.t+bw)<=bw*2)for(const s of cfg.series){const v=s.get(lb);if(v!=null)ends+=`<g class="tlend ${s.cls}" transform="translate(${x(lb.t+bw/2).toFixed(1)} ${y(v).toFixed(1)})"><circle r="3"/></g>`}}
   const band=cfg.band?`<path class="band" d="${bandPath()}"/>`:'';
   const base=cfg.base?`<path class="base" d="${path(cfg.base)}"/>`:'';
   const empty=!buckets.length?`<text class="emptyT" x="${(W+L)/2}" y="${TOP+PH/2}">${esc(cfg.emptyText||'No observations in this range')}</text>`:'';
   const label=cfg.label||'Timeline chart';
   el.classList.add('tl');
   el.innerHTML=`<svg class="tlsvg" width="${W}" height="${H2}" viewBox="0 0 ${W} ${H2}" role="img" aria-label="${esc(label)}">
-    <g class="grid">${yt}</g>${evSvg}${defs}<g class="plot${cfg.reveal?' reveal':''}">${band}${base}${lines}${ends}</g>${stripSvg}<g class="xt">${xt}</g>${empty}
+    <g class="grid">${yt}</g>${evSvg}${defs}<g class="plot${cfg.reveal?' tlin':''}">${band}${base}${lines}${ends}</g>${stripSvg}<g class="xt">${xt}</g>${empty}
     <g class="cross off"><path class="cx" d="M0 ${TOP}V${TOP+PH+SG+SH}"/>${cfg.series.map(s=>`<circle class="dotc ${s.cls}" r="3.6"/>`).join('')}</g></svg>
     <div class="tltip" role="status" aria-live="${st.keyed?'polite':'off'}" hidden></div>`;
   el.tabIndex=0;el.setAttribute('aria-label',label+'. Use left and right arrow keys to inspect values.');

@@ -104,7 +104,7 @@ def panel_read(pid, t, full=True):
         row = {"id": str(i), "name": nm, "state": "offline" if down else "online"}
         if not down:
             row |= {"cpu_pct": round(14 + 5 * math.sin(t / 5e6 + k), 1), "mem_used": int(1.5e9 + 2e8 * math.sin(t / 9e6 + k)), "mem_total": 4 * 10**9,
-                    "up_bps": mb * 1e6 / 80, "down_bps": mb * 1e6 / 8, "uptime_s": 86400 * (9 + k)}
+                    "up_bps": int(mb * 1e6 / 80), "down_bps": int(mb * 1e6 / 8), "uptime_s": 86400 * (9 + k)}
         out.append(row)
         db.execute("INSERT OR REPLACE INTO node_samples VALUES(?,?,?,?,?,?,?,?,?)",
                    (pid, str(i), t, row["state"], row.get("down_bps"), row.get("up_bps"), row.get("cpu_pct"), row.get("mem_used"), row.get("mem_total")))
@@ -173,4 +173,6 @@ while time.time() < end:
     if tick % 12 == 0:
         for pid in (1, 2):
             panel_read(pid, t)
+        for i in range(len(SUB)):
+            sub_test(i, t)
     db.commit()

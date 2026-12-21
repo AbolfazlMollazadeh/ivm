@@ -106,7 +106,10 @@ function graph(arrays,colors,big=false,draw=true,opt={}){
   return '<svg class="'+(big?'':'spark')+'" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" aria-hidden="true">'+s+'</svg>';
 }
 function niceTop(max){if(!(max>0))return 1;const step=max>100?20:max>10?5:max>1?1:max>.1?.1:.01;return Math.ceil(max*1.12/step)*step||step}
-const spark=(a,c='var(--chart)')=>graph([a],[c]);
+// Small trend lines are redrawn with every reading, so they never animate.
+// They start at the first reading, so a new server's trend is not squeezed
+// against the right edge; later gaps stay gaps.
+const spark=(a,c='var(--chart)')=>{const f=a.findIndex(v=>v!=null&&Number.isFinite(v));return graph([f>0?a.slice(f):a],[c],false,false)};
 const plots={};
 // Labels for the top and middle grid lines, on the same scale as graph().
 function yAxis(sets,unit,opt){const v=sets.flat().filter(Number.isFinite);if(!v.length)return '';const hi=opt.hi??niceTop(Math.max(...v)),lo=opt.lo??0;

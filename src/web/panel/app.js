@@ -9,7 +9,7 @@ const media=window.matchMedia('(prefers-reduced-motion: reduce)');
 let prefs={motion:true};
 try{Object.assign(prefs,JSON.parse(localStorage.getItem('ivm-visual-v1'))||{})}catch{}
 let prevRoute='home',route='home',range=300,trange='5m',paused=false,locked=false,open='';
-let connected=false,last='',d={},painted={},animFrom=null,animEnd=0,users=[],lastOk=0,resuming=false,failed=false;
+let connected=false,last='',d={},painted={},animFrom=null,animEnd=0,users=[],lastOk=0,resuming=false,failed=false,freshT=0;
 const motion=()=>prefs.motion&&!media.matches&&!paused;
 const esc=U.esc;
 const NAV=[['home','Overview'],['server','Server'],['agents','Nodes'],['network','Network'],['panels','VPN Panels'],['subs','Subscriptions'],['alerts','Alerts'],['bot','Telegram Bot'],['settings','Settings']];
@@ -80,6 +80,8 @@ function render(animate=false){
  navIndicator(animate);painted={};update();drawTraffic(true);
  if(route==='home'||route==='server'){if(HIST.includes(trange))loadHist()}
  U.hydrate(v);
+ // Cards arrive with a short entrance once per page, not on later updates.
+ v.classList.add('fresh');clearTimeout(freshT);freshT=setTimeout(()=>v.classList.remove('fresh'),1500);
  document.dispatchEvent(new CustomEvent('ivm-render',{detail:route}));
 }
 function settingsPage(){

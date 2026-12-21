@@ -26,7 +26,7 @@ const seen=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){
 async function fill(el){const k=el.dataset.spark,c=sparks.get(k);
   if(c&&Date.now()-c.at<60000){draw(el,c.data);return}
   try{const r=await api('GET',k);if(r.status!==200)return;sparks.set(k,{at:Date.now(),data:r.body});document.querySelectorAll('[data-spark="'+CSS.escape(k)+'"]').forEach(e=>draw(e,r.body))}catch{}}
-function draw(el,d){const D=U.dense(d,['v']);if(!D.sets[0].some(Number.isFinite)&&el.closest('.row')){el.innerHTML='';return}const bad=(d.points||[]).some(p=>p.fail&&!p.ok);el.innerHTML=U.graph([D.sets[0]],[bad?'var(--red)':'var(--chart)'])}
+function draw(el,d){const D=U.dense(d,['v']);if(!D.sets[0].some(Number.isFinite)&&el.closest('.row')){el.innerHTML='';return}const bad=(d.points||[]).some(p=>p.fail&&!p.ok);el.innerHTML=U.spark(D.sets[0],bad?'var(--red)':'var(--chart)')}
 const sparkSlot=url=>'<span class="sparkslot" data-spark="'+esc(url)+'"></span>';
 function observe(root){root.querySelectorAll('[data-spark]').forEach(e=>{const c=sparks.get(e.dataset.spark);if(c)draw(e,c.data);if(!c||Date.now()-c.at>=60000)seen.observe(e.closest('.row,.tile')||e.parentElement)})}
 
