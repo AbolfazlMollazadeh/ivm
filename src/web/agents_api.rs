@@ -51,12 +51,20 @@ pub async fn list(State(st): State<AppState>, headers: HeaderMap) -> Response {
         return r;
     }
     match st
-        .with_db(|db| agents::list(db.connection(), UnixMillis::now()))
+        .with_db(|db| {
+            let now = UnixMillis::now();
+            let c = db.connection();
+            Ok((agents::list(c, now)?, agents::pending(c, now)?))
+        })
         .await
     {
-        Some(Ok(v)) => {
-            Json(json!({ "agents": v, "heartbeat_s": agents::HEARTBEAT_S })).into_response()
-        }
+        Some(Ok((v, pending))) => Json(json!({
+            "agents": v,
+            "pending": pending,
+            "heartbeat_s": agents::HEARTBEAT_S,
+            "offline_after_ms": agents::OFFLINE_AFTER_MS,
+        }))
+        .into_response(),
         Some(Err(e)) => agent_err(e),
         None => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
@@ -66,6 +74,12 @@ pub async fn list(State(st): State<AppState>, headers: HeaderMap) -> Response {
 #[serde(deny_unknown_fields)]
 pub struct PairBody {
     name: String,
+    /// "Generate new command": withdraw this pairing in the same step.
+    #[serde(default)]
+    replaces: Option<i64>,
+    /// Reconnect this existing node instead of adding one.
+    #[serde(default)]
+    node: Option<i64>,
 }
 
 pub async fn pair(
@@ -78,9 +92,17 @@ pub async fn pair(
     }
     let name = b.name;
     let r = st
-        .with_db(move |db| agents::create_pairing(db.connection(), &name, UnixMillis::now()))
+        .with_db(move |db| {
+            agents::create_pairing(
+                db.connection_mut(),
+                &name,
+                b.replaces,
+                b.node,
+                UnixMillis::now(),
+            )
+        })
         .await;
-    let (code, expires_ms) = match r {
+    let new = match r {
         Some(Ok(x)) => x,
         Some(Err(e)) => return agent_err(e),
         None => return err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
@@ -94,14 +116,89 @@ pub async fn pair(
     };
     let restricted = !w.allowed_sources.iter().any(|n| n.prefix_len() == 0);
     Json(json!({
-        "code": code,
-        "expires_ms": expires_ms,
+        "id": new.id,
+        "code": new.code,
+        "expires_ms": new.expires_ms,
         "install": "bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh) --node",
         "join": join,
         "pinned": fp.is_some(),
         "restricted": restricted,
     }))
     .into_response()
+}
+
+/// Progress of one pairing: waiting, joined (with the node's id) or gone
+/// (withdrawn, replaced or expired).
+pub async fn pair_state(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    if let Some((agent, at)) = agents::joined(id) {
+        return Json(json!({ "state": "joined", "agent_id": agent, "joined_ms": at }))
+            .into_response();
+    }
+    match st
+        .with_db(|db| agents::pending(db.connection(), UnixMillis::now()))
+        .await
+    {
+        Some(Ok(v)) => Json(match v.iter().find(|p| p.id == id) {
+            Some(p) => json!({ "state": "waiting", "expires_ms": p.expires_ms }),
+            None => json!({ "state": "gone" }),
+        })
+        .into_response(),
+        Some(Err(e)) => agent_err(e),
+        None => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+/// Withdraw a pending pairing: its command stops working at once.
+pub async fn pair_withdraw(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    match st
+        .with_db(move |db| agents::withdraw(db.connection(), id, UnixMillis::now()))
+        .await
+    {
+        Some(Ok(true)) => Json(json!({ "ok": true })).into_response(),
+        Some(Ok(false)) => err(StatusCode::NOT_FOUND, "not_found"),
+        Some(Err(e)) => agent_err(e),
+        None => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenameBody {
+    name: String,
+}
+
+pub async fn rename(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Json(b): Json<RenameBody>,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    match st
+        .with_db(move |db| agents::rename(db.connection(), id, &b.name))
+        .await
+    {
+        Some(Ok(true)) => Json(json!({ "ok": true })).into_response(),
+        Some(Ok(false)) => err(StatusCode::NOT_FOUND, "not_found"),
+        Some(Err(e)) => agent_err(e),
+        None => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
 }
 
 pub async fn remove(
@@ -143,10 +240,17 @@ pub async fn history(
     };
     let now = UnixMillis::now().0;
     match st
-        .with_db(move |db| agents::history(db.connection(), id, now - span, now))
+        .with_db(move |db| {
+            let c = db.connection();
+            Ok((
+                agents::history(c, id, now - span, now)?,
+                agents::gaps(c, id, now - span, UnixMillis(now))?,
+            ))
+        })
         .await
     {
-        Some(Ok(points)) => Json(json!({
+        Some(Ok((points, gaps))) => Json(json!({
+            "gaps": gaps,
             "range": range, "from_ms": now - span, "to_ms": now, "step_ms": step,
             "expected_ms": agents::HEARTBEAT_S * 1000, "points": points,
             "offline_after_ms": agents::OFFLINE_AFTER_MS,

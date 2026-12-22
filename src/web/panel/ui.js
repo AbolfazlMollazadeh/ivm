@@ -4,6 +4,7 @@
 // that depend on data are applied with CSSOM in UI.hydrate().
 window.UI=(()=>{
 const iconPaths={
+more:'M12 5.5v.01M12 12v.01M12 18.5v.01',search:'M4 11a7 7 0 1 0 14 0 7 7 0 1 0-14 0M16 16l5 5',
 home:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
 server:'M3 3h18v7H3zM3 14h18v7H3zM7 6.5h1M7 17.5h1',
 agents:'M3 3h7v7H3z M14 14h7v7h-7z M6 10v7h8 M10 6h7v8',
@@ -80,34 +81,39 @@ const notice=(h,t,sub,right,cl='')=>'<a class="notice '+cl+'" href="'+h+'"><span
 const bars=a=>'<div class="bars" aria-hidden="true">'+a.map(x=>'<i class="b-'+(x||'none')+'"></i>').join('')+'</div>';
 const donut=(parts,center)=>'<span class="donut" data-donut="'+parts.join(',')+'"><b>'+center+'</b></span>';
 
-// Charts: the prototype renderer. Gaps (null) end a line with a dashed
-// marker and never connect across missing observations.
+// Charts. A gap (null) ends the line; missing observations are never
+// connected or filled in.
 let uid=0;
 function graph(arrays,colors,big=false,draw=true,opt={}){
   const W=big?620:180,H=big?176:53,values=arrays.flat().filter(x=>x!=null&&Number.isFinite(x));
-  if(!values.length)return '<svg class="'+(big?'':'spark')+' empty" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" aria-hidden="true"><path d="M0 '+(H-1)+'h'+W+'" stroke="var(--line)" stroke-dasharray="3 5"/></svg>';
+  if(!values.length)return '<svg class="'+(big?'':'spark')+' empty" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" aria-hidden="true"><path d="M0 '+(H-1)+'h'+W+'" stroke="var(--line)" vector-effect="non-scaling-stroke"/></svg>';
   const max=Math.max(...values),min=Math.min(...values);
   // Small charts keep the prototype's adaptive scale with a floor relative to
   // the value, so normal jitter is not exaggerated into dramatic swings.
   const lo=opt.lo??(big?0:Math.max(0,min-Math.max((max-min)*.52+3,max*.15))),hi=opt.hi??(big?niceTop(max):max+Math.max(3,(max-min)*.12,max*.05));
-  let s='';if(big)for(let i=0;i<=4;i++)s+='<path d="M0 '+H*i/4+'h'+W+'" stroke="var(--line)" stroke-dasharray="3 5" stroke-width=".8"/>';
+  let s='';if(big)for(let i=0;i<=4;i++)s+='<path d="M0 '+H*i/4+'h'+W+'" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"'+(i<4?' opacity=".55"':'')+'/>';
   arrays.forEach((v,z)=>{let c=colors[z],g='ug'+(++uid);
-    s+='<defs><linearGradient id="'+g+'" x1="0" x2="0" y1="0" y2="1"><stop stop-color="'+c+'" stop-opacity="'+(big?.24:.19)+'"/><stop offset="1" stop-color="'+c+'" stop-opacity=".005"/></linearGradient></defs>';
+    s+='<defs><linearGradient id="'+g+'" x1="0" x2="0" y1="0" y2="1"><stop stop-color="'+c+'" stop-opacity="'+(big?.18:.14)+'"/><stop offset="1" stop-color="'+c+'" stop-opacity=".005"/></linearGradient></defs>';
     let path='',first=0,px,py;const n=Math.max(2,v.length);
     v.forEach((a,i)=>{if(a==null||!Number.isFinite(a))return;let x=+(W*i/(n-1)).toFixed(2),y=+((hi-a)/((hi-lo)||1)*H).toFixed(2);if(!path)first=x;if(path){let dx=(x-px)*.31;path+='C'+(px+dx).toFixed(2)+' '+py+' '+(x-dx).toFixed(2)+' '+y+' '+x+' '+y}else path='M'+x+' '+y;px=x;py=y;
       if(v[i+1]==null||!Number.isFinite(v[i+1])){
         if(path.indexOf('C')<0)path+='h.01';
-        s+='<path d="'+path+'V'+H+'H'+first+'Z" fill="url(#'+g+')"/><path class="'+(draw?'stroke':'')+'" pathLength="1" d="'+path+'" stroke="'+c+'" stroke-width="'+(big?2.15:1.55)+'" vector-effect="non-scaling-stroke" fill="none" stroke-linecap="round" stroke-linejoin="round"/>';
-        // Round line caps stay round even in a stretched mobile SVG.
-        if(i===v.length-1){
-          for(const width of (big?[13,6]:[8,4]))s+='<path d="M'+x+' '+y+'h.01" stroke="'+c+'" vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-width="'+width+'" opacity="'+(width>6?.18:1)+'"/>';
-        }
+        s+='<path d="'+path+'V'+H+'H'+first+'Z" fill="url(#'+g+')"/><path class="'+(draw?'stroke':'')+'" pathLength="1" d="'+path+'" stroke="'+c+'" stroke-width="'+(big?1.8:1.5)+'" vector-effect="non-scaling-stroke" fill="none" stroke-linecap="round" stroke-linejoin="round"/>';
+        // The newest value gets one plain dot; round caps stay round even in
+        // a stretched SVG. Small charts end without a mark.
+        if(big&&i===v.length-1)s+='<path d="M'+x+' '+y+'h.01" stroke="'+c+'" vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-width="6"/>';
         path=''}})});
   return '<svg class="'+(big?'':'spark')+'" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" aria-hidden="true">'+s+'</svg>';
 }
 function niceTop(max){if(!(max>0))return 1;const step=max>100?20:max>10?5:max>1?1:max>.1?.1:.01;return Math.ceil(max*1.12/step)*step||step}
-const spark=(a,c='var(--chart)')=>graph([a],[c]);
+// Small trend lines are redrawn with every reading, so they never animate.
+// They start at the first reading, so a new server's trend is not squeezed
+// against the right edge; later gaps stay gaps.
+const spark=(a,c='var(--chart)')=>{const f=a.findIndex(v=>v!=null&&Number.isFinite(v));return graph([f>0?a.slice(f):a],[c],false,false)};
 const plots={};
+// Labels for the top and middle grid lines, on the same scale as graph().
+function yAxis(sets,unit,opt){const v=sets.flat().filter(Number.isFinite);if(!v.length)return '';const hi=opt.hi??niceTop(Math.max(...v)),lo=opt.lo??0;
+  const f=x=>opt.fmt?opt.fmt(x):String(+x.toFixed(Math.abs(x)>=20?0:Math.abs(x)>=1?1:2));return '<div class="yax" aria-hidden="true"><span>'+esc(f(hi))+' '+esc(unit)+'</span><span>'+esc(f((hi+lo)/2))+'</span></div>'}
 const zone=()=>window.Timeline?.zoneName?.()||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
 function time(n=Date.now(),date=false,sec=false){try{return new Intl.DateTimeFormat('en-GB',{timeZone:window.Timeline?.tz?.()||undefined,hour:'2-digit',minute:'2-digit',...(sec?{second:'2-digit'}:{}),...(date?{day:'2-digit',month:'short'}:{})}).format(n)}catch{return new Date(n).toLocaleTimeString()}}
 // Big inspectable chart. times[i] is the timestamp of sets[*][i]; marks are
@@ -133,8 +139,8 @@ function plot(key,sets,times,unit,opt={}){
   // one: a gap stays visible as a gap, never drawn as a line or zero.
   const has=i=>sets.some(a=>Number.isFinite(a[i]));let first=-1,last=-1;for(let i=0;i<times.length;i++)if(has(i)){if(first<0)first=i;last=i}
   let gaps='';const step=times.length>1?(times[1]-times[0]):0;
-  for(let i=first+1;first>=0&&i<last;i++){if(has(i))continue;let j=i;while(j<last&&!has(j))j++;const a=times[i-1],b=times[j];gaps+='<div class="gapband" data-l="'+Math.max(0,(a-start)/span)+'" data-w="'+Math.max(.004,(b-a)/span)+'" title="No data '+esc(time(times[i],false))+' – '+esc(time(times[j-1]+step,false))+'"></div>';i=j}
-  return note+'<div class="plotwrap"><div class="plot" tabindex="0" role="img" aria-label="'+esc(opt.label||'Chart')+'. Inspect with left and right arrows" data-plot="'+key+'">'+graph(sets,colors,true,opt.draw!==false,opt)+gaps+marks+'<div class="overlay"></div></div></div><div class="scale">'+[0,1,2,3,4].map(i=>{let t=start+span*i/4;return '<span>'+(span>=36*36e5?new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:window.Timeline?.tz?.()||undefined}).format(t):time(t,span>=23*36e5&&(i===0||i===4),span<300000))+'</span>'}).join('')+'</div>';
+  for(let i=first+1;first>=0&&i<last;i++){if(has(i))continue;let j=i;while(j<last&&!has(j))j++;const a=times[i-1],b=times[j];if(!(opt.marks||[]).some(m=>m.from<=times[i]&&(m.to??end)>=times[j-1]))gaps+='<div class="gapband" data-l="'+Math.max(0,(a-start)/span)+'" data-w="'+Math.max(.004,(b-a)/span)+'" title="No data '+esc(time(times[i],false))+' – '+esc(time(times[j-1]+step,false))+'"></div>';i=j}
+  return note+'<div class="plotwrap"><div class="plot" tabindex="0" role="img" aria-label="'+esc(opt.label||'Chart')+'. Inspect with left and right arrows" data-plot="'+key+'">'+graph(sets,colors,true,opt.draw!==false,opt)+yAxis(sets,unit,opt)+gaps+marks+'<div class="overlay"></div></div></div><div class="scale">'+[0,1,2,3,4].map(i=>{let t=start+span*i/4;return '<span>'+(span>=36*36e5?new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:window.Timeline?.tz?.()||undefined}).format(t):time(t,span>=23*36e5&&(i===0||i===4),span<300000))+'</span>'}).join('')+'</div>';
 }
 function inspect(el,p){
   const P=plots[el.dataset.plot];if(!P)return;p=Math.max(0,Math.min(p,1));const {sets,times,unit,fmt,labels}=P,n=sets[0].length;if(!n)return;

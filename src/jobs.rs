@@ -193,7 +193,14 @@ impl TargetRunner {
                     if let Some(r) = result {
                         let db = me.db.clone();
                         let _ = tokio::task::spawn_blocking(move || {
-                            targets::record(lock(&db).connection(), id, slot, &r, UnixMillis::now())
+                            targets::record(
+                                lock(&db).connection(),
+                                id,
+                                slot,
+                                &r,
+                                now,
+                                UnixMillis::now(),
+                            )
                         })
                         .await;
                         lock(&me.done).insert(key, slot);

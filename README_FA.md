@@ -1,226 +1,402 @@
-<div dir="rtl">
-
 <p align="center">
   <img src="assets/banner-fa.png" alt="IVM، پایشگر سرور، شبکه، پنل VPN و اشتراک‌ها" width="100%">
 </p>
 
 <h1 align="center">IVM — پایشگر هوشمند VPN</h1>
 
+<p align="center" dir="rtl">پایش سرورهای لینوکس، مسیرهای شبکه، پنل‌های VPN و کانفیگ‌های اشتراک، روی سرور خودت.<br>یک داشبورد، تاریخچهٔ واقعی و هشدار در تلگرام.</p>
+
 <p align="center">
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases"><img src="https://img.shields.io/github/v/release/AbolfazlMollazadeh/ivm?label=release&color=D4AF37" alt="آخرین نسخه"></a>
+  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases/latest"><img src="https://img.shields.io/github/v/release/AbolfazlMollazadeh/ivm?label=release&color=D4AF37" alt="آخرین نسخه"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/AbolfazlMollazadeh/ivm?color=D4AF37" alt="مجوز"></a>
-  <img src="https://img.shields.io/badge/platform-Linux%20amd64-555" alt="سکوها">
-  <a href="https://t.me/INMLABS"><img src="https://img.shields.io/badge/INM%20LABS-Telegram-1689ce?logo=telegram&amp;logoColor=white" alt="INM LABS on Telegram"></a>
+  <a href="#supported-systems"><img src="https://img.shields.io/badge/platform-Linux%20amd64-555" alt="سکو: Linux amd64"></a>
+  <a href="https://t.me/INMLABS"><img src="https://img.shields.io/badge/Telegram-INM%20LABS-1689ce?logo=telegram&amp;logoColor=white" alt="کانال تلگرام INM LABS"></a>
 </p>
-
-**IVM** روی سرور لینوکسی خودت اجرا می‌شود. از یک داشبورد می‌بینی سرور چقدر منابع مصرف می‌کند، کدام مقصد شبکه پاسخ نمی‌دهد، پنل VPN در چه وضعی است و کدام کانفیگ اشتراک واقعاً وصل می‌شود. گزارش قطعی و وصل‌شدن دوباره را هم می‌توانی در تلگرام بگیری.
 
 <p align="center">
-  <a href="README.md">English</a> ·
-  <a href="#نصب-سریع">نصب سریع</a> ·
-  <a href="#شروع-سریع">شروع سریع</a> ·
-  <a href="#tour">تصاویر</a> ·
-  <a href="#مستندات">مستندات</a> ·
-  <a href="https://t.me/INMLABS">تلگرام INM LABS</a>
+  <a href="README.md">English</a> · <b>فارسی</b>
 </p>
 
----
+<p align="center" dir="rtl">
+  کانال رسمی تلگرام: <a href="https://t.me/INMLABS"><b>t.me/INMLABS</b></a>
+</p>
 
-## نصب سریع
+<p align="center">
+  <a href="assets/screenshots/overview.png"><img src="assets/screenshots/overview.png" alt="نمای کلی IVM با منو، رخداد باز، ترافیک شبکه و سلامت سرویس‌ها" width="100%"></a>
+</p>
 
-با SSH به سروری وصل شو که قرار است داشبورد روی آن اجرا شود. **Ubuntu 24.04 LTS روی amd64** مسیر آزموده‌شده است. برای نصب به دسترسی `sudo`، سرویس systemd، حداقل ۱۲۸ مگابایت رم برای IVM، ۲۰۰ مِبی‌بایت فضای خالی و دسترسی HTTPS به GitHub نیاز داری.
+<p align="center" dir="rtl"><sub>همهٔ تصاویر از داشبورد واقعی و با دادهٔ نمونه گرفته شده‌اند.</sub></p>
 
-</div>
-
-~~~bash
-bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh)
-~~~
+<p align="center" dir="rtl">
+  <a href="#quick-installation">نصب</a> ·
+  <a href="#key-features">امکانات</a> ·
+  <a href="#troubleshooting">عیب‌یابی</a> ·
+  <a href="#documentation">مستندات</a>
+</p>
 
 <div dir="rtl">
 
-نصاب بستهٔ پایدار مناسب سرورت را از GitHub می‌گیرد، امضا و چک‌سامش را بررسی می‌کند و سرویس IVM را راه می‌اندازد. برای نصب این بسته به Rust، Docker یا Node.js نیازی نیست.
+<a id="quick-installation"></a>
 
-برای نصب آفلاین، انتخاب نسخهٔ مشخص یا بررسی نصاب قبل از اجرا، [راهنمای نصب](docs/fa/INSTALL.md) را ببین. بستهٔ فعلی برای Linux amd64 منتشر شده است. وضعیت Debian، نسخه‌های دیگر Ubuntu و arm64 در [جدول سازگاری](docs/fa/COMPATIBILITY.md) آمده است.
+## نصب سریع
+
+این دستور را با SSH روی سروری اجرا کن که قرار است میزبان داشبورد باشد:
+
+</div>
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh)
+```
+
+<div dir="rtl">
+
+نصاب آخرین بستهٔ پایدار را می‌گیرد، امضا و چک‌سام آن را بررسی می‌کند و IVM را به‌صورت سرویس systemd راه می‌اندازد. به Rust، Docker یا Node.js نیازی نیست.
+
+1. در پاسخ به **Enable Web Panel?** گزینهٔ **Y** را بزن. بعداً هم می‌توانی از `sudo ivm` ← **Web Panel** آن را فعال کنی.
+2. آدرس **Panel URL** را کامل، همراه با پورت و مسیر، باز کن.
+3. با **Login Code** چاپ‌شده وارد شو.
+
+<p align="center"><a href="assets/screenshots/login.png"><img src="assets/screenshots/login.png" alt="صفحهٔ ورود" width="80%"></a></p>
+
+> **مهم:** راه‌اندازی سریع از هر آدرسی اتصال می‌پذیرد و ورود با کد لازم است. برای محدودکردن دسترسی به `sudo ivm` ← **Settings** ← **Advanced Web Settings** ← **IP Restrictions** برو. IVM هیچ‌وقت فایروال را تغییر نمی‌دهد.
 
 <details>
-<summary>اثر انگشت کلید انتشار برای بررسی دستی</summary>
+<summary>گزینه‌های نصاب و بررسی آن پیش از اجرا</summary>
 
-اثر انگشت SHA-256 کلید عمومی DER در کادر زیر آمده است. نصاب از این کلید برای بررسی امضا استفاده می‌کند.
+| گزینه | کاربرد |
+| --- | --- |
+| <code dir="ltr">--version vX.Y.Z</code> | نصب همین نسخه |
+| <code dir="ltr">--prerelease</code> | اجازهٔ نصب نسخهٔ پیش‌انتشار |
+| <code dir="ltr">--action A</code> | یکی از `install`، `update`، `reinstall`، `repair`، `rollback`، `uninstall` یا `purge` |
+| <code dir="ltr">--no-setup</code> | رد کردن راهنمای راه‌اندازی |
+| <code dir="ltr">--node</code> | نصب به‌عنوان نود سرور و بدون داشبورد |
+| <code dir="ltr">--offline DIR</code> | نصب از فایل‌های محلی تأییدشده |
+| <code dir="ltr">--dry-run</code> | بررسی کامل بدون هیچ تغییر |
 
+<div dir="ltr">
+
+```bash
+curl -fsSLo ivm-install.sh https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh
+less ivm-install.sh
+sudo bash ivm-install.sh --dry-run
+```
+
+</div>
+
+بررسی دستی امضا و نصب آفلاین در [راهنمای نصب](docs/fa/INSTALL.md) آمده است. اثر انگشت کلید انتشار (SHA-256 کلید عمومی DER):
 `324064988d516df6f0a25898e240cbccfab44d1b71367583e750361e81abc8da`
 
 </details>
 
-## شروع سریع
+<a id="key-features"></a>
 
-1. **داشبورد را روشن کن.** وقتی نصاب پرسید **Enable Web Panel?**، گزینهٔ **Y** را بزن. برای فعال‌کردن بعدی، در ترمینال `sudo ivm` را اجرا کن و از **Web Panel** گزینهٔ **Install Web Panel** را بزن.
-2. **وارد داشبورد شو.** آدرس کامل **Panel URL** را با پورت و مسیر انتهای آن باز کن. **Login Code** را از خروجی نصب بردار و در صفحهٔ ورود وارد کن. در **Overview** وضعیت کلی و هشدارها را می‌بینی.
-3. **یک مورد برای پایش اضافه کن.** اگر می‌خواهی قطعی یک سایت را ببینی، در **Network** یک بررسی HTTPS برای آن بساز. برای پنل یا اشتراک، از جدول زیر استفاده کن.
+## امکانات اصلی
 
-> **دسترسی به داشبورد**
->
-> راه‌اندازی سریع به همهٔ IPها اجازهٔ رسیدن به صفحهٔ ورود را می‌دهد. برای محدودکردن دسترسی، در منوی `sudo ivm` از **Settings** وارد **Advanced Web Settings** و سپس **IP Restrictions** شو. اگر داشبورد باز نمی‌شود، پورت نمایش‌داده‌شده (معمولاً `7780`) و قواعد فایروال را بررسی کن.
-
-نصاب برای HTTPS تلاش می‌کند گواهی Let's Encrypt بگیرد. اگر گرفتن گواهی موفق نشود، داشبورد با گواهی محلی بالا می‌آید. برای اعتبارسنجی HTTP-01 باید پورت `80` از بیرون قابل دسترس باشد. تنظیمات گواهی در بخش **Certificate** منوی پیشرفته است.
-
-<details>
-<summary>تصاویر نصب، منوی ترمینال و ورود</summary>
-
-<p align="center"><a href="assets/screenshots/installation.png"><img src="assets/screenshots/installation.png" alt="Installer" width="100%"></a></p>
-
-<p align="center"><a href="assets/screenshots/terminal.png"><img src="assets/screenshots/terminal.png" alt="IVM menu" width="100%"></a></p>
-
-<p align="center"><a href="assets/screenshots/login.png"><img src="assets/screenshots/login.png" alt="Sign in" width="100%"></a></p>
-
-</details>
-
-### از کدام بخش استفاده کنم؟
-
-| می‌خواهم… | در داشبورد اینجا بروم |
+| بخش | امکانات |
 | --- | --- |
-| مصرف CPU، رم، دیسک و ترافیک سرور را ببینم | **Server** — پایش سرور میزبان خودکار شروع می‌شود. |
-| بفهمم یک میزبان، پورت، DNS یا سایت پاسخ می‌دهد | **Network** — یک بررسی Ping، TCP، DNS، HTTP یا HTTPS اضافه کن. |
-| آمار کاربران، ترافیک یا وضعیت نودهای پنل VPN را ببینم | **VPN Panels** ← **Connect Panel** — نوع پنل، آدرس پایهٔ HTTPS و حساب یا توکن موردنیاز را بده و **Test & Connect** را بزن. IVM آمار را از API پنل می‌خواند. |
-| بفهمم کدام کانفیگ اشتراک کار می‌کند | **Subscriptions** ← **Add Subscription** — لینک اشتراک یا کانفیگ‌ها را وارد کن، مقصد HTTPS آزمایشی تحت کنترل خودت را تأیید کن و **Test All** را بزن. |
-| یک مقصد شبکه را از سرور دیگری بررسی کنم | **Nodes** ← **Connect node** — دستور اتصال تولیدشده را روی سرور دوم اجرا کن و منتظر اولین گزارش وضعیت بمان. سپس همان نود را در **Check from** انتخاب کن. |
+| **سرور** | پردازنده، حافظه، سواپ، دیسک‌ها، ترافیک، مدت روشن‌بودن و توصیهٔ ظرفیت |
+| **شبکه** | بررسی Ping، TCP، UDP، DNS، HTTP و HTTPS همراه با تأخیر، افت بسته و رویدادها |
+| **نودها** | بررسی یک مقصد از چند سرور؛ اتصال هر نود با یک دستور |
+| **پنل‌های VPN** | کاربران، ترافیک و سلامت نودها از API فقط‌خواندنی پنل |
+| **اشتراک‌ها** | عبور درخواست HTTPS واقعی از هر کانفیگ، نه فقط بازبودن پورت |
+| **هشدارها** | رخداد با شرط جداگانه برای شروع و بازیابی، بی‌صداکردن و بازهٔ نگه‌داری |
+| **تلگرام** | هشدار، خلاصهٔ روزانه و منوی وضعیت فقط‌خواندنی، در صورت نیاز از راه پراکسی |
 
-نتیجهٔ سبز اشتراک یعنی یک درخواست HTTPS **از سرور آزمایش** از آن کانفیگ عبور کرده است. کاربرانی که از شبکه‌های دیگری وصل می‌شوند ممکن است نتیجهٔ متفاوتی بگیرند.
+جای خالی، خالی می‌ماند: IVM روی دادهٔ ناموجود خط نمی‌کشد و بررسی انجام‌نشده را موفق حساب نمی‌کند.
 
-<details>
-<summary>پنل‌ها، پروتکل‌ها و قالب‌های پشتیبانی‌شده</summary>
+<a id="architecture-and-deployment"></a>
 
-- **پنل‌ها** شامل 3X-UI، Alireza X-UI، مرزبان، Rebecca، PasarGuard، مرزنشین، Remnawave، Hiddify Manager، S-UI، H-UI، VPN-UI و Generic REST هستند. نسخهٔ قدیمی vaxilu X-UI 0.3.x فقط برای اتصال‌های قبلی در دسترس است. نوع ورود و آمار قابل دریافت بسته به پنل فرق دارد. پوشش فعلی بر پایهٔ تست کنترل‌شده است. [جدول پنل‌ها](docs/fa/PANEL-COMPATIBILITY.md)
-- **آزمایش اتصال** برای VLESS، VMess، Trojan، Shadowsocks، Hysteria2، TUIC v5، WireGuard، SOCKS5 و پراکسی HTTP/HTTPS در دسترس است. [جدول پروتکل‌ها و محدودیت ترنسپورت‌ها](docs/fa/PROTOCOL-COMPATIBILITY.md)
-- برای **ورودی اشتراک** می‌توانی URL، لینک تکی، base64، JSON سینگ‌باکس یا Xray، YAML کلش یا Mihomo و فایل WireGuard وارد کنی. IVM اشتراک را دوره‌ای تازه می‌کند و اگر تازه‌سازی ناموفق باشد فهرست قبلی را نگه می‌دارد.
+## معماری و روش‌های استقرار
 
-</details>
+IVM یک سرویس Rust با پایگاه دادهٔ SQLite و داشبورد داخلی است.
 
-<a id="tour"></a>
+</div>
 
-## راهنمای تصویری داشبورد
+```text
+                        ┌────────────────────────────┐
+  Browser ── HTTPS ───▶ │  Mother server (IVM)       │ ── HTTPS ─▶ VPN panel APIs
+                        │  dashboard · checks · data │ ── tests ─▶ subscription configurations
+  Server nodes ─ HTTPS ▶│  alerts                    │ ── HTTPS ─▶ Telegram (direct or proxy)
+                        └────────────────────────────┘
+```
 
-تصاویر با داده‌های آزمایشی گرفته شده‌اند. برای دیدن جزئیات روی عکس بزنید.
+<div dir="rtl">
 
-### نمای کلی در اولین اجرا
+- **یک سرور:** IVM را نصب کن و همان سرور، مقصدها و پنل‌هایت را پایش کن.
+- **همراه با نود:** سرورهای لینوکسی دیگر را به‌عنوان نقطهٔ دید اضافه کن. نودها به سرور مادر وصل می‌شوند و سرور مادر هیچ اتصالی به آن‌ها باز نمی‌کند.
+- **بدون داشبورد:** موتور پایش و تلگرام بدون پنل وب هم کار می‌کنند.
 
-از وضعیت سرور مادر شروع کنید. برای محاسبهٔ نرخ ترافیک دو نمونه لازم است. از **Overview source** یک پنل را انتخاب کنید یا با **All panels** به نمای تجمیعی برگردید.
+توضیح بیشتر در [معماری](docs/fa/ARCHITECTURE.md).
 
-<p align="center"><a href="assets/guide/home.png"><img src="assets/guide/home.png" alt="نمای کلی در اولین اجرا" width="100%"></a></p>
+<a id="server-monitoring"></a>
 
-### شبکه و مقایسهٔ دو مسیر
+## پایش سرور
 
-در **Network → Add monitor** از قسمت **Check from** مبدأ را انتخاب کنید. برای مقایسه، یک نشانی HTTPS را یک بار از سرور مادر و بار دیگر از نود ایران بررسی کنید. نام‌ها را متفاوت و فاصلهٔ بررسی‌ها را یکسان بگذارید. سپس تأخیر و خطاها را در یک بازهٔ زمانی مقایسه کنید.
+بخش **Server** خودکار شروع به کار می‌کند. برای دیدن تاریخچه هر کارت را باز کن و زمان جهش تأخیر را در همان بازه با پردازنده، حافظه، دیسک و ترافیک مقایسه کن.
 
-<p align="center"><a href="assets/guide/network.png"><img src="assets/guide/network.png" alt="شبکه و مقایسهٔ دو مسیر" width="100%"></a></p>
+<p align="center"><a href="assets/screenshots/server.png"><img src="assets/screenshots/server.png" alt="صفحهٔ سرور با منابع و ترافیک" width="100%"></a></p>
 
-### نودها و بررسی قطع ارتباط
+<a id="network-monitoring"></a>
 
-۱. در **Nodes → Connect node** نام نود را بنویسید. IP خروجی مورد انتظار نود (IPv4 یا IPv6) را هم وارد کنید.
+## پایش شبکه
 
-۲. **Create join command** و سپس **Copy** را بزنید. دستور کامل را با کاربر root روی نود اجرا کنید و آن را خصوصی نگه دارید. تا پیش از اتصال می‌توانید در همان تب از **Waiting to join** دوباره دستور را ببینید.
+در **Network** ← **Add monitor** پروتکل، مقصد و سروری را که بررسی از آن انجام می‌شود انتخاب کن. جست‌وجو، فیلتر، ویرایش، توقف و آزمایش مانیتورها در همان فهرست انجام می‌شود.
 
-۳. منتظر اولین گزارش بمانید. بخش **Connection log** زمان آخرین گزارش، آستانهٔ آفلاین شدن و فاصله‌های بین نمونه‌های ثبت‌شده را نشان می‌دهد. از نرسیدن گزارش به‌تنهایی نمی‌شود علت قطعی را تشخیص داد.
+<p align="center"><a href="assets/screenshots/network.png"><img src="assets/screenshots/network.png" alt="مانیتورهای شبکه با وضعیت، تأخیر و روند" width="100%"></a></p>
 
-<p align="center"><a href="assets/guide/nodes.png"><img src="assets/guide/nodes.png" alt="نودها و بررسی قطع ارتباط" width="100%"></a></p>
+برای دیدن تاریخچهٔ تأخیر، رویدادها و دلیل آخرین خطا، مانیتور را باز کن. **Waiting** یعنی هنوز نتیجه‌ای نرسیده است.
 
-روی خود نود، زمان خطاهای سرویس را با بازهٔ قطع گزارش مقایسه کنید.
+<p align="center"><a href="assets/screenshots/network-detail.png"><img src="assets/screenshots/network-detail.png" alt="تاریخچهٔ تأخیر یک مانیتور" width="100%"></a></p>
 
-~~~bash
-sudo ivm node status
-sudo journalctl -u ivm -n 50 --no-pager
-~~~
+<a id="remote-server-nodes"></a>
 
-### جزئیات مانیتور و تفسیر نتیجه
+## نودهای سرور
 
-**Waiting** یعنی هنوز نتیجه‌ای نرسیده است. مبدأ و آخرین گزارش نود را بررسی کنید. اگر نمودار خالی است، بازه را بزرگ‌تر کنید. نبود داده به معنی موفقیت تست نیست. خطاهای ثبت‌شده را در **Event history** ببینید.
+<p align="center"><a href="assets/screenshots/nodes.png"><img src="assets/screenshots/nodes.png" alt="سرور مادر، نودهای سرور و نودهای پنل VPN" width="100%"></a></p>
 
-<p align="center"><a href="assets/guide/waiting.png"><img src="assets/guide/waiting.png" alt="جزئیات مانیتور و تفسیر نتیجه" width="100%"></a></p>
+1. در **Nodes** ← **Connect node** نام و آدرس خروجی نود را وارد کن.
+2. دستور را کپی کن و با کاربر root روی سرور دیگر اجرا کن. اگر IVM نصب نباشد، نصب می‌شود و نود وصل می‌شود. کد فقط یک بار کار می‌کند و منقضی می‌شود.
+3. داشبورد هر مرحله را تا رسیدن اولین گزارش نشان می‌دهد.
 
-### اتصال پنل‌ها
+<p align="center"><a href="assets/screenshots/pairing.png"><img src="assets/screenshots/pairing.png" alt="اتصال نود در انتظار سرور دوم" width="100%"></a></p>
 
-برای **Remnawave** آدرس اصلی را بدون `/auth/login` وارد کنید. فقط توکن API با دسترسی خواندن آمار و نودها پذیرفته می‌شود. اتصال قبلی با رمز را به توکن تغییر دهید. برای **PasarGuard** بخش `/dashboard/#/` را حذف کنید. برای **3X-UI** مسیر تنظیم‌شدهٔ پنل را فقط یک بار وارد کنید. پس از اتصال، تعداد نودهای شناسایی‌شده را بررسی کنید.
+اگر گزارش نودی قطع شد، این‌ها را روی همان نود اجرا کن:
 
-<p align="center"><a href="assets/screenshots/panels.png"><img src="assets/screenshots/panels.png" alt="اتصال پنل‌ها" width="100%"></a></p>
+</div>
 
-### منابع سرور
+```bash
+sudo ivm node status    # pairing and last heartbeat
+sudo ivm node logs      # connection log
+sudo ivm node repair    # fix ownership of the pairing files and restart
+```
 
-زمان جهش تأخیر را با مصرف پردازنده، حافظه، سواپ و دیسک تطبیق دهید. در هر دو نمودار یک بازهٔ یکسان انتخاب کنید.
+<div dir="rtl">
 
-<p align="center"><a href="assets/guide/server.png"><img src="assets/guide/server.png" alt="منابع سرور" width="100%"></a></p>
+<a id="vpn-panel-monitoring"></a>
 
-### اشتراک‌ها و وضعیت کانفیگ‌ها
+## پایش پنل‌های VPN
 
-لینک خصوصی اشتراک را اضافه کنید. یک کانفیگ را باز کنید و آخرین نتیجه را با سابقهٔ آن مقایسه کنید. لینک اشتراک و مشخصات اتصال را در گزارش عمومی قرار ندهید.
+در **VPN Panels** ← **Connect Panel** نوع پنل را انتخاب کن و آدرس HTTPS و توکن API یا حساب موردپشتیبانی همان پنل را بده. **Test & Connect** پیش از ذخیرهٔ هر چیز، اتصال را بررسی می‌کند.
 
-<p align="center"><a href="assets/screenshots/subscriptions.png"><img src="assets/screenshots/subscriptions.png" alt="اشتراک‌ها و وضعیت کانفیگ‌ها" width="100%"></a></p>
+<p align="center"><a href="assets/screenshots/panels.png"><img src="assets/screenshots/panels.png" alt="پنل‌های VPN متصل" width="100%"></a></p>
+
+هر نود پنل، تاریخچهٔ ترافیک، پردازنده، حافظه و قطعی خودش را دارد.
+
+<p align="center"><a href="assets/screenshots/panel-node.png"><img src="assets/screenshots/panel-node.png" alt="تاریخچهٔ ترافیک یک نود پنل همراه با قطعی" width="100%"></a></p>
+
+**پشتیبانی‌شده:** 3X-UI، Alireza X-UI، مرزبان، Rebecca، PasarGuard، مرزنشین، Remnawave، Hiddify Manager، S-UI، H-UI، VPN-UI و آداپتور قابل‌تنظیم Generic REST. **Remnawave** فقط توکن API می‌پذیرد. [جدول سازگاری](docs/fa/PANEL-COMPATIBILITY.md) داده‌های هر پنل، روش ورود و موارد آزمایش‌شده را نشان می‌دهد؛ آزمایش‌ها تاکنون روی سرورهای کنترل‌شده بوده‌اند.
+
+<a id="subscription-monitoring"></a>
+
+## پایش اشتراک‌ها
+
+لینک اشتراک را اضافه کن یا کانفیگ‌ها را بچسبان. نتیجهٔ موفق یعنی یک درخواست HTTPS **از سرور خودت** از کانفیگ عبور کرده است؛ کاربران شبکه‌های دیگر ممکن است نتیجهٔ متفاوتی بگیرند.
+
+<p align="center"><a href="assets/screenshots/subscriptions.png"><img src="assets/screenshots/subscriptions.png" alt="کانفیگ‌های اشتراک با تأخیر و دسترس‌پذیری" width="100%"></a></p>
+
+- **آزمایش:** VLESS، VMess، Trojan، Shadowsocks، Hysteria2، TUIC v5، WireGuard، SOCKS5 و پراکسی HTTP/HTTPS. ترنسپورت‌ها و محدودیت‌ها در [جدول پروتکل‌ها](docs/fa/PROTOCOL-COMPATIBILITY.md) آمده‌اند.
+- **ورودی:** لینک اشتراک، لینک تکی، base64، JSON سینگ‌باکس یا Xray، YAML کلش یا Mihomo و فایل WireGuard.
+
+<a id="telegram-bot"></a>
 
 ## ربات تلگرام
 
-1. در **@BotFather** ربات بساز و توکنش را بردار.
-2. در داشبورد وارد **Telegram Bot** شو، توکن را وارد کن و **Verify bot** را بزن.
-3. در گفت‌وگوی خصوصی با ربات **Start** را بزن و در داشبورد با **Yes, this is me — connect** اتصال را تأیید کن.
+1. در **@BotFather** ربات بساز و توکنش را کپی کن.
+2. در **Telegram Bot** توکن را وارد کن و **Verify bot** را بزن.
+3. در گفت‌وگوی خصوصی ربات **Start** را بزن و در داشبورد تأیید کن.
 
-در **Notifications** زبان فارسی یا انگلیسی را تنظیم کن. خلاصهٔ روزانه و حالت شوخی فارسی اختیاری‌اند. در تلگرام با `/menu` منوی وضعیت باز می‌شود. برای اتصال دستی هم گزینهٔ **Enter the chat ID manually instead** در همان صفحه هست. [راهنمای تلگرام](docs/fa/TELEGRAM.md)
+پیام‌ها به فارسی و انگلیسی در دسترس‌اند. با `/menu` منوی وضعیت فقط‌خواندنی باز می‌شود. ربات فقط به گفت‌وگوی خصوصی متصل‌شده پاسخ می‌دهد. [راهنمای تلگرام](docs/fa/TELEGRAM.md)
 
-در **Alerts** می‌توانی رخدادها را ببینی، هشدار را موقتاً بی‌صدا کنی و برای بازه‌های نگهداری زمان تعیین کنی.
+<p align="center"><a href="assets/screenshots/telegram.png"><img src="assets/screenshots/telegram.png" alt="ربات تلگرام متصل و پیش‌نمایش پیام" width="100%"></a></p>
 
-<p align="center"><a href="assets/guide/bot.png"><img src="assets/guide/bot.png" alt="اتصال ربات تلگرام" width="100%"></a></p>
+<a id="telegram-proxy"></a>
 
-### هشدارها و پیگیری رخداد
+## پراکسی تلگرام
 
-منبع درگیر و زمان شروع را بررسی کنید. با تأیید هشدار مشخص کنید که پیگیری آغاز شده است. برای تعمیرات برنامه‌ریزی‌شده، بازهٔ نگه‌داری تعریف کنید.
+اگر سرور به تلگرام دسترسی ندارد، به **Telegram Bot** ← **Connection to Telegram** ← **Proxy** برو. پراکسی‌های SOCKS5h، SOCKS5، HTTP و HTTPS پشتیبانی می‌شوند. همین تنظیمات در `sudo ivm` ← **Telegram Bot** هم هست.
 
-<p align="center"><a href="assets/screenshots/alerts.png"><img src="assets/screenshots/alerts.png" alt="هشدارها و پیگیری رخداد" width="100%"></a></p>
+- فقط ترافیک تلگرام از پراکسی عبور می‌کند.
+- تا وقتی پراکسی روشن است، IVM هرگز به اتصال مستقیم برنمی‌گردد.
+- رمز به‌صورت رمزنگاری‌شده ذخیره می‌شود و دیگر نمایش داده نمی‌شود.
 
-## نگه‌داری و رفع اشکال
+<p align="center"><a href="assets/screenshots/proxy.png"><img src="assets/screenshots/proxy.png" alt="تنظیمات پراکسی تلگرام" width="100%"></a></p>
 
-منوی مدیریت را با `sudo ivm` باز کن.
+<a id="alerts-and-incidents"></a>
 
-| اگر می‌خواهی… | از اینجا شروع کن |
-| --- | --- |
-| وضعیت سرویس را ببینی یا آن را راه‌اندازی مجدد کنی | **Service** · برای گزارش تشخیص، `sudo ivm diagnose` را اجرا کن. |
-| کد ورود را بازیابی کنی | `sudo ivm auth reset` |
-| بکاپ بگیری یا آن را برگردانی | **Backup & Restore** · بکاپ شامل کلیدها و تنظیمات حساس است. [راهنمای بکاپ](docs/fa/BACKUP-RESTORE.md) |
-| به‌روزرسانی، تعمیر یا بازگشت به نسخهٔ قبل را انجام بدهی | **Update** · نصاب پیش از به‌روزرسانی بکاپ می‌گیرد و آن را بررسی می‌کند. [راهنمای عملیات](docs/fa/OPERATIONS.md) |
-| IVM را حذف کنی | **Uninstall** داده‌ها را به‌صورت پیش‌فرض نگه می‌دارد. حذف داده‌ها تأیید جداگانه می‌خواهد. |
+## هشدارها و رخدادها
 
-تنظیمات شروع در `/etc/ivm/config.toml` و داده‌ها در `/var/lib/ivm` قرار دارند. اگر اتصال پنل به‌دلیل آدرس خصوصی رد شد، فقط محدوده‌ای را تأیید کن که در اختیار خودت است. اگر آزمایش اشتراک روی **Waiting** مانده، مقصد آزمایشی را در **Subscriptions** تأیید کن. [عیب‌یابی کامل](docs/fa/TROUBLESHOOTING.md)
+**Alerts** رخدادهای باز و برطرف‌شده را با منبع درگیر، دلیل و قدم بعدی نشان می‌دهد. می‌توانی رخداد را تأیید کنی، یک ساعت بی‌صدا کنی یا بازهٔ نگه‌داری تعیین کنی. آستانه‌ها قابل‌تنظیم‌اند.
 
-### تنظیمات و به‌روزرسانی
+<p align="center"><a href="assets/screenshots/alerts.png"><img src="assets/screenshots/alerts.png" alt="رخدادهای باز" width="100%"></a></p>
 
-پیش از ارتقا نسخهٔ پشتیبان بگیرید. برای نصب آخرین نسخهٔ پایدار از گزینهٔ **Update** در `sudo ivm` یا دستور زیر روی سرور استفاده کنید.
+> **توجه:** سروری که خاموش یا قطع است نمی‌تواند هشدار خودش را بفرستد. پس از برگشتن، فاصلهٔ قطعی در تاریخچه دیده می‌شود.
 
-~~~bash
+<a id="dashboard-settings"></a>
+
+## تنظیمات داشبورد
+
+پوسته (سیستم، روشن یا تیره)، منطقهٔ زمانی، کد ورود، بکاپ، آستانه‌های هشدار، بازه‌های نگه‌داری و دادهٔ مکان در **Settings** هستند.
+
+<p align="center"><a href="assets/screenshots/settings.png"><img src="assets/screenshots/settings.png" alt="تنظیمات داشبورد" width="100%"></a></p>
+
+داشبورد برای موبایل هم طراحی شده است:
+
+<p align="center">
+  <img src="assets/screenshots/mobile-overview.png" alt="نمای کلی در موبایل" width="24%">
+  <img src="assets/screenshots/mobile-network.png" alt="شبکه در موبایل" width="24%">
+  <img src="assets/screenshots/mobile-nodes.png" alt="نودها در موبایل" width="24%">
+  <img src="assets/screenshots/mobile-subscriptions.png" alt="اشتراک‌ها در موبایل" width="24%">
+</p>
+
+<a id="https-and-certificates"></a>
+
+## HTTPS و گواهی
+
+داشبورد فقط با HTTPS باز می‌شود. راه‌اندازی سریع از Let's Encrypt گواهی می‌گیرد و آن را خودکار تمدید می‌کند؛ برای این کار پورت ورودی `80` لازم است. اگر گرفتن گواهی ناموفق باشد، IVM گواهی محلی به کار می‌برد و این را اعلام می‌کند؛ در این حالت مرورگر هشدار می‌دهد. برای واردکردن گواهی خودت یا درخواست گواهی تازه به `sudo ivm` ← **Settings** ← **Advanced Web Settings** ← **Certificate** برو. دیدن گواهی فعلی:
+
+</div>
+
+```bash
+sudo ivm tls show
+```
+
+<div dir="rtl">
+
+<a id="backup-and-restore"></a>
+
+## بکاپ و بازیابی
+
+</div>
+
+```bash
+sudo ivm backup create
+sudo ivm backup verify FILE
+sudo systemctl stop ivm
+sudo ivm backup restore FILE --yes
+sudo systemctl start ivm
+```
+
+<div dir="rtl">
+
+بکاپ شامل پایگاه داده، تنظیمات، گواهی و **کلید اصلی** است. مثل رمز عبور از آن نگه‌داری کن. [راهنمای بکاپ](docs/fa/BACKUP-RESTORE.md)
+
+<a id="update-and-rollback"></a>
+
+## به‌روزرسانی و بازگشت
+
+</div>
+
+```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh) --action update
-~~~
+```
 
-<p align="center"><a href="assets/guide/settings.png"><img src="assets/guide/settings.png" alt="تنظیمات و به‌روزرسانی" width="100%"></a></p>
+<div dir="rtl">
+
+به‌روزرسانی اول بکاپ می‌گیرد و آن را بررسی می‌کند، تنظیمات و تاریخچه را نگه می‌دارد و اگر نسخهٔ تازه اجرا نشود به نسخهٔ قبل برمی‌گردد. برای بازگشت در زمان دیگر:
+
+</div>
+
+```bash
+sudo ivm release list
+sudo ivm release rollback VERSION
+```
+
+<div dir="rtl">
+
+نودهای سرور هم با همان دستور به‌روزرسانی، روی خود نود، به‌روز می‌شوند. [راهنمای عملیات](docs/fa/OPERATIONS.md)
+
+<a id="troubleshooting"></a>
+
+## عیب‌یابی
+
+| مشکل | راه‌حل |
+| --- | --- |
+| داشبورد باز نمی‌شود | آدرس کامل را با `sudo ivm web url` بگیر، بعد فایروال و محدودیت IP را بررسی کن |
+| کد ورود گم شده است | `sudo ivm auth reset` |
+| سرویس مشکل دارد | `sudo ivm diagnose` یا `sudo journalctl -u ivm -n 50` |
+| نود آفلاین مانده است | روی نود `sudo ivm node status` و `sudo ivm node logs` |
+| آدرس پنل رد می‌شود | آدرس خصوصی به تأیید تو نیاز دارد؛ فقط محدودهٔ تحت کنترل خودت را تأیید کن |
+| تلگرام در دسترس نیست | در **Telegram Bot** ← **Connection to Telegram** یک پراکسی آزمایش کن |
+
+[راه‌حل‌های بیشتر](docs/fa/TROUBLESHOOTING.md)
+
+<a id="supported-systems"></a>
+
+## سیستم‌های پشتیبانی‌شده
+
+| سیستم | amd64 | arm64 |
+| --- | --- | --- |
+| Ubuntu 24.04 LTS | آزمایش‌شده | هنوز بسته ندارد |
+| Ubuntu 22.04، Debian 12/13 | شواهد محدود | هنوز بسته ندارد |
+
+بسته‌ها برای glibc 2.31 یا تازه‌تر ساخته می‌شوند. شواهد هر ردیف در [جدول سازگاری](docs/fa/COMPATIBILITY.md) آمده است.
+
+<a id="resource-requirements"></a>
+
+## منابع موردنیاز
+
+- systemd و دسترسی root برای نصب
+- ۲۰۰ مِبی‌بایت فضای خالی برای نصب، به‌اضافهٔ فضای تاریخچه
+- دسترسی HTTPS به GitHub برای نصب و به‌روزرسانی
+
+نمونه‌های خام ۷ روز، خلاصه‌های پنج‌دقیقه‌ای ۳۰ روز و خلاصه‌های ساعتی ۳۶۵ روز نگه‌داری می‌شوند. مصرف حافظه به تعداد بررسی‌ها، پنل‌ها و کانفیگ‌ها بستگی دارد و واحد systemd آن را به ۲۵۶ مگابایت محدود می‌کند.
+
+<a id="security"></a>
+
+## امنیت
+
+- سرویس با کاربر بدون دسترسی ویژه اجرا می‌شود؛ اطلاعات ورود رمزنگاری‌شده ذخیره و از لاگ‌ها حذف می‌شوند.
+- داشبورد به کد ورود نیاز دارد، تلاش‌های ورود را محدود می‌کند و مسیر خصوصی دارد.
+- دسترسی به پنل‌ها فقط‌خواندنی است و مقصدهای شبکهٔ خصوصی به تأیید نیاز دارند.
+- بسته‌ها امضا می‌شوند و نصاب بستهٔ تأییدنشده را نمی‌پذیرد.
+
+گزارش خصوصی آسیب‌پذیری در [سیاست امنیت](docs/fa/SECURITY.md) توضیح داده شده است. مطالعهٔ بیشتر: [بررسی امنیتی](docs/fa/SECURITY-REVIEW.md) و [مدل تهدید](docs/fa/THREAT-MODEL.md).
+
+<a id="development-and-testing"></a>
+
+## توسعه و آزمایش
+
+برای ساخت به Rust 1.89 یا تازه‌تر نیاز است.
+
+</div>
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+tests/browser/run.sh     # Node.js with Playwright and Chromium
+```
+
+<div dir="rtl">
+
+[راهنمای مشارکت](docs/fa/CONTRIBUTING.md) و [نتایج آزمایش](docs/fa/ACCEPTANCE.md) را هم ببین.
+
+<a id="documentation"></a>
 
 ## مستندات
 
 | موضوع | راهنما |
 | --- | --- |
-| راه‌اندازی و ادارهٔ سرویس | [نصب](docs/fa/INSTALL.md) · [تنظیمات](docs/fa/CONFIGURATION.md) · [نمونهٔ تنظیمات](docs/fa/CONFIGURATION.md#نمونه-تنظیمات) · [عملیات](docs/fa/OPERATIONS.md) |
-| سازگاری و آزمایش | [سیستم‌عامل](docs/fa/COMPATIBILITY.md) · [پنل‌ها](docs/fa/PANEL-COMPATIBILITY.md) · [پروتکل‌ها](docs/fa/PROTOCOL-COMPATIBILITY.md) · [نتایج آزمایش](docs/fa/ACCEPTANCE.md) |
-| امنیت | [سیاست امنیت و گزارش خصوصی مشکلات](docs/fa/SECURITY.md) · [بررسی امنیتی](docs/fa/SECURITY-REVIEW.md) · [مدل تهدید](docs/fa/THREAT-MODEL.md) |
-| توسعه و مشارکت | [معماری](docs/fa/ARCHITECTURE.md) · [نقشهٔ راه](docs/fa/ROADMAP.md) · [تغییرات نسخه‌ها](docs/fa/CHANGELOG.md) · [انتشار](docs/fa/RELEASE.md) · [مشارکت](docs/fa/CONTRIBUTING.md) · [اصول رفتاری](docs/fa/CODE_OF_CONDUCT.md) · [پشتیبانی](docs/fa/SUPPORT.md) |
+| استفاده | [نصب](docs/fa/INSTALL.md) · [تنظیمات](docs/fa/CONFIGURATION.md) · [عملیات](docs/fa/OPERATIONS.md) · [تلگرام](docs/fa/TELEGRAM.md) · [بکاپ](docs/fa/BACKUP-RESTORE.md) · [عیب‌یابی](docs/fa/TROUBLESHOOTING.md) |
+| سازگاری | [لینوکس](docs/fa/COMPATIBILITY.md) · [پنل‌های VPN](docs/fa/PANEL-COMPATIBILITY.md) · [پروتکل‌ها](docs/fa/PROTOCOL-COMPATIBILITY.md) |
+| پروژه | [معماری](docs/fa/ARCHITECTURE.md) · [تغییرات](docs/fa/CHANGELOG.md) · [نقشهٔ راه](docs/fa/ROADMAP.md) · [انتشار](docs/fa/RELEASE.md) · [اصول رفتاری](docs/fa/CODE_OF_CONDUCT.md) · [پشتیبانی](docs/fa/SUPPORT.md) |
 
-<details>
-<summary>تاریخچهٔ داده‌ها و منابع</summary>
-
-- نمونه‌های خام ۷ روز، خلاصه‌های پنج‌دقیقه‌ای ۳۰ روز و خلاصه‌های ساعتی ۳۶۵ روز نگه‌داری می‌شوند. جاهای خالی در تاریخچه همان‌طور خالی نمایش داده می‌شوند.
-- در اندازه‌گیری کوتاه نسخهٔ آزمایشی `v1.0.0-rc.1`، اوج مصرف حافظه با سه بررسی فعال و داشبورد باز حدود ۳۶ مگابایت بود. با ذخیرهٔ ۲٬۰۰۰ کانفیگ بدون آزمایش آن‌ها به حدود ۴۳ مگابایت رسید.
-
-</details>
+<a id="license-and-credits"></a>
 
 ## مجوز و قدردانی
 
-IVM از خانوادهٔ پروژه‌های INM است و تحت [AGPL-3.0](LICENSE) منتشر می‌شود. بسته‌های انتشار متن مجوز اجزای شخص ثالث را هم دارند.
+IVM فقط تحت [GNU Affero General Public License نسخهٔ ۳](LICENSE) منتشر می‌شود. بسته‌ها متن مجوز اجزای دیگر را هم دارند.
 
-این پروژه از [Tokio](https://tokio.rs)، [rustls](https://github.com/rustls/rustls)، [SQLite](https://sqlite.org) از طریق rusqlite، [boringtun](https://github.com/cloudflare/boringtun)، [smoltcp](https://github.com/smoltcp-rs/smoltcp)، [quinn](https://github.com/quinn-rs/quinn) و موتور آزمایش اتصال [shoes](https://github.com/cfal/shoes) استفاده می‌کند.
+IVM از خانوادهٔ پروژه‌های INM است و از [Tokio](https://tokio.rs)، [rustls](https://github.com/rustls/rustls)، [SQLite](https://sqlite.org) از طریق rusqlite، [boringtun](https://github.com/cloudflare/boringtun)، [smoltcp](https://github.com/smoltcp-rs/smoltcp)، [quinn](https://github.com/quinn-rs/quinn) و موتور آزمایش [shoes](https://github.com/cfal/shoes) استفاده می‌کند.
 
----
+<a id="community"></a>
 
-**پیگیری اخبار IVM** · [کانال تلگرام INM LABS](https://t.me/INMLABS) · [تاریخچهٔ تغییرات](docs/fa/CHANGELOG.md)
+## جامعهٔ کاربران
+
+خبرها، نسخه‌های تازه و اطلاعیه‌ها در کانال رسمی تلگرام منتشر می‌شوند.
 
 </div>
+
+<p align="center">
+  <a href="https://t.me/INMLABS"><img src="https://img.shields.io/badge/Join%20INM%20LABS%20on%20Telegram-1689ce?style=for-the-badge&amp;logo=telegram&amp;logoColor=white" alt="عضویت در کانال INM LABS"></a>
+</p>

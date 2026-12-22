@@ -357,7 +357,7 @@ function nodeSkeleton(){
   </section>
   <section class="card pad full">${U.title('Event history','<small id="nEvCount"></small>')}<div id="nEvents"></div></section>
   <section class="card pad full" id="nGeo" hidden></section>
-  <section class="card pad full"><details class="ivm-more" id="nDetails"><summary>Node details</summary><div id="nTech"></div></details></section></div>`;
+  <section class="card pad full only"><details class="ivm-more" id="nDetails"><summary>Node details</summary><div id="nTech"></div></details></section></div>`;
 }
 let geoOpen=false,geoMsg='';
 function geoForm(n){
@@ -443,18 +443,18 @@ async function loadNodes(pid){
 
 // ---------------------------------------------------------- connect view
 const KINDS=[
-  ['pasarguard','PasarGuard',0,'The panel’s root address, not /dashboard/.'],
+  ['pasarguard','PasarGuard',0,'The panel’s root address, without /dashboard/#/.'],
   ['marzban','Marzban',0,'The panel’s root address, without /dashboard/.'],
-  ['marzneshin','Marzneshin',0,'Node details need a sudo admin.'],
-  ['rebecca','Rebecca',0,'Marzban-compatible API.'],
-  ['3x-ui','3X-UI / MHSanaei',0,'Include the web base path if you set one.'],
-  ['alireza-x-ui','Alireza X-UI',0,'Include the web base path if you set one.'],
+  ['marzneshin','Marzneshin',0,'The panel’s root address, without /dashboard/. Node details need a sudo admin.'],
+  ['rebecca','Rebecca',0,'The panel’s root address, without /dashboard/.'],
+  ['3x-ui','3X-UI / MHSanaei',0,'Include the web base path if you set one in the panel, without /panel/.'],
+  ['alireza-x-ui','Alireza X-UI',0,'Include the web base path if you set one in the panel, without /panel/.'],
   ['vpn-ui','VPN-UI (3X-UI based)',0,'Include the web base path if you set one. Password sign-in only.'],
-  ['remnawave','Remnawave',0,'Use a Remnawave API token with read access to statistics and nodes.'],
+  ['remnawave','Remnawave',0,'The panel’s root address, without /auth/login. Create the API token in Remnawave settings.'],
   ['hiddify','Hiddify Manager',1,'Include the admin proxy path; the key is the admin UUID.'],
-  ['s-ui','S-UI',1,'Create an API token in S-UI settings.'],
-  ['h-ui','H-UI',0,'Include the web context path.'],
-  ['generic','Generic API',1,'Reviewed GET-only mapping with an API token.'],
+  ['s-ui','S-UI',1,'Include the web path if you set one. Create the API token in S-UI settings.'],
+  ['h-ui','H-UI',0,'Include the web context path if you set one.'],
+  ['generic','Generic API',1,'The API’s base address. IVM sends only the GET requests in your mapping.'],
 ];
 const PATH_EXAMPLES={
   '3x-ui':'your-path','alireza-x-ui':'your-path','vpn-ui':'your-path',
@@ -465,7 +465,7 @@ function connectView(){
   <section class="card pad full narrow" id="pcard"><form id="pform" class="ivm-form" autocomplete="off" novalidate>
     <label>Panel type<select name="kind">${KINDS.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></label>
     <label>Name<input name="name" maxlength="48" required placeholder="Main"></label>
-    <label>Panel address<input name="url" inputmode="url" spellcheck="false" autocapitalize="off" autocomplete="off" required><small data-kindhint hidden></small><small data-urlnote role="status"></small></label>
+    <label>Panel address<input name="url" inputmode="url" spellcheck="false" autocapitalize="off" autocomplete="off" required><small data-kindhint></small></label><small class="urlnote" data-urlnote role="status"></small>
     <fieldset data-authset><legend>Sign in with</legend><div class="seg radios"><label><input type="radio" name="auth" value="password" checked><span>Password</span></label><label><input type="radio" name="auth" value="token"><span>API token</span></label></div></fieldset>
     <div data-auth="password"><label>User name<input name="username" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label>Password<input name="password" type="password" autocomplete="new-password"></label></div>
     <div data-auth="token" hidden><label>API token<input name="token" type="password" autocomplete="off" spellcheck="false"></label></div>
@@ -497,9 +497,7 @@ function applyKind(f){
   if(!modes.includes('password')){f.username.value='';f.password.value=''}
   const path=PATH_EXAMPLES[k[0]],hint=f.querySelector('[data-kindhint]');
   f.url.placeholder='https://panel.example.com'+(path?'/'+path+'/':'');
-  hint.textContent=path?({'hiddify':'The key is the admin UUID.','vpn-ui':'Password sign-in only.','s-ui':k[3]}[k[0]]||'')
-    :['pasarguard','marzban'].includes(k[0])?'':k[3];
-  hint.hidden=!hint.textContent;
+  hint.textContent=k[3];
   for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==f.auth.value;
 }
 let normTimer=0;
@@ -508,7 +506,7 @@ async function normalize(f){
   if(!url){note.textContent='';return null}
   try{const r=await api('POST','api/v1/panels/normalize',{kind:f.kind.value,url});
     if(r.status!==200)return null;
-    note.innerHTML=r.body.error?`<span class="ivm-warn">${esc(r.body.error)}</span>`:[r.body.changed?`IVM will use <b>${esc(r.body.url)}</b> (${esc(r.body.notes.join('; '))}). Same server and path, so credentials stay on it.`:'',r.body.suggested?`This address ${esc(r.body.suggest_note)}: <b>${esc(r.body.suggested)}</b>? You will be asked before anything is sent.`:''].filter(Boolean).join('<br>');
+    note.innerHTML=r.body.error?`<span class="ivm-warn">${esc(r.body.error)}</span>`:[r.body.changed?`IVM will use <b>${esc(r.body.url)}</b> (${esc(r.body.notes.join('; '))}).`:'',r.body.suggested?`This address ${esc(r.body.suggest_note)}: <b>${esc(r.body.suggested)}</b>? You will be asked before anything is sent.`:''].filter(Boolean).join('<br>');
     return r.body;
   }catch{return null}
 }
@@ -517,6 +515,9 @@ const HINT={bad_credentials:'Check the user name and password, or the token.',in
 // done when the response proves them: a 201 means all four happened).
 const STAGES=['Connecting to panel','Authenticating','Reading statistics','Discovering nodes'];
 const FAILED_AT={certificate:0,timeout:0,transport:0,redirect:0,invalid_url:0,refused:0,bad_credentials:1,insufficient_scope:2,unsupported_version:2,schema_drift:2};
+// What went wrong, in two or three words, before the explanation.
+const FAILURE={bad_credentials:'Invalid credentials',insufficient_scope:'Insufficient permissions',unsupported_version:'Unsupported panel or version',schema_drift:'Unexpected answer',certificate:'TLS certificate not trusted',timeout:'The panel did not answer in time',transport:'Panel not reachable',redirect:'The address redirects',invalid_url:'Address not valid',refused:'Address not allowed'};
+const FAILREASON={path:'Incorrect API path',permission:'Insufficient permissions',rate_limited:'Too many requests',timeout:'The panel did not answer in time'};
 const wait=ms=>new Promise(r=>setTimeout(r,window.IVMFx?.reduced()?0:ms));
 async function connect(f){
   if(busy)return;busy=true;const btn=f.querySelector('button[type=submit]');btn.disabled=true;
@@ -532,7 +533,7 @@ async function connect(f){
   if(b.auth==='password'){b.username=f.username.value.trim();b.password=f.password.value}else b.token=f.token.value.trim();
   let host=by('plink');if(!host){host=document.createElement('div');host.id='plink';f.before(host)}
   f.hidden=true;host.scrollIntoView({block:'center',behavior:IVMFx.reduced()?'auto':'smooth'});
-  const L=IVMFx.link(host,{kind:'panel',to:b.name||'Panel',title:'Connecting…'}).step(STAGES[0]+'…');
+  const L=IVMFx.link(host,{kind:'panel',to:b.name||'Panel',title:'Connecting to '+(b.name||'the panel')}).step(STAGES[0]+'…');
   try{
     const r=await api('POST','api/v1/panels',b);
     if(r.status===201){
@@ -546,7 +547,7 @@ async function connect(f){
     for(let i=0;i<at;i++)L.step(STAGES[i]+'…',true);
     L.step(STAGES[at]+'…',false);
     const why={path:'The address answered, but this API path was not found (HTTP 404 or an unexpected page). Check the panel type and the web base path. Authentication has not been confirmed.',permission:HINT.insufficient_scope,rate_limited:'The panel is limiting requests (HTTP 429). Wait a minute and try again.',timeout:HINT.timeout}[er.reason];
-    L.fail({title:'Not connected',lines:[`<b>${esc(msg||'The panel did not accept the connection.')}</b>`,esc(why||HINT[er.kind]||er.action||'Check the details and try again.')]});
+    L.fail({title:FAILREASON[er.reason]||FAILURE[er.kind]||'Not connected',lines:[`<b>${esc(msg||'The panel did not accept the connection.')}</b>`,esc(why||HINT[er.kind]||er.action||'Check the details and try again.')]});
     out.innerHTML=r.body.operations?.length?`<details class="ivm-more"><summary>Requests sent (${r.body.operations.length})</summary><ul>${r.body.operations.map(o=>`<li><code>${esc(o.method)} ${esc(o.path)}</code> → ${o.status??'no answer'}</li>`).join('')}</ul></details>`:'';
     f.hidden=false;
   }catch(e){L.step(STAGES[0]+'…',false);L.fail({title:'Not connected',lines:[esc(e.message)]});f.hidden=false}
@@ -567,7 +568,7 @@ function draw(){
   const y=window.scrollY;
   const html=view==='connect'?connectView():view==='compat'?compatView():view.startsWith('panel:')?detailView():listView();
   if(view!=='connect'&&el.firstElementChild&&el.dataset.v===view)IVMFx.patch(el,html);else el.innerHTML=html;el.dataset.v=view;
-  if(view==='connect'){const f=by('pform');applyKind(f);document.dispatchEvent(new CustomEvent('ivm-examples'))}
+  if(view==='connect'){const f=by('pform');applyKind(f);window.IVMPop?.select(f.kind,'Panel type');document.dispatchEvent(new CustomEvent('ivm-examples'))}
   charts();
   if(Math.abs(window.scrollY-y)>2)window.scrollTo(0,y);
   window.IVMNav?.restore();

@@ -198,14 +198,16 @@ pub fn router(state: AppState) -> Router {
         .route("/style.css", get(super::panel::style))
         .route("/ui.css", get(super::panel::ui_css))
         .route("/ui.js", get(super::panel::ui_js))
-        .route("/graphics.js", get(super::panel::graphics))
         .route("/live.js", get(super::panel::live))
         .route("/app.js", get(super::panel::app))
         .route("/session.js", get(super::panel::session_js))
         .route("/panels.js", get(super::panel::panels_js))
         .route("/subs.js", get(super::panel::subs_js))
         .route("/network.js", get(super::panel::network_js))
+        .route("/pop.js", get(super::panel::pop_js))
+        .route("/monitors.js", get(super::panel::monitors_js))
         .route("/nodes.js", get(super::panel::nodes_js))
+        .route("/tgproxy.js", get(super::panel::tgproxy_js))
         .route("/alerts.js", get(super::panel::alerts_js))
         .route("/timeline.js", get(super::panel::timeline_js))
         .route("/overview.js", get(super::panel::overview_js))
@@ -220,6 +222,7 @@ pub fn router(state: AppState) -> Router {
         .route("/assets/app.js", get(assets::js))
         .route("/assets/app.css", get(assets::css))
         .route("/assets/monitor.js", get(assets::monitor_js))
+        .route("/assets/shell.js", get(assets::shell_js))
         .route("/favicon.ico", get(assets::favicon))
         .route("/assets/icon.svg", get(assets::favicon))
         .route("/api/v1/auth/login", post(login))
@@ -258,7 +261,11 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/api/v1/targets/{id}",
-            axum::routing::delete(super::monitor::delete_target),
+            axum::routing::delete(super::monitor::delete_target).put(super::monitor::edit_target),
+        )
+        .route(
+            "/api/v1/targets/{id}/details",
+            get(super::monitor::target_details),
         )
         .route("/api/v1/diagnosis", get(super::monitor::diagnosis))
         .route(
@@ -348,6 +355,16 @@ pub fn router(state: AppState) -> Router {
                 .delete(super::alerts_api::telegram_pair_cancel),
         )
         .route(
+            "/api/v1/telegram/proxy",
+            axum::routing::put(super::alerts_api::telegram_proxy_set)
+                .patch(super::alerts_api::telegram_proxy_switch)
+                .delete(super::alerts_api::telegram_proxy_delete),
+        )
+        .route(
+            "/api/v1/telegram/proxy/test",
+            post(super::alerts_api::telegram_proxy_test),
+        )
+        .route(
             "/api/v1/telegram/preview",
             get(super::alerts_api::telegram_preview),
         )
@@ -414,8 +431,12 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/agents", get(super::agents_api::list))
         .route("/api/v1/agents/pair", post(super::agents_api::pair))
         .route(
+            "/api/v1/agents/pair/{id}",
+            get(super::agents_api::pair_state).delete(super::agents_api::pair_withdraw),
+        )
+        .route(
             "/api/v1/agents/{id}",
-            axum::routing::delete(super::agents_api::remove),
+            axum::routing::delete(super::agents_api::remove).patch(super::agents_api::rename),
         )
         .route(
             "/api/v1/agents/{id}/history",

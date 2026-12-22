@@ -37,12 +37,7 @@
       'units.d': 'd', 'units.h': 'h', 'units.m': 'm', 'units.s': 's',
     },
   };
-  const store = {
-    get(k) { try { return localStorage.getItem('ivm.' + k); } catch { return null; } },
-    set(k, v) { try { localStorage.setItem('ivm.' + k, v); } catch { /* storage unavailable */ } },
-  };
   const lang = 'en'; // the web panel is English-only (LTR)
-  let themePref = ['dark', 'light', 'system'].includes(store.get('theme')) ? store.get('theme') : 'system';
   const t = (k, vars) => {
     let s = (T[lang] && T[lang][k]) || T.en[k] || k;
     if (vars) for (const [a, b] of Object.entries(vars)) s = s.replace('{' + a + '}', String(b));
@@ -55,10 +50,8 @@
   const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function applyTheme() {
-    const sys = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-    document.documentElement.dataset.theme = themePref === 'system' ? sys : themePref;
     const b = $('[data-action="theme"]');
-    if (b) b.textContent = t('theme.' + themePref);
+    if (b) b.textContent = t('theme.' + IVMTheme.pref());
   }
   function applyLang() {
     const html = document.documentElement;
@@ -70,7 +63,7 @@
     applyTheme();
     if (login) login.refreshText();
   }
-  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme);
+  document.addEventListener('ivm-theme', applyTheme);
 
   // Persian (U+06F0..) and Arabic-Indic (U+0660..) digits map to ASCII,
   // exactly as on the server. Anything else is not a digit.
@@ -113,9 +106,6 @@
     if (c.kind === 'password') {
       PASSWORD = true;
       wrap.classList.add('password');
-      $('#cells').hidden = true;
-      $('#keypad').hidden = true;
-      $('#pw-submit').hidden = false;
       const input = $('#pin-input');
       input.type = 'password';
       input.autocomplete = 'current-password';
@@ -126,155 +116,74 @@
     const n = Math.max(6, Math.min(32, Number(c.length) || 6));
     PIN_LEN = n;
     $('#pin-input').placeholder = '•'.repeat(n);
-    const cells = $('#cells');
-    cells.innerHTML = '<span class="cell"></span>'.repeat(n);
-    cells.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
-    cells.classList.toggle('many', n > 6);
+    $('#pin-input').classList.toggle('long', n > 10);
   }
   function createLogin() {
+    const view = $('#login-view');
     const input = $('#pin-input');
     const wrap = $('#pin-wrap');
-    const cells = $$('.cell', wrap);
-    const keypad = $('#keypad');
     const statusEl = $('#pin-status');
-    const particles = $('#particles');
+    const fill = $('#pin-fill');
     const reveal = $('#reveal');
+    const button = $('#pw-submit');
     let digits = '';          // logical value (mirrors input.value)
-    let landed = 0;           // cells whose flight has settled
-    let flights = [];         // active dot animations
-    let revealed = false;
     let phase = 'ready';      // ready | verifying | wrong | limited | accepted
-    let submitted = false;    // exactly one request per complete entry
     let limitTimer = null;
     let reqCtrl = null;
     const timers = new Set();
     const later = (fn, ms) => { const id = setTimeout(() => { timers.delete(id); fn(); }, ms); timers.add(id); return id; };
-    // One keypad on phones: suppress the native keyboard when ours is used.
     input.inputMode = PASSWORD ? 'text' : 'numeric';
 
-    function setStatus(msg, cls) { statusEl.textContent = msg || ''; statusEl.className = 'status' + (cls ? ' ' + cls : ''); }
-    function locked() { return phase === 'verifying' || phase === 'limited' || phase === 'accepted' || phase === 'wrong'; }
-    function setLocked(v) {
-      input.readOnly = v;
-      $$('button', keypad).forEach((b) => { b.disabled = v; });
-      wrap.setAttribute('aria-busy', phase === 'verifying' ? 'true' : 'false');
+    function setStatus(msg, cls) {
+      statusEl.textContent = msg || '';
+      statusEl.className = 'status' + (cls ? ' ' + cls : '');
+      statusEl.parentElement.classList.toggle('said', !!msg);
     }
-    function render() {
-      cells.forEach((c, i) => {
-        const filled = i < landed && i < digits.length;
-        c.classList.toggle('filled', filled);
-        c.classList.toggle('revealed', filled && revealed);
-        c.textContent = filled && revealed ? digits[i] : '';
-        c.classList.toggle('active', i === Math.min(digits.length, PIN_LEN - 1) && !locked());
-      });
+    function setPhase(p) {
+      phase = p;
+      input.readOnly = p !== 'ready';
+      wrap.setAttribute('aria-busy', String(p === 'verifying'));
+      for (const c of ['verifying', 'wrong', 'accepted']) wrap.classList.toggle(c, p === c);
+      view.dataset.phase = p;
+      // Not `disabled`: the button keeps focus and the press is ignored.
+      button.setAttribute('aria-disabled', String(p !== 'ready'));
+      button.setAttribute('aria-label', t(p === 'verifying' ? 'login.verifying' : p === 'accepted' ? 'login.accepted' : 'login.submit'));
     }
-    function center(el) { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }
-    function settle(i) {
-      const c = cells[i];
-      if (!c) return;
-      c.classList.remove('settle', 'rise'); void c.offsetWidth; c.classList.add('settle');
+    function progress() { fill.style.transform = `scaleX(${PASSWORD ? 0 : digits.length / PIN_LEN})`; }
+    function setReveal(on) {
+      input.type = on ? 'text' : 'password';
+      reveal.setAttribute('aria-pressed', String(on));
+      reveal.setAttribute('aria-label', t(on ? 'login.hide' : 'login.show'));
+      reveal.title = t(on ? 'login.hide' : 'login.show');
     }
-    function maybeSubmit() {
-      if (digits.length === PIN_LEN && landed >= PIN_LEN && flights.length === 0 && !submitted && phase === 'ready') submit();
-    }
-    function land(i) { landed = Math.max(landed, i + 1); render(); settle(i); maybeSubmit(); }
-
-    function flyFrom(btn, i) {
-      // Masked dot travels on a gentle curve from key to cell (200-320 ms).
-      const [x0, y0] = center(btn);
-      const [x1, y1] = center(cells[i]);
-      const dot = document.createElement('div');
-      dot.className = 'dot';
-      particles.appendChild(dot);
-      const dur = 260;
-      const lift = Math.min(90, Math.hypot(x1 - x0, y1 - y0) * 0.35);
-      const cx = (x0 + x1) / 2 + (x1 > x0 ? -1 : 1) * lift * 0.3;
-      const cy = Math.min(y0, y1) - lift;
-      const f = { dot, raf: 0, i, done: false };
-      const t0 = performance.now();
-      const step = (now) => {
-        if (f.done) return;
-        const p = Math.min(1, (now - t0) / dur);
-        const e = 1 - Math.pow(1 - p, 3);
-        const x = (1 - e) * (1 - e) * x0 + 2 * (1 - e) * e * cx + e * e * x1;
-        const y = (1 - e) * (1 - e) * y0 + 2 * (1 - e) * e * cy + e * e * y1;
-        dot.style.transform = `translate(${x}px, ${y}px) scale(${1 + 0.25 * Math.sin(Math.PI * p)})`;
-        if (p < 1) { f.raf = requestAnimationFrame(step); } else { finish(f, true); }
-      };
-      flights.push(f);
-      f.raf = requestAnimationFrame(step);
-    }
-    function finish(f, landIt) {
-      if (f.done) return;
-      f.done = true;
-      cancelAnimationFrame(f.raf);
-      f.dot.remove();
-      flights = flights.filter((x) => x !== f);
-      if (landIt && f.i < digits.length) land(f.i); else { render(); maybeSubmit(); }
-    }
-    function cancelFlights() { flights.slice().forEach((f) => finish(f, false)); }
-
-    function setDigits(next, source, btn) {
-      const prev = digits;
-      digits = next;
-      input.value = next;
-      if (next.length < prev.length) {
-        // Deleting: drop flights for removed positions and un-land cells.
-        flights.filter((f) => f.i >= next.length).forEach((f) => finish(f, false));
-        landed = Math.min(landed, next.length);
-        render();
-        return;
-      }
-      for (let i = prev.length; i < next.length; i++) {
-        if (source === 'key' && btn && !reduceMotion()) {
-          flyFrom(btn, i);
-        } else {
-          landed = Math.max(landed, i + 1);
-          if (!reduceMotion()) { const c = cells[i]; c.classList.remove('settle', 'rise'); void c.offsetWidth; c.classList.add(source === 'paste' ? 'settle' : 'rise'); }
-        }
-      }
-      render();
-      maybeSubmit();
-    }
+    function clearEntry() { digits = ''; input.value = ''; progress(); }
 
     function onInput() {
-      if (locked()) { input.value = digits; return; }
-      const raw = input.value;
-      if (PASSWORD) { digits = raw; setStatus(''); return; }
-      const out = [];
-      for (const ch of raw) { const d = normDigit(ch); if (d !== null) out.push(d); }
-      if (out.length > PIN_LEN) {
-        // No truncation: refuse input longer than six digits.
+      if (phase !== 'ready') { input.value = digits; return; }
+      // Typing during the entrance finishes it at once.
+      view.classList.add('settled');
+      if (PASSWORD) { digits = input.value; setStatus(''); return; }
+      const next = Array.from(input.value).map(normDigit).filter((d) => d !== null).join('');
+      if (next.length > PIN_LEN) {
+        // No truncation: refuse input longer than the code.
         input.value = digits;
         setStatus(t('login.tooLong', { n: PIN_LEN }), 'warn');
         return;
       }
       setStatus('');
-      const next = out.join('');
-      const pasted = next.length - digits.length > 1;
-      setDigits(next, pasted ? 'paste' : 'type');
-    }
-
-    function press(k, btn) {
-      if (locked()) return;
-      setStatus('');
-      if (k === 'del') { setDigits(digits.slice(0, -1), 'key'); return; }
-      if (digits.length >= PIN_LEN) return;
-      setDigits(digits + k, 'key', btn);
+      digits = next;
+      if (input.value !== next) input.value = next;
+      progress();
+      if (digits.length === PIN_LEN) submit(); // a complete code signs in by itself
     }
 
     async function submit() {
-      if (submitted) return;
-      submitted = true;
-      phase = 'verifying';
-      setLocked(true);
-      wrap.classList.add('verifying');
+      if (phase !== 'ready') return; // exactly one request per entry
+      setPhase('verifying');
       setStatus(t('login.verifying'));
-      render();
       reqCtrl = new AbortController();
       const r = await api('api/v1/auth/login', { method: 'POST', body: { pin: digits }, signal: reqCtrl.signal, timeout: 15000 });
       reqCtrl = null;
-      wrap.classList.remove('verifying');
       if (phase !== 'verifying') return; // hidden/unmounted meanwhile
       if (r.status === 200) return accepted(r.data);
       if (r.status === 401) return wrong();
@@ -286,56 +195,32 @@
       return reset(t('login.server', { code: (r.data && r.data.error) || r.status }), 'bad');
     }
 
-    function clearEntry() {
-      cancelFlights();
-      digits = ''; landed = 0; input.value = ''; submitted = false;
-    }
     function reset(msg, cls) {
       clearEntry();
-      phase = 'ready';
-      setLocked(false);
-      wrap.classList.remove('wrong', 'accepted');
+      setPhase('ready');
       setStatus(msg, cls);
-      render();
       input.focus({ preventScroll: true });
     }
     function wrong() {
-      phase = 'wrong';
-      wrap.classList.add('wrong');
+      setPhase('wrong');
       setStatus(t('login.wrong'), 'bad');
-      const done = () => { wrap.classList.remove('wrong'); reset(t('login.wrong'), 'bad'); };
-      if (reduceMotion()) { later(done, 450); return; }
-      // Scatter all six masked glyphs up and outward on distinct arcs.
-      cells.forEach((c, i) => {
-        const [x, y] = center(c);
-        const g = document.createElement('div');
-        g.className = 'glyph';
-        particles.appendChild(g);
-        const ang = (-150 + i * 24 + (Math.random() * 10 - 5)) * Math.PI / 180;
-        const dist = 70 + Math.random() * 60;
-        const dx = Math.cos(ang) * dist, dy = Math.sin(ang) * dist - 30;
-        const rot = (i % 2 ? 1 : -1) * (120 + Math.random() * 200);
-        const dur = 650 + Math.round(Math.random() * 200);
-        const anim = g.animate([
-          { transform: `translate(${x}px, ${y}px) rotate(0deg)`, opacity: 1 },
-          { transform: `translate(${x + dx * 0.6}px, ${y + dy}px) rotate(${rot * 0.6}deg)`, opacity: 0.8, offset: 0.55 },
-          { transform: `translate(${x + dx}px, ${y + dy + 40}px) rotate(${rot}deg)`, opacity: 0 },
-        ], { duration: dur, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'forwards' });
-        anim.onfinish = () => g.remove();
-        anim.oncancel = () => g.remove();
-      });
-      cells.forEach((c) => { c.classList.remove('filled', 'revealed'); c.textContent = ''; });
-      later(done, 860);
+      later(() => reset(t('login.wrong'), 'bad'), 420);
     }
     function accepted(data) {
-      phase = 'accepted';
-      wrap.classList.add('accepted');
-      $('#check').classList.add('on');
+      setPhase('accepted');
       setStatus(t('login.accepted'), 'ok');
-      const go = () => { if (/\/login$/.test(location.pathname)) { location.replace('./'); return; } clearEntry(); $('#check').classList.remove('on'); wrap.classList.remove('accepted'); phase = 'ready'; setLocked(false); showApp(data && data.csrf); };
-      // Give the success transition a frame even on fast local networks.
-      if (!reduceMotion()) { $('#login-view').classList.add('leaving'); try { sessionStorage.setItem('ivm-glide', '1'); } catch (e) { /* private mode */ } }
-      if (reduceMotion()) go(); else setTimeout(go, 200);
+      const go = () => {
+        if (/\/login$/.test(location.pathname)) { location.replace('./'); return; }
+        clearEntry(); setPhase('ready'); setStatus(''); showApp(data && data.csrf);
+      };
+      if (reduceMotion()) { go(); return; }
+      // Browsers with cross-document transitions carry the logo into the
+      // dashboard; others get a short exit here and a glide there.
+      if (!('PageRevealEvent' in window)) {
+        view.classList.add('leaving');
+        try { sessionStorage.setItem('ivm-glide', '1'); } catch { /* private mode */ }
+      }
+      setTimeout(go, 260);
     }
     function fmtWait(s) {
       const m = Math.floor(s / 60), sec = s % 60;
@@ -343,67 +228,49 @@
     }
     function limitedFor(seconds) {
       clearEntry();
-      phase = 'limited';
-      setLocked(true);
-      render();
-      let left = Math.max(1, Math.ceil(seconds));
+      setPhase('limited');
+      const until = Date.now() + Math.max(1, Math.ceil(seconds)) * 1000;
       const tick = () => {
+        const left = Math.ceil((until - Date.now()) / 1000);
         if (left <= 0) { clearInterval(limitTimer); limitTimer = null; reset(''); return; }
         setStatus(t('login.limited', { t: fmtWait(left) }), 'warn');
-        left -= 1;
       };
+      clearInterval(limitTimer);
       tick();
       limitTimer = setInterval(tick, 1000);
     }
 
     // Events
     input.addEventListener('input', onInput);
-    input.addEventListener('focus', () => wrap.classList.add('focused'));
-    input.addEventListener('blur', () => wrap.classList.remove('focused'));
     input.addEventListener('keydown', (e) => {
-      if (e.repeat && e.key !== 'Backspace') { e.preventDefault(); return; } // key repeat cannot add digits
-      if (e.key === 'Enter') { e.preventDefault(); if ((PASSWORD ? digits.length : digits.length === PIN_LEN) && phase === 'ready') submit(); } // codes auto-submit
+      if (!PASSWORD && e.repeat && /^\d$/.test(e.key)) { e.preventDefault(); return; } // a held key adds one digit
+      if (e.key === 'Enter') { e.preventDefault(); press(); }
     });
-    keypad.addEventListener('pointerdown', (e) => {
-      const b = e.target.closest('button[data-k]');
-      if (!b || b.disabled) return;
-      e.preventDefault(); // keep focus where it is; no double activation
-      press(b.dataset.k, b);
-    });
-    keypad.addEventListener('click', (e) => {
-      // Keyboard activation (Enter/Space on a focused key) arrives as click
-      // with detail 0; pointer presses were handled on pointerdown.
-      const b = e.target.closest('button[data-k]');
-      if (b && e.detail === 0) press(b.dataset.k, b);
-    });
-    const pwSubmit = $('#pw-submit');
-    pwSubmit.addEventListener('click', () => {
-      if (phase !== 'ready' || !digits.length) { input.focus(); return; }
-      if (PASSWORD || digits.length === PIN_LEN) submit(); else { setStatus(t('login.hint', { n: PIN_LEN }), 'warn'); input.focus(); }
-    });
+    function press() {
+      if (phase !== 'ready') return;
+      if (PASSWORD ? digits.length : digits.length === PIN_LEN) { submit(); return; }
+      if (!PASSWORD) setStatus(t('login.hint', { n: PIN_LEN }), 'warn');
+      input.focus();
+    }
+    // Keep the caret and the on-screen keyboard while using the controls.
+    for (const b of [button, reveal]) b.addEventListener('pointerdown', (e) => { if (document.activeElement === input) e.preventDefault(); });
+    button.addEventListener('click', press);
     reveal.addEventListener('click', () => {
-      revealed = !revealed;
-      if (PASSWORD) input.type = revealed ? 'text' : 'password';
-      reveal.setAttribute('aria-pressed', String(revealed));
-      reveal.textContent = t(revealed ? 'login.hide' : 'login.show');
-      render();
+      const on = input.type === 'password', at = input.selectionStart;
+      setReveal(on);
+      if (document.activeElement === input && at !== null) input.setSelectionRange(at, at);
     });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'hidden') return;
-      // Clean up particles, timers and requests while hidden.
-      cancelFlights();
-      $$('.glyph', particles).forEach((g) => g.remove());
-      if (reqCtrl) { reqCtrl.abort(); }
-      if (phase === 'verifying' || phase === 'wrong') { timers.forEach(clearTimeout); timers.clear(); phase = 'ready'; reset(''); }
+      if (input.type === 'text') setReveal(false);
+      if (reqCtrl) reqCtrl.abort();
+      if (phase === 'verifying' || phase === 'wrong') { timers.forEach(clearTimeout); timers.clear(); reset(''); }
     });
+    setReveal(false);
 
     return {
       show() { reset(''); },
-      refreshText() {
-        reveal.textContent = t(revealed ? 'login.hide' : 'login.show');
-        if (phase === 'ready') setStatus('');
-      },
-      teardown() { cancelFlights(); timers.forEach(clearTimeout); timers.clear(); if (limitTimer) clearInterval(limitTimer); if (reqCtrl) reqCtrl.abort(); },
+      refreshText() { setReveal(input.type === 'text'); if (phase === 'ready') setStatus(''); },
     };
   }
 
@@ -513,7 +380,7 @@
       <h1>${esc(t('set.title'))}</h1>
       <div class="grid">
         <section class="panel"><h2>${esc(t('set.theme'))}</h2>
-          <div class="select-row">${['system', 'dark', 'light'].map((m) => btn('set-theme', m, t('set.' + m), themePref === m)).join('')}</div>
+          <div class="select-row">${['system', 'dark', 'light'].map((m) => btn('set-theme', m, t('set.' + m), IVMTheme.pref() === m)).join('')}</div>
         </section>
         <section class="panel"><h2>${esc(t('set.access'))}</h2>
           <dl class="kv">
@@ -532,7 +399,7 @@
         </section>
         <section class="panel"><h2>${esc(t('set.version'))}</h2><div class="metric">${esc(d.version || '-')}</div></section>
       </div>`;
-    $$('[data-set-theme]', page).forEach((b) => b.addEventListener('click', () => { themePref = b.dataset.setTheme; store.set('theme', themePref); applyTheme(); renderSettings(); }));
+    $$('[data-set-theme]', page).forEach((b) => b.addEventListener('click', () => { IVMTheme.set(b.dataset.setTheme, b); renderSettings(); }));
   }
 
   function renderSoon(page) {
@@ -559,10 +426,8 @@
       csrf = null;
       location.replace('login');
     });
-    $('[data-action="theme"]').addEventListener('click', () => {
-      themePref = { system: 'dark', dark: 'light', light: 'system' }[themePref];
-      store.set('theme', themePref);
-      applyTheme();
+    $('[data-action="theme"]').addEventListener('click', (e) => {
+      IVMTheme.set({ system: 'dark', dark: 'light', light: 'system' }[IVMTheme.pref()], e.currentTarget);
     });
   }
 

@@ -1,17 +1,37 @@
 # Telegram bot
 
-## Setup (Settings › Telegram notifications)
+## Setup
 1. Create a bot with @BotFather and copy its token.
-2. Find your numeric Telegram ID (send a message to an ID bot).
-3. Enter both, choose English or Persian, optional Persian Humor Mode,
-   healthy milestones, the time zone for message times (automatic:
-   Asia/Tehran for Persian, UTC for English) and the daily summary hour
-   (UTC), then **Connect and
-   send test**. Nothing is stored unless the test message is delivered.
-4. Open your bot and send `/start` once.
+2. In **Telegram Bot**, paste the token and choose **Verify bot**.
+3. Open the bot's private chat, press **Start**, then confirm
+   **Yes, this is me — connect** in the dashboard.
+
+To pair with a numeric ID, use **Enter the chat ID manually instead**.
+Nothing is stored unless the test message is delivered. Language, time zone
+(automatic: Asia/Tehran for Persian, UTC for English), milestones and the
+daily summary are under **Notifications**.
 
 The token is stored encrypted and never shown again. Turning Telegram off
 deletes it.
+
+## Proxy
+If the server cannot reach Telegram, open **Telegram Bot** → **Connection to
+Telegram** → **Proxy**, or `sudo ivm` → **Telegram Bot**.
+
+| Type | Telegram's address is looked up by |
+| --- | --- |
+| SOCKS5h | the proxy (use this where DNS is filtered) |
+| SOCKS5 | this server |
+| HTTP, HTTPS | the proxy |
+
+* **Test connection** shows the step that failed: proxy not reachable, proxy
+  authentication, or Telegram. Nothing is saved by a test.
+* Only Telegram traffic uses the proxy. While it is on, IVM never falls back
+  to a direct connection; messages wait in the queue instead.
+* TLS to Telegram is still verified end to end. The proxy password is stored
+  encrypted and never returned by the API.
+* A proxy on this server or in a private network is allowed; link-local
+  addresses are refused.
 
 ## Commands (private chat with the configured ID only, read-only)
 `/status` overall state · `/server` CPU, memory, disk · `/network` checks ·

@@ -8,7 +8,6 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 EVIDENCE=${1:-"$ROOT/docs/evidence/phase-2"}
 cd "$ROOT"
-node tests/browser/focus-styles.mjs
 cargo build --locked
 BIN="$ROOT/target/debug/ivm"
 WORK=$(mktemp -d)
@@ -30,12 +29,14 @@ i=0
 until (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; do
   i=$((i + 1)); [ $i -gt 100 ] && { cat "$WORK/engine.log"; exit 1; }; sleep 0.1
 done
+node tests/browser/focus-styles.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 node tests/browser/dashboard.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 node tests/browser/overview.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 node tests/browser/perf.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" 300
 node tests/browser/panels.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 node tests/browser/monitoring.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" "$WORK/state/ivm.db"
 node tests/browser/alerts.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
+node tests/browser/layout.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 node tests/browser/nodes.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" "$BIN"
 # Subscriptions end to end (needs the pinned test engine: IVM_SHOES).
 if [ -n "${IVM_SHOES:-}" ] && [ -x "$IVM_SHOES" ]; then
@@ -64,3 +65,23 @@ python3 -m http.server --bind 127.0.0.1 17781 >/dev/null 2>&1 &
 HTTP_PID=$!
 trap 'kill "$PID" "$HTTP_PID" 2>/dev/null || true; rm -rf "$WORK"' EXIT
 node tests/browser/server.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" 17781
+
+# Telegram proxy: a test-hooks build talks to a local fake Bot API instead of
+# Telegram (IVM_HOOKS_BIN; release builds have no such switch).
+if [ -n "${IVM_HOOKS_BIN:-}" ] && [ -x "$IVM_HOOKS_BIN" ]; then
+  kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true
+  W3="$WORK/third"; mkdir -p "$W3"; API=$((PORT + 19))
+  "$IVM_HOOKS_BIN" --config "$W3/c.toml" init --state-dir "$W3/state" >/dev/null
+  "$IVM_HOOKS_BIN" --config "$W3/c.toml" web setup --bind 127.0.0.1 --port "$PORT" --public-host 127.0.0.1 \
+    --allow 127.0.0.1/32 --tls lab --panel-path IvmBrowserTest01 --yes >/dev/null
+  printf '01258947\n01258947\n' | script -qec "$IVM_HOOKS_BIN --config $W3/c.toml auth reset --custom" /dev/null >/dev/null
+  SSL_CERT_FILE="$W3/state/tls/lab-ca.pem" IVM_TEST_TELEGRAM_API="https://127.0.0.1:$API" "$IVM_HOOKS_BIN" --config "$W3/c.toml" run 2>"$W3/engine.log" &
+  PID=$!
+  i=0
+  until (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; do
+    i=$((i + 1)); [ $i -gt 100 ] && { cat "$W3/engine.log"; exit 1; }; sleep 0.1
+  done
+  node tests/browser/telegram-proxy.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" "$W3/state/tls/server.pem" "$W3/state/tls/server.key" "$API"
+else
+  echo "SKIP telegram-proxy.mjs: set IVM_HOOKS_BIN to a build with --features test-hooks"
+fi

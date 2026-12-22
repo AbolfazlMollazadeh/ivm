@@ -143,7 +143,9 @@ pub async fn list_targets(
                 let now = UnixMillis::now();
                 let c = db.connection();
                 let mut out = Vec::new();
+                let agents = sources(c, now)?;
                 for t in targets::list(c)? {
+                    let since = targets::measured_from(c, t.id)?;
                     let latest = targets::latest_results(c, t.id)?;
                     let mut fams = Vec::new();
                     for &f in t.families.list() {
@@ -152,7 +154,7 @@ pub async fn list_targets(
                             c,
                             t.id,
                             fam,
-                            (now.0 - range.span_ms(), now.0),
+                            ((now.0 - range.span_ms()).max(since), now.0),
                         )?;
                         let last = latest.iter().find(|r| r.family == fam).cloned();
                         let fresh = last
@@ -162,11 +164,17 @@ pub async fn list_targets(
                             "family": fam,
                             "latest": last,
                             "fresh": fresh,
-                            "last_success_ms": targets::last_success(c, t.id, fam)?,
+                            "last_success_ms": targets::last_success(c, t.id, fam, since)?,
                             "coverage": cov,
                         }));
                     }
-                    out.push(json!({ "target": t, "families": fams }));
+                    out.push(json!({
+                        "families": fams,
+                        "changed_ms": (since > 0).then_some(since),
+                        "next_ms": next_ms(&t, now),
+                        "source": source(&t, &agents),
+                        "target": t,
+                    }));
                 }
                 Ok(json!({ "range": range, "targets": out }))
             },
@@ -174,6 +182,181 @@ pub async fn list_targets(
         .await;
     match r {
         Some(Ok(v)) => Json(v).into_response(),
+        _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+fn sources(
+    c: &rusqlite::Connection,
+    now: UnixMillis,
+) -> Result<Vec<crate::agents::AgentView>, targets::TargetError> {
+    crate::agents::list(c, now)
+        .map_err(|_| targets::TargetError::Invalid("server nodes unavailable"))
+}
+
+/// Who runs the check: this server, or a paired node and its state.
+fn source(t: &targets::Target, agents: &[crate::agents::AgentView]) -> serde_json::Value {
+    match t.agent_id {
+        None => json!({ "kind": "mother" }),
+        Some(id) => {
+            let a = agents.iter().find(|a| a.id == id);
+            json!({
+                "kind": "node",
+                "id": id,
+                "name": a.map(|a| a.name.as_str()),
+                "state": a.map(|a| a.state),
+                "last_seen_ms": a.and_then(|a| a.last_seen_ms),
+            })
+        }
+    }
+}
+
+/// Start of the next scheduled slot; none while paused.
+fn next_ms(t: &targets::Target, now: UnixMillis) -> Option<i64> {
+    t.enabled
+        .then(|| targets::slot_start(now, t.interval_s) + i64::from(t.interval_s) * 1000)
+}
+
+fn target_err(e: targets::TargetError) -> Response {
+    match e {
+        targets::TargetError::Invalid(m) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid_target", "message": m })),
+        )
+            .into_response(),
+        targets::TargetError::Duplicate(id) => (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "duplicate", "message": "This check already exists", "id": id })),
+        )
+            .into_response(),
+        targets::TargetError::Sql(_) => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditTarget {
+    target: NewTarget,
+    /// The operator accepted that averages and availability restart.
+    #[serde(default)]
+    confirm_reset: bool,
+}
+
+/// Edit a monitor in place. A change of what is measured is applied only
+/// after confirmation; the history always stays.
+pub async fn edit_target(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    body: axum::body::Bytes,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    let b: EditTarget = match serde_json::from_slice(&body) {
+        Ok(b) => b,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "invalid_target", "message": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+    let r = st
+        .with_db(move |db| {
+            targets::update(
+                db.connection_mut(),
+                id,
+                &b.target,
+                b.confirm_reset,
+                UnixMillis::now(),
+            )
+        })
+        .await;
+    match r {
+        Some(Ok(targets::Edited::Saved)) => {
+            Json(json!({ "ok": true, "changed": true })).into_response()
+        }
+        Some(Ok(targets::Edited::Unchanged)) => {
+            Json(json!({ "ok": true, "changed": false })).into_response()
+        }
+        Some(Ok(targets::Edited::NotFound)) => err(StatusCode::NOT_FOUND, "not_found"),
+        Some(Ok(targets::Edited::NeedsConfirm(fields))) => (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "confirm_reset", "fields": fields })),
+        )
+            .into_response(),
+        Some(Err(e)) => target_err(e),
+        None => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+/// Everything stored about one monitor in a window: measured values, the
+/// last failure, runs of equal results, edits and pauses.
+pub async fn target_details(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Query(q): Query<HistQuery>,
+) -> Response {
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    let Some((span, _)) = traffic_window(q.range.as_deref().unwrap_or("24h")) else {
+        return err(StatusCode::BAD_REQUEST, "bad_range");
+    };
+    let r = st
+        .with_db(move |db| -> Result<Option<serde_json::Value>, targets::TargetError> {
+            let now = UnixMillis::now();
+            let c = db.connection();
+            let Some(t) = targets::list(c)?.into_iter().find(|t| t.id == id) else {
+                return Ok(None);
+            };
+            let fam = t
+                .families
+                .list()
+                .iter()
+                .map(|f| f.as_str())
+                .find(|f| Some(*f) == q.family.as_deref())
+                .unwrap_or(t.families.list()[0].as_str());
+            let since = targets::measured_from(c, id)?;
+            let from = (now.0 - span).max(since);
+            let runs = targets::runs(c, id, fam, now.0 - span, 60)?;
+            let last_failure = runs
+                .iter()
+                .find(|r| r.outcome == "failed" && r.to_ms >= since)
+                .cloned();
+            let schedule: Vec<serde_json::Value> = c
+                .prepare("SELECT effective_from_ms, enabled, interval_s FROM target_schedule WHERE target_id = ?1 AND effective_from_ms >= ?2 ORDER BY effective_from_ms DESC LIMIT 60")?
+                .query_map([id, now.0 - span], |r| {
+                    Ok(json!({ "at_ms": r.get::<_, i64>(0)?, "enabled": r.get::<_, i64>(1)? == 1, "interval_s": r.get::<_, i64>(2)? }))
+                })?
+                .collect::<Result<_, _>>()?;
+            let created: i64 = c.query_row(
+                "SELECT created_ms FROM targets WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )?;
+            Ok(Some(json!({
+                "family": fam,
+                "from_ms": now.0 - span,
+                "to_ms": now.0,
+                "stats_from_ms": from,
+                "stats": targets::stats(c, id, fam, from)?,
+                "coverage": targets::target_coverage(c, id, fam, (from, now.0))?,
+                "last_success_ms": targets::last_success(c, id, fam, since)?,
+                "last_failure": last_failure,
+                "runs": runs,
+                "changes": targets::changes(c, id)?,
+                "schedule": schedule,
+                "created_ms": created,
+            })))
+        })
+        .await;
+    match r {
+        Some(Ok(Some(v))) => Json(v).into_response(),
+        Some(Ok(None)) => err(StatusCode::NOT_FOUND, "not_found"),
         _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
 }
@@ -201,16 +384,7 @@ pub async fn add_target(
         .await;
     match r {
         Some(Ok(id)) => (StatusCode::CREATED, Json(json!({ "id": id }))).into_response(),
-        Some(Err(targets::TargetError::Invalid(m))) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "invalid_target", "message": m })),
-        )
-            .into_response(),
-        Some(Err(targets::TargetError::Duplicate(id))) => (
-            StatusCode::CONFLICT,
-            Json(json!({ "error": "duplicate", "message": "This check already exists", "id": id })),
-        )
-            .into_response(),
+        Some(Err(e)) => target_err(e),
         _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
 }
@@ -326,13 +500,21 @@ async fn run_checks(st: &AppState, id: i64) -> Response {
     let mut out = Vec::new();
     for &fam in t.families.list() {
         let hard = spec.timeout + std::time::Duration::from_secs(2);
+        let started = UnixMillis::now();
         let r = tokio::time::timeout(hard, crate::probes::check(&spec, fam))
             .await
             .unwrap_or_else(|_| crate::probes::CheckResult::fail(fam, "check", "timeout"));
         let stored = r.clone();
         let _ = st
             .with_db(move |db| {
-                targets::record(db.connection(), id, slot, &stored, UnixMillis::now())
+                targets::record(
+                    db.connection(),
+                    id,
+                    slot,
+                    &stored,
+                    started,
+                    UnixMillis::now(),
+                )
             })
             .await;
         out.push(r);

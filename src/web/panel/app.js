@@ -6,10 +6,10 @@
 (()=>{
 const by=id=>document.getElementById(id),U=window.UI;
 const media=window.matchMedia('(prefers-reduced-motion: reduce)');
-let prefs={mode:'dark',motion:true};
+let prefs={motion:true};
 try{Object.assign(prefs,JSON.parse(localStorage.getItem('ivm-visual-v1'))||{})}catch{}
 let prevRoute='home',route='home',range=300,trange='5m',paused=false,locked=false,open='';
-let connected=false,last='',d={},painted={},animFrom=null,animEnd=0,users=[],lastOk=0,resuming=false;
+let connected=false,last='',d={},painted={},animFrom=null,animEnd=0,users=[],lastOk=0,resuming=false,failed=false,freshT=0;
 const motion=()=>prefs.motion&&!media.matches&&!paused;
 const esc=U.esc;
 const NAV=[['home','Overview'],['server','Server'],['agents','Nodes'],['network','Network'],['panels','VPN Panels'],['subs','Subscriptions'],['alerts','Alerts'],['bot','Telegram Bot'],['settings','Settings']];
@@ -18,15 +18,14 @@ const num=(n,k=0)=>Number.isFinite(n)?n.toLocaleString('en-US',{minimumFractionD
 const p2=v=>String(v).padStart(2,'0');
 // Uptime as in the approved design: "7d 03h", "5h 12m", "42m".
 function uptime(v){if(!Number.isFinite(v))return '—';const dd=Math.floor(v/86400),h=Math.floor(v/3600)%24,m=Math.floor(v/60)%60;return dd?dd+'d '+p2(h)+'h':h?h+'h '+p2(m)+'m':m+'m'}
-const state=()=>locked?'unauth':paused?'paused':resuming?'reconnecting':!connected?(d.at&&Date.now()-d.at<120000?'reconnecting':'offline'):!d.at?'waiting':Date.now()-d.at>Math.max(10000,d.interval*3000||0)?'stale':'live';
+const state=()=>locked?'unauth':paused?'paused':resuming?'reconnecting':!connected?(d.at&&Date.now()-d.at<120000?'reconnecting':failed?'offline':'waiting'):!d.at?'waiting':Date.now()-d.at>Math.max(10000,d.interval*3000||0)?'stale':'live';
 const fresh=()=>state()==='live';
 const CHIP={live:['Live','mint'],paused:['Paused','muted'],reconnecting:['Reconnecting','warn'],offline:['Offline','bad'],stale:['Stale','warn'],waiting:['Waiting','muted'],unauth:['Sign in','bad']};
 const health={ok:['Healthy','mint'],warning:['Degraded','warn'],down:['Down','bad'],unknown:['Unknown','muted'],stale:['Stale','muted']};
 const decimals=v=>Number.isFinite(v)&&v>0&&v<.995?2:1;
 
 function mountFrame(){
- prefs.motion=true;const root=document.documentElement;root.dataset.mode=prefs.mode;root.classList.toggle('noMotion',false);
- const tc=document.querySelector('[name=theme-color]');if(tc)tc.content=prefs.mode==='dark'?'#090b0e':'#f4f5f7';
+ prefs.motion=true;document.documentElement.classList.remove('noMotion');
  document.title='IVM • '+names[route];
  by('side').innerHTML=U.brand+'<nav aria-label="Main">'+NAV.map(([k,t],i)=>(i===0?'<div class="tag group">Monitor</div>':i===5?'<div class="tag group">Manage</div>':'')+'<a class="nav '+(k===route?'active':'')+'" href="#'+k+'" data-act="'+k+'"'+(k===route?' aria-current="page"':'')+'>'+U.ic(k)+t+(k==='alerts'?'<span class="right navnum" id="navAlerts" hidden></span>':'')+'</a>').join('')+'<span class="navind" aria-hidden="true"></span></nav><div class="bottom"><button type="button" class="nav" data-act="logout">'+U.ic('exit')+'Sign out</button><small class="sidever">IVM · Self-hosted monitoring</small></div>';
  by('bar').innerHTML='<div class="top"><div class="mobile">'+U.brand+'</div><h1>'+names[route]+'</h1><div class="flex"><span class="small clock" id="clock"></span><span id="mode" role="status"></span>'+U.sq('data-act="theme"','theme','Switch theme')+'<div class="mobile">'+U.sq('data-act="menu" aria-expanded="false" aria-controls="side"','menu','Navigation')+'</div></div></div>';
@@ -70,7 +69,7 @@ function render(animate=false){
  if(route==='server')out=U.stack('<div class="between">'+U.title('Mother server','<span id="serverState"></span>')+'</div><div class="cards" id="serverRes"></div><div class="cols">'+traffic(true)+U.box(U.title('System')+'<div id="resources"></div><div id="resMore"></div>')+'</div>');
  if(route==='network')out='<div id="netMonitors" aria-live="polite"></div>';
  if(route==='agents')out='<div id="agentsView" aria-live="polite"></div>';
- if(route==='bot')out='<div id="tgSetup"></div>';
+ if(route==='bot')out=U.stack('<div id="tgSetup"></div><div id="tgProxy"></div>');
  if(route==='panels')out='<div id="panelsView"></div>';
  if(route==='subs')out='<div id="subsView"></div>';
  if(route==='alerts')out=U.stack('<div id="incList" aria-live="polite"></div><div class="two"><section class="card pad" id="deliv"></section><section class="card pad" id="maint"></section></div>');
@@ -81,6 +80,8 @@ function render(animate=false){
  navIndicator(animate);painted={};update();drawTraffic(true);
  if(route==='home'||route==='server'){if(HIST.includes(trange))loadHist()}
  U.hydrate(v);
+ // Cards arrive with a short entrance once per page, not on later updates.
+ v.classList.add('fresh');clearTimeout(freshT);freshT=setTimeout(()=>v.classList.remove('fresh'),1500);
  document.dispatchEvent(new CustomEvent('ivm-render',{detail:route}));
 }
 function settingsPage(){
@@ -88,7 +89,7 @@ function settingsPage(){
  const tz=(()=>{try{return localStorage.getItem('ivm-tz')||''}catch{return ''}})()||auto||'UTC';
  const disc=(id,t,v)=>'<details class="setrow"><summary class="row"><b class="grow">'+t+'</b><small>'+v+'</small>'+U.ic('next')+'</summary><div class="setbody" id="'+id+'"></div></details>';
  return '<div class="two">'+U.stack(
-   U.box(U.title('Appearance')+U.toggle('data-act="theme"','Dark mode','',prefs.mode==='dark')+U.setting('data-act="zone"','Time zone',esc(tz)))
+   U.box(U.title('Appearance')+themeChoice()+U.setting('data-act="zone"','Time zone',esc(tz)))
   +U.box(U.title('Monitoring')+disc('thresholds','Alert thresholds','CPU, memory, disk, latency')+U.setting('data-act="subs-dest"','Test destination','<span id="destVal">Subscriptions</span>')+U.setting('data-act="maint"','Maintenance windows','Pause alerts'))
  )+U.stack(
    U.box(U.title('Access')+U.setting('data-act="code"','Access code','Change')+U.setting('data-act="logout"','Sign out','This browser')+U.setting('data-act="backup"','Backup','Create now'))
@@ -150,12 +151,15 @@ setInterval(()=>{if(HIST.includes(trange)&&!document.hidden&&by('traffic')&&!U.i
 function details(){return U.stats([['Host',esc(d.host||'—')],['Last update',d.at?U.time(d.at,true,true):'—'],['Sample interval',d.interval?num(d.interval)+' s':'—'],['Dashboard',CHIP[state()][0]],['Times shown in',esc(U.zone())]])+'<p class="small">The dashboard refreshes every few seconds; each source is measured at its own interval.</p>'}
 function show(t,body){
  open=t==='Connection details'?'details':'';
- by('sheet').innerHTML='<div class="between"><h2 id="sheetTitle" tabindex="-1">'+t+'</h2>'+U.sq('data-act="close"','close','Close')+'</div><div id="sheetBody" class="sheetbody">'+body+'</div>';
+ by('sheet').innerHTML='<div class="between"><h2 id="sheetTitle">'+t+'</h2>'+U.sq('data-act="close"','close','Close')+'</div><div id="sheetBody" class="sheetbody">'+body+'</div>';
  if(!by('sheet').open)by('sheet').showModal();
 }
 by('sheet').onclose=()=>{open=''};
 by('sheet').onclick=e=>{if(e.target===by('sheet')){const b=e.target.getBoundingClientRect();if(e.clientY<b.top||e.clientY>b.bottom||e.clientX<b.left||e.clientX>b.right)e.target.close()}};
-function save(){try{localStorage.setItem('ivm-visual-v1',JSON.stringify(prefs))}catch{}}
+// Appearance: dark, light or the system's choice (shell.js remembers it).
+const themeChoice=()=>'<div class="between setting themeset" id="themePref"><b>Theme</b>'+U.tabs(['System','Light','Dark'],{system:'System',light:'Light',dark:'Dark'}[IVMTheme.pref()],x=>'data-act="themepref" data-v="'+x.toLowerCase()+'"')+'</div>';
+document.addEventListener('ivm-theme',()=>{const el=by('themePref');if(el)el.outerHTML=themeChoice();
+ if(motion())by('bar').querySelector('[data-act=theme] svg')?.animate?.([{transform:'rotate(-45deg) scale(.8)'},{transform:'none'}],{duration:280,easing:'ease-out'})});
 let toastId;
 function toast(m){put('toast',m);by('toast').classList.add('visible');clearTimeout(toastId);toastId=setTimeout(()=>by('toast').classList.remove('visible'),2700)}
 const ZONES=['Asia/Tehran','UTC','Asia/Dubai','Europe/Istanbul','Europe/Berlin','Europe/London','America/New_York'];
@@ -193,15 +197,8 @@ document.addEventListener('click',ev=>{
  if(k==='close'){by('sheet').close();return}
  if(ROUTES.includes(k)){ev.preventDefault();if(by('sheet').open)by('sheet').close();window.IVMNav?.save();route=k;const h='#'+k;
   const go=()=>{if(location.hash!==h)history.pushState(null,'',h);render(true);window.scrollTo(0,0)};go();return}
- if(k==='theme'){prefs.mode=prefs.mode==='dark'?'light':'dark';save();
-  const root=document.documentElement;
-  root.dataset.mode=prefs.mode;
-  const tc=document.querySelector('[name=theme-color]');
-  if(tc)tc.content=prefs.mode==='dark'?'#090b0e':'#f4f5f7';
-  const sw=document.querySelector('[data-act=theme][role=switch]');
-  if(sw){sw.setAttribute('aria-checked',String(prefs.mode==='dark'));sw.querySelector('.switch').classList.toggle('on',prefs.mode==='dark')}
-  if(motion())by('bar').querySelector('[data-act=theme] svg')?.animate?.([{transform:'rotate(-45deg) scale(.8)'},{transform:'none'}],{duration:280,easing:'ease-out'});
-  return}
+ if(k==='theme'){IVMTheme.toggle(b);return}
+ if(k==='themepref'){IVMTheme.set(v,b);return}
 
  if(k==='trange'){if(v===trange)return;trange=v;b.parentNode.querySelectorAll('button').forEach(x=>{const on=x===b;x.classList.toggle('active',on);x.setAttribute('aria-pressed',String(on))});
   const live=LIVE.find(x=>x[0]===v);if(live){histSeq++;if(range!==live[1]){range=live[1];d={...d,history:[]};connected=false;refresh()}drawTraffic(true)}else loadHist();return}
@@ -233,7 +230,7 @@ function refresh(){window.IVMFeed?.refresh(range)}
 // long background or a BFCache restore the session is checked before the
 // earlier data is shown again; the old retry delay is skipped.
 // Arriving from a confirmed sign-in: a short glide in, never a delay.
-try{if(sessionStorage.getItem('ivm-glide')){sessionStorage.removeItem('ivm-glide');if(!matchMedia('(prefers-reduced-motion: reduce)').matches){root.classList.add('glide');setTimeout(()=>root.classList.remove('glide'),400)}}}catch{}
+try{if(sessionStorage.getItem('ivm-glide')){sessionStorage.removeItem('ivm-glide');if(!matchMedia('(prefers-reduced-motion: reduce)').matches){const r=document.documentElement;r.classList.add('glide');setTimeout(()=>r.classList.remove('glide'),400)}}}catch{}
 let hiddenAt=0,resumeT=0;
 function resume(fromCache){
  if(fromCache&&!hiddenAt)hiddenAt=1;
@@ -252,7 +249,10 @@ window.addEventListener('online',()=>resume());
 window.addEventListener('popstate',()=>{const h=location.hash.slice(1).split(/[/?]/)[0]||'home';if(ROUTES.includes(h)&&h!==route){route=h;render(true)}});
 window.addEventListener('resize',()=>navIndicator(false));
 render();
-window.IVMFeed?.init(x=>receive(x),s=>{connected=false;if(s==='unauth'){locked=true;paused=false;d={};painted={};by('sheet').close();render()}update()},range);
+// Opened directly on a page (reload, bookmark): the scripts after this one
+// were not listening yet when the first render was announced.
+document.addEventListener('DOMContentLoaded',()=>{if(['alerts','bot','settings'].includes(route))document.dispatchEvent(new CustomEvent('ivm-render',{detail:route}))},{once:true});
+window.IVMFeed?.init(x=>receive(x),s=>{connected=false;failed=true;if(s==='unauth'){locked=true;paused=false;d={};painted={};by('sheet').close();render()}update()},range);
 setInterval(()=>{if(!document.hidden)update()},1000);
 window.IVMApp={toast,show,post,render:()=>render(true)};
 })();

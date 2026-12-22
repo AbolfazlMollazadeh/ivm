@@ -63,6 +63,45 @@ pub struct NodeStatus {
     pub last_error: Option<String>,
     pub last_error_ms: Option<i64>,
     pub checks: usize,
+    /// Connection log of this node, oldest first (state changes only, never
+    /// secrets). Read with `ivm node logs`.
+    #[serde(default)]
+    pub events: VecDeque<NodeEvent>,
+}
+
+const MAX_EVENTS: usize = 100;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct NodeEvent {
+    pub at_ms: i64,
+    /// started | connected | failed | recovered | stopped
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl NodeStatus {
+    /// Record a state change; a repeated failure with the same cause is
+    /// logged once, so an outage does not push the history out.
+    fn log(&mut self, kind: &str, detail: Option<String>) {
+        let detail = detail.map(|d| crate::redact::redact(&d).into_owned());
+        if kind == "failed"
+            && self
+                .events
+                .back()
+                .is_some_and(|e| e.kind == kind && e.detail == detail)
+        {
+            return;
+        }
+        self.events.push_back(NodeEvent {
+            at_ms: UnixMillis::now().0,
+            kind: kind.into(),
+            detail,
+        });
+        while self.events.len() > MAX_EVENTS {
+            self.events.pop_front();
+        }
+    }
 }
 
 pub fn path(cfg: &Config) -> PathBuf {
@@ -73,8 +112,44 @@ fn status_path(cfg: &Config) -> PathBuf {
     cfg.paths.state_dir.join("node-status.json")
 }
 
-pub fn load(cfg: &Config) -> Option<NodeConfig> {
-    serde_json::from_slice(&std::fs::read(path(cfg)).ok()?).ok()
+/// The pairing of this server. `Ok(None)` means not paired; a pairing that
+/// exists but cannot be read is an error, never "not paired".
+pub fn load(cfg: &Config) -> Result<Option<NodeConfig>, String> {
+    let p = path(cfg);
+    let raw = match std::fs::read(&p) {
+        Ok(r) => r,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(format!(
+                "cannot read {} ({e}); run: sudo ivm node repair",
+                p.display()
+            ));
+        }
+    };
+    serde_json::from_slice(&raw).map(Some).map_err(|_| {
+        format!(
+            "{} is damaged; pair this server again with sudo ivm node join",
+            p.display()
+        )
+    })
+}
+
+/// Pairing files that do not belong to the owner of the state directory:
+/// the unprivileged service cannot open them.
+pub fn misowned(cfg: &Config) -> Vec<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(dir) = std::fs::metadata(&cfg.paths.state_dir) else {
+        return Vec::new();
+    };
+    files(cfg)
+        .into_iter()
+        .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.uid() != dir.uid()))
+        .collect()
+}
+
+/// Files of the pairing in the state directory.
+pub fn files(cfg: &Config) -> Vec<PathBuf> {
+    vec![path(cfg), status_path(cfg)]
 }
 
 pub fn status(cfg: &Config) -> Option<NodeStatus> {
@@ -82,15 +157,23 @@ pub fn status(cfg: &Config) -> Option<NodeStatus> {
 }
 
 fn write_private(p: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let tmp = p.with_extension("tmp");
+    let _ = std::fs::remove_file(&tmp);
     {
         let mut f = std::fs::OpenOptions::new()
             .write(true)
-            .create(true)
-            .truncate(true)
+            .create_new(true)
             .mode(0o600)
             .open(&tmp)?;
+        // `sudo ivm node join` runs as root, the service does not: the file
+        // stays private (0600) and belongs to the state directory's owner.
+        if crate::ops::euid() == Some(0)
+            && let Some(dir) = p.parent()
+        {
+            let m = std::fs::metadata(dir)?;
+            std::os::unix::fs::fchown(&f, Some(m.uid()), Some(m.gid()))?;
+        }
         std::io::Write::write_all(&mut f, bytes)?;
         f.sync_all()?;
     }
@@ -386,23 +469,57 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Start the node loop when this server is paired. `None` otherwise.
+/// Read the pairing and its sealed token.
+fn credentials(
+    cfg: &Config,
+    db: &Mutex<Db>,
+    key: &MasterKey,
+) -> Result<Option<(NodeConfig, SecretString)>, String> {
+    let Some(nc) = load(cfg)? else {
+        return Ok(None);
+    };
+    let token = SecretStore { key }
+        .get(&lock(db), SECRET_ID)
+        .map_err(|e| format!("server node token unavailable ({e}); run: sudo ivm node join"))?;
+    Ok(Some((nc, token)))
+}
+
+/// Start the node loop when this server is paired. `None` otherwise. A
+/// pairing that cannot be read is reported and retried, so repairing it does
+/// not need a restart.
 pub fn spawn(
     cfg: &Config,
     db: Arc<Mutex<Db>>,
     key: Arc<MasterKey>,
     shutdown: CancellationToken,
 ) -> Option<tokio::task::JoinHandle<()>> {
-    let nc = load(cfg)?;
-    let token = match (SecretStore { key: &key }).get(&lock(&db), SECRET_ID) {
-        Ok(t) => t,
+    let first = match credentials(cfg, &db, &key) {
+        Ok(None) => return None,
+        Ok(Some(c)) => Some(c),
         Err(e) => {
-            tracing::error!(error = %e, "server node token unavailable; run: sudo ivm node join");
-            return None;
+            tracing::error!(error = %e, "server node cannot start; retrying");
+            None
         }
     };
-    tracing::info!(node = nc.id, "server node: reporting to the Mother server");
-    Some(tokio::spawn(run(cfg.clone(), nc, token, shutdown)))
+    let cfg = cfg.clone();
+    Some(tokio::spawn(async move {
+        let mut ready = first;
+        while ready.is_none() {
+            tokio::select! {
+                () = shutdown.cancelled() => return,
+                () = tokio::time::sleep(Duration::from_secs(10)) => {}
+            }
+            match credentials(&cfg, &db, &key) {
+                Ok(None) => return,
+                Ok(c) => ready = c,
+                Err(_) => {}
+            }
+        }
+        if let Some((nc, token)) = ready {
+            tracing::info!(node = nc.id, "server node: reporting to the Mother server");
+            run(cfg, nc, token, shutdown).await;
+        }
+    }))
 }
 
 async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: CancellationToken) {
@@ -417,12 +534,21 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
     let running: Arc<Mutex<HashSet<(i64, &'static str)>>> = Arc::default();
     let buffer: Arc<Mutex<VecDeque<AgentResult>>> = Arc::default();
     let permits = Arc::new(tokio::sync::Semaphore::new(PARALLEL_CHECKS));
-    let mut next_hb = Instant::now() + Duration::from_secs(2);
+    let mut next_hb = Instant::now() + Duration::from_secs(1);
     let mut backoff = Duration::from_secs(5);
     let mut st = status(&cfg).unwrap_or_default();
+    st.log("started", None);
+    let mut failing: Option<bool> = None;
     loop {
         tokio::select! {
-            () = shutdown.cancelled() => break,
+            () = shutdown.cancelled() => {
+                st.log("stopped", None);
+                let _ = write_private(
+                    &status_path(&cfg),
+                    &serde_json::to_vec(&st).unwrap_or_default(),
+                );
+                break;
+            }
             () = tokio::time::sleep(Duration::from_secs(1)) => {}
         }
         let now = UnixMillis::now();
@@ -490,6 +616,12 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
                 backoff = Duration::from_secs(5);
                 st.last_ok_ms = Some(UnixMillis::now().0);
                 st.checks = checks.len();
+                match failing {
+                    None => st.log("connected", None),
+                    Some(true) => st.log("recovered", None),
+                    Some(false) => {}
+                }
+                failing = Some(false);
             }
             Err(e) => {
                 // Unsent results go back to the front; the oldest drop first.
@@ -514,6 +646,8 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
                     }
                 };
                 tracing::warn!(error = %msg, retry_s = backoff.as_secs(), "server node heartbeat failed");
+                st.log("failed", Some(msg.clone()));
+                failing = Some(true);
                 st.last_error = Some(msg);
                 st.last_error_ms = Some(UnixMillis::now().0);
                 next_hb = Instant::now() + backoff;
@@ -529,6 +663,55 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unreadable_pairing_is_not_reported_as_unpaired() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = Config::example(dir.path());
+        assert_eq!(load(&cfg), Ok(None));
+        std::fs::write(path(&cfg), b"{").unwrap();
+        assert!(load(&cfg).unwrap_err().contains("damaged"));
+        // Not readable at all (a directory fails for root as well).
+        std::fs::remove_file(path(&cfg)).unwrap();
+        std::fs::create_dir(path(&cfg)).unwrap();
+        assert!(load(&cfg).unwrap_err().contains("ivm node repair"));
+    }
+
+    #[test]
+    fn root_written_pairing_belongs_to_the_service_account() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if crate::ops::euid() != Some(0) {
+            return; // only root can hand a file to another account
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::os::unix::fs::chown(dir.path(), Some(4242), Some(4343)).unwrap();
+        let cfg = Config::example(dir.path());
+        write_private(&path(&cfg), b"{}").unwrap();
+        let m = std::fs::metadata(path(&cfg)).unwrap();
+        assert_eq!((m.uid(), m.gid()), (4242, 4343));
+        assert_eq!(m.permissions().mode() & 0o777, 0o600);
+        assert!(misowned(&cfg).is_empty());
+        // What v1.0.3 left behind: found and repaired, still private.
+        std::os::unix::fs::chown(path(&cfg), Some(0), Some(0)).unwrap();
+        assert_eq!(misowned(&cfg), vec![path(&cfg)]);
+        crate::ops::restore_ownership(&cfg);
+        assert!(misowned(&cfg).is_empty());
+        let m = std::fs::metadata(path(&cfg)).unwrap();
+        assert_eq!(m.permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn node_log_is_bounded_and_collapses_repeats() {
+        let mut st = NodeStatus::default();
+        for _ in 0..5 {
+            st.log("failed", Some("timeout".into()));
+        }
+        assert_eq!(st.events.len(), 1);
+        for _ in 0..300 {
+            st.log("connected", None);
+        }
+        assert_eq!(st.events.len(), MAX_EVENTS);
+    }
 
     #[test]
     fn pins_and_origins() {

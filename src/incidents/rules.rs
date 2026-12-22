@@ -263,12 +263,15 @@ pub fn evaluate(
         .into_iter()
         .filter(|t| t.enabled)
     {
+        // Results of a destination that was edited away say nothing here.
+        let since = crate::targets::measured_from(c, t.id)
+            .map_err(|e| rusqlite::Error::InvalidParameterName(e.to_string()))?;
         for fam in ["v4", "v6"] {
             let rows: Vec<CheckRow> = {
                 let mut st = c.prepare(
-                    "SELECT slot_start_ms, outcome, reason, sent, received FROM check_results WHERE target_id = ?1 AND family = ?2 ORDER BY slot_start_ms DESC LIMIT 20",
+                    "SELECT slot_start_ms, outcome, reason, sent, received FROM check_results WHERE target_id = ?1 AND family = ?2 AND ts_ms >= ?3 ORDER BY slot_start_ms DESC LIMIT 20",
                 )?;
-                st.query_map(params![t.id, fam], |r| {
+                st.query_map(params![t.id, fam, since], |r| {
                     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
                 })?
                 .collect::<Result<_, _>>()?

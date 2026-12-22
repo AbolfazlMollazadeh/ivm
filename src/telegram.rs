@@ -25,6 +25,26 @@ use crate::redact::SecretString;
 use crate::secrets::{MasterKey, SecretStore};
 use crate::storage::Db;
 
+pub mod proxy;
+pub use proxy::{ProxyError, Route};
+
+/// Bot token plus the way to reach Telegram; every Bot API call takes one,
+/// so no request can bypass a configured proxy.
+#[derive(Clone)]
+pub struct Link {
+    pub token: SecretString,
+    pub route: Route,
+}
+
+impl Link {
+    pub fn direct(token: SecretString) -> Self {
+        Self {
+            token,
+            route: Route::Direct,
+        }
+    }
+}
+
 pub const SETTING: &str = "telegram";
 pub const SETTING_OFFSET: &str = "telegram_offset";
 pub const SETTING_STATUS: &str = "telegram_status";
@@ -94,6 +114,24 @@ pub enum TgError {
     /// The request may have been delivered (timeout after sending).
     #[error("no answer from Telegram; the message may have been delivered")]
     Ambiguous,
+    /// The configured proxy failed: nothing was sent to Telegram.
+    #[error("Telegram proxy: {0}")]
+    Proxy(#[from] ProxyError),
+}
+
+impl TgError {
+    /// Stable code for the dashboard.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Unauthorized => "invalid_token",
+            Self::Refused(_) => "refused",
+            Self::RateLimited(_) => "rate_limited",
+            Self::Conflict => "conflict",
+            Self::Unreachable(m) if m.starts_with("DNS") => "dns",
+            Self::Unreachable(_) | Self::Ambiguous => "telegram_unavailable",
+            Self::Proxy(p) => p.code(),
+        }
+    }
 }
 
 fn api_base() -> String {
@@ -124,41 +162,33 @@ fn roots() -> rustls::RootCertStore {
     r
 }
 
-/// One Bot API call. Errors never contain the URL (it holds the token).
-pub async fn call(
-    token: &SecretString,
-    method: &str,
-    body: &Value,
-    timeout: Duration,
-) -> Result<Value, TgError> {
+fn api_host() -> Result<(String, u16), TgError> {
     let base = api_base();
     let rest = base
         .strip_prefix("https://")
         .ok_or_else(|| TgError::Unreachable("API base must be HTTPS".into()))?;
-    let (host, port) = match rest.split_once(':') {
+    Ok(match rest.split_once(':') {
         Some((h, p)) => (
             h.to_string(),
             p.trim_end_matches('/').parse().unwrap_or(443),
         ),
         None => (rest.trim_end_matches('/').to_string(), 443u16),
-    };
+    })
+}
+
+/// One Bot API call. Errors never contain the URL (it holds the token).
+pub async fn call(
+    link: &Link,
+    method: &str,
+    body: &Value,
+    timeout: Duration,
+) -> Result<Value, TgError> {
+    let (host, port) = api_host()?;
+    let io = proxy::dial(&link.route, &host, port).await?;
     let connect = async {
-        let tcp = tokio::net::TcpStream::connect((host.as_str(), port))
+        let tls = proxy::tls(&host, io)
             .await
-            .map_err(|e| TgError::Unreachable(e.kind().to_string()))?;
-        let cfg = rustls::ClientConfig::builder_with_provider(crate::tls::provider())
-            .with_safe_default_protocol_versions()
-            .map_err(|e| TgError::Unreachable(e.to_string()))?
-            .with_root_certificates(roots())
-            .with_no_client_auth();
-        let name = rustls::pki_types::ServerName::try_from(host.clone())
-            .map_err(|_| TgError::Unreachable("invalid API host".into()))?;
-        let tls = tokio_rustls::TlsConnector::from(Arc::new(cfg))
-            .connect(name, tcp)
-            .await
-            .map_err(|e| {
-                TgError::Unreachable(format!("TLS: {}", crate::probes::classify_tls(&e)))
-            })?;
+            .map_err(|e| TgError::Unreachable(format!("TLS: {e}")))?;
         hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(tls))
             .await
             .map_err(|_| TgError::Unreachable("HTTP handshake failed".into()))
@@ -167,7 +197,7 @@ pub async fn call(
         .await
         .map_err(|_| TgError::Unreachable("connect timed out".into()))??;
     let driver = tokio::spawn(conn);
-    let req = hyper::Request::post(format!("/bot{}/{method}", token.expose()))
+    let req = hyper::Request::post(format!("/bot{}/{method}", link.token.expose()))
         .header(hyper::header::HOST, host.as_str())
         .header(hyper::header::CONTENT_TYPE, "application/json")
         .header(
@@ -218,6 +248,14 @@ pub fn token(db: &Db, key: &MasterKey) -> Option<SecretString> {
     SecretStore { key }.get(db, TOKEN_ID).ok()
 }
 
+/// The stored token with the configured route.
+pub fn link(db: &Db, key: &MasterKey) -> Option<Link> {
+    Some(Link {
+        token: token(db, key)?,
+        route: proxy::route(db, key),
+    })
+}
+
 fn set_status(c: &rusqlite::Connection, state: &str, detail: &str) {
     let mut s: Status = crate::settings::get(c, SETTING_STATUS)
         .ok()
@@ -241,19 +279,19 @@ pub struct SetupResult {
 /// Two-field setup: verify the bot, refuse to take over a webhook, send a
 /// test message to the private chat and report the real delivery result.
 pub async fn setup(
-    token: &SecretString,
+    link: &Link,
     chat_id: i64,
     observer: &str,
     lang: Lang,
 ) -> Result<SetupResult, TgError> {
     let t = Duration::from_secs(15);
-    let me = call(token, "getMe", &json!({}), t).await?;
+    let me = call(link, "getMe", &json!({}), t).await?;
     if me["is_bot"] != true {
         return Err(TgError::Refused(
             "the token does not belong to a bot".into(),
         ));
     }
-    let hook = call(token, "getWebhookInfo", &json!({}), t).await?;
+    let hook = call(link, "getWebhookInfo", &json!({}), t).await?;
     if hook["url"].as_str().is_some_and(|u| !u.is_empty()) {
         return Err(TgError::Conflict);
     }
@@ -262,7 +300,7 @@ pub async fn setup(
             "use the numeric ID of your private chat (a positive number)".into(),
         ));
     }
-    let chat = call(token, "getChat", &json!({ "chat_id": chat_id }), t).await?;
+    let chat = call(link, "getChat", &json!({ "chat_id": chat_id }), t).await?;
     if chat["type"] != "private" {
         return Err(TgError::Refused(
             "the chat must be a private chat with the bot".into(),
@@ -291,7 +329,7 @@ pub async fn setup(
         false,
     );
     let sent = call(
-        token,
+        link,
         "sendMessage",
         &json!({ "chat_id": chat_id, "text": text, "disable_web_page_preview": true }),
         t,
@@ -773,7 +811,7 @@ impl Bot {
         })
     }
 
-    fn load(&self) -> Option<(Settings, SecretString)> {
+    fn load(&self) -> Option<(Settings, Link)> {
         let g = lock(&self.db);
         let s: Settings = crate::settings::get(g.connection(), SETTING)
             .ok()
@@ -781,7 +819,7 @@ impl Bot {
         if !s.enabled {
             return None;
         }
-        Some((s, token(&g, &self.key)?))
+        Some((s, link(&g, &self.key)?))
     }
 
     /// Long-running delivery and polling loops; returns on shutdown.
@@ -809,7 +847,7 @@ impl Bot {
     }
 
     /// Send what is due; returns how long to wait before the next round.
-    pub async fn send_due(&self, s: &Settings, t: &SecretString) -> Duration {
+    pub async fn send_due(&self, s: &Settings, t: &Link) -> Duration {
         let now = UnixMillis::now().0;
         let (rows, open_rules) = {
             let g = lock(&self.db);
@@ -1004,40 +1042,61 @@ impl Bot {
     }
 
     async fn poll_loop(&self) {
+        let mut failures = 0u32;
         loop {
-            let wait = match self.load() {
-                Some((s, t)) => match self.poll_once(&s, &t, 25).await {
-                    Ok(()) => Duration::from_millis(200),
+            let changed = proxy::CHANGED.notified();
+            let round = async {
+                let Some((s, t)) = self.load() else {
+                    return Duration::from_secs(5);
+                };
+                let r = self.poll_once(&s, &t, 25).await;
+                let g = lock(&self.db);
+                let c = g.connection();
+                match r {
+                    Ok(()) => {
+                        // Telegram answers again: an old error is over.
+                        // A refused delivery (a blocked bot) is not.
+                        let old = crate::settings::get::<Status>(c, SETTING_STATUS)
+                            .ok()
+                            .flatten();
+                        if old.is_none_or(|s| {
+                            s.state != "ok"
+                                && (failures > 0
+                                    || s.state == "conflict"
+                                    || s.detail.starts_with("Telegram is unreachable")
+                                    || s.detail.starts_with("Telegram proxy"))
+                        }) {
+                            set_status(c, "ok", "connected");
+                        }
+                        failures = 0;
+                        Duration::from_millis(200)
+                    }
                     Err(TgError::Conflict) => {
-                        set_status(
-                            lock(&self.db).connection(),
-                            "conflict",
-                            &TgError::Conflict.to_string(),
-                        );
+                        set_status(c, "conflict", &TgError::Conflict.to_string());
                         Duration::from_secs(60)
                     }
                     Err(e) => {
-                        set_status(lock(&self.db).connection(), "error", &e.to_string());
-                        Duration::from_secs(15)
+                        set_status(c, "error", &e.to_string());
+                        failures = (failures + 1).min(4);
+                        Duration::from_secs(15 << (failures - 1))
                     }
-                },
-                None => Duration::from_secs(5),
+                }
             };
+            // A changed proxy takes effect now, not after the long poll.
             tokio::select! {
                 () = self.shutdown.cancelled() => return,
-                () = tokio::time::sleep(wait) => {}
+                () = changed => {}
+                () = async {
+                    let wait = round.await;
+                    tokio::time::sleep(wait).await;
+                } => {}
             }
         }
     }
 
     /// One getUpdates round. The offset is persisted before replying, so an
     /// update is never answered twice after a restart.
-    pub async fn poll_once(
-        &self,
-        s: &Settings,
-        t: &SecretString,
-        timeout_s: u64,
-    ) -> Result<(), TgError> {
+    pub async fn poll_once(&self, s: &Settings, t: &Link, timeout_s: u64) -> Result<(), TgError> {
         let offset: i64 = crate::settings::get(lock(&self.db).connection(), SETTING_OFFSET)
             .ok()
             .flatten()
