@@ -28,7 +28,8 @@ await p.keyboard.type('01258947', { delay: 15 });
 await p.waitForURL(base + '/', { timeout: 10000 });
 
 check('Nodes is in the navigation', await p.locator('#side a[href="#agents"]').count() === 1);
-await p.waitForFunction(() => /Server nodes/.test(document.getElementById('ovServices')?.textContent || ''), null, { timeout: 15000 });
+// The row says "Loading…" until the first answer.
+await p.waitForFunction(() => /Server nodes(?!\s*Loading)/.test(document.getElementById('ovServices')?.textContent || ''), null, { timeout: 15000 });
 check('Overview service health lists server nodes honestly (none paired)', /Server nodes\s*No node paired/.test(await p.locator('#ovServices').innerText()));
 await p.goto(base + '/#agents');
 await p.waitForSelector('#agentsView [data-nd=join]');
