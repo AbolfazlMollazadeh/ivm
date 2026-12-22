@@ -5,6 +5,7 @@
 // Usage: node tests/browser/overview.mjs <base-url> <evidence-dir>
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import { signIn } from './signin.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
@@ -18,9 +19,9 @@ const p = await ctx.newPage();
 const errors = [];
 p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(base + '/login');
-await p.focus('#pin-input');
-await p.keyboard.type('01258947', { delay: 15 });
-await p.waitForURL(base + '/', { timeout: 10000 });
+await signIn(p, base);
+// Real answers still on their way must not reach the first scenario.
+await p.waitForLoadState('networkidle');
 
 const now = Date.now();
 const sub = (outcome, extra = {}) => ({ subscriptions: [{ subscription: { id: 1, enabled: true, test_interval_s: 300 }, configs: [{ config: { id: 'c1', name: 'Synthetic 01', removed_ms: null }, health: { last_outcome: outcome, last_attempt_ms: now - 60e3, last_success_ms: outcome === 'verified' ? now - 60e3 : null, ...extra } }] }], availability_30d: null });

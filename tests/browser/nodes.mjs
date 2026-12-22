@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
+import { signIn } from './signin.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
@@ -23,9 +24,7 @@ const errors = [];
 p.on('pageerror', (e) => errors.push(String(e)));
 p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 await p.goto(base + '/login');
-await p.focus('#pin-input');
-await p.keyboard.type('01258947', { delay: 15 });
-await p.waitForURL(base + '/', { timeout: 10000 });
+await signIn(p, base);
 
 check('Nodes is in the navigation', await p.locator('#side a[href="#agents"]').count() === 1);
 // The row says "Loading…" until the first answer.

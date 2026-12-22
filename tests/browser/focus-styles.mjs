@@ -4,6 +4,7 @@
 // and no second outline around a field that already marks focus with its border.
 // Usage: node tests/browser/focus-styles.mjs <base-url> <evidence-dir>
 import { createRequire } from 'node:module';
+import { formReady, signIn } from './signin.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const [base] = process.argv.slice(2);
@@ -54,8 +55,8 @@ const headings = (p, where) => p.evaluate(() => [...document.querySelectorAll('h
 
 let state;
 { const ctx = await browser.newContext({ ignoreHTTPSErrors: true }); const p = await ctx.newPage();
-  await p.goto(base + '/login'); await walk(p, 'sign-in');
-  await p.focus('#pin-input'); await p.keyboard.type('01258947'); await p.waitForURL(base + '/'); state = await ctx.storageState(); await ctx.close(); }
+  await p.goto(base + '/login'); await formReady(p); await walk(p, 'sign-in');
+  await signIn(p, base); state = await ctx.storageState(); await ctx.close(); }
 
 await Promise.all([['dark', 1280], ['light', 390]].map(async ([mode, width]) => {
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true, storageState: state, viewport: { width, height: 860 }, colorScheme: mode, reducedMotion: 'reduce' });
@@ -66,9 +67,9 @@ await Promise.all([['dark', 1280], ['light', 390]].map(async ([mode, width]) => 
   }
   // Dialogs opened from their own buttons.
   for (const [page, button] of [['network', '#netMonitors [data-mact=add]:visible'], ['agents', '#agentsView [data-nd=join]:visible']]) {
-    await p.goto(base + '/#' + page); await p.reload(); await p.waitForTimeout(700);
+    await p.goto(base + '/#' + page); await p.reload();
     const b = p.locator(button).first();
-    if (!(await b.count())) { check(`${mode} ${page}: dialog button found`, false); continue; }
+    if (!(await b.waitFor({ timeout: 8000 }).then(() => true, () => false))) { check(`${mode} ${page}: dialog button found`, false); continue; }
     await b.click(); await p.waitForSelector('#sheet[open]');
     await headings(p, `${mode} ${page} dialog`); await walk(p, `${mode} ${page} dialog`);
   }

@@ -5,6 +5,7 @@
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import dgram from 'node:dgram';
+import { signIn as enterCode } from './signin.mjs';
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright'); // resolved via NODE_PATH
 
@@ -26,9 +27,7 @@ async function signIn(ctxOpts) {
   p.on('pageerror', (e) => errors.push(String(e)));
   p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   await p.goto(base + '/login');
-  await p.focus('#pin-input');
-  await p.keyboard.type('01258947', { delay: 15 });
-  await p.waitForURL(base + '/', { timeout: 10000 });
+  await enterCode(p, base);
   return { ctx, p, errors };
 }
 
@@ -123,7 +122,11 @@ await p.click('#netMonitors [data-mact=runall]');
 await p.waitForFunction(() => /Run tests/.test(document.querySelector('#netMonitors [data-mact=runall]')?.textContent || ''), null, { timeout: 30000 });
 await p.waitForFunction(() => /\d+ ms/.test([...document.querySelectorAll('#netMonitors .mrows .mon')].find((r) => /Local web service/.test(r.innerText))?.innerText || ''), null, { timeout: 10000 }).catch(() => {});
 check('Run Test measures immediately', /\d+ ms/.test((await p.locator('#netMonitors .mrows .mon', { hasText: 'Local web service' }).innerText())));
-const again = await p.request.post(base + '/api/v1/targets/1/run', { data: {}, headers: { 'X-CSRF-Token': (await (await p.request.get(base + '/api/v1/session')).json()).csrf, Origin: new URL(base).origin } });
+// Two requests in a row: the page's own run may already be older than the limit.
+const runHeaders = { 'X-CSRF-Token': (await (await p.request.get(base + '/api/v1/session')).json()).csrf, Origin: new URL(base).origin };
+const runNow = () => p.request.post(base + '/api/v1/targets/1/run', { data: {}, headers: runHeaders });
+await runNow();
+const again = await runNow();
 check('Run Test is rate limited per monitor', again.status() === 429, String(again.status()));
 console.log(`waiting ${waitS}s for real measurements…`);
 await p.waitForTimeout(Number(waitS) * 1000);
@@ -182,10 +185,17 @@ await p.fill('#nform [name=port]', String(httpPort)); await p.click('#nform butt
 await p.waitForSelector('#nreset');
 check('a changed destination explains what happens to the history first', /port/.test(await p.locator('#nreset').innerText()) && /stays stored/.test(await p.locator('#nreset').innerText()) && (await list()).find((x) => x.target.id === before.target.id).target.port === 9);
 await p.screenshot({ path: `${outDir}/network-edit.png` });
+// The list the page asks for after its edit was stored, not an earlier poll.
+const reloaded = new Promise((done) => {
+  let stored = false;
+  p.on('response', (r) => { if (r.request().method() === 'PUT' && r.ok()) stored = true; });
+  p.on('request', (r) => { if (stored && r.method() === 'GET' && r.url().includes('/api/v1/targets?')) done(r.response()); });
+});
 await p.click('#nform button[type=submit]');
 await p.waitForFunction(() => !document.querySelector('#sheet').open, null, { timeout: 8000 });
 now = (await list()).find((x) => x.target.id === before.target.id);
 check('the confirmed edit is applied in place and results restart', now.target.port === Number(httpPort) && now.changed_ms > 0 && (now.families[0].latest === null || now.families[0].latest.outcome === 'ok'));
+await reloaded; // the page has the edited monitor
 await p.waitForTimeout(300);
 if (!now.families[0].latest) check('an edited monitor is waiting, not healthy, until its first check', /Waiting/.test(await rowText('Renamed port')) || (await list()).find((x) => x.target.id === before.target.id).families[0].latest !== null);
 await p.waitForTimeout(4200); // the per-monitor test limit

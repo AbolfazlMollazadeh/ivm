@@ -9,6 +9,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startFakePanel } from './fakepanel.mjs';
+import { signIn } from './signin.mjs';
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
 
@@ -26,9 +27,7 @@ const p = await ctx.newPage();
 const errors = [];
 p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(base + '/login');
-await p.focus('#pin-input');
-await p.keyboard.type('01258947', { delay: 15 });
-await p.waitForURL(base + '/', { timeout: 10000 });
+await signIn(p, base);
 const csrf = (await (await p.request.get(base + '/api/v1/session')).json()).csrf;
 const H = { 'X-CSRF-Token': csrf, Origin: new URL(base).origin };
 await p.request.post(base + '/api/v1/settings/internal-ranges', { data: { cidrs: ['127.0.0.0/8'], approve: true }, headers: H });

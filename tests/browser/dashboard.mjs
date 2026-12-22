@@ -4,6 +4,7 @@
 // harness sets ignoreHTTPSErrors. The product never bypasses TLS.
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import { signIn } from './signin.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright'); // resolved via NODE_PATH
 
@@ -23,9 +24,7 @@ async function signedIn(viewport) {
   p.on('response', (r) => { if (r.url().includes('/api/v1/overview')) overview.push(r.status()); });
   await p.goto(base + '/');
   await p.waitForURL(base + '/login');
-  await p.focus('#pin-input');
-  await p.keyboard.type('01258947', { delay: 15 });
-  await p.waitForURL(base + '/', { timeout: 10000 });
+  await signIn(p, base);
   await p.waitForSelector('#side nav');
   await p.waitForFunction(() => /Live|Healthy|Degraded/.test(document.querySelector('#mode')?.textContent || ''), null, { timeout: 15000 });
   await p.waitForTimeout(1200);
@@ -51,7 +50,7 @@ async function signedIn(viewport) {
   const prev = await p.locator('#tgprev').innerText();
   check('Telegram Bot page: real menu preview with buttons, nothing sent', /IVM/.test(prev) && (await p.locator('#tgprev .tgkb button').count()) >= 4, prev.slice(0, 80));
   await p.locator('#tgprev .tgkb button').first().click();
-  await p.waitForTimeout(400);
+  await p.waitForFunction((x) => document.querySelector('#tgprev').innerText !== x, prev, { timeout: 8000 }).catch(() => {});
   check('preview button opens the next real screen', (await p.locator('#tgprev').innerText()) !== prev);
   check('bot token field is masked and never animated', await p.evaluate(() => { const i = document.querySelector('#tgpair [name=token]'); return i.type === 'password' && i.placeholder.indexOf('example') < 0; }));
   check('no separate bot card in the header', (await p.locator('#bar [data-act="bot"]').count()) === 0);
