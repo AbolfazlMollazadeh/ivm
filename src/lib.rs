@@ -3,6 +3,7 @@
 //! Copyright (C) 2026 the IVM authors.
 //! Licensed under the GNU Affero General Public License v3.0 only.
 
+pub mod access;
 pub mod acme;
 pub mod agents;
 pub mod analysis;

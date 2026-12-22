@@ -19,6 +19,19 @@ pub fn certs(
         .into_iter()
 }
 
+/// One certificate as a PEM document.
+pub fn encode_cert(der: &[u8]) -> String {
+    use base64::Engine;
+    let b = base64::engine::general_purpose::STANDARD.encode(der);
+    let mut s = String::from("-----BEGIN CERTIFICATE-----\n");
+    for l in b.as_bytes().chunks(64) {
+        s.push_str(&String::from_utf8_lossy(l));
+        s.push('\n');
+    }
+    s.push_str("-----END CERTIFICATE-----\n");
+    s
+}
+
 /// The first private key (PKCS#8, PKCS#1 or SEC1), or `None`.
 pub fn private_key(rd: &mut &[u8]) -> Result<Option<PrivateKeyDer<'static>>, std::io::Error> {
     match PrivateKeyDer::from_pem_slice(rd) {
@@ -41,7 +54,12 @@ mod tests {
         )
         .unwrap();
         let ca = std::fs::read(&l.ca_cert).unwrap();
-        assert_eq!(super::certs(&mut ca.as_slice()).count(), 1);
+        let der = super::certs(&mut ca.as_slice()).next().unwrap().unwrap();
+        let again = super::encode_cert(&der);
+        assert_eq!(
+            super::certs(&mut again.as_bytes()).next().unwrap().unwrap(),
+            der
+        );
         let k = std::fs::read(d.path().join("s.key")).unwrap();
         assert!(super::private_key(&mut k.as_slice()).unwrap().is_some());
         assert!(

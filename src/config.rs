@@ -193,12 +193,28 @@ pub fn valid_public_host(h: &str) -> bool {
 }
 
 impl WebConfig {
-    /// `host:port` exactly as browsers send it in Host and Origin.
+    /// `host:port` exactly as browsers send it in Host and Origin: without
+    /// the port when it is 443, the default of HTTPS.
     pub fn authority(&self) -> String {
-        match self.public_host.parse::<std::net::IpAddr>() {
-            Ok(std::net::IpAddr::V6(v6)) => format!("[{v6}]:{}", self.port),
-            _ => format!("{}:{}", self.public_host.to_ascii_lowercase(), self.port),
+        let host = match self.public_host.parse::<std::net::IpAddr>() {
+            Ok(std::net::IpAddr::V6(v6)) => format!("[{v6}]"),
+            _ => self.public_host.to_ascii_lowercase(),
+        };
+        if self.port == 443 {
+            host
+        } else {
+            format!("{host}:{}", self.port)
         }
+    }
+
+    /// Whether a Host value (or an Origin without its scheme) names this
+    /// panel. Server nodes write the default port out.
+    pub fn is_authority(&self, v: &str) -> bool {
+        let v = match self.port {
+            443 => v.strip_suffix(":443").unwrap_or(v),
+            _ => v,
+        };
+        v.eq_ignore_ascii_case(&self.authority())
     }
     pub fn origin(&self) -> String {
         format!("https://{}", self.authority())
@@ -675,6 +691,16 @@ mod tests {
             assert!(!valid_public_host(bad), "{bad}");
         }
         c.web.public_host = "2001:db8::10".into();
+        assert!(c.web.is_authority("[2001:DB8::10]:7780"));
+        assert!(!c.web.is_authority("[2001:db8::10]"));
+        // Browsers leave the default port out, server nodes write it.
+        c.web.port = 443;
+        assert_eq!(c.web.origin(), "https://[2001:db8::10]");
+        assert!(c.web.is_authority("[2001:db8::10]"));
+        assert!(c.web.is_authority("[2001:db8::10]:443"));
+        assert!(!c.web.is_authority("[2001:db8::10]:7780"));
+        assert!(!c.web.is_authority("attacker.example:443"));
+        c.web.port = 7780;
         assert_eq!(c.web.origin(), "https://[2001:db8::10]:7780");
         c.web.public_host = "Monitor.Example.com".into();
         assert_eq!(c.web.authority(), "monitor.example.com:7780");

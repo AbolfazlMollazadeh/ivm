@@ -38,7 +38,7 @@ pub enum AcmeError {
     #[error("the CA's terms of service must be accepted explicitly (--agree-tos)")]
     TermsNotAccepted,
     #[error(
-        "HTTP-01 needs port {port} on this host, but it is in use ({detail}). IVM never stops another service; free the port or import a certificate."
+        "HTTP-01 needs port {port} on this host, but it is in use ({detail}). IVM never stops another service. Free the port, or let that web server forward http://<this host>/.well-known/acme-challenge/ to 127.0.0.1:8089 and add --http-port 8089, or import a certificate."
     )]
     PortBusy { port: u16, detail: String },
     #[error("ACME server error: {0}")]
@@ -73,8 +73,47 @@ fn explain_server_error(text: String) -> String {
         format!(
             "the CA could not reach the HTTP-01 responder on this host; the challenge port (80 for public CAs) must be reachable from the Internet and forwarded to IVM ({text})"
         )
+    } else if text.contains("acme:error:dns") {
+        format!(
+            "the CA could not resolve the name; its A (and AAAA) records must exist and point to this server ({text})"
+        )
+    } else if text.contains("acme:error:unauthorized") {
+        format!(
+            "another web server answered the check on port 80, so the name or port 80 leads somewhere else; compare the A and AAAA records with this server's addresses ({text})"
+        )
+    } else if text.contains("acme:error:caa") {
+        format!(
+            "a CAA record of the domain forbids this CA; allow letsencrypt.org or remove it ({text})"
+        )
+    } else if text.contains("acme:error:rateLimited") {
+        format!(
+            "the CA's limit is reached (too many failures or certificates recently); wait until the time given here ({text})"
+        )
+    } else if text.contains("acme:error:rejectedIdentifier") {
+        format!("the CA does not issue certificates for this name or address ({text})")
     } else {
         text
+    }
+}
+
+/// Name of the program listening on a local TCP port, when `ss` shows it.
+pub fn port_owner(port: u16) -> Option<String> {
+    let o = std::process::Command::new("ss")
+        .args(["-H", "-ltnp", &format!("sport = :{port}")])
+        .output()
+        .ok()?;
+    let t = String::from_utf8_lossy(&o.stdout).to_string();
+    let n = t.split("((\"").nth(1)?.split('"').next()?;
+    Some(n.to_string())
+}
+
+fn port_busy(port: u16, e: &std::io::Error) -> AcmeError {
+    AcmeError::PortBusy {
+        port,
+        detail: match port_owner(port) {
+            Some(p) => format!("by {p}"),
+            None => e.to_string(),
+        },
     }
 }
 
@@ -186,12 +225,7 @@ impl Http01 {
         let v4 = tokio::net::TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port))).await;
         match v4 {
             Ok(l) => listeners.push(l),
-            Err(e) => {
-                return Err(AcmeError::PortBusy {
-                    port,
-                    detail: e.to_string(),
-                });
-            }
+            Err(e) => return Err(port_busy(port, &e)),
         }
         // IPv6 is optional (the host may have no IPv6 or a dual-stack socket).
         if let Ok(l) = std::net::TcpListener::bind(SocketAddr::from(([0u16; 8], port)))
@@ -321,6 +355,11 @@ async fn account(acme: &AcmeConfig, cfg: &Config, key: &MasterKey) -> Result<Acc
 /// Obtain a certificate and return (chain PEM, key PEM). Does not install.
 async fn obtain(cfg: &Config, key: &MasterKey) -> Result<(String, SecretString), AcmeError> {
     let acme = cfg.web.acme.as_ref().ok_or(AcmeError::NotConfigured)?;
+    // Before anything is ordered: a busy port cannot succeed, and failed
+    // attempts count against the CA's limits.
+    if let Err(e) = tokio::net::TcpListener::bind(("0.0.0.0", acme.http_port)).await {
+        return Err(port_busy(acme.http_port, &e));
+    }
     let acct = account(acme, cfg, key).await?;
     let ids = [identifier(&cfg.web.public_host)];
     // IP certificates require the short-lived profile at Let's Encrypt;
@@ -355,16 +394,40 @@ async fn obtain(cfg: &Config, key: &MasterKey) -> Result<(String, SecretString),
             ch.set_ready().await?;
         }
     }
-    let status = order.poll_ready(&RetryPolicy::default()).await?;
+    // Public CAs validate from several places; that can take over 30 s.
+    let polled = order
+        .poll_ready(&RetryPolicy::new().timeout(Duration::from_secs(90)))
+        .await;
     drop(responders);
-    if status != OrderStatus::Ready {
+    if !matches!(polled, Ok(OrderStatus::Ready)) {
+        // The authorization says why; the order often only says "invalid".
+        let mut why = Vec::new();
+        let mut auths = order.authorizations();
+        while let Some(Ok(mut a)) = auths.next().await {
+            if let Ok(st) = a.refresh().await {
+                why.extend(
+                    st.challenges
+                        .iter()
+                        .filter_map(|c| c.error.as_ref())
+                        .map(ToString::to_string),
+                );
+            }
+        }
+        if why.is_empty() {
+            match polled {
+                Ok(s) => why.push(format!("order status {s:?}")),
+                Err(e) => return Err(e.into()),
+            }
+        }
         return Err(AcmeError::ChallengeFailed {
             identifier: cfg.web.public_host.clone(),
-            detail: format!("order status {status:?}"),
+            detail: explain_server_error(crate::redact::redact(&why.join("; ")).into_owned()),
         });
     }
     let key_pem = SecretString::new(order.finalize().await?);
-    let chain = order.poll_certificate(&RetryPolicy::default()).await?;
+    let chain = order
+        .poll_certificate(&RetryPolicy::new().timeout(Duration::from_secs(60)))
+        .await?;
     Ok((chain, key_pem))
 }
 

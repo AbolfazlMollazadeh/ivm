@@ -117,7 +117,9 @@ zeroize. SBOM generation is a Phase 8 deliverable.
   process; the engine notices a reset through the verifier generation.
 * Accept loop: peer checked against `web.allowed_sources` (IPv4-mapped IPv6
   normalized) **before** the TLS handshake; at most 64 connections; 10 s
-  handshake and header timeouts; HTTP/1.1 only; no plaintext listener.
+  handshake and header timeouts; HTTP/1.1 only. Plaintext on this port only gets a
+  redirect to HTTPS. A separate, time-limited HTTP listener exists only while the
+  operator has switched on `ivm web http` (127.0.0.1 unless confirmed public).
 * Guard on every request: forwarded headers rejected (no proxy trust),
   `Host` must equal `public_host:port`, non-GET requests need the exact
   `Origin` and `application/json`, 8 KiB body limit, strict CSP, `no-store`,

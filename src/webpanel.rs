@@ -42,7 +42,9 @@ pub fn access(w: &WebConfig) -> Access {
 }
 
 fn unspecified_for(host: &str) -> IpAddr {
-    if host.parse::<std::net::Ipv6Addr>().is_ok() {
+    if host.parse::<std::net::Ipv6Addr>().is_ok()
+        || (host.parse::<IpAddr>().is_err() && crate::access::dual_stack(host))
+    {
         IpAddr::from([0u16; 8])
     } else {
         IpAddr::from([0u8, 0, 0, 0])
@@ -125,24 +127,22 @@ pub fn apply(config_path: &Path, old: &Config, mut cfg: Config) -> Result<Report
         ));
     }
     if cfg.web.enabled {
-        let host_ok = crate::tls::load_and_verify(
+        let checked = crate::tls::load_and_verify(
             &cfg.web.cert_path,
             &cfg.web.key_path,
             &cfg.web.public_host,
             crate::domain::UnixMillis::now(),
-        )
-        .is_ok();
-        if !host_ok {
+        );
+        if let Err(why) = &checked {
             match cfg.web.tls_mode {
                 TlsMode::Lab => {
                     let f = ops::tls_lab(&mut cfg).map_err(|e| e.to_string())?;
                     rep.lab_ca = Some(f.ca_cert);
                 }
                 _ => {
-                    return Err(
-                        "the installed certificate does not cover this address; open Certificate to replace it"
-                            .into(),
-                    );
+                    return Err(format!(
+                        "the installed certificate cannot be used: {why}; open Certificate to replace it"
+                    ));
                 }
             }
         } else if cfg.web.tls_mode == TlsMode::Lab {
@@ -157,8 +157,13 @@ pub fn apply(config_path: &Path, old: &Config, mut cfg: Config) -> Result<Report
     }
     ops::write_config(config_path, &cfg).map_err(|e| e.to_string())?;
     if ops::ivm_unit_installed() {
+        if let Err(e) = ops::low_port_permission(cfg.web.port) {
+            let _ = ops::write_config(config_path, old);
+            return Err(e);
+        }
         if let Err(e) = ops::systemctl(&["restart", "ivm.service"]) {
             let _ = ops::write_config(config_path, old);
+            let _ = ops::low_port_permission(old.web.port);
             let _ = ops::systemctl(&["restart", "ivm.service"]);
             return Err(format!(
                 "the service did not restart ({e}); the previous settings were restored"
@@ -175,7 +180,7 @@ pub fn apply(config_path: &Path, old: &Config, mut cfg: Config) -> Result<Report
     Ok(rep)
 }
 
-fn local_check_retry(cfg: &Config) -> Result<String, String> {
+pub(crate) fn local_check_retry(cfg: &Config) -> Result<String, String> {
     let mut last = Err(String::new());
     for _ in 0..8 {
         std::thread::sleep(std::time::Duration::from_millis(750));
@@ -403,6 +408,19 @@ pub fn enable(config_path: &Path, lang: Lang, o: EnableOpts) -> u8 {
         make_public(&mut cfg.web);
     }
     cfg.web.enabled = true;
+    if cfg.web.tls_mode != TlsMode::Lab
+        && crate::tls::load_and_verify(
+            &cfg.web.cert_path,
+            &cfg.web.key_path,
+            &cfg.web.public_host,
+            crate::domain::UnixMillis::now(),
+        )
+        .is_err()
+    {
+        // The certificate belongs to the previous address: start with this
+        // server's own one, then request a trusted one for the new address.
+        cfg.web.tls_mode = TlsMode::Lab;
+    }
     match apply(config_path, &old, cfg.clone()) {
         Ok(rep) => {
             out(&summary(lang, &cfg, Some(&rep), o.install));
@@ -470,16 +488,18 @@ pub fn summary(lang: Lang, cfg: &Config, rep: Option<&Report>, install: bool) ->
             ));
         }
         items.push(("Access", "دسترسی", access_label(lang, &cfg.web)));
+        // "Enabled" only after the running panel answered over HTTPS.
+        let (state, tone) = match rep.map(|r| &r.local_check) {
+            Some(Some(Err(_))) => (t(lang, "NOT WORKING", "کار نمی‌کند"), Tone::Bad),
+            Some(None) => (t(lang, "Configured", "تنظیم شده"), Tone::Plain),
+            _ => (t(lang, "Enabled", "فعال"), Tone::Good),
+        };
         items.push((
             "HTTPS",
             "HTTPS",
             tui::tone(
-                &format!(
-                    "{} ({})",
-                    t(lang, "Enabled", "فعال"),
-                    tls_label(lang, cfg.web.tls_mode)
-                ),
-                Tone::Good,
+                &format!("{state} ({})", tls_label(lang, cfg.web.tls_mode)),
+                tone,
             ),
         ));
     }
@@ -1112,6 +1132,11 @@ pub(crate) fn auto_trusted_certificate(config_path: &Path, cfg: &Config) -> bool
             "Requesting a trusted Let's Encrypt certificate for this domain (renewed automatically). The domain must point to this server and Let's Encrypt connects on port 80. By continuing you accept the Let's Encrypt Subscriber Agreement (letsencrypt.org/repository)."
         },
     ));
+    let http_port = hook
+        .as_ref()
+        .and_then(|_| std::env::var("IVM_TEST_ACME_HTTP_PORT").ok())
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(80);
     let code = crate::menu::tls_command(
         config_path,
         crate::cli::TlsAction::Acme {
@@ -1119,11 +1144,7 @@ pub(crate) fn auto_trusted_certificate(config_path: &Path, cfg: &Config) -> bool
                 .as_ref()
                 .and_then(|_| std::env::var("IVM_TEST_ACME_CA_ROOT").ok())
                 .map(std::path::PathBuf::from),
-            http_port: hook
-                .as_ref()
-                .and_then(|_| std::env::var("IVM_TEST_ACME_HTTP_PORT").ok())
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(80),
+            http_port,
             directory: hook,
             staging: false,
             agree_tos: true,
@@ -1132,10 +1153,18 @@ pub(crate) fn auto_trusted_certificate(config_path: &Path, cfg: &Config) -> bool
         },
     );
     if code != exit::OK {
+        if Config::load(config_path).is_ok_and(|c| c.web.tls_mode == TlsMode::Acme) {
+            // Issued, but the panel did not come up with it: already explained.
+            return false;
+        }
         out(&tui::notice(
             Tone::Warn,
-            "No certificate was issued and nothing else was changed. The panel keeps this server's own certificate, which is NOT publicly trusted. No other service was stopped. Common causes: port 80 is used by another service or blocked by a firewall, or the domain does not point here. Retry: sudo ivm > Web Panel > Advanced > Certificate, or sudo ivm tls acme --agree-tos",
+            &format!(
+                "No trusted certificate is installed. The panel keeps working over HTTPS with this server's own certificate, which is NOT publicly trusted, so the browser warns once. Open: {}  No other service was stopped. The reason is above; check again with sudo ivm tls check, then retry: sudo ivm tls acme --agree-tos",
+                cfg.web.url()
+            ),
         ));
+        crate::access::offer_recovery(cfg);
         return false;
     }
     true
@@ -1864,7 +1893,7 @@ fn cert_menu(config_path: &Path, lang: Lang) -> Done {
         "5" => crate::menu::tls_command(config_path, TlsAction::Show),
         _ => return Done::Redraw,
     };
-    if code == exit::OK && c != "5" {
+    if code == exit::OK && c == "4" {
         out(&tui::notice(
             Tone::Plain,
             &rtl(

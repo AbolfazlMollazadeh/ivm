@@ -12,7 +12,9 @@ The latest release and the latest release candidate receive fixes.
 
 ## Design summary
 * Unprivileged service account; no inbound port unless the dashboard is
-  enabled; source-address allowlist; HTTPS only.
+  enabled; source-address allowlist; HTTPS only, except for the
+  temporary access an operator can switch on (`ivm web http`, 127.0.0.1 for an
+  SSH tunnel by default, ends by itself).
 * Six-digit PIN hashed with Argon2id, persistent rate limits and lockout,
   SSH-based recovery (`sudo ivm auth reset`), short sessions, CSRF tokens,
   Origin checks, strict Content Security Policy.

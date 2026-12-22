@@ -168,6 +168,8 @@ pub enum NodeAction {
 pub enum TlsAction {
     /// Show the configured certificate, its names and expiry.
     Show,
+    /// Find out why HTTPS or a certificate request fails (changes nothing).
+    Check,
     /// Generate a restricted lab CA and server certificate for web.public_host.
     Lab,
     /// Obtain a certificate automatically from an ACME CA (Let's Encrypt)
@@ -195,7 +197,8 @@ pub enum TlsAction {
         #[arg(long)]
         ca_root: Option<PathBuf>,
     },
-    /// Renew the ACME certificate if due (run by ivm-renew.timer).
+    /// Renew the ACME certificate, or this server's own one, if due (run by
+    /// ivm-renew.timer).
     Renew {
         /// Renew now even if not due.
         #[arg(long)]
@@ -233,10 +236,40 @@ pub enum WebAction {
     },
     /// Print the panel URL.
     Url,
+    /// Temporary access without HTTPS, while a certificate problem is repaired.
+    Http {
+        #[command(subcommand)]
+        action: HttpAction,
+    },
     /// Configure and enable the web panel with explicit settings (scripting).
     Setup(Box<WebSetupArgs>),
     /// Disable the web panel. Monitoring continues.
     Disable,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum HttpAction {
+    /// Open the panel over HTTP for a limited time: on 127.0.0.1 only, for an
+    /// SSH tunnel, unless --public is given.
+    On {
+        /// Port (default: the first free one from 7781).
+        #[arg(long)]
+        port: Option<u16>,
+        /// Ends by itself after this many minutes (at most 1440).
+        #[arg(long, default_value_t = 60)]
+        minutes: u32,
+        /// Listen on the public address. NOT encrypted: the login code can be
+        /// read on the way.
+        #[arg(long)]
+        public: bool,
+        /// Confirm the risk of --public without a question.
+        #[arg(long, requires = "public")]
+        accept_risk: bool,
+    },
+    /// End the temporary access now.
+    Off,
+    /// Show whether it is on.
+    Status,
 }
 
 #[derive(Debug, clap::Args)]
@@ -343,6 +376,9 @@ pub fn main_with(cli: Cli) -> u8 {
         Command::Web {
             action: WebAction::Setup(a),
         } => crate::menu::web_setup_noninteractive(&config_path, lang, *a),
+        Command::Web {
+            action: WebAction::Http { action },
+        } => crate::access::http_command(&config_path, action),
         Command::Web {
             action: WebAction::Disable,
         } => crate::menu::web_disable(&config_path),

@@ -43,7 +43,8 @@ PINNED_KEY_SHA256="324064988d516df6f0a25898e240cbccfab44d1b71367583e750361e81abc
 # ---------------------------------------------------------------------------
 
 HELP=0 VERSION_REQ="" ALLOW_PRE=0 OFFLINE="" TRUST="" ACTION="" LANG_SEL="" YES=0
-NO_SETUP=0 NODE=0 SKIP_SYSTEMD=0 DRY=0
+NO_SETUP=0 NODE=0 SKIP_SYSTEMD=0 DRY=0 PANEL_HOST=""
+ORIG=("$@")   # kept for the re-run through sudo
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) VERSION_REQ="${2:-}"; shift 2 ;;
@@ -55,6 +56,7 @@ while [ $# -gt 0 ]; do
     --yes|-y) YES=1; shift ;;
     --no-setup) NO_SETUP=1; shift ;;
     --node) NO_SETUP=1; NODE=1; shift ;;
+    --host) PANEL_HOST="${2:-}"; [ -n "$PANEL_HOST" ] || { echo "ivm-install: --host needs an IP address or a domain" >&2; exit 2; }; shift 2 ;;
     --skip-systemd) SKIP_SYSTEMD=1; shift ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) HELP=1; shift ;;
@@ -71,6 +73,8 @@ IVM installer: bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMolla
   --action A         install|update|reinstall|repair|rollback|uninstall|purge
   --yes              confirm (never purge)
   --no-setup         skip the setup wizard            --skip-systemd install files only
+  --host ADDR        open the web panel at this public IP address or domain,
+                     without asking for it (a domain must point to this server)
   --node             install as a server node (no web panel); then run the
                      'sudo ivm node join' command from the Mother's Connect node
   --dry-run          verify everything, change nothing
@@ -169,7 +173,7 @@ if [ "$(id -u)" -ne 0 ]; then
     curl -fsSL --proto '=https' --retry 3 --connect-timeout 15 "$RAW_INSTALLER" -o "$self" || die "could not fetch the installer for sudo"
   fi
   chmod 0644 "$self"
-  exec sudo bash "$self" "$@"
+  exec sudo bash "$self" ${ORIG[@]+"${ORIG[@]}"}
 fi
 
 # The installer and the ivm command line are English only. --lang en is
@@ -429,8 +433,13 @@ fi
 # Fresh installations offer the web panel (public address, secret path,
 # login code and HTTPS are configured automatically). Updates keep the
 # existing panel settings untouched.
-if [ "$NO_SETUP" -eq 0 ] && [ -n "$TTY" ] && [ "$ACTION" = install ] && [ "$SKIP_SYSTEMD" -eq 0 ]; then
+if [ "$NO_SETUP" -eq 0 ] && [ -z "$TTY" ] && [ -n "$PANEL_HOST" ] && [ "$ACTION" = install ] && [ "$SKIP_SYSTEMD" -eq 0 ]; then
+  # No terminal: --host and --yes together are the explicit request.
+  [ "$YES" -eq 1 ] || die "installed, but the web panel was not enabled: without a terminal, --host needs --yes"
+  "$BIN" web enable --install --yes --host "$PANEL_HOST" || warn "the web panel was not enabled; run: sudo ivm web enable --host $PANEL_HOST"
+elif [ "$NO_SETUP" -eq 0 ] && [ -n "$TTY" ] && [ "$ACTION" = install ] && [ "$SKIP_SYSTEMD" -eq 0 ]; then
   eargs=(web enable --install)
+  [ -n "$PANEL_HOST" ] && eargs+=(--host "$PANEL_HOST")
   [ "$YES" -eq 1 ] && eargs+=(--yes)
   # The setup wizard talks to the operator's terminal: reading and writing it is intended.
   # shellcheck disable=SC2094

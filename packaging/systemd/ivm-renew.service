@@ -1,5 +1,5 @@
 [Unit]
-Description=IVM certificate renewal (ACME, runs only when due)
+Description=IVM web certificate renewal (runs only when due)
 Documentation=file:///usr/local/share/doc/ivm/README.md
 After=network-online.target
 Wants=network-online.target
@@ -7,8 +7,8 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 # Root is needed only to bind the HTTP-01 port (80) for a few seconds and to
-# hand renewed files back to the ivm user. The command does nothing unless
-# web.tls_mode = "acme" and the certificate is due (two thirds of validity).
+# hand renewed files back to the ivm user. The command does nothing unless the
+# certificate (ACME, or this server's own) is due (two thirds of validity).
 ExecStart=/usr/local/bin/ivm --config /etc/ivm/config.toml tls renew --json
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE
 NoNewPrivileges=yes

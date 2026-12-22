@@ -398,6 +398,11 @@ pub fn revoke_session(conn: &Connection, info: &SessionInfo) -> Result<(), AuthE
     Ok(())
 }
 
+/// Sign every browser out (the login code stays valid).
+pub fn revoke_all_sessions(conn: &Connection) -> Result<usize, AuthError> {
+    Ok(conn.execute("DELETE FROM sessions", [])?)
+}
+
 pub fn active_sessions(conn: &Connection) -> Result<i64, AuthError> {
     Ok(conn.query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0))?)
 }

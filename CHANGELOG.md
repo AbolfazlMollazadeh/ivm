@@ -3,6 +3,31 @@
 All notable changes to IVM (Intelligent VPN Monitor). Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.6] - 2026-12-22
+
+Hotfix for panel access, certificates and server node pairing. The dashboard design and the database are unchanged.
+
+### Fixed
+- Pairing a server node failed with `cert_untrusted` after the Mother had received its Let's Encrypt certificate: until its next restart it still put the fingerprint of its previous certificate into the command. The command now always matches the certificate being served.
+- Nodes can also pair with a Mother that uses an imported private or self-signed certificate.
+- A certificate that is "not valid yet" (a wrong clock) was reported as `cert_untrusted`. Pairing errors now name the cause and the repair.
+- The server's own certificate expired after 90 days without renewal, and every new one replaced its CA, which disconnected paired nodes. It is now renewed automatically from the same CA.
+- With an expired certificate the panel did not start again. It now starts, browsers warn, and server nodes still refuse it.
+- A panel port below 1024 was accepted but could not be opened by the service, and on port 443 every browser was refused.
+- Several setup changes within five minutes could reach the service's restart limit and leave the panel down.
+- `sudo ivm web enable --host` failed when a certificate for another address was installed.
+- The installer lost its options when it started itself again with sudo.
+- The installer reported HTTPS as enabled even when its own check had failed.
+
+### Added
+- `sudo ivm tls check` finds out why HTTPS or a certificate request fails: DNS records, port 80, firewall, expiry, trust and renewal. A failed request prints the same findings and the CA's own reason.
+- `sudo ivm web http on|off|status`: temporary access without HTTPS, for one hour by default, through an SSH tunnel. Public HTTP needs `--public` and a confirmation. It is never switched on by itself, and server nodes cannot use it.
+- `http://` on the panel port redirects to the HTTPS address.
+- Installer option `--host` for the panel's IP address or domain.
+
+### Upgrade note
+- Nodes paired before the Mother switched to another certificate need a new command once: Nodes > the node > Reconnect.
+
 ## [1.0.5] - 2026-12-22
 
 Telegram bot only. The dashboard, database and installer are unchanged.

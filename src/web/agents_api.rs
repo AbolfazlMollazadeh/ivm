@@ -8,7 +8,6 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 
 use super::Peer;
 use super::api::{AppState, err};
@@ -28,20 +27,33 @@ fn agent_err(e: AgentError) -> Response {
     }
 }
 
-/// SHA-256 of the lab CA certificate (DER), when the panel uses one. Agents
-/// pin it; with a publicly trusted certificate they use the system roots.
-pub fn lab_ca(st: &AppState) -> Option<(String, String)> {
-    let cfg = st.cfg();
-    if cfg.web.tls_mode != crate::config::TlsMode::Lab {
-        return None;
-    }
-    let pem = std::fs::read_to_string(crate::ops::tls_dir(cfg).join("lab-ca.pem")).ok()?;
-    let der = crate::pem::certs(&mut pem.as_bytes()).next()?.ok()?;
-    let fp = Sha256::digest(der.as_ref())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
-    Some((pem, fp))
+/// What a node needs to trust this Mother, read from the certificate chain
+/// presented right now. Files and configuration may already describe another
+/// certificate: issuing one replaces it in the running service, and a command
+/// that pins the previous CA can never pair (`cert_untrusted`).
+fn trust(st: &AppState) -> Option<(Vec<rustls::pki_types::CertificateDer<'static>>, Trust)> {
+    let cert = st.cert()?;
+    let chain = cert.chain();
+    let s = cert.summary();
+    let now = UnixMillis::now().0;
+    let t = if now < s.not_before_ms || now >= s.not_after_ms {
+        Trust::Invalid
+    } else {
+        match crate::tls::pin_for(&chain, &st.cfg().web.public_host) {
+            Some(p) => Trust::Pin(p),
+            None => Trust::Public,
+        }
+    };
+    Some((chain, t))
+}
+
+enum Trust {
+    /// The system roots of the node apply.
+    Public,
+    /// Trust exactly this certificate (SHA-256).
+    Pin(String),
+    /// Expired or not valid yet: no node can connect.
+    Invalid,
 }
 
 // ---------------------------------------------------------------- operator
@@ -90,6 +102,17 @@ pub async fn pair(
     if let Err(r) = st.require(&headers, true).await {
         return r;
     }
+    let st2 = st.clone();
+    let fp = match tokio::task::spawn_blocking(move || trust(&st2).map(|(_, t)| t)).await {
+        Ok(Some(Trust::Pin(fp))) => Some(fp),
+        Ok(Some(Trust::Public)) => None,
+        Ok(Some(Trust::Invalid)) => {
+            return agent_err(AgentError::Invalid(
+                "The certificate of this server is not valid now, so no node could connect. On this server run: sudo ivm tls check",
+            ));
+        }
+        _ => return err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    };
     let name = b.name;
     let r = st
         .with_db(move |db| {
@@ -109,7 +132,6 @@ pub async fn pair(
     };
     let w = &st.cfg().web;
     let server = format!("{}{}", w.origin(), w.base_prefix());
-    let fp = lab_ca(&st).map(|(_, fp)| fp);
     let join = match &fp {
         Some(fp) => format!("sudo ivm node join --server '{server}' --ca-sha256 {fp}"),
         None => format!("sudo ivm node join --server '{server}'"),
@@ -263,11 +285,17 @@ pub async fn history(
 
 // ---------------------------------------------------------------- agents
 
-/// The lab CA certificate (public), for an agent that pinned its hash.
+/// The certificate (public) an agent pins, when the chain is not publicly
+/// trusted.
 pub async fn ca(State(st): State<AppState>) -> Response {
-    match lab_ca(&st) {
-        Some((pem, _)) => ([(header::CONTENT_TYPE, "application/x-pem-file")], pem).into_response(),
-        None => err(StatusCode::NOT_FOUND, "not_found"),
+    let r = tokio::task::spawn_blocking(move || trust(&st)).await;
+    match r {
+        Ok(Some((chain, Trust::Pin(_)))) if !chain.is_empty() => (
+            [(header::CONTENT_TYPE, "application/x-pem-file")],
+            crate::pem::encode_cert(chain[chain.len() - 1].as_ref()),
+        )
+            .into_response(),
+        _ => err(StatusCode::NOT_FOUND, "not_found"),
     }
 }
 

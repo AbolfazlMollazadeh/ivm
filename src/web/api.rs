@@ -124,6 +124,10 @@ impl AppState {
         let _ = self.inner.cert.set(c);
     }
 
+    pub(super) fn cert(&self) -> Option<Arc<ReloadableCert>> {
+        self.inner.cert.get().cloned()
+    }
+
     pub(super) fn cfg(&self) -> &Config {
         &self.inner.cfg
     }
@@ -464,11 +468,15 @@ async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Response
     } else if !h
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.eq_ignore_ascii_case(&w.authority()))
+        .is_some_and(|v| w.is_authority(v))
     {
         err(StatusCode::MISDIRECTED_REQUEST, "bad_host")
     } else if !matches!(*req.method(), Method::GET | Method::HEAD)
-        && h.get(header::ORIGIN).and_then(|v| v.to_str().ok()) != Some(w.origin().as_str())
+        && !h
+            .get(header::ORIGIN)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("https://"))
+            .is_some_and(|v| w.is_authority(v))
     {
         err(StatusCode::FORBIDDEN, "bad_origin")
     } else if req.method() == Method::POST
