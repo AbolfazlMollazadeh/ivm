@@ -484,6 +484,8 @@ fn nav_keyboard(lang: Lang, extra: Vec<Vec<Value>>, refresh: &str, back: &str) -
     json!({ "inline_keyboard": rows })
 }
 
+mod cards;
+
 /// One screen of the interactive menu: text and its keyboard. Read-only.
 pub fn screen(
     c: &rusqlite::Connection,
@@ -746,7 +748,9 @@ pub fn screen(
             };
             (text, nav_keyboard(lang, vec![], "m:settings", "m:home"))
         }
-        ["m", cmd] if ["status", "server", "network", "subs", "alerts"].contains(cmd) => {
+        ["m", "subs"] => cards::card(c, None, 0, now, lang),
+        ["cfg", id, page] => cards::card(c, Some(id), page.parse().unwrap_or(0), now, lang),
+        ["m", cmd] if ["status", "server", "network", "alerts"].contains(cmd) => {
             let text = answer(c, &format!("/{cmd}"), observer, interval_s, lang);
             (
                 text,
@@ -783,6 +787,67 @@ fn state_word(s: &str, lang: Lang) -> &'static str {
         _ if fa => "نامشخص",
         _ => "Unknown",
     }
+}
+
+/// Alerts older than this were held back by an outage and are grouped.
+const DELAYED_MS: i64 = 10 * 60_000;
+/// Text budget of a grouped message; Telegram allows 4096 UTF-16 units.
+const BACKLOG_CHARS: usize = 3600;
+
+struct Delayed {
+    id: i64,
+    attempts: i64,
+    payload: crate::incidents::Payload,
+}
+
+/// Delayed openings and recoveries that can go out together, oldest first.
+/// Empty unless one of them is due. The others may still be in their own
+/// retry pause, which one attempt for all replaces; silenced incidents keep
+/// waiting. An entry is left out while an older one of its incident is.
+fn delayed(c: &rusqlite::Connection, now: i64) -> Vec<Delayed> {
+    type Row = (i64, Option<i64>, i64, bool, bool, String);
+    let read = || -> rusqlite::Result<Vec<Row>> {
+        let mut st = c.prepare(
+            "SELECT o.id, o.incident_id, o.attempts, o.next_ms <= ?1,
+                    o.kind IN ('open', 'recover') AND o.created_ms < ?2 AND (o.next_ms <= ?1
+                      OR (o.attempts > 0 AND COALESCE(i.silence_until_ms, 0) <= ?1)),
+                    o.payload
+             FROM outbox o LEFT JOIN incidents i ON i.id = o.incident_id
+             WHERE o.state = 'pending' ORDER BY o.id",
+        )?;
+        st.query_map([now, now - DELAYED_MS], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })?
+        .collect()
+    };
+    let mut out = Vec::new();
+    let mut blocked = std::collections::HashSet::new();
+    let mut any_due = false;
+    for (id, incident, attempts, due, ready, payload) in read().unwrap_or_default() {
+        let payload = serde_json::from_str(&payload).ok().filter(|_| ready);
+        match (payload, incident) {
+            (Some(payload), i) if i.is_none_or(|i| !blocked.contains(&i)) => {
+                any_due |= due;
+                out.push(Delayed {
+                    id,
+                    attempts,
+                    payload,
+                });
+            }
+            (_, Some(i)) => {
+                blocked.insert(i);
+            }
+            _ => {}
+        }
+    }
+    if any_due { out } else { Vec::new() }
 }
 
 /// Sends due outbox entries and answers private commands.
@@ -871,33 +936,14 @@ impl Bot {
             humor: s.humor,
             tz_min: s.tz_min(),
         };
-        // Delivery was unavailable for a while: group old entries into one
+        // Delivery was unavailable for a while: group old alerts into one
         // accurate summary instead of a burst (N04).
-        let old: Vec<_> = rows
-            .iter()
-            .filter(|r| now - r.created_ms > 10 * 60_000)
-            .collect();
-        if old.len() >= 5 {
-            let mut lines = Vec::new();
-            for r in &old {
-                if let Ok(p) = serde_json::from_str::<crate::incidents::Payload>(&r.payload) {
-                    lines.push(
-                        render(
-                            &p,
-                            &Style {
-                                lang: s.language,
-                                humor: false,
-                                tz_min: s.tz_min(),
-                            },
-                            false,
-                        )
-                        .lines()
-                        .next()
-                        .unwrap_or("")
-                        .to_string(),
-                    );
-                }
-            }
+        let old = delayed(lock(&self.db).connection(), now);
+        if old.len() >= 2 {
+            let payloads: Vec<_> = old.iter().map(|r| r.payload.clone()).collect();
+            let (summary, taken) =
+                crate::incidents::messages::backlog(&payloads, s.language, BACKLOG_CHARS);
+            let old = &old[..taken];
             let p = crate::incidents::Payload {
                 kind: "summary".into(),
                 incident: None,
@@ -909,7 +955,7 @@ impl Bot {
                 opened_ms: None,
                 evidence: None,
                 number: Some(old.len() as i64),
-                text: Some(lines.join("\n")),
+                text: Some(summary),
             };
             let text = render_html(&p, &style, false);
             match call(
@@ -922,7 +968,7 @@ impl Bot {
             {
                 Ok(_) => {
                     let g = lock(&self.db);
-                    for r in &old {
+                    for r in old {
                         let _ = crate::incidents::mark(
                             g.connection(),
                             r.id,
@@ -934,7 +980,13 @@ impl Bot {
                     }
                     set_status(g.connection(), "ok", "delivered");
                 }
-                Err(e) => return self.failed(old[0].id, old[0].attempts, &e),
+                // One request carried them all: they share its outcome and
+                // the next attempt, and stay one message.
+                Err(e) => {
+                    let ids: Vec<i64> = old.iter().map(|r| r.id).collect();
+                    let attempts = old.iter().map(|r| r.attempts).max().unwrap_or(0);
+                    return self.failed(&ids, attempts, &e);
+                }
             }
             return MIN_SEND_GAP;
         }
@@ -987,58 +1039,36 @@ impl Bot {
                 set_status(g.connection(), "ok", "delivered");
                 MIN_SEND_GAP
             }
-            Err(e) => self.failed(r.id, r.attempts, &e),
+            Err(e) => self.failed(&[r.id], r.attempts, &e),
         }
     }
 
-    fn failed(&self, id: i64, attempts: i64, e: &TgError) -> Duration {
+    /// Record a failed send for every outbox entry it carried.
+    fn failed(&self, ids: &[i64], attempts: i64, e: &TgError) -> Duration {
         let now = UnixMillis::now().0;
         let g = lock(&self.db);
         let c = g.connection();
-        match e {
+        let (state, next) = match e {
             // May have been delivered: never resent automatically.
-            TgError::Ambiguous => {
-                let _ = crate::incidents::mark(c, id, "uncertain", Some(&e.to_string()), None, now);
-            }
-            TgError::Unauthorized | TgError::Refused(_) => {
-                let _ = crate::incidents::mark(
-                    c,
-                    id,
-                    "pending",
-                    Some(&e.to_string()),
-                    Some(now + 15 * 60_000),
-                    now,
-                );
-            }
-            TgError::RateLimited(s) => {
-                let _ = crate::incidents::mark(
-                    c,
-                    id,
-                    "pending",
-                    Some(&e.to_string()),
-                    Some(now + (*s as i64) * 1000),
-                    now,
-                );
-                set_status(c, "error", &e.to_string());
-                return Duration::from_secs(*s);
-            }
+            TgError::Ambiguous => ("uncertain", None),
+            TgError::Unauthorized | TgError::Refused(_) => ("pending", Some(now + 15 * 60_000)),
+            TgError::RateLimited(s) => ("pending", Some(now + (*s as i64) * 1000)),
             _ => {
                 // Exponential back-off with jitter, capped at 15 minutes.
                 let base = (2_000i64 << attempts.clamp(0, 9)).min(900_000);
                 let jitter =
                     i64::from(crate::secrets::random_bytes::<1>().map_or(0, |b| b[0])) * base / 512;
-                let _ = crate::incidents::mark(
-                    c,
-                    id,
-                    "pending",
-                    Some(&e.to_string()),
-                    Some(now + base + jitter),
-                    now,
-                );
+                ("pending", Some(now + base + jitter))
             }
+        };
+        for id in ids {
+            let _ = crate::incidents::mark(c, *id, state, Some(&e.to_string()), next, now);
         }
         set_status(c, "error", &e.to_string());
-        Duration::from_secs(2)
+        match e {
+            TgError::RateLimited(s) => Duration::from_secs(*s),
+            _ => Duration::from_secs(2),
+        }
     }
 
     async fn poll_loop(&self) {
@@ -1155,6 +1185,7 @@ impl Bot {
                 "/panels" => Some("m:panels"),
                 "/nodes" => Some("m:nodes"),
                 "/today" => Some("m:today"),
+                "/subs" => Some("m:subs"),
                 _ => None,
             };
             if let Some(key) = menu_cmd {
@@ -1346,29 +1377,7 @@ pub fn answer(
             }
             lines.join("\n")
         }
-        "/subs" => {
-            let mut lines = vec![t("Configurations:", "کانفیگ‌ها:")];
-            for row in crate::subs::configs(c, None, false)
-                .unwrap_or_default()
-                .into_iter()
-                .take(25)
-            {
-                let h = crate::subs::health(c, &row.id, now, 86_400_000).ok();
-                let out = h
-                    .as_ref()
-                    .and_then(|h| h.last_outcome.clone())
-                    .unwrap_or_else(|| t("not tested", "آزمون‌نشده"));
-                let stage = h
-                    .as_ref()
-                    .and_then(|h| h.failed_stage)
-                    .map_or(String::new(), |s| format!(" ({} {s})", t("stage", "مرحله")));
-                lines.push(format!("{}: {out}{stage}", row.label));
-            }
-            if lines.len() == 1 {
-                lines.push(t("No subscription yet.", "هنوز اشتراکی ثبت نشده است."));
-            }
-            lines.join("\n")
-        }
+        "/subs" => cards::card(c, None, 0, now, lang).0,
         "/alerts" => {
             let open = crate::incidents::list(c, true, 20).unwrap_or_default();
             if open.is_empty() {
