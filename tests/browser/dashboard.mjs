@@ -50,7 +50,7 @@ async function signedIn(viewport) {
   const prev = await p.locator('#tgprev').innerText();
   check('Telegram Bot page: real menu preview with buttons, nothing sent', /IVM/.test(prev) && (await p.locator('#tgprev .tgkb button').count()) >= 4, prev.slice(0, 80));
   await p.locator('#tgprev .tgkb button').first().click();
-  await p.waitForTimeout(400);
+  await p.waitForFunction((x) => document.querySelector('#tgprev').innerText !== x, prev, { timeout: 8000 }).catch(() => {});
   check('preview button opens the next real screen', (await p.locator('#tgprev').innerText()) !== prev);
   check('bot token field is masked and never animated', await p.evaluate(() => { const i = document.querySelector('#tgpair [name=token]'); return i.type === 'password' && i.placeholder.indexOf('example') < 0; }));
   check('no separate bot card in the header', (await p.locator('#bar [data-act="bot"]').count()) === 0);

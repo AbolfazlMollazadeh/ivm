@@ -95,7 +95,10 @@ const t0 = Date.now();
 while (Date.now() - t0 < 150000) {
   if (/Target unreachable/.test(await p.locator('#incList').innerText())) break;
   await p.waitForTimeout(3000);
+  // The reopened page shows "Loading" until its list has arrived.
+  const listed = p.waitForResponse((r) => r.url().endsWith('/api/v1/incidents'));
   await p.click('#side nav [data-act="alerts"]');
+  await listed;
   await p.waitForTimeout(500);
 }
 const inc = await p.locator('#incList').innerText();

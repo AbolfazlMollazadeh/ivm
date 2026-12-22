@@ -122,7 +122,11 @@ await p.click('#netMonitors [data-mact=runall]');
 await p.waitForFunction(() => /Run tests/.test(document.querySelector('#netMonitors [data-mact=runall]')?.textContent || ''), null, { timeout: 30000 });
 await p.waitForFunction(() => /\d+ ms/.test([...document.querySelectorAll('#netMonitors .mrows .mon')].find((r) => /Local web service/.test(r.innerText))?.innerText || ''), null, { timeout: 10000 }).catch(() => {});
 check('Run Test measures immediately', /\d+ ms/.test((await p.locator('#netMonitors .mrows .mon', { hasText: 'Local web service' }).innerText())));
-const again = await p.request.post(base + '/api/v1/targets/1/run', { data: {}, headers: { 'X-CSRF-Token': (await (await p.request.get(base + '/api/v1/session')).json()).csrf, Origin: new URL(base).origin } });
+// Two requests in a row: the page's own run may already be older than the limit.
+const runHeaders = { 'X-CSRF-Token': (await (await p.request.get(base + '/api/v1/session')).json()).csrf, Origin: new URL(base).origin };
+const runNow = () => p.request.post(base + '/api/v1/targets/1/run', { data: {}, headers: runHeaders });
+await runNow();
+const again = await runNow();
 check('Run Test is rate limited per monitor', again.status() === 429, String(again.status()));
 console.log(`waiting ${waitS}s for real measurements…`);
 await p.waitForTimeout(Number(waitS) * 1000);
