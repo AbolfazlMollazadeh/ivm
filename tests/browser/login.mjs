@@ -82,11 +82,19 @@ resetPin('01258947');
 // 2. Wrong PIN via hardware keys: scatter animation, clear, refocus.
 {
   const { ctx, p, logins } = await page();
+  // The red state lasts 0.42 s, shorter than the pause between two looks of
+  // waitForSelector, so the page itself records it.
+  await p.evaluate(() => {
+    const wrap = document.getElementById('pin-wrap');
+    new MutationObserver(() => {
+      if (!window.__wrong && wrap.classList.contains('wrong')) window.__wrong = { animation: getComputedStyle(wrap).animationName, status: document.getElementById('pin-status').textContent };
+    }).observe(wrap, { attributes: true, attributeFilter: ['class'] });
+  });
   await p.focus('#pin-input');
   await p.keyboard.type('7304168', { delay: 40 });
   await p.keyboard.type('3');
-  await p.waitForSelector('#pin-wrap.wrong', { timeout: 8000 });
-  check('wrong code: field and heartbeat turn red, the reason is shown at once', await p.evaluate(() => getComputedStyle(document.getElementById('pin-wrap')).animationName === 'lgShake' && /not accepted/.test(document.getElementById('pin-status').textContent)));
+  await p.waitForFunction(() => window.__wrong, null, { timeout: 8000 });
+  check('wrong code: field and heartbeat turn red, the reason is shown at once', await p.evaluate(() => window.__wrong.animation === 'lgShake' && /not accepted/.test(window.__wrong.status)));
   await shot(p, 'login-wrong');
   await p.waitForFunction(() => !document.querySelector('#pin-wrap.wrong'), null, { timeout: 3000 });
   await p.waitForTimeout(50);
