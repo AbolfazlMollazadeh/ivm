@@ -588,13 +588,14 @@ pub(crate) fn classify_tls(e: &std::io::Error) -> &'static str {
         "cert_expired"
     } else if s.contains("notvalidforname") || s.contains("not valid for name") {
         "cert_name_mismatch"
+    } else if s.contains("notvalidyet") || s.contains("not valid yet") {
+        // Before the catch-all below: usually a wrong clock, not a wrong CA.
+        "cert_not_yet_valid"
     } else if s.contains("unknownissuer")
         || s.contains("unknown issuer")
         || s.contains("invalid peer certificate")
     {
         "cert_untrusted"
-    } else if s.contains("notvalidyet") {
-        "cert_not_yet_valid"
     } else {
         "tls_handshake_failed"
     }

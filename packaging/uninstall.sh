@@ -10,6 +10,8 @@ PURGE=0
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
   systemctl disable --now ivm.service ivm-renew.timer >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/ivm.service /etc/systemd/system/ivm-renew.service /etc/systemd/system/ivm-renew.timer
+  rm -f /etc/systemd/system/ivm.service.d/10-ivm-port.conf
+  rmdir /etc/systemd/system/ivm.service.d 2>/dev/null || true
   systemctl daemon-reload || true
 fi
 rm -f /usr/local/bin/ivm

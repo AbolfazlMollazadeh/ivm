@@ -272,20 +272,28 @@ impl Engine {
         let web = if self.cfg.web.enabled {
             let state =
                 crate::web::AppState::new(self.cfg.clone(), self.db.clone(), self.pepper.clone());
-            match crate::web::WebServer::bind(self.cfg.clone(), state.clone()).await {
+            state.set_secret_key(self._key.clone());
+            if let Some(p) = &self.config_path {
+                state.set_config_path(p.clone());
+            }
+            let web = match crate::web::WebServer::bind(self.cfg.clone(), state.clone()).await {
                 Ok(server) => {
                     state.set_cert(server.cert());
-                    state.set_secret_key(self._key.clone());
-                    if let Some(p) = &self.config_path {
-                        state.set_config_path(p.clone());
-                    }
                     Some(tokio::spawn(server.serve(shutdown.clone())))
                 }
                 Err(e) => {
                     tracing::error!(error = %e, "web panel not started; the engine continues without it");
                     None
                 }
-            }
+            };
+            // Temporary HTTP access, only while the operator has switched it
+            // on. It also works when the HTTPS listener above could not start.
+            tokio::spawn(crate::web::plain::supervise(
+                self.cfg.clone(),
+                state,
+                shutdown.clone(),
+            ));
+            web
         } else {
             None
         };

@@ -2,7 +2,9 @@
 //!
 //! The accept loop checks the peer against `allowed_sources` before the TLS
 //! handshake, bounds concurrent connections and handshake time, and serves
-//! HTTP/1.1 through an axum router. There is no plaintext listener.
+//! HTTP/1.1 through an axum router. A plaintext request on the same port only
+//! gets a redirect to the HTTPS address. The temporary HTTP recovery access an
+//! operator can switch on is a listener of its own ([`plain`]).
 
 mod account_api;
 mod agents_api;
@@ -12,6 +14,7 @@ mod assets;
 mod monitor;
 mod panel;
 mod panels_api;
+pub mod plain;
 mod sponsor_api;
 mod subs_api;
 
@@ -144,8 +147,19 @@ pub struct WebServer {
 impl WebServer {
     pub async fn bind(cfg: Config, state: AppState) -> Result<Self, WebError> {
         let w = &cfg.web;
-        let (ck, summary) =
-            tls::load_and_verify(&w.cert_path, &w.key_path, &w.public_host, UnixMillis::now())?;
+        let load =
+            || tls::load_for_start(&w.cert_path, &w.key_path, &w.public_host, UnixMillis::now());
+        let (mut ck, mut summary, mut problem) = load()?;
+        if problem.is_some() && w.tls_mode == crate::config::TlsMode::Lab {
+            // Our own certificate: issue it again from the same CA.
+            match crate::ops::renew_lab(&cfg, true) {
+                Ok(_) => (ck, summary, problem) = load()?,
+                Err(e) => tracing::error!(error = %e, "cannot re-issue the web certificate"),
+            }
+        }
+        if let Some(e) = problem {
+            tracing::error!(error = %e, "the web certificate is not valid now: browsers warn and server nodes refuse to connect until it is renewed (sudo ivm tls check)");
+        }
         let cert = ReloadableCert::new(ck, summary);
         let addr = SocketAddr::new(w.bind, w.port);
         let listener = TcpListener::bind(addr)
@@ -171,6 +185,7 @@ impl WebServer {
         let tls_cfg = tls::server_config(self.cert.clone())?;
         let acceptor = tokio_rustls::TlsAcceptor::from(tls_cfg);
         let app = router(self.state.clone());
+        let origin: Arc<str> = self.cfg.web.origin().into();
         let prefix: Arc<str> = self.cfg.web.base_prefix().into();
         let conns = Arc::new(Semaphore::new(MAX_CONNECTIONS));
         let mut set = JoinSet::new();
@@ -211,9 +226,24 @@ impl WebServer {
             let acceptor = acceptor.clone();
             let app = app.clone();
             let prefix = prefix.clone();
+            let origin = origin.clone();
             let stop = shutdown.clone();
             set.spawn(async move {
                 let _permit = permit;
+                // A TLS connection starts with a handshake record (0x16).
+                let mut first = [0u8; 1];
+                match tokio::time::timeout(HANDSHAKE_TIMEOUT, stream.peek(&mut first)).await {
+                    Ok(Ok(1)) if first[0].is_ascii_uppercase() => {
+                        let _ = tokio::time::timeout(
+                            HEADER_TIMEOUT,
+                            plain::redirect_to_https(stream, &origin),
+                        )
+                        .await;
+                        return;
+                    }
+                    Ok(Ok(1)) => {}
+                    _ => return,
+                }
                 let tls =
                     match tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
                         Ok(Ok(t)) => t,

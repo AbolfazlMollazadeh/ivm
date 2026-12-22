@@ -146,7 +146,7 @@ fn route_source(v6: bool) -> Option<IpAddr> {
     Some(s.local_addr().ok()?.ip())
 }
 
-fn interface_pairs() -> Vec<(String, IpAddr)> {
+pub fn interface_pairs() -> Vec<(String, IpAddr)> {
     Command::new("ip")
         .args(["-o", "addr", "show", "scope", "global"])
         .output()

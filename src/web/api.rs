@@ -124,6 +124,10 @@ impl AppState {
         let _ = self.inner.cert.set(c);
     }
 
+    pub(super) fn cert(&self) -> Option<Arc<ReloadableCert>> {
+        self.inner.cert.get().cloned()
+    }
+
     pub(super) fn cfg(&self) -> &Config {
         &self.inner.cfg
     }

@@ -197,9 +197,11 @@ fn parse_pin(s: &str) -> Result<[u8; 32], String> {
     Ok(out)
 }
 
-/// Trusts exactly one CA, identified by the SHA-256 of its certificate, which
-/// the server presents in its chain. Signature, validity and host name are
-/// verified by WebPKI against that CA as the only root.
+/// Trusts exactly one certificate, identified by its SHA-256, which the server
+/// presents: normally its CA, verified by WebPKI as the only root (signature,
+/// validity, host name). A Mother with a single self-signed certificate has no
+/// CA to present; then the server certificate itself must be the pinned one,
+/// and its validity and host name are checked here.
 #[derive(Debug)]
 struct PinnedAnchor {
     pin: [u8; 32],
@@ -215,6 +217,24 @@ impl ServerCertVerifier for PinnedAnchor {
         ocsp: &[u8],
         now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
+        if Sha256::digest(end_entity.as_ref())[..] == self.pin {
+            let bad = |e| rustls::Error::InvalidCertificate(e);
+            use x509_parser::prelude::*;
+            let (_, x) = X509Certificate::from_der(end_entity.as_ref())
+                .map_err(|_| bad(CertificateError::BadEncoding))?;
+            let t = i64::try_from(now.as_secs()).unwrap_or(i64::MAX);
+            if t < x.validity().not_before.timestamp() {
+                return Err(bad(CertificateError::NotValidYet));
+            }
+            if t >= x.validity().not_after.timestamp() {
+                return Err(bad(CertificateError::Expired));
+            }
+            rustls::client::verify_server_name(
+                &rustls::server::ParsedCertificate::try_from(end_entity)?,
+                server_name,
+            )?;
+            return Ok(ServerCertVerified::assertion());
+        }
         let anchor = intermediates
             .iter()
             .find(|c| Sha256::digest(c.as_ref())[..] == self.pin)
@@ -269,19 +289,23 @@ impl ServerCertVerifier for PinnedAnchor {
     }
 }
 
+/// Verifier that trusts exactly the certificate with this SHA-256.
+pub fn pinned(pin: &str) -> Result<Arc<dyn ServerCertVerifier>, String> {
+    Ok(Arc::new(PinnedAnchor {
+        pin: parse_pin(pin)?,
+        provider: crate::tls::provider(),
+    }))
+}
+
 fn client(server: &str, pin: Option<&str>) -> Result<Client, String> {
     let origin = Origin::parse(server).map_err(|e| e.to_string())?;
     let mut c = match pin {
         Some(p) => {
-            let provider = crate::tls::provider();
-            let tls = rustls::ClientConfig::builder_with_provider(provider.clone())
+            let tls = rustls::ClientConfig::builder_with_provider(crate::tls::provider())
                 .with_safe_default_protocol_versions()
                 .map_err(|e| e.to_string())?
                 .dangerous()
-                .with_custom_certificate_verifier(Arc::new(PinnedAnchor {
-                    pin: parse_pin(p)?,
-                    provider,
-                }))
+                .with_custom_certificate_verifier(pinned(p)?)
                 .with_no_client_auth();
             Client::with_tls(origin, Arc::new(tls), OPS)
         }
@@ -307,11 +331,28 @@ fn mother_origin(server: &str) -> String {
     }
 }
 
-fn explain(e: &PanelError) -> String {
+fn explain(e: &PanelError, pinned: bool) -> String {
     match e {
-        PanelError::Certificate(c) => format!(
-            "the Mother server's certificate was not accepted ({c}); copy the join command again from Nodes > Connect node"
-        ),
+        PanelError::Certificate(c) => {
+            let what = match (c.as_str(), pinned) {
+                ("cert_expired", _) => {
+                    "it has expired. On the Mother run: sudo ivm tls renew --force, then sudo ivm tls check"
+                }
+                ("cert_not_yet_valid", _) => {
+                    "it is not valid yet, so the clock of one server is wrong. Compare `date -u` on both, then try again"
+                }
+                ("cert_name_mismatch", _) => {
+                    "it was issued for another address. On the Mother run: sudo ivm tls check"
+                }
+                (_, true) => {
+                    "it does not match the fingerprint of this pairing: the Mother's certificate was replaced since, or something between the servers intercepts the connection. Create a new command on the Mother (Nodes > Connect node, or Reconnect on the node) and run it here; if that fails too, run on the Mother: sudo ivm tls check"
+                }
+                (_, false) => {
+                    "it is not issued by an authority this server trusts. Create a new command on the Mother (Nodes > Connect node) and run it here; if that fails too, update the ca-certificates package here and run on the Mother: sudo ivm tls check"
+                }
+            };
+            format!("the Mother server's certificate was not accepted ({c}): {what}")
+        }
         PanelError::Timeout => "the Mother server did not answer in time".into(),
         PanelError::Transport(t) => format!("cannot reach the Mother server ({t})"),
         other => other.to_string(),
@@ -343,7 +384,7 @@ pub async fn join(
         .await
         .map_err(|e| match e {
             PanelError::Throttled => "too many attempts; wait a few minutes and try again".into(),
-            e => explain(&e),
+            e => explain(&e, pin.is_some()),
         })?;
     match r.status.as_u16() {
         200 => {}
@@ -363,7 +404,9 @@ pub async fn join(
         s => return Err(format!("the Mother server answered HTTP {s}")),
     }
     let reply: JoinReply = serde_json::from_slice(&r.body).map_err(|_| "unexpected answer")?;
-    SecretStore { key }
+    let store = SecretStore { key };
+    let previous = store.get(db, SECRET_ID).ok();
+    store
         .put(db, SECRET_ID, PURPOSE, &SecretString::new(&reply.token))
         .map_err(|e| e.to_string())?;
     let nc = NodeConfig {
@@ -373,11 +416,16 @@ pub async fn join(
         ca_sha256: pin.map(|p| p.trim().to_ascii_lowercase()),
         joined_ms: UnixMillis::now().0,
     };
-    write_private(
+    if let Err(e) = write_private(
         &path(cfg),
         &serde_json::to_vec_pretty(&nc).unwrap_or_default(),
-    )
-    .map_err(|e| format!("cannot save the node settings: {e}"))?;
+    ) {
+        // Settings and token belong together: keep an earlier pairing whole.
+        if let Some(t) = previous {
+            let _ = store.put(db, SECRET_ID, PURPOSE, &t);
+        }
+        return Err(format!("cannot save the node settings: {e}"));
+    }
     let _ = std::fs::remove_file(status_path(cfg));
     Ok(nc)
 }
@@ -454,7 +502,7 @@ async fn send_heartbeat(
     let r = c
         .send("POST", "agent/v1/heartbeat", Body::Value(v))
         .await
-        .map_err(|e| HbError::Other(explain(&e)))?;
+        .map_err(|e| HbError::Other(explain(&e, nc.ca_sha256.is_some())))?;
     match r.status.as_u16() {
         200 => serde_json::from_slice(&r.body)
             .map_err(|_| HbError::Other("unexpected heartbeat answer".into())),

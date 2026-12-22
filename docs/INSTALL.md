@@ -63,11 +63,16 @@ packaging/build-release.sh --target amd64 --sign-key /secure/ivm-release.key
 ## After installing
 * The installer and the `ivm` command line are English only (`--lang en` is still accepted).
 * **Enable Web Panel? [Y/n]** configures the dashboard automatically: detected
-  public IP, port 7780 (or the next free port), a random secret path, an
+  public IP, port 7780 (or the next free port), a random secret path, a
   ten-digit login code shown once, a local HTTPS certificate and access from
   all IP addresses. Later: `sudo ivm` › **Web Panel** › **Install Web Panel**, or
   `sudo ivm web enable`. IVM never changes your firewall; it tells you when
   ufw or firewalld blocks the port.
+* Without questions, for a public IP address or a domain that points here:
+  add `--host ADDRESS --yes` to the install command. IVM then requests a
+  Let's Encrypt certificate, which needs port 80 to be reachable. If that fails
+  it says why and keeps its own certificate; see
+  [HTTPS and certificates](TROUBLESHOOTING.md#https-and-certificates).
 * `sudo ivm` › Settings › Advanced Web Settings › **IP Restrictions** limits access to your networks
   or to localhost; **Certificate** switches to Let's Encrypt or an imported
   certificate.

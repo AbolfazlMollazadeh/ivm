@@ -1045,7 +1045,15 @@ pub fn tls_command(config_path: &Path, action: TlsAction) -> u8 {
         Ok(c) => c,
         Err(e) => return fail(&e),
     };
+    // What server nodes trust now; a change disconnects them.
+    let pin_before = match action {
+        TlsAction::Acme { .. } | TlsAction::Lab | TlsAction::Import { .. } => {
+            crate::access::installed_pin(&cfg)
+        }
+        _ => None,
+    };
     match action {
+        TlsAction::Check => crate::access::tls_check(config_path),
         TlsAction::Show => match ops::cert_summary(&cfg) {
             Ok(s) => {
                 out(&format!(
@@ -1066,7 +1074,7 @@ pub fn tls_command(config_path: &Path, action: TlsAction) -> u8 {
                         "Lab certificate written. Install this CA on your devices:\n  {}\n",
                         f.ca_cert.display()
                     ));
-                    exit::OK
+                    crate::access::activate(&cfg, pin_before)
                 }
                 Err(e) => fail(&e),
             },
@@ -1114,17 +1122,43 @@ pub fn tls_command(config_path: &Path, action: TlsAction) -> u8 {
                             .unwrap_or_default(),
                         s.map(|s| s.not_after.clone()).unwrap_or_default()
                     ));
-                    exit::OK
+                    crate::access::activate(&cfg, pin_before)
                 }
                 Err(e) => {
                     err(&format!(
                         "ACME issuance failed; nothing was installed and the configuration is unchanged: {e}"
                     ));
+                    crate::access::print_findings(
+                        &crate::access::issuance_findings(&cfg.web.public_host, http_port),
+                        true,
+                    );
                     exit::DEGRADED
                 }
             }
         }
         TlsAction::Renew { force, json } => {
+            if cfg.web.enabled && cfg.web.tls_mode == TlsMode::Lab {
+                return match ops::renew_lab(&cfg, force) {
+                    Ok(Some(s)) => {
+                        out(&if json {
+                            format!("{}\n", serde_json::json!({ "issued": s }))
+                        } else {
+                            format!(
+                                "This server's own certificate was issued again (expires {}); its CA is unchanged unless it was expiring. The running service loads it within a minute.\n",
+                                s.not_after
+                            )
+                        });
+                        exit::OK
+                    }
+                    Ok(None) => {
+                        if !json {
+                            out("Not due.\n");
+                        }
+                        exit::OK
+                    }
+                    Err(e) => fail(&e),
+                };
+            }
             if cfg.web.tls_mode != TlsMode::Acme {
                 if !json {
                     out("The web certificate is not managed by ACME; nothing to renew.\n");
@@ -1190,7 +1224,7 @@ pub fn tls_command(config_path: &Path, action: TlsAction) -> u8 {
                         s.subject_alt_names.join(", "),
                         s.not_after
                     ));
-                    exit::OK
+                    crate::access::activate(&cfg, pin_before)
                 }
                 Err(e) => fail(&e),
             },
@@ -1313,6 +1347,9 @@ fn apply_web_plan(config_path: &Path, lang: Lang, plan: WebPlan, assume_yes: boo
     out(&format!("{}\n", tr(lang, "web.applied")));
     if ops::ivm_unit_installed() {
         out(&format!("{}\n", tr(lang, "web.restart")));
+        if let Err(e) = ops::low_port_permission(cfg.web.port) {
+            err(&e);
+        }
         if let Err(e) = ops::systemctl(&["restart", "ivm.service"]) {
             // Roll back to the previous configuration.
             err(&format!("restart failed: {e}"));
@@ -1335,7 +1372,7 @@ fn apply_web_plan(config_path: &Path, lang: Lang, plan: WebPlan, assume_yes: boo
         summary.subject_alt_names.join(", "),
         summary.not_after,
         match cfg.web.tls_mode {
-            TlsMode::Lab => "re-issue with `sudo ivm tls lab` before expiry",
+            TlsMode::Lab => "automatic: ivm-renew.timer re-issues it from the same CA",
             TlsMode::Import => "operator-managed; replace files at the same path, IVM reloads them",
             TlsMode::Acme =>
                 "automatic: ivm-renew.timer renews at two thirds of the validity; IVM reloads it",

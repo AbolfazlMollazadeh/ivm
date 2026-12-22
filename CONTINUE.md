@@ -1,14 +1,15 @@
-# Continue here: IVM v1.0.5
+# Continue here: IVM v1.0.6
 
-v1.0.5 is v1.0.4 plus the Telegram bot changes from pull request #30. Nothing
-else in the product changed. It is not tagged, signed or released yet.
+v1.0.6 is a hotfix for panel access, certificates and server node pairing. It is
+not tagged, signed or released yet. The redesign preview is paused and not part
+of this repository.
 
 ## Next (owner)
 
-1. Merge the v1.0.5 pull request into `main` and wait for green CI on `main`.
-2. `KEY=/secure/ivm-release.key bash packaging/publish-release.sh v1.0.5`
+1. Merge the v1.0.6 pull request into `main` and wait for green CI on `main`.
+2. `KEY=/secure/ivm-release.key bash packaging/publish-release.sh v1.0.6`
    (add `DRYRUN=1` to stop before publishing).
 
-Test evidence: "v1.0.5" in ACCEPTANCE.md. Synthetic data:
-`tests/browser/demo-data.py`; screenshots: `tests/browser/readme-shots.mjs`;
-motion previews: `tests/browser/record.mjs`.
+Test evidence: "v1.0.6" in ACCEPTANCE.md. Certificate and pairing tests:
+`tests/agents/trust.sh`, `tests/acme/pebble.sh`; systemd installs and upgrades:
+`tests/installer/systemd-containers.sh`.

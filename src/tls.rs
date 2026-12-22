@@ -130,6 +130,26 @@ pub fn verify(
     host: &str,
     now: UnixMillis,
 ) -> Result<(Arc<CertifiedKey>, CertSummary), TlsError> {
+    let (ck, s) = check_pair(chain, key, host)?;
+    if now.0 < s.not_before_ms {
+        return Err(TlsError::NotYetValid {
+            not_before: s.not_before,
+        });
+    }
+    if now.0 >= s.not_after_ms {
+        return Err(TlsError::Expired {
+            not_after: s.not_after,
+        });
+    }
+    Ok((ck, s))
+}
+
+/// Everything [`verify`] checks except the validity period.
+fn check_pair(
+    chain: Vec<CertificateDer<'static>>,
+    key: PrivateKeyDer<'static>,
+    host: &str,
+) -> Result<(Arc<CertifiedKey>, CertSummary), TlsError> {
     use x509_parser::prelude::*;
     let (_, leaf) =
         X509Certificate::from_der(chain[0].as_ref()).map_err(|e| TlsError::Parse(e.to_string()))?;
@@ -156,14 +176,6 @@ pub fn verify(
     let nb = leaf.validity().not_before.timestamp() * 1000;
     let na = leaf.validity().not_after.timestamp() * 1000;
     let fmt = |ms: i64| UnixMillis(ms).to_rfc3339();
-    if now.0 < nb {
-        return Err(TlsError::NotYetValid {
-            not_before: fmt(nb),
-        });
-    }
-    if now.0 >= na {
-        return Err(TlsError::Expired { not_after: fmt(na) });
-    }
     if !host_matches(host, &sans) {
         return Err(TlsError::NameMismatch {
             host: host.to_string(),
@@ -206,6 +218,67 @@ pub fn load_and_verify(
     verify(chain, k, host, now)
 }
 
+/// The certificate the panel starts with. One outside its validity period is
+/// still presented, and clients refuse or warn about it themselves: that is
+/// honest, and the panel stays reachable for the repair. Nothing else is
+/// relaxed. The second value explains the problem, if there is one.
+pub fn load_for_start(
+    cert: &Path,
+    key: &Path,
+    host: &str,
+    now: UnixMillis,
+) -> Result<(Arc<CertifiedKey>, CertSummary, Option<TlsError>), TlsError> {
+    match load_and_verify(cert, key, host, now) {
+        Ok((ck, s)) => Ok((ck, s, None)),
+        Err(e @ (TlsError::Expired { .. } | TlsError::NotYetValid { .. })) => {
+            let (chain, k) = load_pem(cert, key)?;
+            let (ck, s) = check_pair(chain, k, host)?;
+            Ok((ck, s, Some(e)))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn fingerprint(der: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(der)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Whether a client with this system's trust store accepts `chain` for `host`
+/// now, exactly as a server node without a pin would.
+pub fn publicly_trusted(chain: &[CertificateDer<'_>], host: &str) -> bool {
+    use rustls::client::danger::ServerCertVerifier;
+    let Some((leaf, rest)) = chain.split_first() else {
+        return false;
+    };
+    let Ok(name) = rustls::pki_types::ServerName::try_from(host.to_string()) else {
+        return false;
+    };
+    rustls::client::WebPkiServerVerifier::builder_with_provider(
+        Arc::new(crate::probes::tls_roots()),
+        provider(),
+    )
+    .build()
+    .is_ok_and(|v| {
+        v.verify_server_cert(leaf, rest, &name, &[], rustls::pki_types::UnixTime::now())
+            .is_ok()
+    })
+}
+
+/// SHA-256 a server node must pin to trust `chain`: its topmost certificate
+/// (the lab CA, a private CA, or a single self-signed certificate). `None`
+/// when the chain is publicly trusted, because the system roots then apply
+/// and a pin would break at the next renewal.
+pub fn pin_for(chain: &[CertificateDer<'_>], host: &str) -> Option<String> {
+    if publicly_trusted(chain, host) {
+        return None;
+    }
+    chain.last().map(|c| fingerprint(c.as_ref()))
+}
+
 /// `notBefore` of the first certificate in a PEM file, in Unix ms.
 pub fn not_before_ms(cert: &Path) -> Option<i64> {
     use x509_parser::prelude::*;
@@ -226,6 +299,15 @@ impl ReloadableCert {
         Arc::new(Self {
             current: RwLock::new((ck, s)),
         })
+    }
+    /// The chain presented to clients right now.
+    pub fn chain(&self) -> Vec<CertificateDer<'static>> {
+        self.current
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .0
+            .cert
+            .clone()
     }
     pub fn summary(&self) -> CertSummary {
         self.current
@@ -312,10 +394,42 @@ fn write_file(p: &Path, data: &[u8], mode: u32) -> Result<(), TlsError> {
     std::fs::rename(&tmp, p).map_err(w)
 }
 
-/// Generate a restricted lab CA (valid 1 year, name-constrained to `host`)
-/// and a server certificate (valid 90 days) for `host`. The CA key is
-/// written next to the CA (mode 0600) so the server certificate can be
-/// re-issued; operators who prefer can delete it after installing the CA.
+/// Lifetime of a lab server certificate; `ivm tls renew` re-issues it at two
+/// thirds of that.
+const LAB_LEAF_DAYS: i64 = 90;
+/// Lab CAs are name-constrained to one host. A long life keeps browsers and
+/// server nodes that trust the CA working across re-issues.
+const LAB_CA_DAYS: i64 = 3650;
+
+/// The existing lab CA in `dir` when it can sign for this host again: same
+/// name, its own key, and enough life left for a new server certificate.
+fn reusable_ca(
+    dir: &Path,
+    params: &rcgen::CertificateParams,
+    now: time::OffsetDateTime,
+) -> Option<(rcgen::Certificate, rcgen::KeyPair, String)> {
+    use x509_parser::prelude::*;
+    let pem = std::fs::read_to_string(dir.join("lab-ca.pem")).ok()?;
+    let key_pem = zeroize::Zeroizing::new(std::fs::read_to_string(dir.join("lab-ca.key")).ok()?);
+    let key = rcgen::KeyPair::from_pem(&key_pem).ok()?;
+    let der = crate::pem::certs(&mut pem.as_bytes()).next()?.ok()?;
+    let (_, old) = X509Certificate::from_der(der.as_ref()).ok()?;
+    // Same parameters and key: the signer that issued `old`.
+    let signer = params.clone().self_signed(&key).ok()?;
+    let (_, new) = X509Certificate::from_der(signer.der().as_ref()).ok()?;
+    let same = old.is_ca()
+        && old.subject().as_raw() == new.subject().as_raw()
+        && old.public_key().raw == new.public_key().raw;
+    let left = old.validity().not_after.timestamp() - now.unix_timestamp();
+    (same && left > LAB_LEAF_DAYS * 86_400).then_some((signer, key, pem))
+}
+
+/// Issue a server certificate (90 days) for `host` from the restricted lab CA
+/// in `dir`. The CA is created on first use and name-constrained to `host`;
+/// later calls for the same host reuse it, so devices and server nodes that
+/// trust it keep working. The CA key is written next to the CA (mode 0600);
+/// operators who prefer can delete it after installing the CA (the next issue
+/// then creates a new CA).
 pub fn generate_lab(
     dir: &Path,
     host: &str,
@@ -333,7 +447,6 @@ pub fn generate_lab(
         Err(_) => SanType::DnsName(host.try_into().map_err(g)?),
     };
 
-    let ca_key = KeyPair::generate().map_err(g)?;
     let mut ca = CertificateParams::default();
     ca.distinguished_name.push(
         DnType::CommonName,
@@ -341,8 +454,9 @@ pub fn generate_lab(
     );
     ca.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     ca.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
-    ca.not_before = now - time::Duration::minutes(5);
-    ca.not_after = now + time::Duration::days(365);
+    // A day of slack: a client whose clock is behind still accepts it.
+    ca.not_before = now - time::Duration::days(1);
+    ca.not_after = now + time::Duration::days(LAB_CA_DAYS);
     ca.name_constraints = Some(rcgen::NameConstraints {
         permitted_subtrees: vec![match host.parse::<std::net::IpAddr>() {
             Ok(std::net::IpAddr::V4(v4)) => {
@@ -355,7 +469,17 @@ pub fn generate_lab(
         }],
         excluded_subtrees: vec![],
     });
-    let ca_cert = ca.self_signed(&ca_key).map_err(g)?;
+    let reused = reusable_ca(dir, &ca, now);
+    let new_ca = reused.is_none();
+    let (ca_cert, ca_key, ca_pem) = match reused {
+        Some(x) => x,
+        None => {
+            let k = KeyPair::generate().map_err(g)?;
+            let c = ca.self_signed(&k).map_err(g)?;
+            let pem = c.pem();
+            (c, k, pem)
+        }
+    };
 
     let key = KeyPair::generate().map_err(g)?;
     let mut sp = CertificateParams::default();
@@ -364,8 +488,8 @@ pub fn generate_lab(
     sp.subject_alt_names = vec![san];
     sp.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     sp.key_usages = vec![KeyUsagePurpose::DigitalSignature];
-    sp.not_before = now - time::Duration::minutes(5);
-    sp.not_after = now + time::Duration::days(90);
+    sp.not_before = now - time::Duration::days(1);
+    sp.not_after = now + time::Duration::days(LAB_LEAF_DAYS);
     let leaf = sp.signed_by(&key, &ca_cert, &ca_key).map_err(g)?;
 
     let files = LabFiles {
@@ -373,16 +497,18 @@ pub fn generate_lab(
         server_cert: server_cert.to_path_buf(),
         server_key: server_key.to_path_buf(),
     };
-    write_file(&files.ca_cert, ca_cert.pem().as_bytes(), 0o644)?;
-    write_file(
-        &dir.join("lab-ca.key"),
-        ca_key.serialize_pem().as_bytes(),
-        0o600,
-    )?;
+    if new_ca {
+        write_file(&files.ca_cert, ca_pem.as_bytes(), 0o644)?;
+        write_file(
+            &dir.join("lab-ca.key"),
+            ca_key.serialize_pem().as_bytes(),
+            0o600,
+        )?;
+    }
     write_file(server_key, key.serialize_pem().as_bytes(), 0o600)?;
     write_file(
         server_cert,
-        format!("{}{}", leaf.pem(), ca_cert.pem()).as_bytes(),
+        format!("{}{}", leaf.pem(), ca_pem).as_bytes(),
         0o644,
     )?;
     Ok(files)
@@ -477,6 +603,59 @@ mod tests {
         let s2 = r.reload(&c, &k, "2001:db8::10", UnixMillis::now()).unwrap();
         assert_ne!(s2.sha256_fingerprint, s.sha256_fingerprint);
         assert_eq!(r.summary(), s2);
+    }
+
+    #[test]
+    fn reissue_keeps_the_ca_so_pins_stay_valid() {
+        let dir = tempfile::tempdir().unwrap();
+        let (c, k) = (dir.path().join("s.pem"), dir.path().join("s.key"));
+        let pin = |host: &str| {
+            let (chain, _) = load_pem(&c, &k).unwrap();
+            pin_for(&chain, host).unwrap()
+        };
+        generate_lab(dir.path(), "192.0.2.10", &c, &k).unwrap();
+        let (first, leaf) = (pin("192.0.2.10"), std::fs::read(&c).unwrap());
+        generate_lab(dir.path(), "192.0.2.10", &c, &k).unwrap();
+        assert_eq!(pin("192.0.2.10"), first);
+        assert_ne!(std::fs::read(&c).unwrap(), leaf);
+        // A node that pinned the CA before accepts the new certificate, and
+        // only for its host.
+        let (chain, _) = load_pem(&c, &k).unwrap();
+        let v = crate::node::pinned(&first).unwrap();
+        let verify = |host: &'static str| {
+            v.verify_server_cert(
+                &chain[0],
+                &chain[1..],
+                &rustls::pki_types::ServerName::try_from(host).unwrap(),
+                &[],
+                rustls::pki_types::UnixTime::now(),
+            )
+        };
+        verify("192.0.2.10").unwrap();
+        verify("192.0.2.11").unwrap_err();
+        // The CA is constrained to its host: another address needs a new one.
+        generate_lab(dir.path(), "192.0.2.11", &c, &k).unwrap();
+        assert_ne!(pin("192.0.2.11"), first);
+        // Without the CA key a new CA is created instead of failing.
+        let second = pin("192.0.2.11");
+        std::fs::remove_file(dir.path().join("lab-ca.key")).unwrap();
+        generate_lab(dir.path(), "192.0.2.11", &c, &k).unwrap();
+        assert_ne!(pin("192.0.2.11"), second);
+    }
+
+    #[test]
+    fn only_the_validity_period_is_relaxed_at_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let (c, k) = (dir.path().join("s.pem"), dir.path().join("s.key"));
+        generate_lab(dir.path(), "192.0.2.10", &c, &k).unwrap();
+        let ok = load_for_start(&c, &k, "192.0.2.10", UnixMillis::now()).unwrap();
+        assert!(ok.2.is_none());
+        let late = load_for_start(&c, &k, "192.0.2.10", UnixMillis(ok.1.not_after_ms)).unwrap();
+        assert!(matches!(late.2, Some(TlsError::Expired { .. })));
+        assert!(matches!(
+            load_for_start(&c, &k, "192.0.2.11", UnixMillis(ok.1.not_after_ms)),
+            Err(TlsError::NameMismatch { .. })
+        ));
     }
 
     #[test]

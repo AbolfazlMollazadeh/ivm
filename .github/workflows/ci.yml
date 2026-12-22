@@ -100,7 +100,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: pip install --break-system-packages ziglang && cargo install --locked cargo-zigbuild cargo-cyclonedx@0.5.10 && cargo install --locked cargo-about@0.9.3 --features cli
-      - run: bash -n install.sh && shellcheck install.sh packaging/*.sh tests/installer/run.sh
+      - run: bash -n install.sh && shellcheck install.sh packaging/*.sh tests/installer/run.sh tests/installer/systemd-containers.sh
       - name: Build a package signed with a throwaway test key
         run: |
           umask 077; openssl genpkey -algorithm ed25519 -out "$RUNNER_TEMP/test.key"
@@ -212,6 +212,21 @@ jobs:
           name: browser-evidence
           path: ${{ runner.temp }}/evidence
 
+  trust:
+    name: certificates and node pairing (Pebble test CA)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: go install github.com/letsencrypt/pebble/v2/cmd/pebble@v2.7.0
+      - run: cargo build --locked --features test-hooks
+      - name: Issue, renew and roll back certificates; pair nodes with each kind of Mother certificate
+        run: |
+          P="$(go env GOPATH)/bin/pebble"; SRC="$(go env GOMODCACHE)/github.com/letsencrypt/pebble/v2@v2.7.0"
+          tests/acme/pebble.sh "$P" "$SRC" "$RUNNER_TEMP/acme"
+          sudo tests/agents/trust.sh "$P" "$SRC" "$RUNNER_TEMP/trust"
+          sudo tests/agents/e2e.sh "$RUNNER_TEMP/agents"
+
   package:
     name: development package and installer verification
     runs-on: ubuntu-22.04
@@ -244,6 +259,10 @@ jobs:
           sudo ivm release list | grep -q current
           sudo /usr/local/lib/ivm/uninstall.sh && test -d /var/lib/ivm
           sudo ./uninstall.sh --purge && ! test -d /var/lib/ivm
+      - name: Upgrade the published release and install fresh, with systemd, on Ubuntu 22.04, 24.04 and Debian 12
+        run: |
+          D=$(ls -d "$RUNNER_TEMP"/dist/ivm-*-linux-*/)
+          tests/installer/systemd-containers.sh "$D" "$D/DEV-TRUST-ROOT.pub" v1.0.5 "$RUNNER_TEMP/systemd"
       - name: Tampered package is refused
         run: |
           cd "$RUNNER_TEMP/dist" && cd ivm-*-linux-*/

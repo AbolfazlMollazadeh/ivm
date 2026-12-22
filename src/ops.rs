@@ -179,6 +179,49 @@ pub fn tls_lab(cfg: &mut Config) -> Result<tls::LabFiles, AppError> {
     Ok(files)
 }
 
+/// Re-issue the lab server certificate at two thirds of its life. The CA
+/// stays, so browsers and server nodes that trust it notice nothing.
+/// `Ok(None)`: not due.
+pub fn renew_lab(cfg: &Config, force: bool) -> Result<Option<CertSummary>, AppError> {
+    if !force
+        && let Ok(s) = cert_summary(cfg)
+        && UnixMillis::now().0 < crate::acme::renew_due_at(s.not_before_ms, s.not_after_ms)
+    {
+        return Ok(None);
+    }
+    tls_lab(&mut cfg.clone())?;
+    cert_summary(cfg)
+        .map(Some)
+        .map_err(|e| AppError::Internal(e.to_string()))
+}
+
+/// The service runs without privileges and cannot open a port below 1024.
+/// For such a panel port (443, for example) it gets that single capability
+/// through a systemd drop-in; for any other port the drop-in is removed.
+pub fn low_port_permission(port: u16) -> Result<(), String> {
+    if !ivm_unit_installed() || euid() != Some(0) {
+        return Ok(());
+    }
+    let dir = Path::new("/etc/systemd/system/ivm.service.d");
+    let file = dir.join("10-ivm-port.conf");
+    let io = |e: std::io::Error| format!("cannot update {}: {e}", file.display());
+    let want = "# Written by IVM: the panel port is below 1024.\n[Service]\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n";
+    if port < 1024 {
+        if std::fs::read_to_string(&file).is_ok_and(|s| s == want) {
+            return Ok(());
+        }
+        std::fs::create_dir_all(dir).map_err(io)?;
+        atomic_write(&file, want.as_bytes(), 0o644).map_err(io)?;
+    } else {
+        if !file.exists() {
+            return Ok(());
+        }
+        std::fs::remove_file(&file).map_err(io)?;
+        let _ = std::fs::remove_dir(dir);
+    }
+    systemctl(&["daemon-reload"]).map(drop)
+}
+
 /// Verify an operator certificate for `public_host`, then install copies.
 pub fn tls_import(cfg: &mut Config, cert: &Path, key: &Path) -> Result<CertSummary, AppError> {
     let (_, summary) = tls::load_and_verify(cert, key, &cfg.web.public_host, UnixMillis::now())
@@ -309,18 +352,20 @@ pub fn local_https_check(cfg: &Config) -> Result<String, String> {
     use std::sync::Arc;
     let (chain, _) =
         tls::load_pem(&cfg.web.cert_path, &cfg.web.key_path).map_err(|e| e.to_string())?;
-    let mut roots = rustls::RootCertStore::empty();
-    for c in chain.iter().skip(1) {
-        let _ = roots.add(c.clone());
-    }
-    if roots.is_empty() {
-        return Err("certificate chain has no issuer certificate to anchor a local check".into());
-    }
-    let client = rustls::ClientConfig::builder_with_provider(tls::provider())
+    // The same rule as a server node: the system roots for a publicly trusted
+    // chain, else exactly the topmost certificate of the installed chain.
+    let b = rustls::ClientConfig::builder_with_provider(tls::provider())
         .with_safe_default_protocol_versions()
-        .map_err(|e| e.to_string())?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+        .map_err(|e| e.to_string())?;
+    let client = match tls::pin_for(&chain, &cfg.web.public_host) {
+        None => b
+            .with_root_certificates(crate::probes::tls_roots())
+            .with_no_client_auth(),
+        Some(p) => b
+            .dangerous()
+            .with_custom_certificate_verifier(crate::node::pinned(&p)?)
+            .with_no_client_auth(),
+    };
     let name = rustls::pki_types::ServerName::try_from(cfg.web.public_host.clone())
         .map_err(|e| e.to_string())?;
     let connect_ip = if cfg.web.bind.is_unspecified() {
