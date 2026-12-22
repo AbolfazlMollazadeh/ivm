@@ -457,9 +457,9 @@ fn render_parts(p: &Payload, st: &Style, combined: bool) -> (String, Option<Stri
         }
         "summary" => {
             lines.push(if fa {
-                "📬 خلاصه اعلان‌هایی که هنگام قطع ارسال جا ماندند".into()
+                "📬 هشدارهای ارسال‌شده با تأخیر\n".into()
             } else {
-                "📬 Notifications held back while delivery was unavailable".into()
+                "📬 Delayed alerts\n".into()
             });
             if let Some(t) = &p.text {
                 lines.push(t.clone());
@@ -520,4 +520,55 @@ fn render_parts(p: &Payload, st: &Style, combined: bool) -> (String, Option<Stri
         }
     }
     (lines.join("\n"), tech)
+}
+
+/// Delayed incident messages, grouped by event type and recovery state: the
+/// heading once with a count, then one short row per incident, in the
+/// original order. Takes as many items from the start as fit into
+/// `max_utf16` (Telegram counts UTF-16 units) and returns that number.
+pub(crate) fn backlog(items: &[Payload], lang: Lang, max_utf16: usize) -> (String, usize) {
+    let clip = |s: &str| {
+        if s.chars().count() > 48 {
+            format!("{}…", s.chars().take(47).collect::<String>())
+        } else {
+            s.to_string()
+        }
+    };
+    let mut groups: Vec<((&str, &str), Vec<String>)> = vec![];
+    let (mut size, mut taken) = (0, 0);
+    for p in items {
+        let raw = p.resource.strip_prefix("Node ").unwrap_or(&p.resource);
+        let mut parts: Vec<String> = raw.splitn(2, " · ").map(|s| clip(&sanitize(s))).collect();
+        parts.extend(p.incident.as_deref().map(sanitize));
+        parts.retain(|s| !s.trim().is_empty());
+        let row = format!("• {}", parts.join(" · "));
+        let key = (p.rule.as_str(), p.kind.as_str());
+        let at = groups.iter().position(|(k, _)| *k == key);
+        size += row.encode_utf16().count() + 1;
+        if at.is_none() {
+            // Heading, count and the blank line between groups.
+            size += headline(key.0, key.1, lang).encode_utf16().count() + 10;
+        }
+        if size > max_utf16 && taken > 0 {
+            break;
+        }
+        taken += 1;
+        match at {
+            Some(i) => groups[i].1.push(row),
+            None => groups.push((key, vec![row])),
+        }
+    }
+    let text = groups
+        .iter()
+        .map(|((rule, kind), rows)| {
+            format!(
+                "{} × {}\n{}",
+                headline(rule, kind, lang),
+                rows.len(),
+                rows.join("\n")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    (text, taken)
 }

@@ -13,6 +13,7 @@ const CHAT: i64 = 424242;
 #[derive(Default)]
 struct FakeState {
     sent: Vec<Value>,
+    edits: Vec<Value>,
     updates: Vec<Value>,
     mode: String, // "", "conflict", "ratelimit", "down", "webhook", "hang"
     calls: Vec<String>,
@@ -90,6 +91,10 @@ fn fake() -> Arc<Mutex<FakeState>> {
                                     let u: Vec<Value> = g.updates.iter().filter(|u| u["update_id"].as_i64().unwrap_or(0) >= off).cloned().collect();
                                     (200, json!({"ok": true, "result": u}))
                                 }
+                                (_, "sendMessage", "refused") => (403, json!({"ok": false, "description": "Forbidden: bot was blocked by the user"})),
+                                (_, "answerCallbackQuery", _) => (200, json!({"ok": true, "result": true})),
+                                (_, "editMessageText", "unchanged") => { g.edits.push(body.clone()); (400, json!({"ok": false, "description": "Bad Request: message is not modified"})) }
+                                (_, "editMessageText", _) => { g.edits.push(body.clone()); (200, json!({"ok": true, "result": {"message_id": body["message_id"]}})) }
                                 (_, "sendMessage", "ratelimit") => (429, json!({"ok": false, "description": "Too Many Requests", "parameters": {"retry_after": 7}})),
                                 (_, "sendMessage", _) => { g.sent.push(body.clone()); (200, json!({"ok": true, "result": {"message_id": g.sent.len()}})) }
                                 _ => (404, json!({"ok": false, "description": "Not Found"})),
@@ -846,4 +851,522 @@ fn proxy_settings_are_validated_and_passwords_stay_with_their_proxy() {
     // Never offered to another host.
     let other = proxy::with_stored_password(&g, &b.key, base("evil.example"), None).unwrap();
     assert!(other.password.is_none() && !other.settings.has_password);
+}
+
+const DAY: i64 = 86_400_000;
+
+/// A database with one feed and the named configurations `c0`, `c1`, ...
+fn configs_db(names: &[&str]) -> (tempfile::TempDir, Db) {
+    let d = tempfile::tempdir().unwrap();
+    let db = Db::open(&d.path().join("ivm.db"), OpenMode::ReadWriteMigrate).unwrap();
+    add_configs(db.connection(), names);
+    (d, db)
+}
+
+fn add_configs(c: &rusqlite::Connection, names: &[&str]) {
+    c.execute_batch("INSERT INTO subscriptions(id,name,secret_id,host_hint,interval_s,test_interval_s,created_ms) VALUES(1,'feed','secret','host',300,60,1);").unwrap();
+    for (i, name) in names.iter().enumerate() {
+        c.execute(
+            "INSERT INTO sub_configs(id,sub_id,family,transport,secret_id,first_seen_ms,last_seen_ms,name) VALUES(?1,1,'vless','tcp+reality','SEALED-REF',1,1,?2)",
+            rusqlite::params![format!("{i:02x}aabbccddeeff00"), name],
+        )
+        .unwrap();
+    }
+}
+
+fn cid(i: usize) -> String {
+    format!("{i:02x}aabbccddeeff00")
+}
+
+fn check(c: &rusqlite::Connection, i: usize, ts: i64, outcome: &str, stage: i64, ms: Option<f64>) {
+    c.execute(
+        "INSERT INTO config_tests(config_id,ts_ms,outcome,stage,reason,request_ms,engine) VALUES (?1,?2,?3,?4,'SECRET-REASON',?5,'test')",
+        rusqlite::params![cid(i), ts, outcome, stage, ms],
+    )
+    .unwrap();
+}
+
+/// Configuration buttons (text, data) of a card, without navigation rows.
+fn config_buttons(kb: &Value, selected: &str) -> Vec<(String, String)> {
+    let rows = kb["inline_keyboard"].as_array().unwrap();
+    rows.iter()
+        .flat_map(|r| r.as_array().unwrap())
+        .map(|b| {
+            (
+                b["text"].as_str().unwrap().to_string(),
+                b["callback_data"].as_str().unwrap().to_string(),
+            )
+        })
+        .filter(|(_, d)| d.starts_with("cfg:") && !d.contains(selected))
+        .collect()
+}
+
+fn line<'a>(text: &'a str, start: &str) -> &'a str {
+    text.lines()
+        .find(|l| l.starts_with(start))
+        .unwrap_or_else(|| panic!("no {start:?} in {text}"))
+}
+
+#[test]
+fn config_card_shows_one_configuration_and_a_two_column_keyboard() {
+    let (_d, db) = configs_db(&["Finland", "France", "Germany 1", "Poland", "Germany Gemini"]);
+    let c = db.connection();
+    let now = UnixMillis::now().0;
+    check(c, 0, now - 120_000, "verified", 5, Some(72.4));
+    check(c, 0, now - 60_000, "inconclusive", 4, None);
+    check(c, 0, now - 30_000, "transport_failed", 2, None);
+    let (text, kb) = screen(c, "m:subs", "obs", 10, Lang::En);
+    assert!(text.starts_with("Finland\nVLESS · tcp+reality\n"), "{text}");
+    assert!(text.contains("🔴 Connection failed\nFailed at stage: 2 (connect)"));
+    // The old latency is labelled as such; the unknown result is an attempt
+    // but not a success.
+    assert_eq!(line(&text, "⚡"), "⚡ Request latency (last OK): 72 ms");
+    assert_eq!(line(&text, "📊"), "📊 Successful checks (24 h): 50.0%");
+    assert_eq!(line(&text, "Attempts"), "Attempts: 3 · Coverage: 66.6%");
+    assert!(line(&text, "Last check").ends_with("s ago"));
+    assert_eq!(line(&text, "Last success"), "Last success: 2 min ago");
+    assert!(!text.contains("France") && !text.contains("ICMP"));
+    assert!(!text.contains("SECRET") && !text.contains("SEALED"));
+    assert_eq!(answer(c, "/subs", "obs", 10, Lang::En), text);
+
+    // Exactly the four others, two per row, then the usual navigation.
+    let rows = kb["inline_keyboard"].as_array().unwrap();
+    let names = |r: usize| -> Vec<&str> {
+        let r = rows[r].as_array().unwrap();
+        r.iter().map(|b| b["text"].as_str().unwrap()).collect()
+    };
+    assert_eq!(names(0), ["France", "Germany 1"]);
+    assert_eq!(names(1), ["Poland", "Germany Gemini"]);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[2][0]["callback_data"], format!("cfg:{}:0", cid(0)));
+    assert_eq!(rows[2][1]["callback_data"], "m:home");
+    assert_eq!(rows[2][2]["callback_data"], "m:home");
+
+    // Never tested: dashes, no invented figures. Persian follows the setting.
+    let key = rows[0][0]["callback_data"].as_str().unwrap();
+    let (en, _) = screen(c, key, "obs", 10, Lang::En);
+    assert!(en.starts_with("France\n") && en.contains("⚪ No checks in 24 h"));
+    assert_eq!(en.matches('—').count(), 5, "{en}");
+    assert!(en.contains("Attempts: 0") && !en.contains('%') && !en.contains(" ago"));
+    let (fa, keys) = screen(c, key, "obs", 10, Lang::Fa);
+    assert!(fa.starts_with("France\n") && fa.contains("بدون آزمایش"));
+    assert!(!fa.contains("Attempts") && !fa.contains("Last"));
+    assert_eq!(keys["inline_keyboard"][2][0]["callback_data"], key);
+    let (fa, _) = screen(c, "m:subs", "obs", 10, Lang::Fa);
+    assert!(fa.contains("🔴 اتصال برقرار نشد\nخطا در مرحله: 2 (اتصال)"));
+
+    // Removed, whether deleted or withdrawn by the feed.
+    c.execute("DELETE FROM sub_configs WHERE id = ?1", [cid(1)])
+        .unwrap();
+    c.execute(
+        "UPDATE sub_configs SET removed_ms = 5 WHERE id = ?1",
+        [cid(2)],
+    )
+    .unwrap();
+    for i in [1, 2] {
+        let (gone, kb) = screen(c, &format!("cfg:{}:0", cid(i)), "obs", 10, Lang::En);
+        assert!(gone.contains("was removed"));
+        assert_eq!(kb["inline_keyboard"][0][0]["callback_data"], "m:subs");
+    }
+    let (_, kb) = screen(c, "m:subs", "obs", 10, Lang::En);
+    assert_eq!(config_buttons(&kb, &cid(0)).len(), 2);
+}
+
+#[test]
+fn config_card_with_no_and_one_configuration() {
+    let (_d, db) = configs_db(&[]);
+    for (lang, want) in [
+        (Lang::En, "No active configurations."),
+        (Lang::Fa, "کانفیگ فعالی وجود ندارد."),
+    ] {
+        let (text, kb) = screen(db.connection(), "m:subs", "obs", 10, lang);
+        assert_eq!(text, want);
+        assert_eq!(kb["inline_keyboard"].as_array().unwrap().len(), 1);
+    }
+    let (_d, db) = configs_db(&["Only"]);
+    let (text, kb) = screen(db.connection(), "m:subs", "obs", 10, Lang::En);
+    assert!(text.starts_with("Only\n"));
+    assert_eq!(kb["inline_keyboard"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn config_card_history_outside_the_window_and_unknown_results() {
+    let (_d, db) = configs_db(&["Old", "Unknown", "Nearly", "Cert"]);
+    let c = db.connection();
+    let now = UnixMillis::now().0;
+    let card = |i: usize| screen(c, &format!("cfg:{}:0", cid(i)), "obs", 10, Lang::En).0;
+
+    // The last success is two days old: still named, with its age, while
+    // the 24-hour figures count only the failure.
+    check(c, 0, now - 2 * DAY, "verified", 5, Some(88.0));
+    let t = card(0);
+    assert!(t.contains("No checks in 24 h") && t.contains("Successful checks (24 h): —"));
+    assert!(t.contains("(last OK): 88 ms") && t.contains("Last check: 2 d 0 h ago"));
+    check(c, 0, now - 60_000, "handshake_failed", 3, None);
+    let t = card(0);
+    assert!(t.contains("(last OK): 88 ms") && t.contains("Last success: 2 d 0 h ago"));
+    assert!(t.contains("(24 h): 0.0%") && t.contains("stage: 3 (handshake)"));
+
+    // Only unknown results: no percentage of success, coverage zero.
+    check(c, 1, now - 60_000, "inconclusive", 4, None);
+    check(c, 1, now - 50_000, "waiting", 1, None);
+    check(c, 1, now - 40_000, "unsupported", 1, None);
+    let t = card(1);
+    assert!(t.contains("(24 h): —") && t.contains("Attempts: 3 · Coverage: 0.0%"));
+    assert!(t.contains("⚪ Not supported") && !t.contains("Failed at stage") && !t.contains("🟢"));
+
+    // One failure in 2001 never rounds up to 100%.
+    for n in 0..2000 {
+        check(c, 2, now - 1_000_000 - n, "verified", 5, Some(10.0));
+    }
+    check(c, 2, now - 5_000_000, "traffic_failed", 4, None);
+    assert!(card(2).contains("(24 h): 99.9%"));
+
+    // The certificate warning stays while later checks fail earlier.
+    check(c, 3, now - 60_000, "verified", 5, Some(10.0));
+    assert!(!card(3).contains("Certificate"));
+    c.execute(
+        "UPDATE config_tests SET cert_unverified = 1 WHERE config_id = ?1",
+        [cid(3)],
+    )
+    .unwrap();
+    assert!(card(3).contains("🟢 Working") && card(3).contains("⚠️ Certificate not verified"));
+    check(c, 3, now - 30_000, "resolve_failed", 2, None);
+    let t = card(3);
+    assert!(t.contains("🔴 DNS lookup failed") && t.contains("⚠️ Certificate not verified"));
+}
+
+#[test]
+fn config_card_pages_reach_every_entry_with_distinct_labels() {
+    let long = "A very long configuration name that goes on";
+    let names = [
+        "Germany",
+        "Germany",
+        "Germany 1",
+        "",
+        long,
+        long,
+        "Poland",
+        "France",
+        "Spain",
+        "Italy",
+        "Finland",
+        "Norway",
+    ];
+    let (_d, db) = configs_db(&names);
+    let c = db.connection();
+    let first = cid(0);
+    let (mut key, mut seen, mut sizes) = ("m:subs".to_string(), vec![], vec![]);
+    loop {
+        let (text, kb) = screen(c, &key, "obs", 10, Lang::En);
+        assert!(text.starts_with("Germany · 00aa\n"), "{text}");
+        let b = config_buttons(&kb, &first);
+        sizes.push(b.len());
+        seen.extend(b);
+        for r in kb["inline_keyboard"].as_array().unwrap() {
+            for b in r.as_array().unwrap() {
+                let d = b["callback_data"].as_str().unwrap();
+                assert!(d.len() <= 64);
+                let cb = json!({"callback_query": {"id": "q", "from": {"id": CHAT}, "data": d,
+                    "message": {"message_id": 7, "chat": {"id": CHAT, "type": "private"}}}});
+                assert!(authorized_callback(&cb, CHAT).is_some(), "{d}");
+            }
+        }
+        let rows = kb["inline_keyboard"].as_array().unwrap().clone();
+        // Refresh keeps the item and the page.
+        let refresh = rows.last().unwrap()[0]["callback_data"].as_str().unwrap();
+        assert_eq!(screen(c, refresh, "obs", 10, Lang::En).1, kb);
+        let next = rows[rows.len() - 2].as_array().unwrap().iter();
+        match next.clone().find(|b| b["text"] == "Next ›") {
+            Some(b) => key = b["callback_data"].as_str().unwrap().to_string(),
+            None => break,
+        }
+    }
+    assert_eq!(sizes, [4, 4, 3], "an odd last page");
+    let labels: std::collections::HashSet<_> = seen.iter().map(|x| &x.0).collect();
+    let ids: std::collections::HashSet<_> = seen.iter().map(|x| &x.1).collect();
+    assert_eq!((labels.len(), ids.len()), (11, 11), "{seen:?}");
+    // Only real duplicates get an ID.
+    assert_eq!(seen[0].0, "Germany · 01aa");
+    assert_eq!(seen[1].0, "Germany 1");
+    assert_eq!(seen[2].0, "VLESS #03aabb", "an empty name");
+    assert!(seen[3].0.starts_with("A very long") && seen[3].0.ends_with("… · 04aa"));
+
+    // Choosing an entry stays on its page; a page that no longer exists
+    // falls back to the last one, and nonsense to the first.
+    assert!(seen[5].1.ends_with(":1"));
+    let (_, kb) = screen(c, &format!("cfg:{first}:999"), "obs", 10, Lang::En);
+    assert_eq!(config_buttons(&kb, &first).len(), 3);
+    let (_, kb) = screen(c, &format!("cfg:{first}:x"), "obs", 10, Lang::En);
+    assert_eq!(config_buttons(&kb, &first).len(), 4);
+}
+
+#[test]
+fn config_names_never_leak_links_or_keys() {
+    let bad = [
+        "vless://b831381d-6324-4d53-ad4f-8cda48b30811@h.example:443",
+        "user:pass@h.example",
+        "panel.example/sub/abc",
+        "b831381d-6324-4d53-ad4f-8cda48b30811",
+        "k c2VjcmV0LXN5bnRoZXRpYy1rZXk=c2Vj",
+        "\u{202e}\u{200b}",
+    ];
+    let (_d, db) = configs_db(&bad);
+    for i in 0..bad.len() {
+        let (text, kb) = screen(
+            db.connection(),
+            &format!("cfg:{}:0", cid(i)),
+            "o",
+            10,
+            Lang::En,
+        );
+        assert!(
+            text.starts_with(&format!("VLESS #{}\n", &cid(i)[..6])),
+            "{text}"
+        );
+        let all = format!("{text}{kb}");
+        for s in ["example", "pass", "b831", "c2Vj", "\u{202e}"] {
+            assert!(!all.contains(s), "{s}: {all}");
+        }
+    }
+    let (_d, db) = configs_db(&["Germany-Frankfurt-Premium-01", "🇩🇪 <b>DE</b> & Co"]);
+    let c = db.connection();
+    let (t, kb) = screen(c, "m:subs", "o", 10, Lang::En);
+    assert!(t.starts_with("Germany-Frankfurt-Premium-01\n"));
+    assert_eq!(config_buttons(&kb, &cid(0))[0].0, "🇩🇪 bDE/b & Co");
+}
+
+#[tokio::test]
+async fn config_buttons_edit_one_message_and_only_for_the_owner() {
+    let _g = SERIAL.lock().await;
+    let st = fake();
+    let (_d, b, s) = bot();
+    add_configs(lock(&b.db).connection(), &["Finland", "France"]);
+    let press = |id: i64, from: i64, data: &str| {
+        json!({"update_id": id, "callback_query": {"id": format!("q{id}"), "from": {"id": from}, "data": data,
+            "message": {"message_id": 7, "chat": {"id": from, "type": "private"}}}})
+    };
+    let (sent, edits) = {
+        let mut g = st.lock().unwrap();
+        g.mode.clear();
+        g.updates = vec![
+            msg(10, "/subs", CHAT, CHAT, "private", 0, false),
+            msg(11, "/subs", 9, 9, "private", 0, false),
+            press(12, 9, "m:subs"),
+            press(13, CHAT, "m:subs"),
+            press(14, CHAT, &format!("cfg:{}:0", cid(1))),
+            press(15, CHAT, "cfg:<b>:0"),
+        ];
+        (g.sent.len(), g.edits.len())
+    };
+    b.poll_once(&s, &tok(), 0).await.unwrap();
+    {
+        let g = st.lock().unwrap();
+        let (new, ed) = (&g.sent[sent..], &g.edits[edits..]);
+        assert_eq!(new.len(), 1, "one answer, to the owner: {new:?}");
+        assert!(new[0]["chat_id"] == CHAT && new[0]["reply_markup"].is_object());
+        assert!(new[0].get("parse_mode").is_none(), "plain text");
+        assert_eq!(ed.len(), 2, "{ed:?}");
+        assert!(
+            ed.iter()
+                .all(|e| e["message_id"] == 7 && e["chat_id"] == CHAT)
+        );
+        assert!(ed[0]["text"].as_str().unwrap().starts_with("Finland\n"));
+        assert!(ed[1]["text"].as_str().unwrap().starts_with("France\n"));
+    }
+    // Telegram refuses an identical edit: no second message appears.
+    {
+        let mut g = st.lock().unwrap();
+        g.mode = "unchanged".into();
+        g.updates = vec![press(16, CHAT, &format!("cfg:{}:0", cid(1)))];
+    }
+    b.poll_once(&s, &tok(), 0).await.unwrap();
+    let mut g = st.lock().unwrap();
+    g.mode.clear();
+    g.updates.clear();
+    assert_eq!((g.sent.len(), g.edits.len()), (sent + 1, edits + 3));
+}
+
+fn event(id: i64, kind: &str, rule: &str, resource: &str) -> crate::incidents::Payload {
+    crate::incidents::Payload {
+        kind: kind.into(),
+        incident: (id > 0).then(|| format!("INC-{id}")),
+        rule: rule.into(),
+        resource: resource.into(),
+        severity: "warning".into(),
+        observer: "test".into(),
+        at_ms: UnixMillis::now().0,
+        opened_ms: None,
+        evidence: None,
+        number: None,
+        text: None,
+    }
+}
+
+#[test]
+fn delayed_alerts_are_grouped_by_type_and_recovery() {
+    use crate::incidents::messages::backlog;
+    let items = [
+        event(1, "open", "node_traffic", "Node France · Amie"),
+        event(4, "open", "host_cpu", "CPU"),
+        event(2, "open", "node_traffic", "Node Finland · Amie"),
+        event(3, "recover", "node_traffic", "Node Poland · Amie"),
+    ];
+    let (en, n) = backlog(&items, Lang::En, 3600);
+    assert_eq!(n, 4);
+    assert_eq!(
+        en,
+        "📉 Node traffic dropped × 2\n• France · Amie · INC-1\n• Finland · Amie · INC-2\n\n\
+         🔥 CPU under sustained load × 1\n• CPU · INC-4\n\n\
+         🟢 Node traffic is back to normal × 1\n• Poland · Amie · INC-3"
+    );
+    let (fa, _) = backlog(&items, Lang::Fa, 3600);
+    assert!(fa.contains("📉 ترافیک نود افت کرد × 2\n• France") && fa.contains("برگشت × 1"));
+
+    // Too many for one message: a prefix, in order, within the limit.
+    let long = format!("Node {} · {}", "😀".repeat(70), "P".repeat(79));
+    let many: Vec<_> = (1..=100)
+        .map(|i| event(i, "open", "node_down", &long))
+        .collect();
+    let (text, n) = backlog(&many, Lang::En, 3600);
+    assert!(
+        n > 10 && n < 100 && text.encode_utf16().count() <= 3600,
+        "{n}"
+    );
+    assert!(text.contains(&format!("× {n}\n")) && text.contains(&format!("INC-{n}")));
+    assert!(text.contains(&"P".repeat(40)), "the panel is still named");
+}
+
+#[tokio::test]
+async fn delayed_alerts_are_delivered_once_in_one_message() {
+    let _g = SERIAL.lock().await;
+    let st = fake();
+    let (_d, b, s) = bot();
+    st.lock().unwrap().mode.clear();
+    let now = UnixMillis::now().0;
+    let old = now - 60 * 60_000;
+    let sent = || st.lock().unwrap().sent.len();
+    let last = || {
+        let g = st.lock().unwrap();
+        g.sent.last().unwrap()["text"].as_str().unwrap().to_string()
+    };
+    let mode = |m: &str| st.lock().unwrap().mode = m.into();
+    let sql = |q: &str| lock(&b.db).connection().execute(q, []).unwrap();
+    let queue = |id: i64, p: &crate::incidents::Payload, at: i64| {
+        let g = lock(&b.db);
+        let c = g.connection();
+        c.execute(
+            "INSERT OR IGNORE INTO incidents(id, key, rule, resource, severity, state, opened_ms, open_evidence, last_evidence, policy_version) VALUES (?1, 'k' || ?1, 'node_down', 'r', 'warning', 'resolved', 1, '{}', '{}', 1)",
+            [id],
+        )
+        .unwrap();
+        let mut p = p.clone();
+        p.at_ms = at;
+        let key = format!("{}-{id}-{at}", p.kind);
+        assert!(crate::incidents::enqueue(c, &key, (id > 0).then_some(id), &p, at).unwrap());
+    };
+    let states = || -> Vec<String> {
+        let mut v: Vec<_> = crate::incidents::outbox(lock(&b.db).connection(), 50)
+            .unwrap()
+            .into_iter()
+            .map(|o| o.state)
+            .collect();
+        v.reverse();
+        v
+    };
+    let node = |id: i64, kind: &str| event(id, kind, "node_down", &format!("Node N{id} · Amie"));
+
+    // Three openings, the recovery of the first, an old report and a live
+    // alert. The entries are in different retry pauses.
+    for id in 1..=3 {
+        queue(id, &node(id, "open"), old);
+    }
+    queue(1, &node(1, "recover"), old + 1);
+    let mut report = event(0, "digest", "", "");
+    report.text = Some("1|2|3|100|4|5".into());
+    queue(0, &report, old);
+    queue(4, &node(4, "open"), now);
+    lock(&b.db)
+        .connection()
+        .execute(
+            "UPDATE outbox SET attempts = 3, last_error = 'x', next_ms = ?1 WHERE incident_id IN (2, 3)",
+            [now + 600_000],
+        )
+        .unwrap();
+    // One of them is silenced: it keeps waiting.
+    lock(&b.db)
+        .connection()
+        .execute(
+            "UPDATE incidents SET silence_until_ms = ?1 WHERE id = 3",
+            [now + 600_000],
+        )
+        .unwrap();
+
+    // Refused: nothing is marked delivered, and the group stays together.
+    let n = sent();
+    mode("refused");
+    b.send_due(&s, &tok()).await;
+    assert!(states().iter().all(|x| x == "pending"), "{:?}", states());
+    let next: Vec<i64> = {
+        let ob = crate::incidents::outbox(lock(&b.db).connection(), 50).unwrap();
+        ob.iter()
+            .filter(|o| matches!(o.incident_id, Some(1 | 2)))
+            .map(|o| o.next_ms)
+            .collect()
+    };
+    assert_eq!(next.len(), 3);
+    assert!(next.iter().all(|x| *x == next[0] && *x > now), "{next:?}");
+    // The backlog's pause does not hold up the report and the live alert.
+    mode("");
+    b.send_due(&s, &tok()).await;
+    assert!(last().contains("Daily summary"));
+    b.send_due(&s, &tok()).await;
+    assert!(last().starts_with("🔴 Node disconnected\n\n") && last().contains("INC-4"));
+    assert_eq!(sent(), n + 2);
+
+    // Rate limited, then confirmed: one message, no repeats.
+    sql("UPDATE outbox SET next_ms = 0 WHERE incident_id = 1 AND kind = 'open'");
+    mode("ratelimit");
+    assert_eq!(b.send_due(&s, &tok()).await, Duration::from_secs(7));
+    assert_eq!(states()[..4], ["pending"; 4]);
+    mode("");
+    sql("UPDATE outbox SET next_ms = 0 WHERE incident_id = 1 AND kind = 'open'");
+    b.send_due(&s, &tok()).await;
+    assert_eq!(
+        last(),
+        "📬 Delayed alerts\n\n🔴 Node disconnected × 2\n• N1 · Amie · INC-1\n• N2 · Amie · INC-2\n\n\
+         🟢 Node is back online × 1\n• N1 · Amie · INC-1"
+    );
+    assert_eq!(
+        states(),
+        [
+            "grouped",
+            "grouped",
+            "pending",
+            "grouped",
+            "delivered",
+            "delivered"
+        ]
+    );
+    b.send_due(&s, &tok()).await;
+    assert_eq!(sent(), n + 3, "nothing is repeated");
+
+    // The silence ends: a single delayed alert keeps its full message.
+    sql("UPDATE incidents SET silence_until_ms = NULL");
+    sql("UPDATE outbox SET next_ms = 0 WHERE state = 'pending'");
+    b.send_due(&s, &tok()).await;
+    assert!(last().starts_with("🔴 Node disconnected\n\n") && last().contains("INC-3"));
+
+    // No answer after sending: all entries of the request are uncertain and
+    // none is sent again.
+    for id in 5..=6 {
+        queue(id, &node(id, "open"), old);
+    }
+    mode("hang");
+    let n = sent();
+    b.send_due(&s, &tok()).await;
+    mode("");
+    assert_eq!(states()[6..], ["uncertain", "uncertain"]);
+    b.send_due(&s, &tok()).await;
+    assert_eq!(sent(), n);
 }
