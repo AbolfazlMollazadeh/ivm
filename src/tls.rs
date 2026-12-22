@@ -270,13 +270,15 @@ pub fn publicly_trusted(chain: &[CertificateDer<'_>], host: &str) -> bool {
 
 /// SHA-256 a server node must pin to trust `chain`: its topmost certificate
 /// (the lab CA, a private CA, or a single self-signed certificate). `None`
-/// when the chain is publicly trusted, because the system roots then apply
-/// and a pin would break at the next renewal.
+/// when the system roots of the node will do, because a pin would break at a
+/// later renewal. A chain that brings its own root is always pinned: this
+/// server may trust a private root that no node knows.
 pub fn pin_for(chain: &[CertificateDer<'_>], host: &str) -> Option<String> {
-    if publicly_trusted(chain, host) {
-        return None;
-    }
-    chain.last().map(|c| fingerprint(c.as_ref()))
+    use x509_parser::prelude::*;
+    let top = chain.last()?;
+    let own_root = X509Certificate::from_der(top.as_ref())
+        .is_ok_and(|(_, c)| c.subject().as_raw() == c.issuer().as_raw());
+    (own_root || !publicly_trusted(chain, host)).then(|| fingerprint(top.as_ref()))
 }
 
 /// `notBefore` of the first certificate in a PEM file, in Unix ms.

@@ -376,3 +376,20 @@ v1.0.4 plus the Telegram bot changes from pull request #30.
 
 The Telegram tests use a local fake Bot API. Not tested: live Telegram
 delivery, Safari/WebKit, real phones, live VPN panels.
+
+## v1.0.6 (2026-12-22)
+
+Hotfix for panel access, certificates and server node pairing.
+
+| Check | Result |
+|-------|--------|
+| `cargo test --locked` | 272 passed, 1 ignored |
+| `tests/agents/trust.sh` (real Mother and node processes; own CA, Pebble CA, private CA, self-signed, expired; IP address and domain) | 42 of 42 |
+| The same script with v1.0.5 | reproduces the reported `cert_untrusted` for IP address and domain |
+| `tests/acme/pebble.sh` (issue, renew, roll back, failures) | 17 of 17 |
+| `tests/agents/e2e.sh` | 21 of 21 |
+| `tests/installer/systemd-containers.sh` (upgrade from the published v1.0.5, fresh install, port 443) | 29 of 29 each on Ubuntu 22.04 and 24.04 |
+
+Debian 12 runs in CI. Not tested: a certificate from the public Let's Encrypt
+service (needs a public address), a firewall or NAT in front of the server, real
+SSH tunnels, live VPN panels, live Telegram delivery, arm64 hosts.

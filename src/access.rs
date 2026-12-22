@@ -182,6 +182,14 @@ pub fn installed_pin(cfg: &Config) -> Option<Option<String>> {
     Some(crate::tls::pin_for(&chain, &cfg.web.public_host))
 }
 
+/// Whether browsers accept the installed certificate. This server's own CA
+/// never counts, even if somebody added it to this system's trust store.
+fn browser_trust(cfg: &Config) -> bool {
+    cfg.web.tls_mode != TlsMode::Lab
+        && crate::tls::load_pem(&cfg.web.cert_path, &cfg.web.key_path)
+            .is_ok_and(|(c, _)| crate::tls::publicly_trusted(&c, &cfg.web.public_host))
+}
+
 fn paired_nodes(cfg: &Config) -> usize {
     crate::storage::Db::open(&cfg.database_path(), crate::storage::OpenMode::ReadOnly)
         .ok()
@@ -214,7 +222,7 @@ pub fn activate(cfg: &Config, pin_before: Option<Option<String>>) -> u8 {
         return exit::DEGRADED;
     }
     match webpanel::local_check_retry(cfg) {
-        Ok(_) if pin == Some(None) => {
+        Ok(_) if browser_trust(cfg) => {
             out(&tui::notice(
                 Tone::Good,
                 &format!(
@@ -282,6 +290,11 @@ pub fn tls_check(config_path: &Path) -> u8 {
         Err(e) => v.push(finding("certificate", Some(false), format!("{mode}: {e}"))),
     }
     match installed_pin(&cfg) {
+        Some(Some(p)) if browser_trust(&cfg) => v.push(finding(
+            "trust",
+            Some(true),
+            format!("trusted by this system; server nodes pin SHA-256 {p}"),
+        )),
         Some(None) => v.push(finding(
             "trust",
             Some(true),

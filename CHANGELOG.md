@@ -13,7 +13,8 @@ Hotfix for panel access, certificates and server node pairing. The dashboard des
 - A certificate that is "not valid yet" (a wrong clock) was reported as `cert_untrusted`. Pairing errors now name the cause and the repair.
 - The server's own certificate expired after 90 days without renewal, and every new one replaced its CA, which disconnected paired nodes. It is now renewed automatically from the same CA.
 - With an expired certificate the panel did not start again. It now starts, browsers warn, and server nodes still refuse it.
-- A panel port below 1024, such as 443, was accepted but could not be opened by the service.
+- A panel port below 1024 was accepted but could not be opened by the service, and on port 443 every browser was refused.
+- Several setup changes within five minutes could reach the service's restart limit and leave the panel down.
 - `sudo ivm web enable --host` failed when a certificate for another address was installed.
 - The installer lost its options when it started itself again with sudo.
 - The installer reported HTTPS as enabled even when its own check had failed.

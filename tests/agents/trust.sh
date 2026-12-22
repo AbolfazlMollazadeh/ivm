@@ -90,6 +90,10 @@ own() {
   join mown-n "$(pair mown 127.0.0.1 $p Edge)" own-join
   bg mown-n "$BIN" --config "$W/mown-n.toml" run
   online mown 127.0.0.1 $p; check "own CA: node online" $?
+  # Even if this system trusts the own CA, nodes elsewhere do not.
+  stop mown; cat "$W/pebble-root.pem" "$W/mown/tls/lab-ca.pem" >"$W/store.pem"
+  bg mown env SSL_CERT_FILE="$W/store.pem" "$BIN" --config "$W/mown.toml" run; up $p
+  json 'd["join"]' <<<"$(pair mown 127.0.0.1 $p Store)" | grep -q -- --ca-sha256; check "own CA in the Mother's trust store: the command still pins it" $?
   f=$(served $p)
   "$BIN" --config "$W/mown.toml" tls renew >"$EV/own-renew.txt" 2>&1; grep -q "Not due" "$EV/own-renew.txt"; check "own certificate: renewal is a no-op when not due" $?
   "$BIN" --config "$W/mown.toml" tls renew --force >>"$EV/own-renew.txt" 2>&1

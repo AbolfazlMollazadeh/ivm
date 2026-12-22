@@ -164,6 +164,7 @@ if [ "$SKIP_SYSTEMD" -eq 0 ]; then
   systemctl enable ivm.service >/dev/null
   # Hourly check; a no-op unless ACME is configured and renewal is due.
   systemctl enable --now ivm-renew.timer >/dev/null
+  systemctl reset-failed ivm.service 2>/dev/null || true   # earlier restarts do not count
   systemctl restart ivm.service
   started=0
   for _ in 1 2 3 4 5 6; do sleep 1; systemctl is-active --quiet ivm.service && started=1 && break; done

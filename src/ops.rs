@@ -309,6 +309,13 @@ pub fn systemctl(args: &[&str]) -> Result<String, String> {
                 .into(),
         );
     }
+    if args == ["restart", "ivm.service"] {
+        // An operator's restart is not a crash: several changes in a row must
+        // not reach the unit's start limit and leave the service down.
+        let _ = std::process::Command::new("systemctl")
+            .args(["reset-failed", "ivm.service"])
+            .output();
+    }
     let out = std::process::Command::new("systemctl")
         .args(args)
         .output()

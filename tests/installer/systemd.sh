@@ -17,16 +17,19 @@ ca() { echo /var/lib/ivm/tls/lab-ca.pem; }
 req() { local m=$1 p=$2; shift 2; curl -s --cacert "$(ca)" -b "$J/jar" -c "$J/jar" -H "Origin: $(url | cut -d/ -f1-3)" -H 'Content-Type: application/json' -H "X-CSRF-Token: $(cat "$J/csrf" 2>/dev/null)" -X "$m" "$(url)$p" "$@"; }
 login() { rm -f "$J"/*; req POST api/v1/auth/login -d "{\"pin\":\"$1\"}" | json 'd["csrf"]' >"$J/csrf" 2>/dev/null; }
 code_of() { plain <"$1" | sed -n 's/.*Login Code[^0-9]*\([0-9]\{10\}\).*/\1/p' | head -1; }
+restart() { systemctl reset-failed ivm; systemctl restart ivm; }   # not a crash
 wait_up() { for _ in $(seq 40); do req GET api/v1/session 2>/dev/null | grep -q authenticated && return 0; sleep 0.5; done; return 1; }
 online() { for _ in $(seq 60); do req GET api/v1/agents | json "any(a['state']=='online' and a['last_seen_ms']>$1 for a in d['agents'])" 2>/dev/null | grep -q True && return 0; sleep 1; done; return 1; }
 
 # ---- upgrade
-bash "$ROOT/install.sh" --version "$OLD" --yes --no-setup >"$EV/01-old.txt" 2>&1; check "published $OLD installs" $? "$(tail -3 "$EV/01-old.txt")"
+# Without outside access: IVM_OLD_DIR holds that release's downloaded files.
+SRC=(--version "$OLD"); [ -n "${IVM_OLD_DIR:-}" ] && SRC=(--offline "$IVM_OLD_DIR")
+bash "$ROOT/install.sh" "${SRC[@]}" --yes --no-setup >"$EV/01-old.txt" 2>&1; check "published $OLD installs" $? "$(tail -3 "$EV/01-old.txt")"
 ivm web enable --host "$IP" --yes >"$EV/02-old-enable.txt" 2>&1; C=$(code_of "$EV/02-old-enable.txt")
 login "$C"; [ -s "$J/csrf" ]; check "$OLD: sign-in works" $?
 req POST api/v1/targets -d '{"name":"Keep me","group":"custom","protocol":"tcp","host":"127.0.0.1","port":22,"path":null,"expect":null,"families":"v4","interval_s":60,"timeout_ms":2000,"approved":true}' >/dev/null
 P=$(req POST api/v1/agents/pair -d '{"name":"Self"}')
-json 'd["code"]' <<<"$P" | bash -c "$(json 'd["join"]' <<<"$P" | sed 's/^sudo //') --code-stdin" >/dev/null 2>&1; systemctl restart ivm; wait_up
+json 'd["code"]' <<<"$P" | bash -c "$(json 'd["join"]' <<<"$P" | sed 's/^sudo //') --code-stdin" >/dev/null 2>&1; restart; wait_up
 online 0; check "$OLD: a node is connected" $?
 cp /etc/ivm/config.toml "$EV/config.before"; U=$(url)
 bash "$PKG/install.sh" --trust-root "$TRUST" >"$EV/03-upgrade.txt" 2>&1; check "upgrade to $NEW" $? "$(tail -3 "$EV/03-upgrade.txt")"
@@ -37,7 +40,7 @@ req GET api/v1/targets | grep -q "Keep me"; check "monitors are still there" $?
 online "$NOW"; check "the node is online again without pairing" $?
 FP=$(sha256sum <"$(ca)"); L=$(sha256sum </var/lib/ivm/tls/server.pem)
 ivm tls renew --force >"$EV/04-renew.txt" 2>&1 && [ "$(sha256sum <"$(ca)")" = "$FP" ] && [ "$(sha256sum </var/lib/ivm/tls/server.pem)" != "$L" ]; check "the certificate is re-issued from the CA made by $OLD" $? "$(cat "$EV/04-renew.txt")"
-systemctl restart ivm; wait_up; NOW=$(($(date +%s) * 1000)); online "$NOW"; check "the node accepts the re-issued certificate after a restart" $?
+restart; wait_up; NOW=$(($(date +%s) * 1000)); online "$NOW"; check "the node accepts the re-issued certificate after a restart" $?
 systemctl start ivm-renew.service && systemctl is-active -q ivm-renew.timer; check "the renewal service and timer work" $?
 ivm tls check >"$EV/05-check.txt" 2>&1; check "tls check finds no problem" $? "$(cat "$EV/05-check.txt")"
 
@@ -49,7 +52,10 @@ ivm web http off >/dev/null; sleep 3; ! ss -Hltn | grep -q ":7781 "; check "and 
 
 # ---- port 443 (the service is unprivileged)
 SETUP=(web setup --bind 0.0.0.0 --public-host "$IP" --allow 0.0.0.0/0 --allow-internet --tls lab --yes)
-ivm "${SETUP[@]}" --port 443 >"$EV/07-443.txt" 2>&1; wait_up && ss -Hltnp | grep -q ':443 .*ivm'; check "panel on port 443" $? "$(tail -4 "$EV/07-443.txt")"
+ivm "${SETUP[@]}" --port 443 >"$EV/07-443.txt" 2>&1; wait_up && url | grep -qv ":443" && ss -Hltnp | grep -q ':443 .*ivm'; check "panel on port 443, opened without a port in the address" $? "$(tail -4 "$EV/07-443.txt")"
+login "$C"; [ -s "$J/csrf" ]; check "port 443: sign-in" $?
+P=$(req POST api/v1/agents/pair -d '{"name":"P443"}')
+json 'd["code"]' <<<"$P" | bash -c "$(json 'd["join"]' <<<"$P" | sed 's/^sudo //') --code-stdin" >"$EV/07b-join.txt" 2>&1; check "port 443: a node pairs" $? "$(cat "$EV/07b-join.txt")"
 [ "$(ps -o user= -C ivm | sort -u)" = ivm ]; check "still running as the ivm user" $?
 ivm "${SETUP[@]}" --port 7780 >/dev/null 2>&1; wait_up && [ ! -e /etc/systemd/system/ivm.service.d ]; check "back on 7780 without the extra permission" $?
 
