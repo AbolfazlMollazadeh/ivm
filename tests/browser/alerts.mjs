@@ -5,6 +5,7 @@
 // Usage: node tests/browser/alerts.mjs <base-url> <evidence-dir>
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import { signIn } from './signin.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
@@ -19,9 +20,7 @@ const p = await ctx.newPage();
 const errors = [];
 p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(base + '/login');
-await p.focus('#pin-input');
-await p.keyboard.type('01258947', { delay: 15 });
-await p.waitForURL(base + '/', { timeout: 10000 });
+await signIn(p, base);
 const csrf = (await (await p.request.get(base + '/api/v1/session')).json()).csrf;
 const post = (u, d) => p.request.post(base + u, { data: d, headers: { 'X-CSRF-Token': csrf, Origin: new URL(base).origin } });
 const t = await post('/api/v1/targets', { name: 'Closed local port', group: 'custom', protocol: 'tcp', host: '127.0.0.1', port: 9, interval_s: 10, timeout_ms: 2000, families: 'v4', approved: true });

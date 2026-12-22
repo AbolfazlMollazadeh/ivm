@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import net from 'node:net';
+import { signIn } from './signin.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
@@ -48,9 +49,7 @@ const p = await ctx.newPage();
 const errors = [];
 p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(base + '/login');
-await p.focus('#pin-input');
-await p.keyboard.type('01258947', { delay: 15 });
-await p.waitForURL(base + '/', { timeout: 10000 });
+await signIn(p, base);
 // Owner approves loopback as an internal range (API, same session).
 const csrf = (await (await p.request.get(base + '/api/v1/session')).json()).csrf;
 const post = (u, d) => p.request.post(base + u, { data: d, headers: { 'X-CSRF-Token': csrf, Origin: new URL(base).origin } });

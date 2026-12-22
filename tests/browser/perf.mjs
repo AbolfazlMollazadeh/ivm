@@ -5,6 +5,7 @@
 // Usage: node tests/browser/perf.mjs <base-url> <evidence-dir> [cards]
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import { signIn } from './signin.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const [base, outDir, nArg] = process.argv.slice(2);
@@ -18,9 +19,7 @@ const p = await ctx.newPage();
 const errors = [];
 p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(base + '/login');
-await p.focus('#pin-input');
-await p.keyboard.type('01258947', { delay: 15 });
-await p.waitForURL(base + '/');
+await signIn(p, base);
 
 const now = Date.now();
 let tick = 0;
@@ -74,6 +73,8 @@ check('no long task over 400 ms', longest < 400, `${Math.round(longest)} ms; nod
 const hiddenFrames = await p.evaluate(async () => {
   Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
   document.dispatchEvent(new Event('visibilitychange'));
+  // A number change (0.5 s) that began while visible may finish first.
+  await new Promise((r) => setTimeout(r, 700));
   let n = 0; const orig = window.requestAnimationFrame; window.requestAnimationFrame = (f) => { n++; return orig(f); };
   await new Promise((r) => setTimeout(r, 1500)); window.requestAnimationFrame = orig; return n;
 });
