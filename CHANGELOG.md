@@ -3,7 +3,20 @@
 All notable changes to IVM (Intelligent VPN Monitor). Versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [1.0.4]
+## [1.0.5] - 2026-12-22
+
+Telegram bot only. The dashboard, database and installer are unchanged.
+
+### Changed
+- `/subs` and the Subscriptions button show one configuration at a time, with its status, last check, last success and 24-hour results, and buttons to the others.
+- Latency is labelled "Request latency (last OK)". Percentages round down, and unknown results never count as passed.
+- Two or more alerts delayed by an outage arrive as one message, grouped by type and recovery.
+
+### Fixed
+- An unanswered send of grouped alerts could deliver some of them twice.
+- Configuration names that look like a link, credentials or a key are no longer shown in the bot.
+
+## [1.0.4] - 2026-12-22
 
 ### Added
 - Optional proxy for Telegram traffic (SOCKS5h, SOCKS5, HTTP, HTTPS) in the dashboard and in `sudo ivm`. While it is on, IVM never falls back to a direct connection.
