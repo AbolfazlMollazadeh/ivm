@@ -363,3 +363,16 @@ Ubuntu 24.04 amd64 container, Chromium, synthetic data and local servers only.
 
 Not tested: Safari/WebKit, real phones, live VPN panels, live Telegram
 delivery, public Let's Encrypt, arm64 hosts.
+
+## v1.0.5 (2026-12-22)
+
+v1.0.4 plus the Telegram bot changes from pull request #30.
+
+| Check | Result |
+|-------|--------|
+| `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` | clean |
+| `cargo test --locked` | 266 passed, 1 ignored |
+| CI on `main` at `fc2e179` (tests, browser, installer, arm64 cross build) | 14 of 14 jobs |
+
+The Telegram tests use a local fake Bot API. Not tested: live Telegram
+delivery, Safari/WebKit, real phones, live VPN panels.
