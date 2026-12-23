@@ -442,6 +442,13 @@ fn a_tool_goes_to_its_source_only_and_can_be_stopped() {
 async fn stopping_ends_the_measurement() {
     let (_d, db) = db();
     let c = db.connection();
+    // What runs is known by its number for the whole process: not one that a
+    // test beside this one uses with its own database.
+    c.execute(
+        "INSERT INTO sqlite_sequence(name, seq) VALUES ('diagnostics', 777000)",
+        [],
+    )
+    .unwrap();
     let id = start(c, None, &tool(1), T).unwrap();
     let work = stoppable(id, std::future::pending());
     tokio::pin!(work);

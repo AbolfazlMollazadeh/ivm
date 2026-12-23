@@ -114,6 +114,9 @@ def pace():
     """Stay below the limits of the server: they are tested at the end."""
     while len([t for t in starts if t > time.time() - 61]) >= 18:
         time.sleep(1)
+    # The monitors that approve the destinations run on the full hour.
+    while not 75 < time.time() % 3600 < 3530:
+        time.sleep(1)
     starts.append(time.time())
 
 

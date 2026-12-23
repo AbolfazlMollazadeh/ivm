@@ -311,7 +311,7 @@ elif [ -n "$VERSION_REQ" ]; then
 else
   if fetch "$API/releases/latest" "$WORK/latest.json"; then
     TAG=$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$WORK/latest.json" | head -1)
-  elif grep -q ' 404' "$WORK/curl.err"; then
+  elif grep -qE 'error: 404( |$)' "$WORK/curl.err"; then
     TAG=""
   else
     # API limit or outage: the release page redirect names the latest stable tag.
@@ -352,7 +352,7 @@ else
   step "$(t dl)"
   for f in SHA256SUMS SHA256SUMS.sig "$NAME.tar.gz"; do
     fetch "$DL/$TAG/$f" "$WORK/$f" || {
-      if grep -q ' 404' "$WORK/curl.err"; then die "$f is not published for $TAG (is $ARCH built for this release?)"; fi
+      if grep -qE 'error: 404( |$)' "$WORK/curl.err"; then die "$f is not published for $TAG (is $ARCH built for this release?)"; fi
       die "download of $f failed after retries: $(tail -1 "$WORK/curl.err")"; }
   done
   ok "$(du -h "$WORK/$NAME.tar.gz" | cut -f1)"

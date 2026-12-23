@@ -11,7 +11,8 @@ const names=Object.fromEntries(NAV),pages={};
 // The scripts of a page are loaded when it is opened for the first time.
 const FILES={home:['overview'],server:['overview'],agents:['nodes','diagnose','network'],network:['network','diagnose','overview'],panels:['panels','overview'],subs:['subs','diagnose','overview'],alerts:['alerts','diagnose'],bot:['telegram'],settings:['settings','diagnose']},got=new Map();
 const script=f=>got.get(f)||got.set(f,new Promise((ok,no)=>{const s=document.createElement('script');s.src=f+'.js';s.onload=ok;s.onerror=()=>{got.delete(f);s.remove();no(Error('not loaded'))};document.head.append(s)})).get(f);
-const scripts=r=>pages[r]&&FILES[r].every(f=>got.get(f)===true)?null:Promise.all(FILES[r].map(f=>got.get(f)===true?0:script(f).then(()=>got.set(f,true))));
+const here=r=>pages[r]&&FILES[r].every(f=>got.get(f)===true);
+const scripts=r=>here(r)?null:Promise.all(FILES[r].map(f=>got.get(f)===true?0:script(f).then(()=>got.set(f,true))));
 let route='',path=[],seq=0,timer=0,shown='',failed=false,loaded=false;
 
 // ---- header status ---------------------------------------------------------------
@@ -58,14 +59,14 @@ function begin(fresh){
   by('page').innerHTML='<div class="card skel" aria-busy="true"></div>';
   wait.then(()=>{if(route===r)go()},()=>{if(route===r){by('page').innerHTML=lost('This page','A part of the dashboard could not be loaded.').replace('</section>',U.btn('data-act="reopen"','Try again','refresh')+'</section>')}})}
 async function run(first){
-  clearTimeout(timer);const my=++seq,g=pages[route];if(!g)return;
+  clearTimeout(timer);const my=++seq,g=pages[route];if(!here(route))return;
   if(!document.hidden||first){
     let e=false;try{await g.load?.(path.slice(1),first)}catch{e=true}
     if(my!==seq)return;failed=e;loaded=true;paint(first)}
   if(g.every)timer=setTimeout(run,g.every);
 }
 function paint(first){
-  const el=by('page'),g=pages[route];if(!el||!g||(U.inspecting()&&!first))return;
+  const el=by('page'),g=pages[route];if(!el||!here(route)||(U.inspecting()&&!first))return;
   const h=(failed&&g.ready?.(path.slice(1))?'<p class="small warnline" role="status">The last update failed. Showing earlier values.</p>':'')+(g.html(path.slice(1),{first,failed,loaded})||'<div class="card skel" aria-busy="true"></div>');
   if(h!==shown){shown=h;const open=new Set([...el.querySelectorAll('details[data-k][open]')].map(d=>d.dataset.k));
     if(el.firstElementChild&&window.IVMFx?.patch)IVMFx.patch(el,h);else el.innerHTML=h;

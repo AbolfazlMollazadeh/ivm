@@ -45,6 +45,16 @@ await Promise.all([[360, 780], [1280, 900], [1440, 900]].flatMap(([w, h]) => ['d
   await c.close();
 }));
 
+// A status that arrives while the scripts of a page are still loading must not
+// draw the page.
+{
+  const c = await b.newContext({ ignoreHTTPSErrors: true, storageState: session }), q = await c.newPage(); watch(q);
+  await q.route('**/diagnose.js', async (r) => { await new Promise((x) => setTimeout(x, 1500)); await r.continue(); });
+  await q.goto(base + '/#home'); await q.waitForSelector('#page .plot');
+  for (const h of ['alerts', 'network/' + mon]) { await q.evaluate((x) => { location.hash = '#' + x; }, h); for (let i = 0; i < 5; i++) { await q.waitForTimeout(100); await q.evaluate(() => IVMApp.run(true)); } }
+  await q.waitForSelector('#monState'); check('a page waits for all its scripts', errors.length === 0, errors.join('; ')); await c.close();
+}
+
 // What a page costs. Compressed or not, this counts what the browser received. The page of
 // the sign-in is not used: this one has only ever shown the dashboard.
 const own = await b.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 900 }, colorScheme: 'dark', storageState: session }), v = await own.newPage(); watch(v);

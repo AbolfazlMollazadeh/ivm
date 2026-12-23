@@ -11,7 +11,7 @@ import base64, json, pathlib, re, sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PANEL, ASSETS, HERE = ROOT / "src/web/panel", ROOT / "src/web/assets", pathlib.Path(__file__).parent
-NAV = [("location.replace('login')", "IVMPreview.nav('login')"), ("location.replace('./')", "IVMPreview.nav('home')"), ("wait=scripts(r)", "wait=null")]
+NAV = [("location.replace('login')", "IVMPreview.nav('login')"), ("location.replace('./')", "IVMPreview.nav('home')"), ("here=r=>pages[r]&&FILES[r].every(f=>got.get(f)===true)", "here=r=>!!pages[r]")]
 
 
 def read(p):
