@@ -583,8 +583,17 @@ fn checks(
             }
             out.push(s);
 
-            // Loss among answered checks; an outage has its own incident.
-            let answered: Vec<_> = rows.iter().filter(|r| r.outcome == "ok").cloned().collect();
+            // Loss among answered checks; an outage has its own incident, and
+            // the checks next to it lost packets because of it.
+            let failed = |i: usize| rows.get(i).is_some_and(|r| r.outcome == "failed");
+            let answered: Vec<_> = rows
+                .iter()
+                .enumerate()
+                .filter(|(i, r)| {
+                    r.outcome == "ok" && !failed(i + 1) && !i.checked_sub(1).is_some_and(failed)
+                })
+                .map(|(_, r)| r.clone())
+                .collect();
             if answered.iter().any(|r| r.sent > 1) {
                 let open = quality::loss_warning(t, p.loss_open_pct);
                 let close = p.loss_recover_pct.min(open * 0.6);

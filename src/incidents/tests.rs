@@ -827,6 +827,27 @@ fn heavy_loss_and_slower_answers_open_at_the_default_interval() {
 }
 
 #[test]
+fn an_outage_beginning_inside_a_check_is_no_separate_loss() {
+    let (_d, mut db) = db();
+    let id = monitor(&mut db, "Dead", "192.0.2.1", None);
+    let p = Profile::default();
+    for i in 0..12 {
+        let at = T1 + i * MIN;
+        let got = match i {
+            0..=3 => 10,
+            4 => 2,
+            _ => 0,
+        };
+        result(&db, id, at, got, 20.0);
+        if i > 4 {
+            round(&mut db, at + 5000, &p);
+        }
+    }
+    let rules: Vec<_> = open_rules(&db).into_iter().map(|r| r.0).collect();
+    assert_eq!(rules, ["check_failure"]);
+}
+
+#[test]
 fn a_shared_cause_is_told_once_and_a_remaining_problem_is_told_after_it() {
     let (_d, mut db) = db();
     let ids: Vec<i64> = (1..=4)
