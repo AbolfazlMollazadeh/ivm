@@ -3,7 +3,9 @@
 # tab-separated values, to compare IVM versions under identical conditions.
 # Runs without internet access and with throwaway keys.
 #
-#   unshare -n tests/perf/compare.sh IVM-BINARY LABEL idle|normal|high|many|nodes|configs|failures|diagnose [SECONDS]
+#   unshare -n tests/perf/compare.sh IVM-BINARY LABEL idle|normal|high|many|nodes|configs|failures|diagnose|tools [SECONDS]
+#
+# tools: 106 monitors while single tools run, from the Mother and the node in turn
 set -eu
 B=$(readlink -f "$1") LABEL=$2 LOAD=$3 T=${4:-60}
 W=$(mktemp -d); PIDS=(); trap 'kill "${PIDS[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$W"' EXIT
@@ -30,7 +32,7 @@ for i in $(seq $NODES); do
   "$B" --config "$W/n$i.toml" run 2>"$W/n$i.log" & PIDS+=($!); [ "$i" -gt 1 ] || N=$!
 done
 sleep 3
-EVERY=60; case $LOAD in high | many | failures | diagnose) EVERY=10 ;; esac
+EVERY=60; case $LOAD in high | many | failures | diagnose | tools) EVERY=10 ;; esac
 add() { # source protocol host port
   local path=null; [ "$2" != https ] || path="\"$P/\""
   api POST targets "{\"name\":\"$2-$3-$4\",\"group\":\"custom\",\"protocol\":\"$2\",\"host\":\"$3\",\"port\":$4,\"path\":$path,\"expect\":null,\"families\":\"v4\",\"interval_s\":$EVERY,\"timeout_ms\":2000,\"approved\":true,\"agent_id\":$1}" >/dev/null
@@ -41,7 +43,7 @@ if [ "$LOAD" != idle ]; then
     else add "$who" icmp 127.0.0.1 null; add "$who" icmp 127.0.0.2 null; add "$who" tcp 127.0.0.1 8004; add "$who" http 127.0.0.1 8004; add "$who" https 127.0.0.1 20911; add "$who" tcp 127.0.0.1 20911; fi
   done
 fi
-if [ "$LOAD" = many ]; then for p in $(seq 100); do add null tcp "127.0.1.$p" 8004; done; fi
+if [ "$LOAD" = many ] || [ "$LOAD" = tools ]; then for p in $(seq 100); do add null tcp "127.0.1.$p" 8004; done; fi
 if [ "$LOAD" = configs ]; then
   python3 - >"$W/feed.json" <<'PY'
 import json
@@ -54,6 +56,11 @@ sleep 12
 if [ "$LOAD" = diagnose ]; then
   ID=$(api GET 'targets?range=1d' | j "d['targets'][0]['target']['id']")
   (while :; do api POST diagnose "{\"kind\":\"monitor\",\"subject\":\"$ID\"}" >/dev/null || true; sleep 8; done) & PIDS+=($!)
+fi
+if [ "$LOAD" = tools ]; then
+  A=$(api GET agents | j "d['agents'][0]['id']")
+  (while :; do for t in ping:null tcp:8004 mtu:null tls:20911 route:null compare:8004 quic:20911; do for who in null "$A"; do
+    api POST tools "{\"source\":$who,\"run\":{\"tool\":\"${t%:*}\",\"target\":\"127.0.0.1\",\"port\":${t#*:}}}" >/dev/null || true; sleep 6.2; done; done; done) & PIDS+=($!)
 fi
 python3 - "$M" "$N" "$T" "$W" "$LABEL" "$LOAD" "$B" "$START" <<'PY'
 import os, sqlite3, statistics, sys, time

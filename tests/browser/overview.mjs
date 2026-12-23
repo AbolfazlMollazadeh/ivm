@@ -42,7 +42,7 @@ const healthy = (r) => r.state === 'nok' || /Everything works/.test(r.all);
 
 {
   const r = await scenario(answer({ configs: c(1, 1), nodes: c(2, 2) }));
-  check('all confirmed: one healthy sentence', healthy(r) && /2 \/ 2/.test(one(r.avail)) && /All working/.test(r.avail), one(r.lead));
+  check('all confirmed: one healthy sentence', healthy(r) && /Servers 3 \/ 3 online/.test(one(r.avail)) && /1 \/ 1 working All working/.test(one(r.avail)) && /All online/.test(r.avail), one(r.lead));
 }
 {
   const r = await scenario(answer({ configs: c(3, 1) }));
@@ -71,7 +71,7 @@ for (const [name, v, limit] of [['HTTP 500', 500], ['invalid JSON', 'invalid'], 
   await p.waitForFunction(() => /Offline/.test(document.querySelector('#mode').innerText), null, { timeout: 30000 });
   await p.waitForFunction(() => document.querySelector('#verdict')?.dataset.state !== 'nok', null, { timeout: 15000 }).catch(() => {});
   const r = await read();
-  check('an answer that stops coming withdraws "Everything works"', !healthy(r) && /last update failed/i.test(r.all) && /not known/.test(r.lead), one(r.all.slice(0, 160)));
+  check('an answer that stops coming withdraws "Everything works"', !healthy(r) && /The last measurement is from/.test(r.lead) && /not known/.test(r.lead), one(r.all.slice(0, 160)));
 }
 {
   const r = await scenario(503);
@@ -79,20 +79,22 @@ for (const [name, v, limit] of [['HTTP 500', 500], ['invalid JSON', 'invalid'], 
 }
 {
   const r = await scenario(answer());
-  check('an empty installation says nothing is monitored', /Nothing is monitored yet/.test(r.lead) && !healthy(r) && (r.avail.match(/None added/g) || []).length === 4, one(r.avail));
+  check('an empty installation says nothing is monitored', /Nothing is monitored yet/.test(r.lead) && !healthy(r) && (await p.locator('#start a').count()) === 5 && !/All (working|online)/.test(r.all), one(r.all));
 }
 {
   const many = [1, 2, 3, 4, 5].map((i) => incident(i, 'Problem ' + i, i === 1 ? { severity: 'critical' } : {}));
   const r = await scenario(answer({ panels: c(1, 1), vpn_nodes: c(4, 2, 2), alerts: 8, incidents: many, events: [{ id: 77, title: 'Synthetic recovery', resource: 'Germany 01', source: '', kind: 'recovered', at: now() - 36e5, lasted_ms: 72e4 }] }));
   check('the server sends the most important problems; the rest is one link away', /8 active problems/.test(r.lead) && (await p.locator('.row.inc').count()) === 3 && (await p.locator('a.mini[href="#alerts"]').innerText()) === 'All 8');
-  check('counts stay honest next to a connected panel', /VPN nodes 2 not working 2 \/ 4/.test(one(r.avail)), one(r.avail));
+  check('counts stay honest next to a connected panel', /VPN panels 1 \/ 1 connected 2 of 4 VPN nodes online/.test(one(r.avail)), one(r.avail));
+  check('a problem opens its alert', await p.locator('.row.inc').first().click().then(() => p.evaluate(() => location.hash)) === '#alerts/1');
+}
+{
+  const r = await scenario(answer({ alerts: 1, configs: c(2, 1, 1), incidents: [incident(1, 'Problem 1', { severity: 'critical' })], events: [{ id: 77, title: 'Synthetic recovery', resource: 'Germany 01', source: '', kind: 'recovered', at: now() - 36e5, lasted_ms: 72e4 }] }));
   check('a recovery is shown with its length', /Synthetic recovery · recovered/.test(r.all) && /lasted 12 min/.test(r.all));
   check('critical problems are marked on the verdict', await p.locator('#verdict.crit').count() === 1);
   await p.screenshot({ path: `${outDir}/overview-problems-390.png`, fullPage: true });
-  await p.locator('.row.inc').first().click();
-  check('a problem opens its alert', (await p.evaluate(() => location.hash)) === '#alerts/1');
 }
-check('no advertising, globe, live charts or buttons to operate on the Overview', await scenario(answer({ nodes: c(1) })).then(() => p.evaluate(() => !document.querySelector('#page canvas, #page img, #page svg.spark, #page button') && !document.querySelector('a[href^="https://t.me"]'))));
+check('no advertising, globe or button that changes anything on the Overview', await scenario(answer({ nodes: c(1) })).then(() => p.evaluate(() => !document.querySelector('#page canvas, #page img') && [...document.querySelectorAll('#page button')].every((b) => b.dataset.range || b.dataset.ovm) && !document.querySelector('a[href^="https://t.me"]'))));
 check('no page errors', errors.length === 0, errors.join(' | '));
 
 await browser.close();

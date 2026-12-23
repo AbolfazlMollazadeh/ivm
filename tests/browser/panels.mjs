@@ -157,7 +157,7 @@ await p.waitForFunction(() => /Try again in/.test(document.getElementById('psync
 check('a second Read now within 30 s is refused with a wait time', true);
 check('settings never show the stored credentials', !/reader|synthetic-only/.test(await p.locator('#page').innerText()) && !/synthetic-only/.test(await (await p.request.get(base + '/api/v1/panels')).text()));
 await p.goto(base + '/#home');
-await p.waitForFunction(() => /VPN nodes[\s\S]*5 \/ 7/.test(document.querySelector('#avail')?.innerText || ''), null, { timeout: 20000 });
+await p.waitForFunction(() => /5 of 7 VPN nodes online/.test(document.querySelector('#avail')?.innerText || ''), null, { timeout: 20000 });
 check('Overview counts the panel\u2019s nodes', true);
 await p.goto(base + '/#panels');
 await p.waitForSelector('.t-panels .tb .tr');

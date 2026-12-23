@@ -158,7 +158,7 @@ await p.selectOption('#netCat', '');
 // Actions: menu, edit in place, reset explanation, pause, resume, delete.
 await row('Closed local port').locator('.c-menu button').click();
 const items = await p.locator('.pop:not([inert]) [role=menuitem]').allInnerTexts();
-check('the action menu offers every action', ['Diagnose', 'Check now', 'Edit', 'Pause', 'Delete'].every((x) => items.some((i) => i.includes(x))) && items.length === 5, items.join('|'));
+check('the action menu offers every action', ['Diagnose', 'Check now', 'Test with a single tool', 'Edit', 'Pause', 'Delete'].every((x) => items.some((i) => i.includes(x))) && items.length === 6, items.join('|'));
 await p.keyboard.press('ArrowDown');
 check('the menu works with the keyboard', /Check now/.test(await p.evaluate(() => document.activeElement.innerText)));
 await p.keyboard.press('Escape'); await p.waitForTimeout(250);
@@ -211,17 +211,15 @@ await closeSheet();
 
 // Server page.
 await p.goto(base + '/#server');
-await p.waitForSelector('[data-res=cpu]');
-check('server page: four resources in plain words, no chart and no detail until asked', (await p.locator('[data-res]').count()) === 4 && (await p.locator('#page .card .card').count()) === 0 && (await p.locator('#page .plot').count()) === 0 && /This server|space|capacity|busy/i.test(await p.locator('#page').innerText()) && !/Swap/.test(await p.locator('#page').innerText()));
-await p.click('details[data-k=host] summary');
+await p.waitForSelector('[data-pane=cpu] .plot');
+await p.waitForFunction(() => document.querySelectorAll('[data-pane]').length === 5, null, { timeout: 10000 });
+check('server page: every resource has a visible chart, nothing to click first', (await p.locator('[data-pane=cpu] .plot, [data-pane=mem] .plot, [data-pane=disk] .plot, [data-pane=rx] .plot').count()) === 4 && (await p.locator('#page .card .card').count()) === 0);
 const res = await p.locator('#page').innerText();
-check('server resources show absolute values', /CPU[\s\S]*%/.test(res) && /Memory[\s\S]*(GB|MB) of /.test(res) && /Disk[\s\S]*(GB|TB) of /.test(res) && /Mbps/.test(res), res.replace(/\s+/g, ' ').slice(0, 200));
+check('server resources show absolute values', /CPU[\s\S]*%/.test(res) && /Memory in use[\s\S]*(GB|MB) of /.test(res) && /Disk in use[\s\S]*(GB|TB) of /.test(res) && /Mbps/.test(res), res.replace(/\s+/g, ' ').slice(0, 200));
 const homeDisk = (await (await p.request.get(base + '/api/v1/overview')).json()).disk;
-const diskPct = Number((await p.locator('[data-res=disk] b').innerText()).replace('%', ''));
+const diskPct = Number((await p.locator('[data-pane=disk] .now b').innerText()).replace('%', ''));
 check('disk percentage matches the overview (root file system)', homeDisk != null && Math.abs(diskPct - homeDisk) <= (homeDisk < 10 ? 0.06 : 0.51), `${diskPct} vs ${homeDisk}`);
-for (const k of ['memory', 'disk', 'net', 'cpu']) { await p.click(`[data-res=${k}]`); await p.waitForSelector('#page .plot', { timeout: 10000 }); }
-check('every resource opens its stored history, one at a time', (await p.locator('#page .plot').count()) === 1);
-check('the selected resource is marked', (await p.getAttribute('[data-res=cpu]', 'aria-pressed')) === 'true');
+check('the program itself is shown apart from the server', /Memory\s+\d+(\.\d+)? MB/.test(await p.locator('#own').innerText()) && /already part of/.test(await p.locator('#own').innerText()), await p.locator('#own').innerText());
 const svc = (await p.locator('#page').innerText()).split('Services')[1] || '';
 check('service health names engine, certificate and Telegram', /Monitoring[\s\S]*Running/.test(svc) && /Web certificate[\s\S]*Expires in \d+ days/.test(svc) && /VPN test engine/.test(svc) && /Telegram alerts[\s\S]*Not set up/.test(svc), svc.replace(/\s+/g, ' '));
 // 409 is the server asking to confirm an edit, or saying that the scheduler
@@ -239,7 +237,7 @@ await m.p.waitForSelector('.t-net .tb .tr');
 check('phone: network page does not overflow', !(await m.p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));
 await m.p.screenshot({ path: `${outDir}/network-phone.png`, fullPage: true });
 await m.p.goto(base + '/#server');
-await m.p.waitForSelector('[data-res=cpu]');
+await m.p.waitForSelector('[data-pane=cpu] .plot');
 check('phone: server page does not overflow', !(await m.p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));
 await m.p.screenshot({ path: `${outDir}/server-phone.png`, fullPage: true });
 await m.ctx.close();

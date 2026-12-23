@@ -538,6 +538,14 @@ fn answer(c: &Connection, q: &Ask, now: i64) -> Result<Value, &'static str> {
         return Err("bad_parts");
     }
     let e = |_: rusqlite::Error| "unavailable";
+    for (table, id) in [("subscriptions", q.sub), ("panels", q.panel)] {
+        if let Some(id) = id {
+            let sql = format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE id = ?1)");
+            if !c.query_row(&sql, [id], |r| r.get(0)).map_err(e)? {
+                return Err("not_found");
+            }
+        }
+    }
     for p in &parts {
         out[*p] = match (*p, q.monitor, q.node) {
             ("host", ..) => host(c, &Grid::new(now, w, MIN), parts.contains(&"io")).map_err(e)?,
@@ -715,7 +723,10 @@ mod tests {
         assert_eq!(m["up"][i], json!(66.7), "unknown is no failure");
         assert!(m["up"][i + 1].is_null() && m["up"][i - 1].is_null());
         assert_eq!((m["ok"].as_i64(), m["failed"].as_i64()), (Some(2), Some(1)));
-        assert_eq!((&m["min"], &m["avg"], &m["max"]), (&json!(10), &json!(20), &json!(30)));
+        assert_eq!(
+            (&m["min"], &m["avg"], &m["max"]),
+            (&json!(10), &json!(20), &json!(30))
+        );
         assert!(m["p95"].is_null(), "two checks have no 95th percentile");
         for k in 0..100 {
             add(200 + k, "ok", 1, 1, Some(1.0 + k as f64));

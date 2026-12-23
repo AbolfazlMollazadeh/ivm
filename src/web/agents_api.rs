@@ -386,12 +386,13 @@ pub async fn heartbeat(
                 let Some(id) = agents::authenticate(db.connection(), &token)? else {
                     return Ok(None);
                 };
-                agents::heartbeat(db.connection_mut(), id, &hb, &addr, UnixMillis::now())?;
+                let now = UnixMillis::now();
+                agents::heartbeat(db.connection_mut(), id, &hb, &addr, now)?;
                 Ok(Some(agents::HeartbeatReply {
-                    interval_s: agents::HEARTBEAT_S,
+                    interval_s: agents::next_report_s(db.connection(), id, now)?,
                     checks: agents::assignments(db.connection(), id)?,
                     features: vec![agents::EXTENDED.into()],
-                    tasks: crate::diagnose::open_tasks(db.connection(), id, UnixMillis::now())?,
+                    tasks: crate::diagnose::open_tasks(db.connection(), id, now)?,
                     run_now: agents::take_run_now(id),
                 }))
             },

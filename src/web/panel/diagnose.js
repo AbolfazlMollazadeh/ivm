@@ -71,7 +71,7 @@ const button=(kind,sub,name,from='',cl='primary')=>U.btn('data-diag="'+kind+'" d
 // ---- single tools ---------------------------------------------------------------
 // Each one measures exactly what its name says, once, when Run is pressed.
 const TOOL={ping:['Ping & loss','Does it answer, how fast, and does data get lost?'],mtu:['MTU','The largest packet that gets through'],dns:['DNS','Which address does a name lead to?'],route:['Route','The stops on the way, with their loss'],
-  tcp:['TCP port','Does a service accept connections?'],tls:['TLS & certificate','Encryption, server name and certificate'],quic:['QUIC','Encrypted connection over UDP'],compare:['IPv4 / IPv6','Does it work over both?']};
+  tcp:['TCP port','Does a service accept connections?'],tls:['TLS & certificate','Encryption, server name and certificate'],quic:['QUIC','Does the faster kind of web connection work?'],compare:['IPv4 / IPv6','Does it work over both?']};
 const ABOUT={ping:'Sends a few small packets and waits for the answers. If this source may not send ping, the time to open a TCP connection is measured instead, and the result says so.',mtu:'Sends packets of different sizes that must not be split, and finds the largest one that is answered. It only measures: no setting is changed.',dns:'Asks one DNS server for one kind of entry.',route:'Finds the routers between the source and the destination. A stop that does not answer is normal; only loss that continues to the last stop matters.',
   tcp:'Opens a connection and closes it again. Nothing is sent.',tls:'Agrees on encryption like a browser does, and checks the certificate. The check is never switched off.',quic:'Makes a real QUIC connection. No answer can also mean that UDP is blocked on the way.',compare:'Looks up both kinds of address and tries to connect over each one.'};
 const PORTS=['tcp','tls','quic','compare'];
@@ -116,7 +116,7 @@ function tools(tool){
     +'<section class="card pad" id="toolCard"><h2>'+TOOL[t][0].replace('&','&amp;')+(U.known(t)?U.hint(t):'')+'</h2>'+form(t)+'<div id="toolArea">'+output(t)+'</div></section></div>'}
 async function loadTools(monitors){
   mons=monitors||[];if(A.path()[1])U.setPref('tool',cur(A.path()[1]));if(!src||Date.now()-src.at>3e4){src=await U.get('api/v1/tools');src.at=Date.now()}
-  if(vals.target==null){const m=mons.find(x=>x.state==='failing')||mons[0];fill(m)}
+  if(vals.target==null){const m=mons.find(x=>x.state==='failed')||mons[0];fill(m)}
   if(job&&!job.v&&!job.err)poll()}
 function fill(m){const t=m?.target;vals=t?{target:String(t.host).split('@')[0],port:t.port||'',source:t.agent_id??'',sni:t.options?.sni||''}:{target:'',source:''};ser++}
 const here=()=>A.route()==='network'&&A.path()[0]==='diagnostics'&&!document.hidden;

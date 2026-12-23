@@ -177,7 +177,7 @@ function chart(key,g,S,o={}){
   return '<div class="plot'+(o.small?' small':o.tall?' tall':'')+'" tabindex="0" role="img" aria-label="'+esc((o.label||'Chart')+'. '+(v0.length?S.map(s=>{const w=s.v.filter(fin);return w.length?(S.length>1?s.n+': ':'')+'last '+val(w.at(-1),u)+', lowest '+val(Math.min(...w),u)+', highest '+val(Math.max(...w,...(s.max||[]).filter(fin)),u):''}).filter(Boolean).join('. '):'No values')+'. Arrow keys read single values.')+'" data-plot="'+key+'"><svg viewBox="0 0 '+W+' 100" preserveAspectRatio="none" aria-hidden="true">'+svg+'</svg>'
     +(o.small?'':'<div class="yax" aria-hidden="true"><span>'+esc(val(hi,u))+'</span><span>'+esc(val((hi+lo)/2,u))+'</span><span>'+esc(lo||u==='%'?val(lo,u):'0')+'</span></div>')+'<div class="overlay" aria-live="polite"></div></div><div class="scale" aria-hidden="true">'+Array.from({length:k},(_,i)=>'<span>'+when(t0+span*i/(k-1),i)+'</span>').join('')+'</div>'+(note?'<small class="plotNote">'+esc(note)+'</small>':'');
 }
-const legend=S=>'<div class="legend">'+S.map((s,i)=>'<span><i class="key s'+(s.c??i)+'"></i>'+s.n+'</span>').join('')+'</div>';
+const legend=S=>'<div class="legend">'+S.map((s,i)=>'<span><i class="key s'+(s.c??i)+'"></i>'+s.n+(s.h?hint(s.h):'')+'</span>').join('')+'</div>';
 const facts=a=>'<dl class="cstats">'+a.filter(x=>x&&x[1]!=null).map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join('')+'</dl>';
 // A chart in its own card.
 const pane=(t,body,right='',at='')=>'<section class="card pad pane"'+(at?' '+at:'')+'><div class="between wrap"><h2>'+t+'</h2>'+right+'</div>'+body+'</section>';

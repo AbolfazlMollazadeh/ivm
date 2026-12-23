@@ -115,8 +115,41 @@ await row('Type tcp').locator('a').first().click(); await p.waitForSelector('#mo
 await p.waitForFunction(() => /Most likely cause/.test(document.querySelector('#monState').innerText), null, { timeout: 20000 });
 const a = await text('#page');
 check('a failing monitor explains itself', /Why it matters/.test(a) && /Most likely cause/.test(a) && /Evidence/.test(a) && /What to do/.test(a));
-check('its page has what the list leaves out', /Availability/.test(a) && a.includes('127.0.0.1:' + closedPort) && (await p.locator('[data-nrange]').count()) === 5 && /History/.test(a));
+check('its page has what the list leaves out', /Availability/.test(a) && a.includes('127.0.0.1:' + closedPort) && (await p.locator('[data-range]').count()) === 5 && (await p.locator('#monChart, [id*=monChart]').count()) >= 1);
 await p.screenshot({ path: evidence + '/network-explained.png', fullPage: true });
+
+// The three tabs, and single tools here and on the node.
+await p.goto(base + '/#network'); await p.waitForSelector('#netTabs');
+check('Network has exactly three tabs', (await p.locator('#netTabs > *').allInnerTexts()).join() === 'Monitors,Diagnostics,History');
+await p.click('#netTabs >> text=Diagnostics'); await p.waitForSelector('#toolCard');
+check('eight tools, each on its own', (await p.locator('.tool b').allInnerTexts()).length === 8 && (await p.locator('.tform').count()) === 1 && (await p.locator('#autoSub option').count()) >= 10);
+let posts = 0; p.on('request', (r) => { if (r.method() === 'POST' && /api\/v1\/(tools|diagnose)$/.test(r.url())) posts++; });
+async function tool(k, target, from, more = {}) {
+  await p.goto(`${base}/#network/diagnostics/${k}`); await p.waitForSelector(`#toolCard [data-tool=${k}]`);
+  await p.fill('#toolCard [name=target]', target); await p.selectOption('#toolCard [name=source]', { label: from });
+  for (const [n, v] of Object.entries(more)) await p.fill(`#toolCard [name=${n}]`, String(v));
+  const before = posts, sent = p.waitForResponse((r) => /api\/v1\/tools$/.test(r.url()) && r.request().method() === 'POST'); await p.click('#toolCard [type=submit]'); await sent; await p.waitForTimeout(50); await p.waitForSelector('#toolOut', { timeout: 60000 });
+  return { v: await p.getAttribute('#toolOut', 'data-verdict'), t: await text('#toolOut'), posts: posts - before };
+}
+for (const from of ['Mother server', nodeName]) {
+  const open = await tool('tcp', '127.0.0.1', from, { port: webPort }), closed = await tool('tcp', '127.0.0.1', from, { port: closedPort });
+  check(`TCP tool from ${from}: an open and a closed port`, open.v === 'good' && open.t.includes('from ' + from) && closed.v === 'bad' && /refused/.test(closed.t), open.t + closed.t);
+  check(`${from}: one click starts one tool`, open.posts === 1 && closed.posts === 1);
+}
+const lo = await tool('mtu', '127.0.0.1', 'Mother server');
+// Whether this machine lets a program send ping decides what can be known.
+const icmp = await p.evaluate(async () => (await (await fetch('api/v1/tools')).json()).sources[0].icmp);
+check('MTU tool: the size of the path, or honestly why it cannot be measured', /took/.test(lo.t) && (icmp ? lo.v === 'good' && /path MTU\) \d{4,5} bytes/.test(lo.t) : lo.v === 'unknown' && /may not send ICMP echo/.test(lo.t)), `icmp ${icmp}: ${lo.t}`);
+const strange = await tool('ping', '10.255.255.1', nodeName);
+check('a private address nobody approved is refused, not measured', strange.v === 'unknown' && /private network/.test(strange.t), strange.t);
+await p.screenshot({ path: evidence + '/network-tools.png', fullPage: true });
+await p.click('#netTabs >> text=History'); await p.click('#page >> text=Tests and diagnoses'); await p.waitForSelector('.t-runs .tb .tr');
+const all = await p.locator('.t-runs .tb .tr').count(); await p.selectOption('#hsrc', { label: nodeName }); await p.waitForFunction((n) => document.querySelectorAll('.t-runs .tb .tr').length < n, all);
+check('history: every run, by source, and each opens again', all >= 9 && (await p.locator('.t-runs .tb .tr').allInnerTexts()).every((t) => t.includes('from ' + nodeName)) && await p.locator('[data-run]').first().click().then(() => p.waitForSelector('#sheet #toolOut')).then(() => true));
+await close(); await p.selectOption('#hsrc', '');
+await p.click('#page >> text=Problems'); await p.waitForTimeout(500); check('history: problems of monitors', !/undefined/.test(await text('#page')));
+await p.click('#page >> text=Availability'); await p.waitForSelector('.t-avail .tb .tr');
+check('history: availability of every monitor', (await p.locator('.t-avail .tb .tr').count()) >= 10);
 
 // Phone, light.
 const m = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'light' });

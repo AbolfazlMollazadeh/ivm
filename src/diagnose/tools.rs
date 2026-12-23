@@ -220,7 +220,7 @@ async fn resolve(t: &Tool, f: Family, known: &[String]) -> Result<IpAddr, String
     };
     if internal(&ip) && !known.iter().any(host) {
         return Err(
-            "this address is inside a private network; add it as a monitor of this source first, which approves it"
+            "this address is inside a private network; only a running monitor of this source approves it"
                 .into(),
         );
     }

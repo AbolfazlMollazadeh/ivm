@@ -387,3 +387,28 @@ async fn every_check_ends_at_its_deadline() {
         }
     }
 }
+
+/// A QUIC server for tests/lab/tools.py, until it is stopped.
+#[tokio::test]
+#[ignore = "started by tests/lab/tools.py"]
+async fn lab_quic() {
+    let e = |k| std::env::var(k).expect("set by the lab");
+    let (c, k) = (e("IVM_LAB_CERT"), e("IVM_LAB_KEY"));
+    let (chain, key) = crate::tls::load_pem(c.as_ref(), k.as_ref()).unwrap();
+    let lab = Lab {
+        _dir: tempfile::tempdir().unwrap(),
+        chain,
+        key,
+        roots: rustls::RootCertStore::empty(),
+    };
+    let q = quinn::crypto::rustls::QuicServerConfig::try_from(lab.server(&["h3"])).unwrap();
+    let q = quinn::ServerConfig::with_crypto(Arc::new(q));
+    let s = quinn::Endpoint::server(q, e("IVM_LAB_ADDR").parse().unwrap()).unwrap();
+    while let Some(c) = s.accept().await {
+        tokio::spawn(async move {
+            if let Ok(c) = c.await {
+                c.closed().await;
+            }
+        });
+    }
+}

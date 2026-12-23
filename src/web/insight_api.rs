@@ -434,7 +434,7 @@ pub async fn tool_start(
             let known: Vec<String> = targets::list(c)
                 .map_err(|e| e.to_string())?
                 .into_iter()
-                .filter(|t| t.agent_id == b.source)
+                .filter(|t| t.enabled && t.agent_id == b.source)
                 .map(|t| t.host)
                 .collect();
             if b.run

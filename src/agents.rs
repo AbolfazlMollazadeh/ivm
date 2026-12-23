@@ -607,6 +607,17 @@ pub fn authenticate(conn: &Connection, token: &str) -> Result<Option<i64>, Agent
         .optional()?)
 }
 
+/// When a node reports next. While someone tests from it, it asks for work
+/// more often, so that only the first test waits for a usual report.
+pub fn next_report_s(conn: &Connection, agent: i64, now: UnixMillis) -> Result<u32, AgentError> {
+    let busy: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM diagnostics WHERE agent_id = ?1 AND created_ms > ?2)",
+        params![agent, now.0 - 180_000],
+        |r| r.get(0),
+    )?;
+    Ok(if busy { 10 } else { HEARTBEAT_S })
+}
+
 /// `1.0.7` or newer: understands every protocol type and the options.
 pub fn is_extended(version: &str) -> bool {
     let mut n = version

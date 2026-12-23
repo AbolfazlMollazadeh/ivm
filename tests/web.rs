@@ -679,7 +679,9 @@ fn dashboard_assets_and_overview_contract() {
     let cookie = w.login(PIN).cookie();
     let dash = w.req("GET", "/", &[("Cookie", &cookie)], None);
     assert_eq!(dash.status, 200);
-    assert!(dash.body.contains("diagnose.js") && dash.body.contains("session.js"));
+    assert!(dash.body.contains("app.js") && dash.body.contains("session.js"));
+    // The scripts of a page are loaded when it is opened.
+    assert!(!dash.body.contains("network.js") && !dash.body.contains("settings.js"));
     assert!(!dash.body.contains("preview.js"));
     // Wait for the first host-metrics samples (1 s interval in tests).
     let t0 = Instant::now();
@@ -708,8 +710,11 @@ fn dashboard_assets_and_overview_contract() {
     );
     assert_eq!(v["alerts"], 0, "incidents are evaluated: a known zero");
     let none = serde_json::json!({ "total": 0, "ok": 0, "bad": 0 });
-    for k in ["nodes", "panels", "vpn_nodes", "configs", "monitors"] {
+    for k in ["nodes", "panels", "vpn_nodes", "feeds", "monitors"] {
         assert_eq!(v[k], none, "{k}");
+    }
+    for (k, n) in v["configs"].as_object().unwrap() {
+        assert_eq!(n, 0, "configs.{k}");
     }
     assert!(v["incidents"].as_array().unwrap().is_empty());
     w.stop();
@@ -773,6 +778,183 @@ fn panels_api_contract() {
         w.req("DELETE", "/api/v1/panels/99", &h[..2], None).status,
         404
     );
+    w.stop();
+}
+
+#[test]
+fn charts_and_tools_refuse_what_they_were_not_made_for() {
+    let mut w = Web::new("127.0.0.1/32");
+    w.start();
+    let ok = w.login(PIN);
+    let csrf = ok.json()["csrf"].as_str().unwrap().to_string();
+    let cookie = ok.cookie();
+    let h = [("Cookie", cookie.as_str()), ("X-CSRF-Token", csrf.as_str())];
+    let get = |p: &str| w.req("GET", &format!("/api/v1/{p}"), &h[..1], None);
+
+    // Charts: known ranges and parts, ids that exist, nothing else.
+    for r in ["1h", "6h", "24h", "7d", "30d"] {
+        let v = get(&format!("charts?range={r}&parts=host,subs,traffic"));
+        assert_eq!(v.status, 200, "{r}: {}", v.body);
+        let v = v.json();
+        for part in ["host", "subs", "traffic"] {
+            let n = v[part]["n"].as_u64().unwrap();
+            assert!((1..=300).contains(&n), "{r} {part}: {n}");
+        }
+        assert!(
+            v["traffic"]["down"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(serde_json::Value::is_null)
+        );
+    }
+    for q in [
+        "",
+        "?range=2h&parts=host",
+        "?range=24h&parts=secrets",
+        "?range=24h&parts=",
+        "?range=24h&parts=host&monitor=x",
+        "?range=24h&parts=host&sql=1",
+        "?range=24h&parts=monitor&monitor=1&family=v5",
+    ] {
+        assert_eq!(get(&format!("charts{q}")).status, 400, "{q}");
+    }
+    for q in [
+        "monitor&monitor=99",
+        "node&node=99",
+        "traffic&panel=99",
+        "subs&sub=99",
+        "node&node=-1",
+    ] {
+        assert_eq!(
+            get(&format!("charts?range=24h&parts={q}")).status,
+            404,
+            "{q}"
+        );
+    }
+
+    // Tools: every request that is not a plain destination is refused, and
+    // the answer never repeats what was sent.
+    let run = |b: &str| w.req("POST", "/api/v1/tools", &h, Some(b));
+    let long = "a".repeat(300);
+    for t in [
+        "https://example.com/x",
+        "example.com/x",
+        "example.com:443",
+        "user@example.com",
+        "example.com; id",
+        "$(id).example.com",
+        "-oProxyCommand=x",
+        "ex ample.com",
+        "ex\\nample.com",
+        "\u{4f8b}\u{5b50}.example",
+        "0x7f000001",
+        "2130706433",
+        "127.1",
+        "",
+        &long,
+    ] {
+        let r = run(&format!(r#"{{"run":{{"tool":"ping","target":"{t}"}}}}"#));
+        assert_eq!(r.status, 400, "{t:?}: {}", r.body);
+        assert!(
+            !r.body.contains("ProxyCommand") && !r.body.contains(&long),
+            "{}",
+            r.body
+        );
+    }
+    for b in [
+        "{}",
+        "[]",
+        r#"{"run":{"tool":"shell","target":"example.com"}}"#,
+        r#"{"run":{"tool":"ping","target":"example.com","command":"id"}}"#,
+        r#"{"run":{"tool":"tcp","target":"example.com","port":0}}"#,
+        r#"{"run":{"tool":"tcp","target":"example.com","port":70000}}"#,
+        r#"{"run":{"tool":"ping","target":"example.com","count":1000}}"#,
+        r#"{"run":{"tool":"mtu","target":"example.com","min":10}}"#,
+        r#"{"run":{"tool":"mtu","target":"example.com","min":1500,"max":1000}}"#,
+        r#"{"run":{"tool":"dns","target":"example.com","resolver":"192.0.2.53"}}"#,
+        r#"{"run":{"tool":"dns","target":"example.com","resolver":"127.0.0.1"}}"#,
+        r#"{"run":{"tool":"tls","target":"example.com","sni":"a b"}}"#,
+        r#"{"source":99,"run":{"tool":"ping","target":"example.com"}}"#,
+    ] {
+        assert_eq!(run(b).status, 400, "{b}");
+    }
+    let big = format!(
+        r#"{{"run":{{"tool":"ping","target":"{}"}}}}"#,
+        "a".repeat(5000)
+    );
+    assert_eq!(run(&big).status, 413);
+    // Another site cannot start one, even with the cookie and the token.
+    let evil = [h[0], h[1], ("Origin", "https://attacker.example")];
+    let b = r#"{"run":{"tool":"ping","target":"127.0.0.1"}}"#;
+    assert_eq!(w.req("POST", "/api/v1/tools", &evil, Some(b)).status, 403);
+    // The server's own private addresses need the approval of a monitor.
+    w.stop();
+    w.start(); // the refused ones above counted as starts
+    let ok = w.login(PIN);
+    let csrf = ok.json()["csrf"].as_str().unwrap().to_string();
+    let cookie = ok.cookie();
+    let h = [("Cookie", cookie.as_str()), ("X-CSRF-Token", csrf.as_str())];
+    let id = w.req("POST", "/api/v1/tools", &h, Some(b)).json()["id"]
+        .as_i64()
+        .unwrap();
+    let t0 = Instant::now();
+    let v = loop {
+        let v = w
+            .req("GET", &format!("/api/v1/diagnose/{id}"), &h[..1], None)
+            .json();
+        if v["state"] != "queued" && v["state"] != "running" {
+            break v;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    assert!(
+        v["report"]["problem"]
+            .as_str()
+            .unwrap()
+            .contains("private network"),
+        "{v}"
+    );
+    assert!(v["report"]["steps"].as_array().unwrap().is_empty());
+    // A run that is over, or never was, cannot be stopped or found.
+    let stop = |id: i64| {
+        w.req(
+            "POST",
+            &format!("/api/v1/diagnose/{id}/cancel"),
+            &h,
+            Some("{}"),
+        )
+    };
+    assert_eq!(stop(id).json()["stopped"], false);
+    assert_ne!(stop(999).json()["stopped"], true);
+    assert_eq!(
+        w.req("GET", "/api/v1/diagnose/999", &h[..1], None).status,
+        404
+    );
+    // History: filters are values, never part of a query.
+    let list = |q: &str| w.req("GET", &format!("/api/v1/runs?{q}"), &h[..1], None);
+    assert_eq!(list("since=0").json()["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        list("since=0&source=mother&kind=tool&q=127").json()["runs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    for q in [
+        "since=0&q=%27%20OR%201=1--",
+        "since=0&q=%25",
+        "since=0&source=7",
+        "since=0&before=1",
+    ] {
+        assert_eq!(list(q).json()["runs"].as_array().unwrap().len(), 0, "{q}");
+    }
+    // Too many starts in one minute.
+    let n = (0..11)
+        .filter(|_| w.req("POST", "/api/v1/tools", &h, Some(b)).status == 429)
+        .count();
+    assert!(n >= 1, "no limit");
     w.stop();
 }
 

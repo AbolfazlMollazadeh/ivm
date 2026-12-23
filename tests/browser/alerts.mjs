@@ -29,7 +29,7 @@ check('failing target added', t.status() === 201, String(t.status()));
 // Settings: short rows, one dialog each.
 await p.click('#side a[href="#settings"]');
 await p.waitForSelector('[data-set=limits]', { state: 'attached' });
-check('settings start as short grouped rows (no form open)', (await p.locator('#page form').count()) === 0 && (await p.locator('#page section.card').count()) === 4);
+check('settings start as short grouped rows (no form open)', (await p.locator('#page form').count()) === 0 && (await p.locator('#page section.card').count()) === 5 && (await p.locator('#foot').count()) === 1);
 check('expert settings stay closed until asked for', !(await p.isVisible('[data-set=limits]')) && await p.isVisible('[data-set=maint]'));
 await p.click('details[data-k=adv] summary'); await p.click('[data-set=limits]');
 await p.fill('[data-setf=limits] [name=cpu_recover_pct]', '95');

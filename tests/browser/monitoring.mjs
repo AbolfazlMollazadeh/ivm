@@ -84,7 +84,7 @@ await shot('m03-node-24h.png');
 await p.focus('.histplot .plot');
 await p.keyboard.press('ArrowLeft'); await p.keyboard.press('ArrowRight');
 const tip = await one('.histplot .bubble');
-check('keyboard inspection shows date, time and both directions', /\d{2} \w{3},? \d\d:\d\d/.test(tip) && /↓/.test(tip) && /↑/.test(tip), tip);
+check('keyboard inspection shows date, time and both directions', /\d{2} \w{3},? \d\d:\d\d/.test(tip) && /Download [\d.]+ Mbps/.test(tip) && /Upload [\d.]+ Mbps/.test(tip), tip);
 await p.keyboard.press('Escape');
 check('Escape ends the inspection', (await p.locator('.histplot .bubble').count()) === 0);
 // Touch inspection
@@ -93,12 +93,12 @@ await p.touchscreen.tap(box.x + box.width * 0.97, box.y + 60);
 check('tap shows a tooltip inside the viewport', await p.evaluate(() => { const t = document.querySelector('.histplot .bubble'); if (!t) return false; const r = t.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; }));
 await p.touchscreen.tap(box.x + 20, box.y - 200 > 0 ? box.y - 200 : 5);
 // Range control
-for (const [label, hours] of [['6H', 6], ['12H', 12], ['7D', 168], ['30D', 720], ['24H', 24]]) {
+for (const [label, hours] of [['1H', 1], ['6H', 6], ['7D', 168], ['30D', 720], ['24H', 24]]) {
   const t1 = Date.now();
   const resp = p.waitForResponse((r) => r.url().includes('/history?') && r.status() === 200);
-  await p.click(`[data-prange="${label}"]`);
+  await p.click(`[data-range="${label}"]`);
   const body = await (await resp).json();
-  await p.waitForFunction((n) => document.querySelector('.histplot .plot') && document.querySelector('[data-prange][aria-pressed=true]').dataset.prange === n, label);
+  await p.waitForFunction((n) => document.querySelector('.histplot .plot') && document.querySelector('[data-range][aria-pressed=true]').dataset.range === n, label);
   const labels = await p.$$eval('.scale span', (t) => t.map((x) => x.textContent));
   check(`${label}: queries its own window, labels unique, points bounded`, Math.abs(body.to - body.from - hours * 3600e3) < 120e3 && new Set(labels).size === labels.length && body.buckets.length <= 400, `${body.buckets.length} points, ${Date.now() - t1} ms, ${labels.join(' ')}`);
   if (label === '30D') {
@@ -108,9 +108,9 @@ for (const [label, hours] of [['6H', 6], ['12H', 12], ['7D', 168], ['30D', 720],
   }
 }
 // Metric switch keeps the range
-await p.click('[data-prange="7D"]'); await p.waitForSelector('[data-prange="7D"][aria-pressed=true]');
+await p.click('[data-range="7D"]'); await p.waitForSelector('[data-range="7D"][aria-pressed=true]');
 await p.click('[data-pnm=cpu]');
-check('metric switch keeps the range', (await p.getAttribute('[data-prange="7D"]', 'aria-pressed')) === 'true' && (await p.getAttribute('[data-pnm=cpu]', 'aria-pressed')) === 'true' && /%/.test(await p.locator('.yax').innerText()));
+check('metric switch keeps the range', (await p.getAttribute('[data-range="7D"]', 'aria-pressed')) === 'true' && (await p.getAttribute('[data-pnm=cpu]', 'aria-pressed')) === 'true' && /%/.test(await p.locator('.yax').innerText()));
 await shot('m06-node-cpu-7d.png');
 // Other scenarios
 const api = async (u) => (await p.request.get(base + u)).json();
@@ -125,7 +125,7 @@ const sw = await api(`/api/v1/panels/${pid}/nodes/${nid('Sweden 01')}/history?fr
 const gapB = sw.buckets.filter((b) => b.t >= seed.gap[0] && b.t + sw.bucket_ms <= seed.gap[1]);
 check('missing observations stay missing (no zero traffic)', gapB.length === 0 && sw.stats.coverage_pct < 95, `coverage ${sw.stats.coverage_pct?.toFixed(1)}%`);
 await p.goto(`${base}/#panels/panel/${pid}/node/${encodeURIComponent(nid('Sweden 01'))}`);
-await p.click('[data-pnm=down_avg]'); await p.click('[data-prange="7D"]');
+await p.click('[data-pnm=down_avg]'); await p.click('[data-range="7D"]');
 await p.waitForSelector('.histplot .gapband', { timeout: 10000 }).catch(() => {});
 check('and are drawn as a gap', (await p.locator('.histplot .gapband').count()) >= 1);
 const outage = (await api(`/api/v1/panels/${pid}/nodes/${nid('Germany 01')}/history?from=${now - 3 * 864e5}&to=${now}`)).events.filter((e) => e.kind === 'panel_unreachable');
@@ -139,9 +139,9 @@ await p.reload(); await p.waitForSelector('.t-pnodes .tb .tr');
 check('a reload keeps the page', /\/nodes$/.test(p.url()));
 // Panel history and Overview.
 await p.goto(`${base}/#panels/panel/${pid}/history`); await p.waitForSelector('.histplot .plot svg', { timeout: 10000 });
-for (const m of ['traffic', 'lat', 'host', 'online']) { await p.click(`[data-pmetric=${m}]`); await p.waitForSelector(`[data-pmetric=${m}][aria-pressed=true]`); check(`panel history: ${m}`, (await p.locator('.histplot .plot').count()) === 1); }
+for (const m of ['lat', 'host']) { await p.click(`[data-pmetric=${m}]`); await p.waitForSelector(`[data-pmetric=${m}][aria-pressed=true]`); check(`panel history: ${m}`, (await p.locator('.histplot .plot').count()) === 1); }
 await p.goto(base + '/#home');
-await p.waitForFunction(() => /VPN nodes[\s\S]*5 \/ 7/.test(document.querySelector('#avail')?.innerText || ''), null, { timeout: 20000 });
+await p.waitForFunction(() => /5 of 7 VPN nodes online/.test(document.querySelector('#avail')?.innerText || ''), null, { timeout: 20000 });
 check('overview leads with the problem, not a green summary', (await p.getAttribute('#verdict', 'data-state')) === 'nwarn' && /not working|active problem/.test(await one('#verdict')), await one('#verdict'));
 check('no page errors', errors.length === 0, errors.join(' | '));
 

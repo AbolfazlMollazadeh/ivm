@@ -21,7 +21,7 @@ function verdict(d){
   if(open)return ['nunk','clock','No active problem',s(open,'result')+' not confirmed yet'];
   return ['nok','check','Everything works','Every node, configuration and monitor answered its last check.'];
 }
-const kpi=(h,t,c,does,sub)=>'<a class="kpi" href="#'+h+'"><span>'+t+'</span><b>'+(c.total?n(c.ok)+' <i>/ '+n(c.total)+' '+does+'</i>':'—')+'</b>'+U.chip(sub||(!c.total?'None added':c.bad?n(c.bad)+' not working':c.ok<c.total?n(c.total-c.ok)+' not confirmed':'All '+does),c.bad?'bad':sub?'warn':!c.total||c.ok<c.total?'muted':'mint')+'</a>';
+const kpi=(h,t,c,does,sub,warn)=>'<a class="kpi" href="#'+h+'"><span>'+t+'</span><b>'+(c.total?n(c.ok)+' <i>/ '+n(c.total)+' '+does+'</i>':'—')+'</b>'+U.chip(sub||(!c.total?'None added':c.bad?n(c.bad)+' not working':c.ok<c.total?n(c.total-c.ok)+' not confirmed':'All '+does),c.bad?'bad':sub&&warn?'warn':!c.total||c.ok<c.total?'muted':'mint')+'</a>';
 
 // ---- charts ------------------------------------------------------------------------
 // The monitor that is drawn: the last choice, else one that fails, else the first.
@@ -30,7 +30,7 @@ function ask(){const m=chosen(),p=['host',d?.configs.total&&'subs',d?.panels.tot
 const setup=(icon,t,sub,h,b)=>U.empty(icon,t,sub,'<a class="btn" href="#'+h+'">'+b+'</a>');
 const METRIC=[['ms','Response time'],['loss','Packet loss'],['up','Availability']];
 function drawMonitor(h,key,m,label){
-  const S=m==='ms'?[{n:'Response time',v:h.ms,max:h.ms_max},...(h.jitter.some(fin)?[{n:'Jitter',v:h.jitter}]:[])]:m==='loss'?[{n:'Packet loss',v:h.loss}]:[{n:'Availability',v:h.up}],marks=U.bands(h,k=>h.up[k]!=null&&h.up[k]<50,'Checks failed'),t=h.ok+h.failed;
+  const S=m==='ms'?[{n:'Response time',v:h.ms,max:h.ms_max},...(h.jitter.some(fin)?[{n:'Jitter',v:h.jitter,h:'jitter'}]:[])]:m==='loss'?[{n:'Packet loss',v:h.loss}]:[{n:'Availability',v:h.up}],marks=U.bands(h,k=>h.up[k]!=null&&h.up[k]<50,'Checks failed'),t=h.ok+h.failed;
   return (m==='loss'&&!h.sent?'<p class="mnone">This type of check opens one connection at a time, so it has no packet loss. Choose a Ping monitor for that.</p>':U.chart(key,h,S,{unit:m==='ms'?'ms':'%',tall:true,marks,label:label+', '+METRIC.find(x=>x[0]===m)[1],none:'No check was recorded in this range.',...(m==='up'?{lo:0,hi:100}:{})}))
     +'<div class="between wrap">'+U.facts([['Average',U.ms(h.avg)],['95% of checks within'+U.hint('p95'),h.p95!=null?U.ms(h.p95):null],['Lowest and highest',h.min!=null?U.ms(h.min)+' to '+U.ms(h.max):null],['Availability'+U.hint('availability'),t?U.pct(h.ok/t*100)+' of '+s(t,'check'):'—'],['Packet loss'+U.hint('loss'),h.sent?U.pct((h.sent-Math.min(h.received,h.sent))/h.sent*100):null]])+(m==='ms'&&S.length>1?U.legend(S):'')+'</div>'}
 function network(e){
@@ -80,7 +80,7 @@ function html(_,st){
   const up=d.server_status==='ok',srv={total:d.nodes.total+1,ok:d.nodes.ok+1,bad:d.nodes.bad};
   return '<div class="lead"><div class="'+c+'" id="verdict" data-state="'+c.split(' ')[0]+'">'+U.ic(ic)+'<div><b>'+t+'</b><small>'+sub+'</small></div></div>'+U.ranges()+'</div>'+U.older(e)
     +(none?U.box('<h2>Get started</h2><p class="small">One of these is enough. This server itself is already being watched.</p><div class="rows" id="start">'+START.map(([h,i,t,x])=>U.row(h,i,t,x)).join('')+'</div>')+resources(e)
-      :'<div class="kpis" id="avail">'+kpi(d.nodes.total?'agents':'server','Servers',srv,'online',!up&&!d.nodes.bad?'This server needs attention':'')+kpi('panels','VPN panels',d.panels,'connected',!d.panels.bad&&d.vpn_nodes.bad?s(d.vpn_nodes.bad,'VPN node')+' offline':'')+kpi('subs','VPN configurations',d.configs,'working')+kpi('network','Monitors',d.monitors,'healthy')+'</div>'
+      :'<div class="kpis" id="avail">'+kpi(d.nodes.total?'agents':'server','Servers',srv,'online',!up&&!d.nodes.bad?'This server needs attention':'',true)+kpi('panels','VPN panels',d.panels,'connected',d.panels.bad||!d.vpn_nodes.total?'':n(d.vpn_nodes.ok)+' of '+s(d.vpn_nodes.total,'VPN node')+' online',d.vpn_nodes.ok<d.vpn_nodes.total)+kpi('subs','VPN configurations',d.configs,'working')+kpi('network','Monitors',d.monitors,'healthy')+'</div>'
       +'<div class="duo">'+network(e)+health(e)+'</div><div class="duo">'+vpn(e)+problems()+'</div>'+resources(e));
 }
 let failed=false;

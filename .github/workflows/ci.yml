@@ -139,6 +139,9 @@ jobs:
         run: |
           T=$(cargo test --lib --no-run --locked --message-format=json | jq -r 'select(.profile.test == true) | .executable')
           sudo tests/lab/run.sh "$T"
+          echo "LIB_TEST=$T" >> "$GITHUB_ENV"
+      - name: Every network tool, from a Mother and a node, against known answers
+        run: sudo unshare -nm tests/lab/tools.py "$PWD/target/release/ivm" "$LIB_TEST"
       - name: Nodes and Mothers of the last release keep working with this one
         run: |
           mkdir "$RUNNER_TEMP/old" && cd "$RUNNER_TEMP/old"
