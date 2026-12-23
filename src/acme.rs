@@ -291,11 +291,74 @@ struct StoredAccount {
     credentials: AccountCredentials,
 }
 
+/// The connection to the CA: HTTPS with a verified certificate only, HTTP/1.1,
+/// one connection per request.
+struct CaClient(std::sync::Arc<rustls::RootCertStore>);
+
+type CaAnswer = Result<instant_acme::BytesResponse, instant_acme::Error>;
+
+impl instant_acme::HttpClient for CaClient {
+    fn request(
+        &self,
+        req: http::Request<instant_acme::BodyWrapper<bytes::Bytes>>,
+    ) -> std::pin::Pin<Box<dyn Future<Output = CaAnswer> + Send>> {
+        let roots = self.0.clone();
+        Box::pin(async move {
+            ca_request(roots, req)
+                .await
+                .map(Into::into)
+                .map_err(instant_acme::Error::Other)
+        })
+    }
+}
+
+async fn ca_request(
+    roots: std::sync::Arc<rustls::RootCertStore>,
+    mut req: http::Request<instant_acme::BodyWrapper<bytes::Bytes>>,
+) -> Result<http::Response<hyper::body::Incoming>, Box<dyn std::error::Error + Send + Sync>> {
+    let uri = req.uri().clone();
+    if uri.scheme_str() != Some("https") {
+        return Err("the CA must be reached over HTTPS".into());
+    }
+    let authority = uri.authority().ok_or("the address of the CA has no host")?;
+    let host = authority.host().trim_matches(['[', ']']).to_string();
+    let tcp = tokio::net::TcpStream::connect((host.as_str(), authority.port_u16().unwrap_or(443)));
+    let tls = rustls::ClientConfig::builder_with_provider(tls::provider())
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let tls = tokio_rustls::TlsConnector::from(std::sync::Arc::new(tls))
+        .connect(
+            rustls::pki_types::ServerName::try_from(host.clone())?,
+            tcp.await?,
+        )
+        .await?;
+    let (mut send, conn) =
+        hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(tls)).await?;
+    tokio::spawn(conn);
+    let value = http::HeaderValue::from_str(authority.as_str())?;
+    req.headers_mut().insert(http::header::HOST, value);
+    *req.uri_mut() = uri.path_and_query().map_or("/", |p| p.as_str()).parse()?;
+    Ok(send.send_request(req).await?)
+}
+
 async fn account(acme: &AcmeConfig, cfg: &Config, key: &MasterKey) -> Result<Account, AcmeError> {
     let builder = || -> Result<instant_acme::AccountBuilder, AcmeError> {
         Ok(match &acme.ca_root {
-            Some(root) => Account::builder_with_root(root)?,
-            None => Account::builder()?,
+            Some(root) => {
+                use rustls::pki_types::{CertificateDer, pem::PemObject};
+                let bad = |e: String| AcmeError::Server(format!("ca_root: {e}"));
+                let mut roots = rustls::RootCertStore::empty();
+                for c in CertificateDer::pem_file_iter(root).map_err(|e| bad(e.to_string()))? {
+                    roots
+                        .add(c.map_err(|e| bad(e.to_string()))?)
+                        .map_err(|e| bad(e.to_string()))?;
+                }
+                Account::builder_with_http(Box::new(CaClient(roots.into())))
+            }
+            None => {
+                Account::builder_with_http(Box::new(CaClient(crate::probes::tls_roots().into())))
+            }
         })
     };
     let mut db = Db::open(&cfg.database_path(), OpenMode::ReadWriteMigrate)

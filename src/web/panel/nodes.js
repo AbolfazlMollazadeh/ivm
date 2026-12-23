@@ -20,7 +20,7 @@ function problem(a){
 function listHtml(st){
   if(!agents)return st.failed?A.lost('The nodes'):'';
   const o=A.live(),R=[];
-  R.push({id:'mother',href:'#server',name:'Mother server',sub:esc(o?.host||location.hostname),cells:[o?U.chip('Online','mint'):U.chip('Unknown','muted'),'—',o?U.ago(o.at):'—',U.problem(o?.server_status==='warning'?'Resource warning':'')],menu:''});
+  R.push({id:'mother',href:'#server',name:'Mother server',sub:esc(o?.host&&o.host!=='Mother server'?o.host:location.hostname),cells:[o?U.chip('Online','mint'):U.chip('Unknown','muted'),'—',o?U.ago(o.at):'—',U.problem(o?.server_status==='warning'?'Resource warning':'')],menu:''});
   for(const p of waiting)R.push({id:'w'+p.id,name:esc(p.name),sub:p.node?'Reconnecting':'Not joined yet',attrs:'data-wait="'+p.id+'"',cells:[U.chip('Waiting','warn'),'—','—',U.problem('Command valid until '+U.time(p.expires_ms))],menu:U.menu('data-nd="wmenu" data-id="'+p.id+'"',p.name)});
   const order=['offline','waiting','online'];
   for(const a of [...agents].sort((x,y)=>order.indexOf(x.state)-order.indexOf(y.state)||x.name.localeCompare(y.name))){const [t,c]=STATE[a.state]||STATE.waiting;

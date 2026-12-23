@@ -12,7 +12,7 @@ let route='',path=[],seq=0,timer=0,shown='',failed=false,loaded=false;
 
 // ---- header status ---------------------------------------------------------------
 // One small request says whether the monitoring behind the page is alive.
-let live=null,liveAt=0,liveErr=false,feedT=0,feeding=null;
+let tone='',live=null,liveAt=0,liveErr=false,feedT=0,feeding=null;
 const status=()=>{if(liveErr||!live)return live||liveErr?['Offline','bad','The dashboard cannot reach IVM']:['Connecting','muted',''];
   const age=Date.now()-live.at,old=age>Math.max(60000,live.interval*4000);
   return old?['Stale','warn','The newest measurement is from '+U.ago(live.at)]:['Live','mint','Last measurement '+U.ago(live.at)]};
@@ -23,7 +23,7 @@ function feed(){return feeding||=(async()=>{
   finally{feeding=null}
   paintStatus();clearTimeout(feedT);feedT=setTimeout(()=>{if(!document.hidden)feed()},route==='home'||route==='server'?Math.max(10000,Math.min(30000,(live?.interval||10)*1000)):30000)})()}
 function paintStatus(){
-  const m=by('mode');if(m){const [t,c,sub]=status();m.className='chip '+c;m.title=sub;m.innerHTML='<i class="pulse"></i>'+t}
+  const m=by('mode');if(m){const [t,c,sub]=status();if(c!==tone){tone=c;if(route==='home'&&loaded)paint()}m.className='chip '+c;m.title=sub;m.innerHTML='<i class="pulse"></i>'+t}
   const n=by('navAlerts');if(n){const a=live?.alerts||0;n.hidden=!a;if(n.textContent!==String(a)){n.textContent=a;if(route==='alerts')run()}}
 }
 
@@ -41,7 +41,9 @@ function go(animate=true){
   if(was!==route)frame();document.body.classList.remove('menu');
   const v=by('view');v.dataset.page=route;v.innerHTML='<div id="page" class="stack" aria-live="polite"></div>';
   pages[route]?.enter?.(path.slice(1),was!==route);paint(true);run(true);
-  if(animate)window.IVMFx?.enter(v,was===route?(path.length>=deep?1:-1):0);
+  // Animating the lasting #view instead can leave everything in it unclickable
+  // in Chromium after a dialog was closed.
+  if(animate)window.IVMFx?.enter(by('page'),was===route?(path.length>=deep?1:-1):0);
   window.IVMPop?.close?.();
 }
 async function run(first){

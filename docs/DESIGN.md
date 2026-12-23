@@ -22,5 +22,4 @@
   bottom sheets on phones and stay above the keyboard.
 
 Screenshots: `tests/browser/demo-data.py` fills a throwaway instance and
-`tests/browser/readme-shots.mjs` photographs it. Motion previews:
-`tests/browser/record.mjs`.
+`tests/browser/readme-shots.mjs` photographs it.
