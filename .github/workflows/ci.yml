@@ -136,7 +136,9 @@ jobs:
       - run: shellcheck tests/lab/run.sh tests/perf/run.sh tests/agents/compat.sh tests/browser/network.sh
       - run: cargo build --release --locked && cargo test --lib --no-run --locked
       - name: Route tracing and MTU discovery against a known path
-        run: sudo tests/lab/run.sh "$(ls -t target/debug/deps/ivm-* | grep -v '\.' | head -1)"
+        run: |
+          T=$(cargo test --lib --no-run --locked --message-format=json | jq -r 'select(.profile.test == true) | .executable')
+          sudo tests/lab/run.sh "$T"
       - name: Nodes and Mothers of the last release keep working with this one
         run: |
           mkdir "$RUNNER_TEMP/old" && cd "$RUNNER_TEMP/old"
