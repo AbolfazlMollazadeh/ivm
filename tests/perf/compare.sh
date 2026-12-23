@@ -88,7 +88,14 @@ for t, every in c.execute("SELECT id, interval_s * 1000 FROM targets WHERE agent
     slots = {r[0] for r in c.execute("SELECT slot_start_ms FROM check_results WHERE target_id = ? AND ts_ms >= ?", (t, begin - every))}
     due = range((begin // every + 1) * every, now - every - 5000, every)
     got += len(slots)
-    missed += sum(x not in slots for x in due)
+    lost = [x for x in due if x not in slots]
+    missed += len(lost)
+    if lost:
+        print(f"monitor {t} has no result for", *(f"{(x - begin) / 1000:.0f} s" for x in lost), file=sys.stderr)
+if missed:  # did the whole machine stand still, or only these monitors?
+    ts = sorted(r[0] for r in c.execute("SELECT ts_ms FROM check_results WHERE ts_ms >= ?", (begin,)))
+    gaps = sorted(((y - x, x - begin) for x, y in zip(ts, ts[1:])), reverse=True)[:3]
+    print("longest pauses between any two results:", *(f"{g} ms at {at / 1000:.0f} s" for g, at in gaps), file=sys.stderr)
 wrong = c.execute("SELECT COUNT(*) FROM check_results WHERE ts_ms >= ? AND (outcome = 'ok') <> ?", (begin, load != "failures")).fetchone()[0]
 for k, (p, d) in P.items():
     print("\t".join(str(x) for x in [label, load, k, f"{statistics.median(rss[k]):.1f}", f"{pss(p):.1f}", f"{st(p, 'RssAnon'):.1f}", f"{max(rss[k]):.1f}", f"{st(p, 'VmHWM'):.1f}", f"{float(start):.1f}" if k == "mother" else "-", f"{100 * (cpu(p) - a[k][0]) / took:.2f}", int(st(p, "Threads") * 1024), len(os.listdir(f"/proc/{p}/fd")), f"{(wr(p) - a[k][1]) / took * 60 / 1e6:.2f}", f"{(db(d) - a[k][2]) / took * 86400 / 1e6:.0f}", f"{(lo() - l0) / took / 1000:.1f}", f"{missed}/{missed + got}" if k == "mother" else "-", wrong if k == "mother" else "-", f"{os.path.getsize(binary) / 1e6:.1f}"]))
