@@ -148,6 +148,8 @@ check('compact server strip 55–110 px on mobile with users and uptime', strip.
   check('All panels: online, nodes up and active from fresh panels only (stale excluded)', v.on === '15' && v.nodes === '5 / 6' && v.act === '60' && /All panels/.test(v.t) && /2 of 3 answering/.test(v.t), JSON.stringify(v));
   await p.reload();
   await p.waitForFunction(() => window.IVMOv?.panels().length === 3, null, { timeout: 10000 });
+  // The page is drawn a moment after the panels arrived.
+  await p.waitForFunction(() => /All panels/.test(document.getElementById('scopeName')?.textContent), null, { timeout: 8000 }).catch(() => {});
   check('source choice persists across reloads', /All panels/.test(await p.locator('.card.strip').innerText()));
   await p.click('.card.strip [data-act=scope]');
   await p.click('#sheet [data-act=scopepick][data-v="32"]');

@@ -9,7 +9,7 @@ notices the recovery. No packet leaves the private network namespaces.
 
   sudo unshare -n tests/lab/impair.py IVM-BINARY     (about 20 minutes)
 """
-import collections, fcntl, http.cookiejar, http.server, json, os, random, socket, ssl, struct
+import collections, ctypes, fcntl, http.cookiejar, http.server, json, os, random, socket, ssl, struct
 import sqlite3, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 
 BIN = os.path.realpath(sys.argv[1])
@@ -186,7 +186,9 @@ def resolver():
 
 def far_side():
     """This thread, and what it starts, live in the far namespace."""
-    os.setns(os.open(f"/proc/{keeper.pid}/ns/net", os.O_RDONLY))
+    # os.setns exists only since Python 3.12.
+    if ctypes.CDLL(None, use_errno=True).setns(os.open(f"/proc/{keeper.pid}/ns/net", os.O_RDONLY), 0x40000000):
+        raise OSError(ctypes.get_errno(), "setns")
     for ip in (CLEAN, FLAP, SLOW):
         web(ip, 80)
     web(THIN, 443, "trusted")
