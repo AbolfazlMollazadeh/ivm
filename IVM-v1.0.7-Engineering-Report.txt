@@ -1,0 +1,239 @@
+IVM v1.0.7 - ENGINEERING REPORT
+"Don't just monitor. Understand what broke."
+Date: 2026-12-23 (UTC)     Pull request: #36 (draft), branch claude/confident-faraday-k42pzj
+
+
+RELEASE STATE: BLOCKED
+======================
+The implementation is complete and no known defect is open. Version 1.0.7 is not
+merged, signed, tagged or published. These gates could not be verified here:
+
+  1. The 72-hour soak. Done so far: 90 minutes, passed (section 5).
+  2. arm64 on real hardware. The arm64 build runs under QEMU on CI.
+  3. Live systems: VPN panels, issue and renewal of a public certificate, a public
+     speed test, real Telegram delivery, Safari. They need your accounts, domain or
+     devices. Everything else was tested with local fixtures and synthetic data.
+  4. Your approval, the merge and the signature.
+
+
+1. WHAT IS NEW
+==============
+Protocol engine    One engine and one scheduler for the Mother and all nodes, with
+                   deadlines, limited parallel work, cancellation, and less frequent
+                   attempts for what cannot be measured.
+Quality            Each monitor learns its usual latency and jitter. Loss is judged
+                   over enough packets. Missing or old data is never shown as healthy.
+Failure analysis   Layer by layer: what works, where it stops, likely cause with
+                   confidence, other explanations, what was not measured.
+Diagnoses          Route (compared with the last one), MTU, DNS comparison, server
+                   name, IPv4 and IPv6, speed and bufferbloat; from the Mother or any
+                   node; cancellable.
+Servers and nodes  Pressure, disk latency, link use, TCP and UDP errors, connection
+                   table, ports, files, gateway; the same from every node.
+Incidents          Name the source, destination and layer, with evidence and read-only
+                   commands. One incident for a server-wide cause, one for a lost node.
+                   Limits per rule and per server.
+Provisioning       New nodes get small default monitors. Manual changes and deletions
+                   are respected. Older nodes get them only on request.
+VPN benchmarks     Opt-in, on the Mother only, with a traffic limit and a schedule.
+
+Network page (your latest request)
+  - Every source starts closed, as one line: name, status, number of monitors,
+    incidents.
+  - An opened source shows monitors with status and latency; diagnostics, traffic and
+    quality are separate parts. Traffic starts with six values, the rest on request.
+  - Destination, loss, availability, statistics and history are on the monitor's page.
+  - Filters, status counts and sorting are behind one button. Search opens matches
+    without changing what is remembered.
+  - Opened and closed sources are remembered in the browser, also after signing out.
+    IVM has one dashboard account, so this is per browser, not per person.
+  - Nothing was removed: 17 types, diagnoses, edit, pause, test, delete, default
+    monitors. Edit moved into the menu of each monitor.
+
+
+2. THE 17 PROTOCOL TYPES
+========================
+"Local" = tested against real local servers, including wrong and broken answers.
+
+  Type        A check succeeds when                                   Verified
+  ----------  ------------------------------------------------------  --------
+  ICMP        echo replies carry our token                            local, lab
+  TCP         connected; optionally the expected reply arrives        local, lab
+  UDP         a validated reply arrives (sending alone never counts)  local
+  DNS         the answer belongs to our question                      local, lab
+  HTTP        a complete response with expected status and text       local, lab
+  HTTPS       the same, certificate verified                          local
+  TLS         handshake, certificate verified for the name            local, lab
+  QUIC        handshake, certificate verified                         local
+  HTTP/2      response over negotiated HTTP/2                         local
+  HTTP/3      response over QUIC                                      local
+  WebSocket   upgrade, then an answer to Ping                         local
+  DoH         DNS answer over HTTPS                                   local
+  DoT         DNS answer over TLS                                     local
+  DoQ         DNS answer over QUIC                                    local
+  NTP         valid reply to our request                              local
+  SSH         identification line; IVM never signs in                 local
+  STUN        binding answer to our transaction                       local
+
+None was tested against public services; this environment does not allow it.
+
+
+3. DEFECTS FIXED
+================
+Reproduced on v1.0.6:
+  - Heavy packet loss shown as healthy; the loss rule could not open by default
+  - Ping lost its packet counts at its deadline
+  - Valid HTTP on a kept-open connection reported as a timeout
+  - An answer that is not HTTP counted as success
+  - DNS answers for another name accepted; shortened answers misreported
+  - Incidents without their source; incidents open after a monitor was deleted
+  - No incident for an offline node, node resources, latency or jitter
+  - All checks of a node started at the same moment
+  - "Sending UDP counts as reachable": NOT REPRODUCIBLE, a reply was already required
+
+Found by the new tests:
+  - Metadata addresses passed the block when written inside an IPv6 address
+  - Request formats were parsed before the sign-in check
+  - The Mother could be called degraded because of another server's incident
+  - The alert list lagged behind its count
+  - A monitor created right after another was deleted could receive the last results
+    of the deleted one; numbers are no longer used twice
+  - Nodes started no checks while the Mother did not answer
+  - Nodes needed up to five minutes to report again; now at most one
+  - Certificates of the built-in CA lacked the authority key identifier (strict
+    clients refused them). The CA, its pins and existing pairings stay valid.
+
+Gemini audit:
+  1 Installer copy left in /tmp        fixed, five tests
+  2 Stale comment at the pinned key    fixed
+  3 Two X.509 stacks                   fixed, still builds with Rust 1.89
+  4 about.toml and deny.toml           fixed: OpenSSL entry not needed, removed
+  5 Cargo.lock in .gitattributes       fixed
+  6 acceptance.json outdated           labeled as the rc.1 snapshot it is
+  7 Language statements                fixed
+  8 RELEASE.md, CONTINUE.md            updated; removed. README.fa.md kept for old links
+
+
+4. TEST RESULTS
+===============
+Run here. "Final package" is the amd64 release build of commit ad38ce5; later commits
+change only tests and documents.
+
+  Rust tests                     301 library, 10 command line, 16 web: all passed.
+                                 With test hooks also 3 panic tests: passed.
+                                 The 2 ignored tests need the path lab, which runs them.
+  fmt, clippy -D warnings        passed, with and without test hooks
+  cargo deny                     advisories, bans, licenses, sources: ok
+  Browser tests                  all 12 suites and the Network page suite passed
+                                 (Chromium; phone and desktop, dark and light)
+  Nodes, final package           new with new 12, new Mother with v1.0.6 node 8,
+                                 v1.0.6 Mother with new node 4 checks: all passed
+  Upgrade, final package         v1.0.6 -> v1.0.7 -> restore -> v1.0.6 -> v1.0.7:
+                                 data kept, database intact, old program refuses the
+                                 new database instead of damaging it
+  Installer, final package       35 passed, 0 failed (signed with a throwaway key)
+  Impaired network lab           @LAB@
+
+  Impaired lab: loss, delay, jitter, limited bandwidth, a link that comes and goes, an
+  outage, resets, DNS and TLS failures, a changed route and a lost node at once, on a
+  real link between network namespaces.
+
+CI (commit @SHA@):
+@CI@
+  CI covers Rust stable and 1.89, Ubuntu 22.04 and 24.04, Debian 12, fresh install and
+  upgrade from v1.0.6 under systemd, ports 7780 and 443, certificate issue, renewal and
+  rollback against a test CA, node pairing and pins, WireGuard and protocol
+  interoperability, IPv4 and IPv6 paths.
+
+Not covered: exhausting a real server's memory or disk (rules tested with synthetic
+data); DNS rebinding only by unit tests; Safari.
+
+
+5. MEASUREMENTS
+===============
+Linux amd64, 12 monitors every 10 seconds, one node. The default interval is 60.
+v1.0.6 was measured for one minute, v1.0.7 (final package) for eight.
+
+                                v1.0.6        v1.0.7        limit
+  Mother, memory                19.9 MB       19.7 MB       64 MB
+  Mother, highest after start   36.6 MB       36.1 MB       64 MB
+  Node, memory                  17.9 MB       18.8 MB       20 MB
+  CPU of one core, Mother/node  0.13 / 0.10%  0.20 / 0.14%  5%
+  Program size                  21.3 MB       20.9 MB       40 MB
+  Database growth, Mother       35 MB/day     61 MB/day     -
+
+Endurance, 90 minutes, on the build before the last node change (013da7d): 6,470 checks,
+none failed or missing. Mother 20.8 -> 20.9 MB, node 19.1 -> 19.3 MB from the second to
+the last quarter. The node stays only 0.7 MB below its limit; CI fails above it.
+Test engines for VPN configurations are extra and run only during such a check.
+
+
+6. SECURITY
+===========
+  - Every API route needs a session and every change a CSRF token; a test reads the list
+    of routes from the source, so a new route cannot be forgotten.
+  - Metadata and local special addresses are refused in every written form.
+  - VPN credentials never go to nodes; benchmarks from nodes are therefore not offered.
+  - No remote shell, no automatic repair, no telemetry, no weakened TLS.
+  - The pinned release key, updater checks and license list are unchanged.
+
+
+7. LIMITATIONS
+==============
+  - A cause is a likely cause. IVM names its evidence and never claims to know who
+    throttles or blocks.
+  - Lasting latency or jitter needs up to about eight minutes to open an incident.
+  - Usual values need 30 successful checks.
+  - Going back to 1.0.6 needs the backup from before the update.
+
+
+8. DECISIONS FOR LATER (NOT IMPLEMENTED, AS REQUESTED)
+======================================================
+Encrypted backups       Feasible with libraries already in use (Argon2id and an
+                        authenticated cipher). Risk: a lost passphrase means a lost
+                        backup, and the automatic backup before an update has nobody to
+                        ask. Suggestion: optional for "ivm backup create" only.
+REALITY/Vision, SS2022  The test engine accepts REALITY and Vision, and 2022 ciphers are
+                        parsed, but none is in the controlled test set. Needed: test
+                        servers with throwaway keys on CI.
+Live panels             All adapters are tested against fixtures. Needed per panel: a
+                        disposable installation with a read-only account.
+Benchmarks from nodes   Needs your decision on whether, and how, a node may hold the
+                        credentials of a configuration.
+
+
+9. COMMANDS
+===========
+Soak (Linux machine, repository checked out, about three days):
+  sudo env IVM_PERF_LOG=$PWD/soak.log unshare -n tests/perf/run.sh /path/to/ivm 259200
+  Passed when it ends with exit code 0.
+
+Release, after every gate has passed and you have approved it:
+  1. In CHANGELOG.md, change "[1.0.7] - Unreleased" to the date.
+  2. Mark PR #36 as ready, wait for green CI, merge it on GitHub.
+  3. Wait for green CI on main. Then, on the machine with the release key:
+       git checkout main && git pull
+       DRYRUN=1 KEY=/secure/ivm-release.key bash packaging/publish-release.sh v1.0.7
+     Move ~/ivm-release-v1.0.7 away, then publish:
+       KEY=/secure/ivm-release.key bash packaging/publish-release.sh v1.0.7
+     The script checks CI, commit, version, hashes and the pinned key, asks once,
+     publishes, downloads the release again and compares it.
+
+After publication. Install:
+  bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh)
+Upgrade (Mother first, then nodes):
+  bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh) --action update
+Go back to 1.0.6:
+  sudo ivm release rollback 1.0.6
+  sudo systemctl stop ivm
+  sudo ivm backup restore /var/lib/ivm/backups/pre-upgrade-<time>.ivmbak --yes
+  sudo systemctl start ivm
+
+
+10. FILES
+=========
+  docs/V1.0.7-CHECKLIST.md     what is done and what is open
+  docs/MONITORING.md           protocols, states, methods and their limits
+  docs/evidence/v1.0.7/        screenshots of the Network page and benchmarks
+  assets/screenshots/          all pages, synthetic data
+  tests/lab, tests/perf        the labs and the endurance test

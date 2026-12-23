@@ -515,8 +515,10 @@ ALTER TABLE node_locations_new RENAME TO node_locations;
         sql: r#"
 -- 1.0.7: seventeen protocol types. The type is checked by the program, so a
 -- new one needs no table rebuild. `options` holds per-protocol settings.
+-- AUTOINCREMENT: a node may still measure a deleted monitor, so its number must
+-- never belong to a new one. The same holds for diagnostics and nodes.
 CREATE TABLE targets_new (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     grp TEXT NOT NULL CHECK (grp IN ('domestic', 'international', 'custom')),
     protocol TEXT NOT NULL CHECK (length(protocol) BETWEEN 1 AND 20),
@@ -536,6 +538,19 @@ CREATE TABLE targets_new (
 INSERT INTO targets_new SELECT id, name, grp, protocol, host, port, path, expect, families, interval_s, timeout_ms, enabled, approved_at_ms, created_ms, agent_id, '{}' FROM targets;
 DROP TABLE targets;
 ALTER TABLE targets_new RENAME TO targets;
+CREATE TABLE agents_new (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    token_hash BLOB NOT NULL UNIQUE,
+    hostname TEXT,
+    version TEXT,
+    last_addr TEXT,
+    created_ms INTEGER NOT NULL,
+    last_seen_ms INTEGER
+) STRICT;
+INSERT INTO agents_new SELECT id, name, token_hash, hostname, version, last_addr, created_ms, last_seen_ms FROM agents;
+DROP TABLE agents;
+ALTER TABLE agents_new RENAME TO agents;
 -- Named numbers of a check (phases, percentiles, certificate days) as JSON.
 ALTER TABLE check_results ADD COLUMN facts TEXT;
 -- Further server metrics of a node as JSON: missing stays missing.
@@ -555,7 +570,7 @@ CREATE TABLE provisioned (
 
 -- Diagnostics and quality tests, run on request. agent_id NULL: the Mother.
 CREATE TABLE diagnostics (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     agent_id INTEGER REFERENCES agents(id) ON DELETE CASCADE,
     target_id INTEGER REFERENCES targets(id) ON DELETE CASCADE,
     kind TEXT NOT NULL,

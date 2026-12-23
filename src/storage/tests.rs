@@ -285,4 +285,13 @@ fn upgrade_from_1_0_6_keeps_nodes_monitors_and_results() {
     // Removing the node still removes its monitors.
     c.execute("DELETE FROM agents WHERE id = 7", []).unwrap();
     assert_eq!(count("SELECT COUNT(*) FROM targets"), 1);
+    // Late results of a removed monitor must not reach a new one.
+    c.execute_batch(
+        "INSERT INTO agents(name, token_hash, created_ms) VALUES ('again', x'09', 1);
+         INSERT INTO targets(name, grp, protocol, host, families, interval_s, timeout_ms, enabled, approved_at_ms, created_ms)
+         VALUES ('new', 'custom', 'icmp', '192.0.2.9', 'v4', 60, 2000, 1, 1, 1);",
+    )
+    .unwrap();
+    assert_eq!(count("SELECT MAX(id) FROM agents"), 8);
+    assert_eq!(count("SELECT MAX(id) FROM targets"), 3);
 }
