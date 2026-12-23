@@ -34,6 +34,7 @@ async function signIn(ctxOpts) {
 const { ctx, p, errors } = await signIn({ viewport: { width: 1360, height: 1000 }, colorScheme: 'dark' });
 await p.goto(base + '/#network');
 await p.waitForSelector('#netMonitors [data-mact=add]:visible');
+await p.click('#netMonitors .srcb'); // sections start closed
 check('empty state explains monitors are operator-added', /No monitors yet/.test(await p.locator('#netMonitors').innerText()));
 check('legacy /manage redirects to the dashboard', /#network$/.test((await (await p.request.get(base + '/manage', { maxRedirects: 0 })).headers()).location || ''));
 
@@ -152,6 +153,7 @@ check('UDP echo verified by its reply', /Healthy/.test(udp) && /ms/.test(udp), u
 
 // Summary, search and filters.
 const rows = () => p.locator('#netMonitors .mrows .mon').count();
+await p.click('[data-mact=filters]');
 const sum = (await p.locator('.msum').innerText()).replace(/\s+/g, ' ');
 check('summary counts every state', /Total 4/.test(sum) && /Failing 1/.test(sum) && /Paused 0/.test(sum), sum);
 await p.fill('#netQ', 'closed'); check('search by name', (await rows()) === 1);
@@ -173,14 +175,14 @@ const items = await p.locator('.pop:not([inert]) [role=menuitem]').allInnerTexts
 check('the action menu offers every action', ['View details', 'Edit monitor', 'Test now', 'Pause', 'Delete'].every((x) => items.some((i) => i.includes(x))), items.join('|'));
 await p.keyboard.press('Escape');
 const before = (await list()).find((x) => x.target.name === 'Closed local port');
-await rowOf('Closed local port').locator('[data-mact=edit]').click();
+await pick('Closed local port', 'Edit monitor');
 await p.waitForSelector('#nform');
 check('the edit form starts with the saved values', (await p.inputValue('#nform [name=host]')) === '127.0.0.1' && (await p.inputValue('#nform [name=port]')) === '9' && (await p.inputValue('#nform [name=interval_s]')) === '30');
 await p.fill('#nform [name=name]', 'Renamed port'); await p.click('#nform button[type=submit]');
 await p.waitForFunction(() => /Renamed port/.test(document.querySelector('.mrows')?.textContent || ''), null, { timeout: 8000 });
 let now = (await list()).find((x) => x.target.name === 'Renamed port');
 check('renaming keeps the monitor and its results', now.target.id === before.target.id && now.families[0].latest !== null && now.changed_ms === null);
-await rowOf('Renamed port').locator('[data-mact=edit]').click(); await p.waitForSelector('#nform');
+await pick('Renamed port', 'Edit monitor'); await p.waitForSelector('#nform');
 await p.fill('#nform [name=port]', String(httpPort)); await p.click('#nform button[type=submit]');
 await p.waitForSelector('#nreset');
 check('a changed destination explains what happens to the history first', /port/.test(await p.locator('#nreset').innerText()) && /stays stored/.test(await p.locator('#nreset').innerText()) && (await list()).find((x) => x.target.id === before.target.id).target.port === 9);
@@ -235,6 +237,7 @@ await ctx.close();
 // Phone, light.
 const m = await signIn({ ...devices['iPhone 13'], colorScheme: 'light' });
 await m.p.goto(base + '/#network');
+await m.p.locator('#netMonitors .srcb').first().tap();
 await m.p.waitForSelector('#netMonitors .mrows .mon');
 await m.p.waitForTimeout(1500);
 check('phone: network page does not overflow', !(await m.p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));

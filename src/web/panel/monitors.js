@@ -101,20 +101,12 @@ const ipv=f=>f==='v6'?'IPv6':'IPv4';
 // The family whose numbers a row shows: a working one first.
 const shown=x=>x.families.find(f=>f.latest?.outcome==='ok')||x.families.find(f=>f.latest)||x.families[0]||{};
 
-// ---- sparks: 6 h of stored history, one request per series a minute -------
-const sparks=new Map();
-const seen=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){seen.unobserve(e.target);fill(e.target)}},{rootMargin:'160px'});
-// Checks run every interval_s: a bucket shorter than that is not a gap. For
-// sparks, buckets are also widened to about 48 averages.
+// ---- history ------------------------------------------------------------------
+// Checks run every interval_s: a bucket shorter than that is not a gap.
 function regroup(d,interval,max=0){
   if(!d?.step_ms)return d;const w=Math.max(interval*1000,max?(d.to_ms-d.from_ms)/max:0),k=Math.ceil(w/d.step_ms-.001);if(k<=1)return d;
   const step=k*d.step_ms,m=new Map();for(const p of d.points||[]){const t=Math.floor(p.t/step)*step,g=m.get(t)||m.set(t,{t,ok:0,fail:0,unknown:0,s:0,n:0}).get(t);g.ok+=p.ok||0;g.fail+=p.fail||0;g.unknown+=p.unknown||0;if(Number.isFinite(p.v)){g.s+=p.v;g.n++}}
   return {...d,step_ms:step,points:[...m.values()].map(g=>({...g,v:g.n?g.s/g.n:null}))}}
-function sparkSvg(d,x,draw){const D=U.dense(regroup(d,x.target.interval_s,48),['v']);if(D.sets[0].filter(Number.isFinite).length<2)return '';return U.graph([D.sets[0]],[state(x).cat==='failing'?'var(--red)':'var(--chart)'],false,draw)}
-async function fill(el){const k=el.dataset.spark;
-  try{const r=await api('GET',k);if(r.status!==200)return;const first=!sparks.has(k);const x=find(el.closest('[data-tid]')?.dataset.tid);if(!x)return;sparks.set(k,{at:Date.now(),html:sparkSvg(r.body,x,false)});if(!el.isConnected)el=document.querySelector('[data-spark="'+CSS.escape(k)+'"]');if(el)el.innerHTML=first?sparkSvg(r.body,x,true):sparks.get(k).html}catch{}}
-const spark=x=>{const k='api/v1/targets/'+x.target.id+'/history?range=6h&family='+(shown(x).family||'v4');return '<span class="mspark" data-spark="'+esc(k)+'" aria-hidden="true">'+(sparks.get(k)?.html||'')+'</span>'};
-function observe(){for(const e of document.querySelectorAll('#netList [data-spark]')){const c=sparks.get(e.dataset.spark);if(!c||Date.now()-c.at>60000)seen.observe(e)}}
 
 // ---- list -------------------------------------------------------------------
 const CATS=[['','Total',''],['healthy','Healthy','mint'],['degraded','Degraded','warn'],['failing','Failing','bad'],['waiting','Waiting','warn'],['paused','Paused','muted']];
@@ -123,10 +115,10 @@ const srcKey=x=>x.source?.kind==='node'?String(x.source.id):'mother';
 function matches(x){const t=x.target,q=filter.q.trim().toLowerCase();
   return (!q||t.name.toLowerCase().includes(q)||dest(t).toLowerCase().includes(q))&&(!filter.protocol||t.protocol===filter.protocol)&&(!filter.source||srcKey(x)===filter.source)&&(!filter.group||t.group===filter.group)&&(!filter.state||state(x).cat===filter.state)}
 function shell(){
-  return '<div id="netTop"></div><div id="netTools" class="mtools"><label class="msearch"><span class="sr">Search by name or destination</span>'+ic('search')+'<input id="netQ" type="search" autocomplete="off" spellcheck="false" placeholder="Search" title="Search by name or destination" value="'+esc(filter.q)+'"></label>'
-    +U.btn('data-mact="filters" aria-expanded="'+showFilters+'" aria-controls="netFilters"','<span class="lbl">Filters</span><i class="cnt" id="netFn" hidden></i>','filter','mfbtn')
+  return '<div id="netTools" class="mtools"><label class="msearch"><span class="sr">Search by name or destination</span>'+ic('search')+'<input id="netQ" type="search" autocomplete="off" spellcheck="false" placeholder="Search" title="Search by name or destination" value="'+esc(filter.q)+'"></label>'
+    +U.btn('data-mact="filters" aria-expanded="'+showFilters+'" aria-controls="netPanel"','<span class="lbl">Filters</span><i class="cnt" id="netFn" hidden></i>','filter','mfbtn')
     +U.btn('data-mact="runall"','<span class="lbl">Run tests</span>','play','mrun')+U.btn('data-mact="add"','<span>Add<span class="lbl2"> monitor</span></span>','add','primary')+'</div>'
-    +'<div id="netFilters" class="mfilters'+(showFilters?' open':'')+'"></div><div id="netList"></div>';
+    +'<div id="netPanel" class="mpanel"'+(showFilters?'':' hidden')+'><div id="netTop"></div><div id="netFilters" class="mfilters"></div></div><div id="netList"></div>';
 }
 function options(k){const L=list||[],n=f=>L.filter(f).length;
   if(k==='protocol')return Object.entries(PROTO).map(([v,t])=>({v,t,n:n(x=>x.target.protocol===v)})).filter(o=>o.n||filter[k]===o.v);
@@ -147,41 +139,42 @@ function filtersHtml(){
     +(active()||filter.q?'<button type="button" class="mini clearf" data-mact="clear">Clear filters</button>':'')}
 function topHtml(){const n=c=>(list||[]).filter(x=>!c||state(x).cat===c).length;
   return '<div class="card msum" role="group" aria-label="Monitors by status">'+CATS.map(([k,t,c])=>{const v=n(k);return '<button type="button" data-mstate="'+k+'" aria-pressed="'+(filter.state===k)+'"><small>'+t+'</small><b class="stat '+(v&&k?c:'')+'">'+v+'</b></button>'}).join('')+'</div>'}
-function rowHtml(x){const t=x.target,s=state(x),f=shown(x),r=f.latest,l=loss(r?.sent,r?.received),cov=f.coverage?.availability_pct,val=s.cat==='healthy'||s.cat==='degraded';
-  const cell=(k,label,v,unit='')=>'<span class="'+k+'"><span class="sr">'+label+' </span>'+v+(unit&&v!=='—'?'<i class="u"> '+unit+'</i>':'')+'</span>';
+// The list says what is measured and how it is doing; everything else is on
+// the page of the monitor.
+function rowHtml(x){const t=x.target,s=state(x),r=shown(x).latest,val=s.cat==='healthy'||s.cat==='degraded';
   return '<div class="mon" role="listitem" data-v="'+t.id+'" data-tid="'+t.id+'" data-cat="'+s.cat+'">'
-    +'<a class="mname" href="#network/'+t.id+'" title="'+esc(t.name)+'"><b class="clip">'+esc(t.name)+'</b></a>'
-    +'<span class="mdest clip" title="'+esc(dest(t))+'">'+esc(dest(t))+'</span>'
-    +'<span class="mmeta"><span class="mproto">'+PROTO[t.protocol]+'</span></span>'
-    +'<span class="mst">'+U.chip(esc(s.t),s.c)+'</span>'
-    +cell('mlat','Latency',esc(val?ms(lat(r)):'—'))+cell('mloss','Packet loss',l==null||!val&&s.cat!=='failing'?'—':l+'%','loss')+cell('mavail','Availability, 24 hours',pct(cov),'up')
-    +spark(x)+'<span class="mlast">'+(r?ago(r.ts_ms):'Not checked yet')+'</span>'
-    +'<span class="macts">'+U.sq('data-mact="edit"','edit','Edit '+esc(t.name))+U.sq('data-mact="menu" aria-haspopup="menu" aria-expanded="false"','more','Actions for '+esc(t.name))+'</span></div>'}
+    +'<a class="mname" href="#network/'+t.id+'" title="'+esc(t.name+' · '+dest(t))+'"><b class="clip">'+esc(t.name)+'</b><small class="mproto">'+PROTO[t.protocol]+'</small></a>'
+    +'<span class="mst">'+U.chip(esc(s.t),s.c)+'</span><span class="mlat"><span class="sr">Latency </span>'+esc(val?ms(lat(r)):'—')+'</span>'
+    +'<span class="macts">'+U.sq('data-mact="menu" aria-haspopup="menu" aria-expanded="false"','more','Actions for '+esc(t.name))+'</span></div>'}
 function listHtml(){
   if(!list)return failed?U.box('<div class="mempty">'+ic('warn')+'<b>Monitors could not be loaded</b><p>The dashboard could not reach IVM. Your monitors keep running; this page retries by itself.</p></div>'):'<div class="card skel mskel"></div>';
-  const some=sorted(list.filter(matches)),busy=active()||filter.q.trim();
+  const some=sorted(list.filter(matches)),busy=active()||filter.q.trim(),ask=JSON.stringify(filter);
+  if(ask!==asked){asked=ask;shut.clear()}
   if(list.length&&!some.length)return U.box('<div class="mempty">'+ic('filter')+'<b>No monitor matches</b><p>'+list.length+' monitor'+(list.length>1?'s are':' is')+' hidden by the search or filters.</p>'+U.btn('data-mact="clear"','Clear filters')+'</div>');
   const S=[...I.list()];for(const x of list)if(x.source?.kind==='node'&&!S.some(s=>s.id===x.source.id))S.push({id:x.source.id,name:srcName(x),state:x.source.state,now:{},incidents:{}});
   return (failed?'<p class="small warnline">The last update failed. Showing earlier results.</p>':'')+'<div class="srcs" data-keyed>'+S.map(s=>sourceHtml(s,some.filter(x=>srcId(x)===s.id),busy)).join('')+'</div>'}
 const srcId=x=>x.source?.kind==='node'?x.source.id:0;
-const HEAD='<div class="mon mhead" aria-hidden="true"><span class="mname">Monitor</span><span class="mdest">Destination</span><span class="mmeta"><span class="mproto">Protocol</span></span><span class="mst">Status</span><span class="mlat">Latency</span><span class="mloss">Loss</span><span class="mavail">24 h up</span><span class="mspark">6 hours</span><span class="mlast">Checked</span><span class="macts"></span></div>';
-const PARTS=[['monitors','Protocol monitoring'],['diagnoses','Network diagnostics'],['traffic','Interface and traffic'],['quality','Quality intelligence']];
-// Which sections are open, and the part each one shows; kept for this tab.
-let ui={open:{0:true},part:{}};try{ui={...ui,...JSON.parse(sessionStorage.getItem('ivm-net')||'{}')}}catch{}
-const keep=()=>{try{sessionStorage.setItem('ivm-net',JSON.stringify(ui))}catch{}};
-const isOpen=(s,items,busy)=>busy?items.length>0&&ui.open[s.id]!==0:!!ui.open[s.id];
+const PARTS=[['monitors','Monitors'],['diagnoses','Diagnostics'],['traffic','Traffic'],['quality','Quality']];
+// Every section starts closed. What someone opens, and the part it shows, is
+// remembered in this browser (ids only, no names).
+const UIKEY='ivm-net-sections';
+let ui={open:{},part:{}};try{const v=JSON.parse(localStorage.getItem(UIKEY)||'{}');ui={open:{...v.open},part:{...v.part}}}catch{}
+const keep=()=>{try{localStorage.setItem(UIKEY,JSON.stringify(ui))}catch{}};
+// A search or filter opens what it finds, without changing the preference.
+const shut=new Set();let asked='';
+const isOpen=(s,busy)=>busy?!shut.has(s.id):!!ui.open[s.id];
+const plural=(n,t)=>n+' '+t+(n===1?'':'s');
 function sourceHtml(s,L,busy){
   if(busy&&!L.length)return '';
   const all=list.filter(x=>srcId(x)===s.id),c={};for(const x of all){const k=state(x).cat;c[k]=(c[k]||0)+1}
-  const on=isOpen(s,L,busy),part=busy?'monitors':ui.part[s.id]||'monitors',inc=s.incidents?.open||0,off=s.state!=='online';
-  const chip=off?U.chip(s.state==='waiting'?'Waiting':'Offline',s.state==='waiting'?'warn':'bad'):c.failing?U.chip(c.failing+' failing','bad'):c.degraded?U.chip(c.degraded+' degraded','warn'):c.healthy?U.chip('Healthy','mint'):U.chip(all.length?'No result yet':'No monitors','muted');
-  const n=(k,t,cl)=>'<span class="'+(c[k]?cl:'')+'"><b>'+(c[k]||0)+'</b> '+t+'</span>';
-  const sum=off?(s.state==='waiting'?'Paired, no report yet':'No report since '+ago(s.last_ms)+'; its destinations may be fine'):n('healthy','healthy','mint')+n('degraded','degraded','warn')+n('failing','failing','bad')+(c.waiting?n('waiting','not measured',''):'');
-  return '<section class="card src'+(on?' on':'')+'" data-v="s'+s.id+'" data-src="'+s.id+'"><div class="srch"><button type="button" class="srcb" data-msrc="'+s.id+'" aria-expanded="'+on+'" aria-controls="src'+s.id+'"><span class="mark">'+ic(s.id?'agents':'server')+'</span><span class="grow"><b class="clip">'+esc(s.name)+'</b><small class="srcsum">'+sum+'</small></span>'
-    +(inc?'<span class="srcinc" title="Open incidents of this source">'+ic('alerts')+inc+'<span class="sr"> open incident'+(inc>1?'s':'')+'</span></span>':'')+'<small class="srclast">'+(off?'':'Updated '+ago(s.last_ms))+'</small>'+chip+ic('next')+'</button>'+U.sq('data-smenu="'+s.id+'" aria-haspopup="menu" aria-expanded="false"','more','Actions for '+esc(s.name))+'</div>'
-    +'<div class="srcbody" id="src'+s.id+'"'+(on?'':' hidden')+'>'+(!on?'':'<div class="srctabs" role="tablist" aria-label="'+esc(s.name)+'">'+PARTS.map(([k,t])=>'<button type="button" role="tab" data-mpart="'+k+'" aria-selected="'+(k===part)+'">'+t+'</button>').join('')+'</div><div class="srcpart" data-part="'+part+'" role="tabpanel">'
+  const on=isOpen(s,busy),part=busy?'monitors':ui.part[s.id]||'monitors',inc=s.incidents?.open||0,off=s.state!=='online';
+  const chip=off?U.chip(s.state==='waiting'?'Waiting':'Offline',s.state==='waiting'?'warn':'bad'):c.failing?U.chip('Failing','bad'):c.degraded?U.chip('Degraded','warn'):c.healthy?U.chip('Healthy','mint'):U.chip(all.length?(c.waiting?'No result yet':'Paused'):'Online','muted');
+  const n=[['failing','failing'],['degraded','degraded'],['waiting','not measured'],['healthy','healthy'],['paused','paused']].filter(k=>c[k[0]]).map(k=>c[k[0]]+' '+k[1]).join(' · ');
+  const info=off?(s.state==='waiting'?'Paired, no report yet.':'No report since '+ago(s.last_ms)+'. Its destinations may be fine.'):[n,'Updated '+ago(s.last_ms)].filter(Boolean).join(' · ');
+  return '<section class="card src'+(on?' on':'')+'" data-v="s'+s.id+'" data-src="'+s.id+'"><button type="button" class="srcb" data-msrc="'+s.id+'" aria-expanded="'+on+'" aria-controls="src'+s.id+'"><b class="clip">'+esc(s.name)+'</b>'+chip+'<small class="srcn">'+(busy&&L.length<all.length?L.length+' of ':'')+plural(all.length,'monitor')+'</small><small class="srcinc'+(inc?' has':'')+'">'+(inc?plural(inc,'incident'):'No incidents')+'</small>'+ic('next')+'</button>'
+    +'<div class="srcbody" id="src'+s.id+'"'+(on?'':' hidden')+'>'+(!on?'':'<div class="srcbar"><div class="srctabs" role="tablist" aria-label="'+esc(s.name)+'">'+PARTS.map(([k,t])=>'<button type="button" role="tab" data-mpart="'+k+'" aria-selected="'+(k===part)+'">'+t+'</button>').join('')+'</div>'+U.sq('data-smenu="'+s.id+'" aria-haspopup="menu" aria-expanded="false"','more','Actions for '+esc(s.name))+'</div><div class="srcpart" data-part="'+part+'" role="tabpanel">'
       +(part==='diagnoses'?I.diagnoses(s):part==='traffic'?I.readings(s):part==='quality'?I.sourceQuality(s,all,list,x=>state(x).head)
-        :L.length?'<div class="mlist">'+HEAD+'<div class="mrows" role="list" aria-label="Monitors of '+esc(s.name)+'" data-keyed>'+L.map(rowHtml).join('')+'</div></div>'
+        :L.length?'<small class="srcinfo">'+esc(info)+'</small><div class="mrows" role="list" aria-label="Monitors of '+esc(s.name)+'" data-keyed>'+L.map(rowHtml).join('')+'</div>'
         :'<div class="mempty">'+ic('trend')+'<b>No monitors yet</b><p>'+(s.id?'Add your own destination, or start with IVM’s small default checks.':'Add a destination to measure its latency, packet loss and availability over time.')+' IVM only checks what you add.</p><div class="flex wrap mcenter">'+U.btn('data-mact="add" data-from="'+s.id+'"','Add monitor','add','primary')+U.btn('data-sprov="'+s.id+'"','Default monitors','check')+'</div></div>')+'</div>')+'</div></section>'}
 const put=(el,h)=>{if(!el||el._h===h)return;el._h=h;if(el.firstElementChild&&window.IVMFx?.patch)IVMFx.patch(el,h);else el.innerHTML=h};
 const cats=new Map();
@@ -189,7 +182,7 @@ function paintList(){
   const el=root();if(!el||sub())return;
   if(!by('netList')){el.innerHTML='<div class="stack">'+shell()+'</div>'}
   put(by('netTop'),topHtml());put(by('netFilters'),filtersHtml());put(by('netList'),listHtml());
-  const none1=!list?.length;by('netTools').hidden=none1;by('netFilters').hidden=none1;by('netTop').hidden=none1;U.hydrate(by('netList'));
+  const none1=!list?.length;by('netTools').hidden=!list;by('netTools').classList.toggle('bare',none1);by('netPanel').hidden=none1||!showFilters;U.hydrate(by('netList'));
   const n=active(),c=by('netFn');if(c){c.hidden=!n;c.textContent=n}
   const run=document.querySelector('#netTools [data-mact=runall]');if(run){run.hidden=!(list||[]).some(x=>x.target.enabled);run.disabled=running;run.querySelector('.lbl').textContent=running?'Testing…':'Run tests'}
   // Motion follows real changes only: a new row, or a row whose state changed.
@@ -198,7 +191,6 @@ function paintList(){
       if(was===undefined&&cats.size)r.animate([{opacity:0,transform:'translateY(8px)'},{opacity:1,transform:'none'}],{duration:300,easing:'cubic-bezier(.2,.75,.25,1)'});
       else if(was&&was!==now)r.animate([{backgroundColor:'color-mix(in srgb,var('+(now==='healthy'?'--green':now==='failing'?'--red':'--dim')+') 16%,transparent)'},{backgroundColor:'transparent'}],{duration:900,easing:'ease-out'})}}
   cats.clear();for(const x of list||[])cats.set(String(x.target.id),state(x).cat);
-  observe();
 }
 async function load(){
   try{const [r]=await Promise.all([api('GET','api/v1/targets?range=1d'),I.load().catch(()=>{})]);if(r.status!==200)throw 0;list=r.body.targets||[];failed=false}catch{failed=true}
@@ -240,7 +232,7 @@ async function runInto(host,x,path,title){
   const L=IVMFx.link(host,{kind:'monitor',from:short(from),to:short(t.host.split('@')[0]),title:title||'Testing…'});
   const s1=(node?'Waiting for ':'Checking from ')+from;
   L.step(s1);
-  const done=rs=>{const ok=rs.some(r=>r.outcome==='ok'),bad=rs.find(r=>r.outcome==='failed'),both=rs.length>1;sparks.clear();
+  const done=rs=>{const ok=rs.some(r=>r.outcome==='ok'),bad=rs.find(r=>r.outcome==='failed'),both=rs.length>1;
     if(ok&&!bad){L.step(s1,true).ok({back:true,title:title?'Monitor added':'Destination answered',lines:rs.filter(r=>r.outcome==='ok').map(r=>line(r,both))});return}
     const w=why(bad||rs[0]);L.step(s1,!!bad&&!ok||false).fail({title:bad?(ok?'One address family failed':w[0]):'Not measured',lines:[...rs.map(r=>line(r,both)),...(w[1]?['<span class="muted">'+esc(w[1])+'</span>']:[])]})};
   const r=await api('POST','api/v1/targets/'+t.id+'/'+path).catch(()=>null);
@@ -379,7 +371,7 @@ async function submit(f){
   if(editing&&r?.status===409&&r.body.error==='confirm_reset'){
     confirmed=true;b.textContent='Save and start fresh';
     out.innerHTML='<div class="notice nwarn" id="nreset"><span class="mark">'+ic('info')+'</span><span class="grow"><b>This monitor will measure something else</b><small>You changed the '+esc(words(r.body.fields||[]))+'. The history so far stays stored and visible, but the current state, averages, availability and alerts start again with the new checks.</small></span></div>';return}
-  if(editing&&r?.status===200){by('sheet').close();if(r.body.changed){sparks.clear();window.IVMFx?.confirm('Monitor saved','ok',t.name)}else IVMApp.toast('Nothing was changed');await refresh(true);return}
+  if(editing&&r?.status===200){by('sheet').close();if(r.body.changed){window.IVMFx?.confirm('Monitor saved','ok',t.name)}else IVMApp.toast('Nothing was changed');await refresh(true);return}
   if(!editing&&r?.status===201){
     by('sheetTitle').textContent='Adding monitor';const body=by('sheetBody');body.innerHTML='<div id="nlink"></div>';await load();paintList();
     const x=find(r.body.id)||{target:{...t,id:r.body.id},source:{kind:t.agent_id==null?'mother':'node'}};
@@ -450,7 +442,7 @@ document.addEventListener('change',e=>{const f=e.target.form;if(f?.id!=='nform')
 document.addEventListener('submit',e=>{if(e.target.id==='nform'){e.preventDefault();submit(e.target)}});
 // Tests run a few at a time; a node answers with its next report.
 async function runAll(which){if(running)return;running=true;paintList();
-  try{const q=list.filter(x=>x.target.enabled&&which(x));await Promise.all([0,1,2,3].map(async()=>{for(let x;x=q.shift();)await api('POST','api/v1/targets/'+x.target.id+'/run')}));await load()}catch{}finally{running=false;sparks.clear();paintList()}
+  try{const q=list.filter(x=>x.target.enabled&&which(x));await Promise.all([0,1,2,3].map(async()=>{for(let x;x=q.shift();)await api('POST','api/v1/targets/'+x.target.id+'/run')}));await load()}catch{}finally{running=false;paintList()}
   if(list?.some(x=>x.source?.kind==='node'&&which(x)))IVMApp.toast('Nodes test after their next report, within half a minute')}
 document.addEventListener('click',async e=>{
   const q=s=>e.target.closest(s);let b;
@@ -463,7 +455,7 @@ document.addEventListener('click',async e=>{
   if((b=q('[data-mrange]'))){range=b.dataset.mrange;return renderDetail(true)}
   if((b=q('[data-msort]'))){IVMPop.open(b,SORT.map(([v,t])=>({v,t,on:sortBy===v})),v=>{sortBy=v;paintList()},{role:'listbox',label:'Sort'});return}
   if((b=q('[data-mfam]'))){family=b.dataset.mfam;return renderDetail(true)}
-  if((b=q('[data-msrc]'))){const id=b.dataset.msrc,on=b.getAttribute('aria-expanded')==='true';ui.open[id]=on?0:true;keep();paintList();return}
+  if((b=q('[data-msrc]'))){const id=b.dataset.msrc,on=b.getAttribute('aria-expanded')==='true';if(active()||filter.q.trim()){if(on)shut.add(+id);else shut.delete(+id)}else{if(on)delete ui.open[id];else ui.open[id]=1;keep()}paintList();return}
   if((b=q('[data-mpart]'))){ui.part[b.closest('[data-src]').dataset.src]=b.dataset.mpart;keep();paintList();return}
   if((b=q('[data-sprov]'))){const s=I.list().find(s=>s.id===+b.dataset.sprov);if(s)I.askProvide(s);return}
   if((b=q('[data-smenu]'))){const s=I.list().find(s=>s.id===+b.dataset.smenu);if(!s)return;
@@ -471,7 +463,7 @@ document.addEventListener('click',async e=>{
       if(v==='add')openForm(null,s.id||null);if(v==='prov')I.askProvide(s);if(v==='page')location.hash=s.id?'#agents/'+s.id:'#server';if(v==='run')runAll(x=>srcId(x)===s.id)},{label:'Actions for '+s.name})}
   b=q('[data-mact]');if(!b)return;const a=b.dataset.mact;
   if(a==='add')return openForm(null,b.dataset.from!=='0'&&b.dataset.from);
-  if(a==='filters'){showFilters=!showFilters;by('netFilters').classList.toggle('open',showFilters);b.setAttribute('aria-expanded',showFilters);return}
+  if(a==='filters'){showFilters=!showFilters;by('netPanel').hidden=!showFilters;b.setAttribute('aria-expanded',showFilters);return}
   if(a==='clear'){filter={...none};const i=by('netQ');if(i)i.value='';paintList();return}
   if(a==='events'){moreEvents=true;return renderDetail()}
   if(a==='runall')return runAll(matches);

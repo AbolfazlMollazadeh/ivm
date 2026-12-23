@@ -26,11 +26,17 @@ const part = (n, k) => src(n).locator(`[data-mpart=${k}]`).click();
 const close = async () => { await p.keyboard.press('Escape'); await p.waitForFunction(() => !document.querySelector('#sheet').open); };
 
 check('one section per source, by display name', (await p.locator('#netList .src').count()) === 2 && (await src('Mother server').count()) === 1 && (await src(nodeName).count()) === 1);
-check('the Mother is open and the node is closed at first', (await src('Mother server').locator('.srcb').getAttribute('aria-expanded')) === 'true' && (await src(nodeName).locator('.srcb').getAttribute('aria-expanded')) === 'false');
+const expanded = (pg, n) => pg.locator('#netList .src', { hasText: n }).locator('.srcb').getAttribute('aria-expanded');
+check('every section is closed at first', (await expanded(p, 'Mother server')) === 'false' && (await expanded(p, nodeName)) === 'false' && (await p.locator('.mon, .srctabs, #netPanel:visible').count()) === 0);
+await p.waitForFunction((n) => /\d+ monitors/.test([...document.querySelectorAll('.srcb')].find((e) => e.textContent.includes(n)).innerText), nodeName);
+const lineOf = async (n) => (await src(n).locator('.srcb').innerText()).replace(/\s+/g, ' ').trim();
+check('a closed section shows name, status, number of monitors and incidents only', /^Mother server Online 0 monitors No incidents$/.test(await lineOf('Mother server')) && new RegExp('^' + nodeName + ' (Healthy|Degraded|Failing|No result yet) \\d+ monitors (No incidents|\\d+ incidents?)$').test(await lineOf(nodeName)), await lineOf('Mother server') + ' | ' + await lineOf(nodeName));
+await p.screenshot({ path: evidence + '/network-closed.png' });
 await src(nodeName).locator('.srcb').click();
 check('a new node has its default monitors', (await src(nodeName).locator('.mrows .mon').count()) >= 10);
 await p.reload(); await p.waitForSelector('#netList .src');
-check('open sections survive a reload', (await src(nodeName).locator('.srcb').getAttribute('aria-expanded')) === 'true');
+check('open sections survive a reload', (await expanded(p, nodeName)) === 'true' && (await expanded(p, 'Mother server')) === 'false');
+await src('Mother server').locator('.srcb').click();
 
 // Every protocol type can be entered; the form asks only what it needs.
 const FORM = { icmp: ['127.0.0.2'], tcp: ['127.0.0.1', closedPort], udp: ['127.0.0.1', closedPort], dns: ['example.com'], http: [`http://127.0.0.1:${webPort}/`], https: [`https://127.0.0.1:${closedPort}/`], tls: ['127.0.0.1', closedPort], quic: ['127.0.0.1', closedPort], http2: [`https://127.0.0.1:${closedPort}/`], http3: [`https://127.0.0.1:${closedPort}/`], websocket: [`ws://127.0.0.1:${webPort}/s`], doh: [`https://127.0.0.1:${closedPort}`], dot: ['127.0.0.1', closedPort], doq: ['127.0.0.1', closedPort], ntp: ['127.0.0.1', closedPort], ssh: ['127.0.0.1', webPort], stun: ['127.0.0.1', closedPort] };
@@ -54,7 +60,7 @@ check('an open HTTP service is healthy, a web server is no SSH server', (await c
 check('a closed UDP port is never healthy', (await cat('Type udp')) !== 'healthy' && (await cat('Type quic')) === 'failing');
 
 // Options survive an edit.
-await p.locator('.mon', { hasText: 'Type udp' }).locator('[data-mact=edit]').click(); await p.waitForSelector('#nform');
+await p.locator('.mon', { hasText: 'Type udp' }).locator('[data-mact=menu]').click(); await p.locator('.pop button', { hasText: 'Edit monitor' }).click(); await p.waitForSelector('#nform');
 check('an edit shows the stored options', (await p.inputValue('#nform [name=send]')) === 'ping' && (await p.inputValue('#nform [name=expect]')) === 'pong');
 await p.locator('#nform summary').click(); await p.fill('#nform [name=warn_ms]', '99999'); await p.click('#nform [type=submit]');
 check('a limit out of range is explained', /1 to 60000/.test(await p.locator('#e-adv').innerText()));
@@ -78,6 +84,10 @@ check('a load test refuses plain HTTP', true); await close();
 
 await part('Mother server', 'traffic');
 const t = await src('Mother server').locator('.srcpart').innerText();
+await p.screenshot({ path: evidence + '/network-traffic.png' });
+check('the readings start with six values, the rest on request', (await src('Mother server').locator('.srcpart .rd:visible').count()) === 6);
+await src('Mother server').locator('[data-all] summary').click(); await p.waitForTimeout(11000);
+check('the opened list stays open while values update', (await src('Mother server').locator('.srcpart .rd:visible').count()) > 20 && /TCP resets/.test(await src('Mother server').locator('.srcpart').innerText()));
 check('readings show values, and missing ones as not available', /Open TCP\s*\d/.test(t) && !/NaN|undefined|null/.test(t));
 await src('Mother server').locator('.rd[data-k=tcp_established]').click(); await p.waitForSelector('#insChart .plot, #insChart .mnone');
 check('a reading opens its history', true); await close();
@@ -88,8 +98,14 @@ await part('Mother server', 'monitors'); await part(nodeName, 'monitors');
 
 // Search opens matching sections and hides the others.
 await p.fill('#netQ', 'Type ssh'); await p.waitForFunction(() => document.querySelectorAll('.mrows .mon').length === 1);
-check('search shows matching sources only', (await p.locator('#netList .src').count()) === 1); await p.fill('#netQ', '');
-await p.waitForFunction(() => document.querySelectorAll('#netList .src').length === 2);
+check('search shows matching sources only', (await p.locator('#netList .src').count()) === 1);
+await src('Mother server').locator('.srcb').click(); check('a section can be closed during a search', (await p.locator('.mon').count()) === 0);
+await p.fill('#netQ', ''); await p.waitForFunction(() => document.querySelectorAll('#netList .src').length === 2);
+check('a search does not change what is remembered', (await expanded(p, 'Mother server')) === 'true');
+await src('Mother server').locator('.srcb').click(); await p.fill('#netQ', 'Type ssh'); await p.waitForFunction(() => document.querySelectorAll('.mrows .mon').length === 1);
+check('a search opens matches of closed sections', true); await p.fill('#netQ', ''); await p.waitForFunction(() => document.querySelectorAll('#netList .src').length === 2); await src('Mother server').locator('.srcb').click();
+
+await p.click('[data-mact=filters]'); check('filters open on request', (await p.locator('#netFilters button').count()) >= 5 && (await p.locator('.msum button').count()) === 6); await p.waitForTimeout(300); await p.screenshot({ path: evidence + '/network-filters.png' });
 
 await p.click('[data-msort]'); await p.locator('.pop button, .pop [role=option]', { hasText: 'Status, worst first' }).click();
 const order = await src('Mother server').locator('.mon[data-cat]').evaluateAll((l) => l.map((e) => e.dataset.cat));
@@ -99,6 +115,7 @@ check('sorting puts failing monitors first', order[0] === 'failing' && order.las
 await p.locator('.mon', { hasText: 'Type ssh' }).locator('.mname').click(); await p.waitForSelector('.autopsy');
 const a = await p.locator('.autopsy').innerText();
 check('a failing monitor explains itself', /Likely cause/.test(a) && /Evidence/.test(a) && /Next steps/.test(a));
+check('its page has what the list leaves out', /Availability/.test(await p.locator('#netMonitors').innerText()) && /127\.0\.0\.1/.test(await p.locator('.mdsub').innerText()) && (await p.locator('[data-mrange]').count()) >= 5);
 await p.screenshot({ path: evidence + '/network-explained.png', fullPage: true });
 
 // Keyboard: arrows move between the parts.
@@ -132,9 +149,22 @@ await p.waitForSelector('#provForm'); await p.click('#provForm [type=submit]');
 await p.waitForFunction(() => /^Saved: /.test(document.querySelector('#pres')?.textContent || ''));
 check('the default profile can be saved', true);
 
+// Signing out and in again keeps the preference: it is no session data.
+await p.click('[data-act=logout]'); await p.waitForSelector('input'); await p.locator('input').first().click();
+await p.keyboard.type('01258947'); await p.keyboard.press('Enter'); await p.waitForSelector('#side', { state: 'attached' });
+await p.goto(base + '/#network'); await p.waitForSelector('#netList .src');
+check('open sections are remembered after signing in again', (await expanded(p, 'Mother server')) === 'true' && (await expanded(p, nodeName)) === 'true');
+await src('Mother server').locator('.srcb').click(); await p.reload(); await p.waitForSelector('#netList .src');
+check('and so is closing one', (await expanded(p, 'Mother server')) === 'false');
+
 // Phone, light.
 const m = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'light' });
+check('another browser starts closed', (await expanded(m, 'Mother server')) === 'false' && (await expanded(m, nodeName)) === 'false');
+const box = await m.locator('.srcb').first().boundingBox(); check('closed sections are compact and easy to touch', box.height >= 44 && box.height <= 76, String(box.height));
+await m.screenshot({ path: evidence + '/network-phone-closed.png' });
+await m.locator('.srcb', { hasText: 'Mother server' }).tap();
 check('no sideways scrolling on a phone', (await m.evaluate(() => document.documentElement.scrollWidth)) <= 390);
+check('names, status and latency are not cut off', await m.evaluate(() => [...document.querySelectorAll('.mon .mst, .mon .mlat, .srcb small')].every((e) => e.scrollWidth <= e.clientWidth + 1)));
 await m.screenshot({ path: evidence + '/network-phone.png' });
 await m.click('#netTools [data-mact=add]'); await m.waitForSelector('#nform');
 check('the form fits a phone', await m.evaluate(() => { const s = document.querySelector('#sheet'); return s.scrollWidth <= s.clientWidth + 1; }));

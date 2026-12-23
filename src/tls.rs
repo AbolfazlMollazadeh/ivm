@@ -489,6 +489,8 @@ pub fn generate_lab(
     sp.subject_alt_names = vec![san];
     sp.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     sp.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+    // RFC 5280 asks for it, and strict clients refuse a certificate without.
+    sp.use_authority_key_identifier_extension = true;
     sp.not_before = now - time::Duration::days(1);
     sp.not_after = now + time::Duration::days(LAB_LEAF_DAYS);
     let leaf = sp
@@ -544,6 +546,28 @@ mod tests {
         let (_, s) = load_and_verify(&c, &k, "192.0.2.10", UnixMillis::now()).unwrap();
         assert_eq!(s.subject_alt_names, vec!["192.0.2.10"]);
         assert_eq!(s.chain_len, 2);
+        // The certificate names the key of its CA, as strict clients demand.
+        use x509_parser::prelude::*;
+        let (chain, _) = load_pem(&c, &k).unwrap();
+        let ids: Vec<_> = chain
+            .iter()
+            .map(|d| {
+                let (_, x) = X509Certificate::from_der(d).unwrap();
+                let id = |own: bool| {
+                    x.extensions()
+                        .iter()
+                        .find_map(|e| match e.parsed_extension() {
+                            ParsedExtension::SubjectKeyIdentifier(i) if own => Some(i.0.to_vec()),
+                            ParsedExtension::AuthorityKeyIdentifier(a) if !own => {
+                                a.key_identifier.as_ref().map(|i| i.0.to_vec())
+                            }
+                            _ => None,
+                        })
+                };
+                (id(true), id(false))
+            })
+            .collect();
+        assert!(ids[0].1.is_some() && ids[0].1 == ids[1].0, "{ids:?}");
         assert!(matches!(
             load_and_verify(&c, &k, "192.0.2.11", UnixMillis::now()),
             Err(TlsError::NameMismatch { .. })

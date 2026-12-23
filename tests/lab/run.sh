@@ -50,4 +50,9 @@ echo "== router stays silent (black hole)"
 ip netns exec "$r" iptables -A OUTPUT -p icmp --icmp-type fragmentation-needed -j DROP
 ip -n "$c" route flush cache
 check 10.2.0.1 hole
+if [ "$v6" = 1 ]; then
+  ip netns exec "$r" ip6tables -A OUTPUT -p icmpv6 --icmpv6-type packet-too-big -j DROP
+  ip -n "$c" -6 route flush cache
+  check fd02::1 hole
+fi
 echo "network lab: ok"

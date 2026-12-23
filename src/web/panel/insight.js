@@ -39,17 +39,18 @@ function explain(e,from){if(!e)return '';
     +list('Evidence',e.evidence)+list('Could also be',e.alternatives)+list('Not measured',e.missing)
     +(e.steps?.length?'<h3>Next steps</h3><ol class="plain">'+e.steps.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ol>':'')
     +(e.commands?.length?'<h3>Check by hand on '+esc(from)+'</h3><p class="small">These commands only read or measure.</p>'+e.commands.map(cmd).join(''):'')+'</section>'}
-// Quality part of a monitor's page.
+// Quality part of a monitor's page. The page is redrawn; the opened list stays.
+let moreStats=false;document.addEventListener('toggle',e=>{if(e.target.matches?.('[data-qmore]')&&e.target.isConnected)moreStats=e.target.open},true);
 function quality(d,x,from){
   if(!d)return '';const q=d.quality||{},b=q.baseline,l=q.loss,y=d.day||{},hour=h=>{const t=new Date();t.setUTCHours(h,0,0,0);return U.time(t.getTime())};
   const rows=[['Usual latency',b?ms(b.ms)+' <small class="inl">from '+b.checks+' checks</small>':'<small class="inl">needs 30 successful checks</small>'],
-    ...(y.p50!=null?[['24 h: half below',ms(y.p50)],['24 h: 95% below',ms(y.p95)],['24 h: 99% below',ms(y.p99)]]:[]),
-    ...(b?.jitter_ms!=null?[['Usual jitter',ms(b.jitter_ms)]]:[]),
     ...(l?[['Packet loss, '+Math.round(l.window_s/60)+' min',num(l.pct)+'% <small class="inl">true rate likely '+num(l.low)+'–'+num(l.high)+'%</small>']]:[]),
-    ...(q.success_pct!=null?[['Recent checks answered',num(q.success_pct,0)+'%']]:[]),
     ...(q.cert_days!=null?[['Certificate',q.cert_days<0?'expired':Math.floor(q.cert_days)+' days left']]:[])];
+  const more=[...(y.p50!=null?[['24 h: half below',ms(y.p50)],['24 h: 95% below',ms(y.p95)],['24 h: 99% below',ms(y.p99)]]:[]),
+    ...(b?.jitter_ms!=null?[['Usual jitter',ms(b.jitter_ms)]]:[]),
+    ...(q.success_pct!=null?[['Recent checks answered',num(q.success_pct,0)+'%']]:[])];
   const w=because(q);
-  return U.box(U.title('Quality')+(w.length?'<ul class="plain warnlist">'+w.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>':'')+U.stats(rows)
+  return U.box(U.title('Quality')+(w.length?'<ul class="plain warnlist">'+w.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>':'')+U.stats(rows)+(more.length?'<details class="ivm-more" data-qmore'+(moreStats?' open':'')+'><summary>More statistics</summary>'+U.stats(more)+'</details>':'')
     +(d.recurring?.length?'<h3>Slower at the same time each day</h3><ul class="plain">'+d.recurring.map(r=>'<li>Around '+esc(hour(r.hour_utc))+': '+ms(r.ms)+' instead of '+ms(r.usual_ms)+', on '+r.days+' days</li>').join('')+'</ul><p class="small">A repeated busy hour often means a shared link is full at that time. This is a pattern, not proof.</p>':''));
 }
 
@@ -61,10 +62,12 @@ const READ=[['Interface',[['rx_bps','Download',v=>bits(v*8)],['tx_bps','Upload',
   ['Limits in use',[['conntrack_pct','Connection table',P],['tcp_ports_pct','Local ports',P],['tcp_mem_pct','TCP memory',P],['files_pct','Open files',P]]]];
 const DEEP=[['cpu_steal','CPU taken by the hypervisor',P],['cpu_iowait','CPU waiting for disk',P],['cpu_psi','Waiting for CPU',P],['mem_psi','Waiting for memory',P],['io_psi','Waiting for disk',P],['disk_latency_ms','Disk latency',ms],['disk_util_pct','Disk busy',P],['inode_pct','Inodes used',P],['oom_kills','Killed for lack of memory',N],['ivm_cpu_pct','IVM: CPU',P],['ivm_rss','IVM: memory',bytes]];
 const ALLR=[...READ.flatMap(g=>g[1]),...DEEP];
+const KEY=['rx_bps','tx_bps','net_util_pct','gateway_ok','tcp_established','tcp_retrans_pct'].map(k=>ALLR.find(r=>r[0]===k));
 function readings(s){const n=s.now||{},off=s.state!=='online';
   const cell=([k,t,f])=>n[k]==null?'<div class="rd none"><small>'+t+'</small><b>Not available</b></div>':'<button type="button" class="rd" data-ins="chart" data-src="'+s.id+'" data-k="'+k+'"><small>'+t+'</small><b>'+esc(f(n[k]))+'</b></button>';
   if(!Object.keys(n).length)return '<p class="mnone">'+(s.id&&s.version&&!s.extended?'This node runs IVM '+esc(s.version)+'. Update it to 1.0.7 or newer to see these values.':'No reading has arrived yet.')+'</p>';
-  return (off?'<p class="small warnline">Last values from '+ago(s.last_ms)+'; this source is not reporting now.</p>':'')+READ.map(([t,l])=>'<h3>'+t+'</h3><div class="rds">'+l.map(cell).join('')+'</div>').join('')
+  return (off?'<p class="small warnline">Last values from '+ago(s.last_ms)+'; this source is not reporting now.</p>':'')+'<div class="rds key">'+KEY.map(cell).join('')+'</div>'
+    +'<details class="ivm-more" data-all="'+s.id+'"><summary>All interface and connection values</summary>'+READ.map(([t,l])=>[t,l.filter(r=>!KEY.includes(r))]).map(([t,l])=>'<h3>'+t+'</h3><div class="rds">'+l.map(cell).join('')+'</div>').join('')+'</details>'
     +'<details class="ivm-more" data-deep="'+s.id+'"><summary>System pressure and IVM itself</summary><div class="rds">'+DEEP.map(cell).join('')+'</div></details><p class="small">Select a value for its history. “Not available” means this system does not offer the value; it does not mean zero.</p>'}
 let ch=null;
 async function chart(){const c=ch,[,t,f]=ALLR.find(r=>r[0]===c.k),r=await api('GET','api/v1/sources/'+c.src+'/history?key='+c.k+'&range='+c.range.toLowerCase()).catch(()=>null);

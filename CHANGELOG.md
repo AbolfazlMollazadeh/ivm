@@ -16,7 +16,7 @@ Network intelligence: IVM now explains where a connection breaks, from which ser
 - One incident for a server whose destinations fail together, and one for a node that goes offline.
 - Alert limits per rule and per server.
 - Default monitors for new nodes. Your changes to them are kept; nodes paired earlier get them only on request.
-- The Network page is grouped by the server that measures.
+- The Network page is grouped by the server that measures. Every group starts closed, with its status, number of monitors and incidents; what you open is remembered in your browser.
 - Optional quality benchmark for VPN configurations: off by default, with a traffic limit.
 
 ### Fixed
@@ -26,6 +26,9 @@ Network intelligence: IVM now explains where a connection breaks, from which ser
 - A DNS answer for another name was accepted, and a shortened one was reported as no answer.
 - Incidents did not name the server that measured, and stayed open after a monitor was deleted or paused.
 - The block on cloud metadata addresses could be passed by writing them inside an IPv6 address.
+- A server node skipped checks while it waited for a Mother that did not answer.
+- A server node could take five minutes to report again after a longer connection loss; now at most one.
+- Certificates of the built-in CA lacked the authority key identifier, so strict clients (Python 3.13, for example) refused them. New and renewed certificates have it; the CA and its pins stay.
 - The Server page could show the packet loss, latency or trouble of a node as those of the Mother.
 - The Alerts page could say that nothing is open for some seconds after an incident opened.
 - All checks of a node started at the same moment.

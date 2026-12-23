@@ -151,6 +151,8 @@ jobs:
             # shellcheck disable=SC2086
             sudo unshare -n tests/agents/compat.sh $pair
           done
+      - name: Loss, delay, jitter, outages, resets and lost nodes are reported as what they are
+        run: sudo unshare -n tests/lab/impair.py "$PWD/target/release/ivm"
       - name: Memory and CPU limits of a Mother and a node
         run: sudo unshare -n tests/perf/run.sh "$PWD/target/release/ivm"
       - run: tests/browser/network.sh "$RUNNER_TEMP/evidence"

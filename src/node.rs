@@ -570,6 +570,32 @@ pub fn spawn(
     }))
 }
 
+/// Start what is due; results wait in `buffer` for the next report.
+fn start_checks(
+    runner: &Arc<crate::checks::Runner>,
+    checks: &[Assignment],
+    buffer: &Arc<Mutex<VecDeque<AgentResult>>>,
+) {
+    let items = checks
+        .iter()
+        .map(|a| crate::checks::Item {
+            id: a.id,
+            interval_s: a.interval_s,
+            families: a.families,
+            spec: a.spec(),
+        })
+        .collect();
+    let store = buffer.clone();
+    runner.start(items, UnixMillis::now(), move |f| {
+        let mut b = lock(&store);
+        if b.len() >= MAX_BUFFER {
+            b.pop_front();
+        }
+        // The start names the slot; the end could already be in the next.
+        b.push_back(AgentResult::from_check(f.id, f.started.0, &f.result));
+    });
+}
+
 async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: CancellationToken) {
     let proc = std::path::Path::new("/proc");
     let mut collector = crate::linux::host::HostCollector::new(proc, std::path::Path::new("/sys"))
@@ -606,24 +632,7 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
             }
             () = tokio::time::sleep(Duration::from_secs(1)) => {}
         }
-        let items = checks
-            .iter()
-            .map(|a| crate::checks::Item {
-                id: a.id,
-                interval_s: a.interval_s,
-                families: a.families,
-                spec: a.spec(),
-            })
-            .collect();
-        let store = buffer.clone();
-        runner.start(items, UnixMillis::now(), move |f| {
-            let mut b = lock(&store);
-            if b.len() >= MAX_BUFFER {
-                b.pop_front();
-            }
-            // The start names the slot; the end could already be in the next.
-            b.push_back(AgentResult::from_check(f.id, f.started.0, &f.result));
-        });
+        start_checks(&runner, &checks, &buffer);
         while let Ok(r) = done_rx.try_recv() {
             done.push(r);
             // Someone waits for this one.
@@ -661,7 +670,18 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
             results,
             done: if extended { done.clone() } else { Vec::new() },
         };
-        match send_heartbeat(&nc, &token, &hb).await {
+        // Checks go on while the Mother takes its time or cannot be reached.
+        let reply = {
+            let send = send_heartbeat(&nc, &token, &hb);
+            tokio::pin!(send);
+            loop {
+                tokio::select! {
+                    r = &mut send => break r,
+                    () = tokio::time::sleep(Duration::from_secs(1)) => start_checks(&runner, &checks, &buffer),
+                }
+            }
+        };
+        match reply {
             Ok(reply) => {
                 extended = reply.features.iter().any(|f| f == crate::agents::EXTENDED);
                 checks = reply.checks;
@@ -725,7 +745,8 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
                         "this node was removed on the Mother server; pair again with sudo ivm node join".to_string()
                     }
                     HbError::Other(m) => {
-                        backoff = (backoff * 2).min(Duration::from_secs(300));
+                        // Long waits would show a healthy node as offline.
+                        backoff = (backoff * 2).min(Duration::from_secs(60));
                         m
                     }
                 };

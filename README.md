@@ -121,7 +121,7 @@ More in [Architecture](docs/ARCHITECTURE.md).
 
 ## Network monitoring
 
-Choose **Network** → **Add monitor**, then the protocol, the destination and the server to check from. Search, filter, edit, pause and test monitors from the same list.
+Choose **Network** → **Add monitor**, then the protocol, the destination and the server to check from. Each server is one closed line with its status, number of monitors and incidents; open it to see, search, edit, pause and test its monitors. Select a monitor for its history and all measured values.
 
 <p align="center"><a href="assets/screenshots/network.png"><img src="assets/screenshots/network.png" alt="Network monitors with status, latency and trends" width="100%"></a></p>
 
