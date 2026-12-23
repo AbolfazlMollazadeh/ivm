@@ -216,7 +216,8 @@ def monitor(name, protocol, host, port=None, agent=None, timeout=2000, **options
 
 
 def incidents(state):
-    return [i["incident"] for i in api("GET", "incidents")["incidents"] if i["incident"]["state"] == state]
+    # How full the disk or busy the processor of this machine is, is not the lab's.
+    return [i["incident"] for i in api("GET", "incidents")["incidents"] if i["incident"]["state"] == state and not i["incident"]["rule"].startswith("host_")]
 
 
 def state(t):
@@ -301,6 +302,10 @@ try:
     procs.append(subprocess.Popen([*ns, BIN, *n, "run"], stderr=logs["n"], env=env))
     agent = lambda: api("GET", "agents")["agents"][0]
     until("the node is online", 40, lambda: agent()["state"] == "online" or agent()["state"])
+
+    # Its default monitors measure public services, which do not exist in here.
+    for x in api("GET", "targets")["targets"]:
+        api("DELETE", f"targets/{x['target']['id']}")
 
     T = {
         "clean": monitor("clean", "http", CLEAN, 80), "clean ping": monitor("clean ping", "icmp", CLEAN),

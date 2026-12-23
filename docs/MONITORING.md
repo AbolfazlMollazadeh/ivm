@@ -139,14 +139,14 @@ Measured with `tests/perf/run.sh` on Linux amd64, release build, 12 monitors at
 
 | | v1.0.6 | v1.0.7 | Limit |
 | --- | --- | --- | --- |
-| Mother, memory | 19.9 MB | 19.9 MB | 64 MB |
-| Mother, highest value after start | 36.6 MB | 35.6 MB | 64 MB |
-| Node, memory | 17.9 MB | 19.1 MB | 20 MB |
-| CPU of one core, Mother / node | 0.13 / 0.10% | 0.18 / 0.13% | 5% |
-| Program size | 21.3 MB | 20.6 MB | 40 MB |
+| Mother, memory | 19.9 MB | 19.7 MB | 64 MB |
+| Mother, highest value after start | 36.6 MB | 36.1 MB | 64 MB |
+| Node, memory | 17.9 MB | 18.8 MB | 20 MB |
+| CPU of one core, Mother / node | 0.13 / 0.10% | 0.20 / 0.14% | 5% |
+| Program size | 21.3 MB | 20.9 MB | 40 MB |
 
 Memory of the test engine for subscription checks is extra and exists only
 while such a check runs. The new server measurements add history: on the test
 machine, which has nine disks, the database of the Mother grew by about
-88 MB a day at this density (35 MB with v1.0.6). Full detail is kept for seven
+61 MB a day at this density (35 MB with v1.0.6). Full detail is kept for seven
 days, five-minute values for 30 days and hourly values for a year.
