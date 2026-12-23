@@ -316,14 +316,14 @@ try:
     check("a changed route is reported", ROUTER_B in json.dumps(r) and any("hops differ" in e for e in r["explanation"]["evidence"]), r)
     api("DELETE", f"targets/{far}")
 
-    seen = {"lost packets": ("loss", "packet_loss"), "a slow path": ("slow", "latency"), "uneven delay": ("jitter", "jitter"),
+    seen = {"lost packets": ("loss", "packet_loss"), "a slow path": ("slow", "latency"), "uneven delay": ("jitter", ("jitter", "latency")),
             "a link that comes and goes": ("flap", "check_unstable"), "an outage": ("dead", "check_failure"),
             "connection resets": ("reset", "check_failure"), "a failing DNS server": ("dns", "check_failure"),
             "an untrusted certificate": ("tls", "check_failure")}
-    opened = lambda name, rule: any(i["rule"] == rule and i["resource"].startswith(name) for i in incidents("open")) or [
+    opened = lambda name, rule: any(i["rule"] in rule and i["resource"].startswith(name) for i in incidents("open")) or [
         (i["rule"], i["resource"]) for i in incidents("open")]
     for what, (name, rule) in seen.items():
-        until(f"{what}: incident {rule}", max(20, 540 - (time.time() - began)), lambda: opened(name, rule))
+        until(f"{what}: incident {rule}", max(20, 540 - (time.time() - began)), lambda: opened(name, (rule,) if isinstance(rule, str) else rule))
         s = state(T[name])
         check(f"{what}: not shown as healthy", name == "flap" and s[0] == "failed" or s[0] in ("degraded", "failed"), s)
     for name, why in (("dead", "no_replies"), ("reset", "reset"), ("dns", "servfail"), ("tls", "cert_untrusted")):
@@ -335,9 +335,11 @@ try:
     until("the disconnected node: one incident", 260, lambda: any(i["rule"] == "agent_offline" for i in incidents("open")) or "none")
     check("its monitor is not called healthy or failed", state(T["node"])[0] == "source_offline", state(T["node"]))
     check("undisturbed destinations stay healthy", all(state(T[x])[0] == "healthy" for x in ("clean", "clean ping")), (state(T["clean"]), state(T["clean ping"])))
-    want = {(v[1], v[0]) for v in seen.values()} | {("agent_offline", "Server node")}
+    want = {(r, v[0]) for v in seen.values() for r in ((v[1],) if isinstance(v[1], str) else v[1])} | {("agent_offline", "Server node")}
     extra = [(i["rule"], i["resource"]) for i in incidents("open") if not any(i["rule"] == a and i["resource"].startswith(b) for a, b in want)]
     check("nothing else has an incident", not extra, extra)
+    count = [i["resource"] for i in incidents("open")]
+    check("each monitor has one incident", len(count) == len(set(count)), count)
 
     bad.update(on=False, node=False)
     healed = time.time()

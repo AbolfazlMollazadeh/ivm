@@ -33,6 +33,8 @@ A calmer dashboard, and an explanation for each problem: what broke, the most li
 - The Server page could show the packet loss, latency or trouble of a node as those of the Mother.
 - The Alerts page could say that nothing is open for some seconds after an incident opened.
 - All checks of a node started at the same moment.
+- With many monitors, checks that were due together lost their turn instead of waiting: with 106 monitors every ten seconds, 1.0.6 stored fewer than one result in five, and a failing monitor could miss its alert.
+- Loss, delay and jitter of one monitor opened up to three incidents; now one.
 - The installer left a copy of itself in `/tmp` when it restarted with sudo.
 
 - The Overview kept saying "Everything works" for some seconds after the connection to IVM was lost.

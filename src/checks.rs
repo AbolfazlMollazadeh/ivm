@@ -1,8 +1,8 @@
 //! Scheduling of monitor checks, the same on the Mother and on a server node.
 //!
 //! Each check has a fixed place in its interval, so many monitors do not
-//! start together; the check that waited longest goes first; the number of
-//! running checks is bounded. A check that cannot be measured from this
+//! start together; the number of running checks is bounded, and what is due
+//! beyond that waits its turn, longest wait first, instead of losing its slot. A check that cannot be measured from this
 //! server (no IPv6, no ICMP permission) is tried less often.
 
 use crate::domain::UnixMillis;
@@ -39,6 +39,7 @@ pub struct Finished {
 struct Key {
     first_seen: i64,
     done: Option<i64>,
+    /// Running or waiting for its turn.
     running: bool,
     unknown: u32,
 }
@@ -121,17 +122,20 @@ impl Runner {
         }
         due.sort_by_key(|d| d.0);
         for (_, n, fam, slot) in due {
-            let Ok(permit) = self.permits.clone().try_acquire_owned() else {
-                return;
-            };
             let (id, spec) = (items[n].id, items[n].spec.clone());
             if let Some(k) = self.keys().get_mut(&(id, fam)) {
                 k.running = true;
             }
             let (me, store) = (self.clone(), store.clone());
+            let step = i64::from(items[n].interval_s) * 1000;
+            let queued = std::time::Instant::now();
             tokio::spawn(async move {
-                let _permit = permit;
+                // The semaphore is fair: first come, first served.
+                let _permit = me.permits.acquire().await;
                 let started = UnixMillis::now();
+                // After a wait into a later slot the result belongs there.
+                let late = i64::try_from(queued.elapsed().as_millis()).unwrap_or(0);
+                let slot = slot + (now.0 + late - slot).div_euclid(step) * step;
                 let result = tokio::select! {
                     () = me.shutdown.cancelled() => None,
                     r = crate::probes::check(&spec, fam) => Some(r),
@@ -204,6 +208,50 @@ mod tests {
             ..Key::default()
         };
         assert!(new.due(3, Family::V4, 3600, base + 44_000).is_some());
+    }
+
+    #[tokio::test]
+    async fn more_checks_than_run_at_once_keep_every_slot() {
+        // 60 monitors of ten seconds, looked at every five seconds like the
+        // service does; only eight run at the same time.
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move { while l.accept().await.is_ok() {} });
+        let r = Runner::new(CancellationToken::new());
+        let got: Arc<Mutex<HashMap<i64, Vec<i64>>>> = Arc::default();
+        let base = 1_700_000_000_000;
+        for tick in 0..10 {
+            let items = (1..=60)
+                .map(|id| Item {
+                    id,
+                    interval_s: 10,
+                    families: Families::V4,
+                    spec: TargetSpec {
+                        protocol: crate::probes::Protocol::Tcp,
+                        host: "127.0.0.1".into(),
+                        port: Some(port),
+                        path: None,
+                        expect: None,
+                        timeout: std::time::Duration::from_millis(500),
+                        options: Default::default(),
+                    },
+                })
+                .collect();
+            let got = got.clone();
+            r.start(items, UnixMillis(base + 765 + tick * 5000), move |f| {
+                got.lock().unwrap().entry(f.id).or_default().push(f.slot)
+            });
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        }
+        let got = got.lock().unwrap();
+        assert_eq!(got.len(), 60);
+        for (id, slots) in got.iter() {
+            assert!(slots.len() >= 4, "{id}: {slots:?}");
+            assert!(
+                slots.windows(2).all(|w| w[1] - w[0] == 10_000),
+                "{id}: {slots:?}"
+            );
+        }
     }
 
     #[tokio::test]

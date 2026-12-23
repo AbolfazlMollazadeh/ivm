@@ -121,4 +121,18 @@ used for incidents.
 
 ## Resources
 
-RESOURCES
+Six monitors per server at the default interval, dashboard on, one node:
+
+| | v1.0.6 | v1.0.7 | Limit |
+| --- | --- | --- | --- |
+| Mother, memory | 17.7 MB | 12.8 MB | 64 MB |
+| Mother, highest value after a sign-in | 35.4 MB | 30.9 MB | 64 MB |
+| Node, memory | 16.2 MB | 12.2 MB | 20 MB |
+| CPU of one core, Mother / node | 0.12 / 0.10% | 0.12 / 0.07% | 5% |
+| Database of the Mother | 35 MB/day | 18 MB/day | - |
+| Program size | 21.3 MB | 14.0 MB | 40 MB |
+
+Memory of the test engine for some configurations is extra and exists only
+while such a check runs. Full detail is kept for seven days, five-minute values
+for 30 days and hourly values for a year. All loads, targets and the method:
+[V1.0.7-RESOURCES.md](V1.0.7-RESOURCES.md).

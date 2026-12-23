@@ -3,7 +3,7 @@
 # tab-separated values, to compare IVM versions under identical conditions.
 # Runs without internet access and with throwaway keys.
 #
-#   unshare -n tests/perf/compare.sh IVM-BINARY LABEL idle|normal|high|nodes|configs|failures|diagnose [SECONDS]
+#   unshare -n tests/perf/compare.sh IVM-BINARY LABEL idle|normal|high|many|nodes|configs|failures|diagnose [SECONDS]
 set -eu
 B=$(readlink -f "$1") LABEL=$2 LOAD=$3 T=${4:-60}
 W=$(mktemp -d); PIDS=(); trap 'kill "${PIDS[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$W"' EXIT
@@ -12,7 +12,7 @@ ip link set lo up; echo "0 2147483647" >/proc/sys/net/ipv4/ping_group_range 2>/d
 PIN=01258947 O=https://127.0.0.1:20911 P=/IvmPerfLab0001
 j() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 mkdir "$W/www"; echo ok >"$W/www/index.html"
-python3 -m http.server 8004 --bind 127.0.0.1 --directory "$W/www" >/dev/null 2>&1 & PIDS+=($!)
+python3 -m http.server 8004 --bind 0.0.0.0 --directory "$W/www" >/dev/null 2>&1 & PIDS+=($!)
 "$B" --config "$W/m.toml" init --state-dir "$W/m" >/dev/null
 "$B" --config "$W/m.toml" web setup --bind 127.0.0.1 --port 20911 --public-host 127.0.0.1 --allow 127.0.0.1/32 --tls lab --panel-path "${P#/}" --yes >/dev/null 2>&1
 printf '%s\n%s\n' $PIN $PIN | script -qec "$B --config $W/m.toml auth reset --custom" /dev/null >/dev/null
@@ -30,7 +30,7 @@ for i in $(seq $NODES); do
   "$B" --config "$W/n$i.toml" run 2>"$W/n$i.log" & PIDS+=($!); [ "$i" -gt 1 ] || N=$!
 done
 sleep 3
-EVERY=60; case $LOAD in high | failures | diagnose) EVERY=10 ;; esac
+EVERY=60; case $LOAD in high | many | failures | diagnose) EVERY=10 ;; esac
 add() { # source protocol host port
   local path=null; [ "$2" != https ] || path="\"$P/\""
   api POST targets "{\"name\":\"$2-$3-$4\",\"group\":\"custom\",\"protocol\":\"$2\",\"host\":\"$3\",\"port\":$4,\"path\":$path,\"expect\":null,\"families\":\"v4\",\"interval_s\":$EVERY,\"timeout_ms\":2000,\"approved\":true,\"agent_id\":$1}" >/dev/null
@@ -41,6 +41,7 @@ if [ "$LOAD" != idle ]; then
     else add "$who" icmp 127.0.0.1 null; add "$who" icmp 127.0.0.2 null; add "$who" tcp 127.0.0.1 8004; add "$who" http 127.0.0.1 8004; add "$who" https 127.0.0.1 20911; add "$who" tcp 127.0.0.1 20911; fi
   done
 fi
+if [ "$LOAD" = many ]; then for p in $(seq 100); do add null tcp "127.0.1.$p" 8004; done; fi
 if [ "$LOAD" = configs ]; then
   python3 - >"$W/feed.json" <<'PY'
 import json
@@ -71,9 +72,17 @@ while time.time() - t0 < secs:
     time.sleep(1)
 took = time.time() - t0; begin = int(t0 * 1000)
 c = sqlite3.connect(f"file:{w}/m/ivm.db?mode=ro", uri=True)
-# Slots without a result between the first and the last one of each monitor.
-got, missed = c.execute("SELECT SUM(n), SUM(slots - n) FROM (SELECT COUNT(*) AS n, (MAX(r.slot_start_ms) - MIN(r.slot_start_ms)) / 1000 / t.interval_s + 1 AS slots FROM check_results r JOIN targets t ON t.id = r.target_id WHERE r.ts_ms >= ? GROUP BY t.id)", (begin - 12000,)).fetchone()
+# Slots without a result: between the first and the last one of each monitor,
+# and everything of a monitor without any. One slot at each end may be under
+# way. Nodes deliver theirs with a delay, so only the Mother is counted.
+now = int(time.time() * 1000)
+got, missed = 0, 0
+for t, every in c.execute("SELECT id, interval_s * 1000 FROM targets WHERE agent_id IS NULL").fetchall():
+    slots = {r[0] for r in c.execute("SELECT slot_start_ms FROM check_results WHERE target_id = ? AND ts_ms >= ?", (t, begin - every))}
+    due = range((begin // every + 1) * every, now - every - 5000, every)
+    got += len(slots)
+    missed += sum(x not in slots for x in due)
 wrong = c.execute("SELECT COUNT(*) FROM check_results WHERE ts_ms >= ? AND (outcome = 'ok') <> ?", (begin, load != "failures")).fetchone()[0]
 for k, (p, d) in P.items():
-    print("\t".join(str(x) for x in [label, load, k, f"{statistics.median(rss[k]):.1f}", f"{pss(p):.1f}", f"{st(p, 'RssAnon'):.1f}", f"{max(rss[k]):.1f}", f"{st(p, 'VmHWM'):.1f}", f"{float(start):.1f}" if k == "mother" else "-", f"{100 * (cpu(p) - a[k][0]) / took:.2f}", int(st(p, "Threads") * 1024), len(os.listdir(f"/proc/{p}/fd")), f"{(wr(p) - a[k][1]) / took * 60 / 1e6:.2f}", f"{(db(d) - a[k][2]) / took * 86400 / 1e6:.0f}", f"{(lo() - l0) / took / 1000:.1f}", f"{missed or 0}/{got or 0}" if k == "mother" else "-", wrong if k == "mother" else "-", f"{os.path.getsize(binary) / 1e6:.1f}"]))
+    print("\t".join(str(x) for x in [label, load, k, f"{statistics.median(rss[k]):.1f}", f"{pss(p):.1f}", f"{st(p, 'RssAnon'):.1f}", f"{max(rss[k]):.1f}", f"{st(p, 'VmHWM'):.1f}", f"{float(start):.1f}" if k == "mother" else "-", f"{100 * (cpu(p) - a[k][0]) / took:.2f}", int(st(p, "Threads") * 1024), len(os.listdir(f"/proc/{p}/fd")), f"{(wr(p) - a[k][1]) / took * 60 / 1e6:.2f}", f"{(db(d) - a[k][2]) / took * 86400 / 1e6:.0f}", f"{(lo() - l0) / took / 1000:.1f}", f"{missed}/{missed + got}" if k == "mother" else "-", wrong if k == "mother" else "-", f"{os.path.getsize(binary) / 1e6:.1f}"]))
 PY
