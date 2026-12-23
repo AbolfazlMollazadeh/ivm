@@ -6,7 +6,7 @@
 const U=window.UI,A=window.IVMApp,by=id=>document.getElementById(id),esc=U.esc,ic=U.ic,pct=v=>Number.isFinite(v)?(v<10?+v.toFixed(1):Math.round(v))+'%':'—';
 const STATE={online:['Online','mint'],offline:['Offline','bad'],waiting:['Waiting','warn']};
 const METRICS=[['cpu_pct','CPU'],['mem_pct','Memory'],['disk_pct','Disk']];
-let agents=null,waiting=[],limit=0,range='24H',metric='',hist=null,mons=null;
+let agents=null,waiting=[],limit=0,hist=null,mons=null;
 const get=id=>(agents||[]).find(a=>a.id===+id);
 async function reload(){const r=await U.get('api/v1/agents');agents=r.agents||[];waiting=r.pending||[];limit=r.offline_after_ms||0}
 // What needs attention on a node right now, in a few words.
@@ -31,29 +31,28 @@ function listHtml(st){
 }
 
 // ---- detail ------------------------------------------------------------------------
-function bucket(d,key){const m=new Map(),s=d.step_ms;for(const p of d.points||[]){const v=p[key];if(!Number.isFinite(v))continue;const t=Math.floor(p.ts_ms/s)*s,c=m.get(t)||[0,0];c[0]+=v;c[1]++;m.set(t,c)}
-  return {from_ms:d.from_ms,to_ms:d.to_ms,step_ms:s,points:[...m].map(([t,[a,n]])=>({t,v:a/n}))}}
 function log(a,h){const ev=[];
   for(const g of h.gaps||[]){if(g.to_ms)ev.push([g.to_ms,'mint','Connected again','After '+U.span(g.to_ms-g.from_ms)+' without a report']);ev.push([g.from_ms+h.offline_after_ms,'bad','Went offline','No report since '+U.time(g.from_ms,true)])}
   if(a.created_ms>=h.from_ms)ev.push([a.created_ms,'muted','Paired','']);
   ev.sort((x,y)=>y[0]-x[0]);
   return ev.length?'<ol class="tline">'+ev.slice(0,12).map(([t,c,b,s])=>'<li><i class="point '+c+'"></i><div class="grow"><b>'+b+'</b>'+(s?'<small>'+esc(s)+'</small>':'')+'</div><time>'+U.time(t,true)+'</time></li>').join('')+'</ol>':'<p class="small">No interruption in this range.</p>'}
+const rtt=(R,stop)=>R?U.pane('Response time to the Mother server',R.rtt?U.chart('nodertt',R,[{n:'Response time',v:R.rtt}],{unit:'ms',ticks:3,stop,label:'Response time to the Mother server'}):'<p class="mnone">This node does not report it. Nodes from 1.0.7 on do.</p>','','data-pane="rtt"'):'';
 function detail(id,st){
   const back=U.back('agents','Nodes'),a=get(id);if(!agents)return st.failed?back+A.lost('This node'):'';
   if(!a)return back+U.box(U.empty('warn','This node no longer exists','It was removed from this server.'));
-  const [t,c]=STATE[a.state]||STATE.waiting,l=a.latest||{},off=a.state!=='online',h=hist?.id===a.id?hist.h:undefined,D=h?U.dense(bucket(h,metric||'cpu_pct'),['v']):null,M=(mons||[]).filter(x=>x.target.agent_id===a.id),N=window.IVMNetwork;
-  const text=a.state==='online'?(problem(a)?problem(a)+'. Open the item below to see what to do.':'This node reports normally and has no problem.'):a.state==='offline'?'The last report arrived '+U.ago(a.last_seen_ms)+'. The server may be off, its network may be down, or the IVM service on it may have stopped. Check first that the server is on, then press Diagnose. The values below are the last ones it reported.':'The node has its credentials but has not reported. If this lasts longer than a minute, press Diagnose.';
+  const [t,c]=STATE[a.state]||STATE.waiting,l=a.latest||{},off=a.state!=='online',h=hist?.id===a.id?hist.h:undefined,Q={parts:'node',node:a.id},E=U.stored(Q),R=E.v?.node,M=(mons||[]).filter(x=>x.target.agent_id===a.id),N=window.IVMNetwork;
+  const text=a.state==='online'?(problem(a)?problem(a)+'. Open the item below to see what to do.':'This node reports normally and has no problem.'):a.state==='offline'?'The last report arrived '+U.ago(a.last_seen_ms)+'. The server may be off, its network may be down, or the IVM service on it may have stopped. Check first that the server is on, then press Diagnose.':'The node has its credentials but has not reported. If this lasts longer than a minute, press Diagnose.';
   return back+'<div class="between wrap head"><div class="grow"><h2>'+U.flag(a.country?.toLowerCase()||U.cc(a.name))+esc(U.plain(a.name))+'</h2><small>'+esc([a.address,a.hostname].filter(Boolean).join(' · '))+'</small></div><div class="flex">'+IVMDiag.button('node',a.id,a.name,a.name)+U.menu('data-nd="menu" data-id="'+a.id+'"',a.name)+'</div></div>'
     +'<section class="card pad stack" id="nodeState" data-state="'+a.state+'"><div class="between"><b>'+(a.state==='online'?'Last report '+U.ago(a.last_seen_ms):a.state==='offline'?'Offline for '+U.span(Date.now()-a.last_seen_ms):'Waiting for the first report')+'</b>'+U.chip(t,c)+'</div><p>'+esc(text)+'</p></section>'
-    +U.box('<div class="metrics pick4" role="group" aria-label="Resource">'+METRICS.map(([k,t])=>'<button type="button" data-ndm="'+k+'" aria-pressed="'+(k===metric)+'"><small>'+t+'</small><b class="'+(l[k]>=90?'bad':'')+'">'+pct(l[k])+'</b></button>').join('')+'<div><small>Network</small><b>'+(Number.isFinite(l.rx_bps)?'↓ '+U.mbps(l.rx_bps):'—')+'</b></div></div>'
-      +(!metric?'<p class="small">Select a value to see its history.</p>':'<div class="between wrap charthead"><h3>'+METRICS.find(m=>m[0]===metric)[1]+'</h3>'+U.tabs(U.RANGES,range,v=>'data-ndr="'+v+'"')+'</div><div class="histplot">'+(h===undefined?'<div class="skel plotskel"></div>':!h?'<p class="mnone">History could not be loaded.</p>':D.sets[0].some(Number.isFinite)?U.plot('agent',[D.sets[0]],D.times,'%',{hi:100,lo:0,draw:false,label:a.name+' '+metric}):'<p class="mnone">No samples in this range.</p>')+'</div>'))
-    +'<div class="cols">'+U.box('<h2>Checked from here</h2>'+(M.length?'<div class="rows">'+M.slice(0,8).map(x=>{const s=N.state(x);return U.row('network/'+x.target.id,'',esc(x.target.name),esc(s.p||N.PROTO[x.target.protocol]),U.chip(s.t,s.c))}).join('')+'</div>'+(M.length>8?'<button type="button" class="mini" data-nd="mons" data-id="'+a.id+'">All '+M.length+' monitors</button>':''):'<p class="small">None yet.</p>'+U.btn('data-net="add" data-from="'+a.id+'"','Add monitor','add')))+U.box('<h2>Connection to IVM</h2>'+(h?log(a,h):''))+'</div>'
-    +'<details class="card pad more" data-k="about"><summary>Details</summary>'+U.stats([['Response time to the Mother server'+U.hint('latency'),off?'—':U.ms(a.latency_ms)],['Host name',esc(a.hostname||'—')],['IVM version',esc(a.version||'—')],['Uptime',off?'—':U.uptime(l.uptime_s)],['Load'+U.hint('load'),Number.isFinite(l.load1)?l.load1.toFixed(2):'—'],['Swap'+U.hint('swap'),pct(l.swap_pct)],['Upload',U.mbps(l.tx_bps)],['Paired',U.time(a.created_ms,true)],['Counts as offline after',limit/1000+' s without a report']])+'</details>';
+    +(a.state==='waiting'?'':'<div class="between wrap"><h2>'+(off?'Before it went offline':'Resources and network')+'</h2>'+U.ranges()+'</div>'+(off&&a.last_seen_ms?U.note('<b>These charts end at '+U.time(a.last_seen_ms,true)+'</b><small>That is the last report of this node, '+U.ago(a.last_seen_ms)+'. Nothing after it is known.</small>','nwarn frozen'):'')
+      +(R&&!R.since?U.box('<p class="mnone">'+(R.last&&off?'No report in this range. The last one is from '+U.time(R.last,true)+'; choose a longer range.':'No report in this range yet.')+'</p>'):U.resources(E,'node',{stop:off,extra:rtt(R,off)})))
+    +'<div class="cols">'+U.box('<h2>Checked from here</h2>'+(M.length?'<div class="rows">'+M.slice(0,8).map(x=>{const s=N.state(x);return U.row('network/'+x.target.id,'',esc(x.target.name),esc(s.p||N.PROTO[x.target.protocol]),U.chip(s.t,s.c))}).join('')+'</div>'+(M.length>8?'<button type="button" class="mini" data-nd="mons" data-id="'+a.id+'">All '+M.length+' monitors</button>':''):'<p class="small">None yet.</p>'+U.btn('data-net="add" data-from="'+a.id+'"','Add monitor','add')))+U.box('<h2>Connection to IVM</h2>'+(h?log(a,h):h===null?'<p class="small">Could not be loaded.</p>':''))+'</div>'
+    +'<details class="card pad more" data-k="about"><summary>Details</summary>'+U.stats([['Response time to the Mother server'+U.hint('latency'),off?'—':U.ms(a.latency_ms)],['Host name',esc(a.hostname||'—')],['IVM version',esc(a.version||'—')],['Uptime',off?'—':U.uptime(l.uptime_s)],['Load'+U.hint('load'),Number.isFinite(l.load1)?l.load1.toFixed(2):'—'],['Swap'+U.hint('swap'),pct(l.swap_pct)],['Paired',U.time(a.created_ms,true)],['Counts as offline after',limit/1000+' s without a report']])+'</details>';
 }
 A.page('agents',{every:10000,ready:()=>!!agents,enter(p){if(+p[0]!==hist?.id)hist=null},html:(p,s)=>p[0]?detail(p[0],s):listHtml(s),async load([id]){
   const j=p=>U.get(p).catch(()=>null);
   if(!id){await Promise.all([reload(),A.live()?0:A.snapshot().catch(()=>{})]);return}
-  const [,h,t]=await Promise.all([reload(),j('api/v1/agents/'+id+'/history?range='+range.toLowerCase()),j('api/v1/targets?range=1d')]);hist={id:+id,h};mons=t?.targets||mons}});
+  const [,h,t]=await Promise.all([reload(),j('api/v1/agents/'+id+'/history?range='+U.range().toLowerCase()),j('api/v1/targets?range=1d'),U.history({parts:'node',node:+id})]);hist={id:+id,h};mons=t?.targets||mons}});
 
 // ---- pairing --------------------------------------------------------------------------
 // The Mother stores only the hash of a code. The command itself lives in this
@@ -152,8 +151,6 @@ async function renew(id){const p=waiting.find(x=>x.id===id),c=commands.get(id)||
 const withdraw=id=>A.ask('Cancel this connection request','<p>The command stops working at once. A server that is already connected is not affected.</p>','Cancel request',()=>withdrawn(id));
 async function withdrawn(id){const r=await U.api('DELETE','api/v1/agents/pair/'+id).catch(()=>null);commands.delete(id);A.toast(r?.ok?'Withdrawn. The command no longer works':r?.status===404?'This request was already used or has expired':'The request could not be withdrawn');A.run()}
 document.addEventListener('click',e=>{let b;
-  if((b=e.target.closest('[data-ndm]'))){metric=metric===b.dataset.ndm?'':b.dataset.ndm;return A.paint(true)}
-  if((b=e.target.closest('[data-ndr]'))){range=b.dataset.ndr;hist=null;A.paint(true);return A.run(true)}
   if(!(b=e.target.closest('[data-nd]')))return;const a=b.dataset.nd,id=+b.dataset.id,n=get(id),mons=()=>IVMNetwork.search(n.name);
   if(a==='join')connectForm();if(a==='copy')copy();if(a==='show')reveal(session.c);if(a==='renew')renew(id);if(a==='mons'&&n)mons();
   if(a==='wmenu')IVMPop.open(b,[...(commands.has(id)?[{v:'show',t:'Show command',icon:'copy'}]:[]),{v:'renew',t:'New command',sub:'The old one stops working',icon:'refresh'},{v:'withdraw',t:'Withdraw',icon:'close',danger:true}],v=>v==='show'?showPairing(commands.get(id),true):v==='renew'?renew(id):withdraw(id));

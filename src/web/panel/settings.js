@@ -3,10 +3,10 @@
 // small dialog; nothing here is needed for daily use.
 (()=>{
 const U=window.UI,A=window.IVMApp,by=id=>document.getElementById(id),esc=U.esc;
-let al=null,mw=null,sub=null,sys=null,geo=null;
+let al=null,mw=null,sub=null,sys=null,geo=null,sp=null;
 const j=p=>U.get(p).catch(()=>null);
 const dest=()=>!sub?'—':sub.destination_mode==='automatic'?'Automatic':sub.destination_mode==='custom'?'Custom':(sub.destination_presets||[]).find(p=>p.id===sub.destination_mode)?.label||'—';
-A.page('settings',{ready:()=>!!sys,async load(){[sys,al,mw,sub,geo]=await Promise.all([U.get('api/v1/settings'),j('api/v1/settings/alerts'),j('api/v1/maintenance'),j('api/v1/subscriptions'),j('api/v1/geoip')])},
+A.page('settings',{ready:()=>!!sys,async load(){[sys,al,mw,sub,geo,sp]=await Promise.all([U.get('api/v1/settings'),j('api/v1/settings/alerts'),j('api/v1/maintenance'),j('api/v1/subscriptions'),j('api/v1/geoip'),j('api/v1/sponsor')])},
   html(_,st){
     if(!sys)return st.failed?A.lost('The settings'):'';const same=al&&JSON.stringify(al.profile)===JSON.stringify(al.defaults),w=(mw?.windows||[]).length;
     const S=(k,t,v)=>U.setting('data-set="'+k+'"',t,v),g=(t,x)=>U.box('<h2>'+t+'</h2><div class="rows">'+x+'</div>');
@@ -14,7 +14,14 @@ A.page('settings',{ready:()=>!!sys,async load(){[sys,al,mw,sub,geo]=await Promis
       +g('Alerts',U.setting('data-goto="bot"','Telegram messages','Open')+S('maint','Pause alerts during maintenance',mw?.active?'Active now':w?w+' planned':'None'))
       +g('Access',S('code','Access code','Change')+S('backup','Backup','Create')+U.setting('data-act="logout"','Sign out','This browser'))
       +g('System',S('about','About this server','IVM '+esc(sys.version)))+'</div>'
-      +'<details class="card pad more" data-k="adv"><summary>Advanced settings</summary><p class="small">The defaults fit most servers. Change these only if you have a reason.</p><div class="rows">'+S('limits','When alerts open',al?(same?'Default':'Changed'):'—')+S('dest','Website used to test VPN configurations',esc(dest()))+(geo?S('geo','Countries of nodes',geo.auto_update?'Updated automatically':'Manual'):'')+'</div></details>'}});
+      +'<details class="card pad more" data-k="adv"><summary>Advanced settings</summary><p class="small">The defaults fit most servers. Change these only if you have a reason.</p><div class="rows">'+S('limits','When alerts open',al?(same?'Default':'Changed'):'—')+S('dest','Website used to test VPN configurations',esc(dest()))+(geo?S('geo','Countries of nodes',geo.auto_update?'Updated automatically':'Manual'):'')+'</div></details>'+about()}});
+const REPO='https://github.com/AbolfazlMollazadeh/ivm',link=(h,t)=>'<a class="lk" href="'+esc(h)+'" target="_blank" rel="noopener noreferrer nofollow sponsored">'+t+'</a>';
+// The project, its INMAPP channel and, when one is configured, the sponsor.
+// The logo is stored on this server; nothing is loaded from elsewhere.
+function about(){
+  const own=sp?.enabled&&sp.name;
+  return U.box('<div class="between wrap"><h2>About IVM</h2><button type="button" class="mini" data-set="sponsor">Edit links</button></div>'+(own?'<div class="spons" id="sponsor">'+(sp.has_logo?'<img src="api/v1/sponsor/logo" alt="" width="44" height="44">':'')+'<div class="grow"><small>Sponsor</small><b>'+esc(sp.name)+'</b>'+(sp.description?'<small>'+esc(sp.description)+'</small>':'')+'</div>'+(sp.url?link(sp.url,'Visit'):'')+'</div>':'')
+    +'<footer id="foot"><span>IVM '+esc(sys.version)+'</span><span>AGPL-3.0</span>'+link(REPO,'Project on GitHub')+(sp?.inmapp?link('https://t.me/inmapp','INMAPP'):'')+'</footer>')}
 
 const F=(l,i)=>'<label class="fl"><span class="lab">'+l+'</span>'+i+'</label>',save=(t='Save')=>'<div id="setRes" role="alert"></div><button class="btn primary wide" type="submit">'+t+'</button>';
 const say=(t,c)=>{const e=by('setRes');if(e)e.innerHTML=U.note(esc(t),c)};
@@ -35,10 +42,14 @@ const SHEET={
   code(){A.show('Change access code','<form data-setf="code" autocomplete="off"><p class="small">This is the code you sign in with. Every browser, including this one, is signed out afterwards.</p>'+F('Current code','<input name="current" type="password" inputmode="numeric" autocomplete="current-password" required>')+F('New code, 8 to 32 digits','<input name="new" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{8,32}" required>')+F('Repeat the new code','<input name="again" type="password" inputmode="numeric" autocomplete="new-password" required>')+save('Change code')+'</form>')},
   backup(){A.show('Backup','<form data-setf="backup"><p>Writes a copy of the database, configuration, keys and certificates to the backups folder of the server. It is not downloaded through the browser, because it contains the master key.</p>'+save('Create backup now')+'</form>')},
   about(){const s=sys,c=s.web?.certificate;A.show('About this server',U.stats([['Version','IVM '+esc(s.version)],['Name',esc(s.observer?.label)],['Dashboard',esc(s.web?.origin||'')],...(c?[['Certificate','Expires '+esc(String(c.not_after).slice(0,10))],['Issued by',esc(c.issuer)]]:[]),['Measures every',(s.monitoring?.host_interval_secs??'—')+' s'],...(s.retention||[]).map(x=>[esc(x.what[0].toUpperCase()+x.what.slice(1)),esc(x.keep)])])+'<h3>In the terminal</h3>'+IVMDiag.cmd(s.recovery||'sudo ivm auth reset')+IVMDiag.cmd('sudo ivm diagnose'))},
+  sponsor(){const s=sp||{};A.show('Links in About','<div class="rows">'+U.toggle('data-set="inmapp"','INMAPP link','The Telegram channel of the project',s.inmapp)+'</div><form data-setf="sponsor" novalidate><h3>Your sponsor</h3><p class="small">Shown only here, only when you fill it in. The link opens when someone clicks it; IVM never contacts it.</p>'+F('Name','<input name="name" maxlength="48" value="'+esc(s.name||'')+'">')+F('Short text <em>optional</em>','<input name="description" maxlength="160" value="'+esc(s.description||'')+'">')+F('Link <em>optional</em>','<input name="url" inputmode="url" spellcheck="false" autocapitalize="off" maxlength="300" placeholder="https://example.com" value="'+esc(s.url||'')+'">')+F('Logo <em>PNG, JPEG or WebP, up to 64 KB</em>','<input name="logo" type="file" accept="image/png,image/jpeg,image/webp">')+'<label class="flex tgl"><input type="checkbox" name="enabled"'+(s.enabled&&s.name?' checked':'')+'><i class="switch"></i><span>Show the sponsor</span></label>'+save()+'</form>')},
   geo(){const g=geo;A.show('Countries of nodes','<p class="small">IVM looks up the country of a node in a table on this server. No address is sent anywhere.</p><div class="rows">'+U.toggle('data-set="geo-auto"','Update the table automatically','Daily, only signed releases',g.auto_update)+U.toggle('data-set="geo-dns"','Look up host names of nodes','A DNS query; IVM never connects to the address',g.resolve_hostnames)+'</div>'+U.stats([['Table',esc(g.package+' '+g.version)],['Last check',g.running?'Running':g.last_check_ms?U.ago(g.last_check_ms)+(g.last_error?', failed':''):'Never']])+U.btn('data-set="geo-check"','Check for an update','refresh','wide'))},
 };
 const reopen=async k=>{await A.run();if(by('sheet').open)SHEET[k]()};
 const SAVE={
+  async sponsor(f){const file=f.logo.files[0],b={enabled:f.enabled.checked,name:'',description:f.description.value.trim(),url:f.url.value.trim()};b.name=f.elements.name.value.trim();
+    if(file){if(file.size>65536)return say('The logo is larger than 64 KB.');b.logo=btoa(Array.from(new Uint8Array(await file.arrayBuffer()),c=>String.fromCharCode(c)).join(''))}
+    done(await U.api('PUT','api/v1/sponsor',b),'Saved')},
   async zone(f){U.setTz(f.tz.value);by('sheet').close();A.paint(true)},
   async limits(f){const p={...al.profile};for(const k of [...PF.flatMap(x=>x.slice(1)),...PN.map(x=>x[1])]){const v=Number(f.elements[k].value);if(!f.elements[k].value.trim()||!Number.isFinite(v))return say('Enter a number in every field.');p[k]=v}return post('api/v1/settings/alerts',p,'Limits saved')},
   async maint(f){const r=await U.api('POST','api/v1/maintenance',{start_ms:new Date(f.start.value).getTime(),end_ms:new Date(f.end.value).getTime(),note:f.note.value.trim()});if(!r.ok)return say(r.body.message||'The window could not be planned.');A.toast('Maintenance planned');return reopen('maint')},
@@ -58,6 +69,7 @@ document.addEventListener('click',async e=>{let b;
   if(SHEET[k])return SHEET[k]();
   if(k==='limits-default')return A.ask('Restore the default limits','<p>Your own limits are replaced. This cannot be undone.</p>','Restore defaults',async()=>{const r=await U.api('POST','api/v1/settings/alerts',al.defaults);if(!r.ok)return r.body.message||'Not saved. Try again.';A.toast('Defaults restored');A.run()});
   if(k==='wdel'){const id=b.dataset.id;return A.ask('Remove this pause','<p>Alerts open and are sent again as usual during that time.</p>','Remove pause',async()=>{const r=await U.api('DELETE','api/v1/maintenance/'+encodeURIComponent(id));if(!r.ok)return 'It could not be removed. Try again.';A.toast('Pause removed');A.run()})}
+  if(k==='inmapp'){const r=await U.api('PUT','api/v1/sponsor/inmapp',{enabled:b.getAttribute('aria-checked')!=='true'}).catch(()=>null);if(!r?.ok)A.toast('Not saved. Try again');return reopen('sponsor')}
   if(k==='geo-check'){const r=await U.api('POST','api/v1/geoip/check').catch(()=>null);A.toast(r?.status===202?'Checking for an update':'The check could not start');return setTimeout(()=>reopen('geo'),3000)}
   if(k==='geo-auto'||k==='geo-dns'){const r=await U.api('PUT','api/v1/geoip',{[k==='geo-auto'?'auto_update':'resolve_hostnames']:b.getAttribute('aria-checked')!=='true'}).catch(()=>null);if(!r?.ok)A.toast('Not saved. Try again');return reopen('geo')}
 });

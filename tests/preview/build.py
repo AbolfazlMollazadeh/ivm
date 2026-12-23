@@ -11,7 +11,7 @@ import base64, json, pathlib, re, sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PANEL, ASSETS, HERE = ROOT / "src/web/panel", ROOT / "src/web/assets", pathlib.Path(__file__).parent
-NAV = [("location.replace('login')", "IVMPreview.nav('login')"), ("location.replace('./')", "IVMPreview.nav('home')")]
+NAV = [("location.replace('login')", "IVMPreview.nav('login')"), ("location.replace('./')", "IVMPreview.nav('home')"), ("wait=scripts(r)", "wait=null")]
 
 
 def read(p):
@@ -19,6 +19,9 @@ def read(p):
 
 
 def page(html, folder, name):
+    if name == "panel":  # the scripts that the dashboard loads when a page is opened
+        more = [p.name for p in sorted(PANEL.glob("*.js")) if f'src="{p.name}"' not in html]
+        html = html.replace("</head>", "".join(f'<script defer src="{f}"></script>' for f in more) + "</head>")
     data = lambda p, mime: f"data:{mime};base64," + base64.b64encode(p.read_bytes()).decode()
     last = []
 

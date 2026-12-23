@@ -18,6 +18,8 @@ function patch(el,html){
   sync(el,t.content);
 }
 function sync(a,b){
+  // Moving options into a list can change what it shows; the markup decides.
+  if(a.tagName==='SELECT'&&a.innerHTML!==b.innerHTML){const v=a.value;a.replaceChildren(...b.childNodes);const w=a.querySelector('option[selected]')||[...a.options].find(o=>o.value===v)||a.options[0];if(w)w.selected=true;return}
   const na=[...a.children],nb=[...b.children];
   const keyed=a.hasAttribute?.('data-keyed');
   if(keyed){

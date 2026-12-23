@@ -216,6 +216,8 @@ pub fn maintain(
 pub enum Range {
     #[serde(rename = "1h")]
     H1,
+    #[serde(rename = "6h")]
+    H6,
     #[serde(rename = "1d")]
     D1,
     #[serde(rename = "7d")]
@@ -228,7 +230,8 @@ impl Range {
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
             "1h" => Range::H1,
-            "1d" => Range::D1,
+            "6h" => Range::H6,
+            "1d" | "24h" => Range::D1,
             "7d" => Range::D7,
             "30d" => Range::D30,
             _ => return None,
@@ -237,6 +240,7 @@ impl Range {
     pub fn span_ms(self) -> i64 {
         match self {
             Range::H1 => 3_600_000,
+            Range::H6 => 6 * 3_600_000,
             Range::D1 => 86_400_000,
             Range::D7 => 7 * 86_400_000,
             Range::D30 => 30 * 86_400_000,
@@ -247,7 +251,7 @@ impl Range {
     pub fn bucket_s(self) -> Option<i64> {
         match self {
             Range::H1 => None,
-            Range::D1 | Range::D7 => Some(300),
+            Range::H6 | Range::D1 | Range::D7 => Some(300),
             Range::D30 => Some(3600),
         }
     }

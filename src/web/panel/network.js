@@ -1,7 +1,7 @@
 "use strict";
-// Network: every monitor in one list, and one page per monitor. Monitors are
-// destinations the operator adds; IVM never scans or discovers targets by
-// itself. Every value shown is a stored result.
+// Network: the monitors with one page each, the diagnostics and the history
+// (both in diagnose.js). Monitors are destinations the operator adds; IVM
+// never scans or discovers targets by itself.
 (()=>{
 const U=window.UI,A=window.IVMApp,by=id=>document.getElementById(id),esc=U.esc,ic=U.ic,ms=U.ms;
 // The first three cover almost every need; the rest is for special cases.
@@ -16,11 +16,12 @@ const HINT={icmp:'Checks that a server answers a ping, and how fast and how reli
 const PRESET={Google:{icmp:'8.8.8.8',tcp:['www.google.com',443],udp:['8.8.8.8',53],dns:'www.google.com',http:'http://www.google.com/',https:'https://www.google.com/',tls:['www.google.com',443],quic:['www.google.com',443],resolver:'8.8.8.8'},
   Cloudflare:{icmp:'1.1.1.1',tcp:['www.cloudflare.com',443],udp:['1.1.1.1',53],dns:'www.cloudflare.com',http:'http://www.cloudflare.com/',https:'https://www.cloudflare.com/',tls:['www.cloudflare.com',443],quic:['cloudflare-quic.com',443],resolver:'1.1.1.1'},
   Quad9:{icmp:'9.9.9.9',udp:['9.9.9.9',53],dns:'example.com',resolver:'9.9.9.9'}};
-let list=null,agents=[],range='24H',family='',one=null,q='',cat='';
+let list=null,agents=[],metric='ms',family='',one=null,q='',cat='';
 // Which sources are open, remembered in this browser. A filter opens every
 // source with a match without changing what is remembered.
 const OPEN='ivm-net-open';let opened=new Set(),shut=new Set();try{opened=new Set(JSON.parse(localStorage.getItem(OPEN)||'[]').map(String))}catch{}
 
+const TABS=[['','Monitors'],['diagnostics','Diagnostics'],['history','History']];
 // ---- wording -------------------------------------------------------------------
 const lat=r=>r?.rtt_avg_ms??r?.latency_ms;
 const loss=(s,r)=>s?Math.round((1-(r||0)/s)*1000)/10:null;
@@ -97,7 +98,7 @@ const CATS=[['','All'],['problem','With a problem'],['online','Healthy'],['pause
 const isProblem=s=>['offline','degraded','unknown'].includes(s.cat);
 function match(x,s){const n=q.trim().toLowerCase();return (!n||(x.target.name+' '+dest(x.target)+' '+srcName(x)+' '+PROTO[x.target.protocol]+' '+KIND[x.target.protocol]).toLowerCase().includes(n))&&(!cat||(cat==='problem'?isProblem(s):s.cat===cat))}
 function listHtml(_,st){
-  if(!list)return st.failed?A.lost('The monitors'):'';
+  if(!list)return st.failed?A.lost('The monitors'):'<div class="card skel"></div>';
   const add=U.btn('data-net="add"','Add monitor','add','primary');
   if(!list.length)return U.box(U.empty('network','Nothing is being checked yet','Add a website, server or port. IVM checks it again and again and tells you when it stops working. It only checks what you add.',add));
   const L=list.map(x=>[x,state(x)]).filter(([x,s])=>match(x,s)).sort((a,b)=>RANK.indexOf(a[1].cat)-RANK.indexOf(b[1].cat)||a[0].target.name.localeCompare(b[0].target.name));
@@ -107,8 +108,8 @@ function listHtml(_,st){
     +(!L.length?U.box(U.empty('filter','Nothing matches','',U.btn('data-net="clear"','Show all')))
       :multi?'<div class="stack" id="netGroups" data-keyed>'+groups(L)+'</div>':table(L));
 }
-const table=(L,flat)=>U.table('net','Monitors',[['Name','name'],['Status','status','states'],['Response time','num'],['Last 24 h','avail','availability'],['Problem','problem']],L.map(([x,s])=>{const t=x.target,f=shown(x),live=['online','degraded'].includes(s.cat)||s.t==='Partly failing',av=f.coverage?.availability_pct;
-  return {id:t.id,href:'#network/'+t.id,name:esc(t.name),sub:(SCHEME[t.protocol]?'':KIND[t.protocol]+' · ')+esc(dest(t)),attrs:'data-cat="'+s.cat+'"',cells:[U.chip(s.t,s.c),live?ms(lat(f.latest)):'—',av!=null?U.pct(av):'—',U.problem(s.p||'')],menu:U.menu('data-net="menu" data-id="'+t.id+'"',t.name)}}),flat);
+const table=(L,flat)=>U.table('net','Monitors',[['Name','name'],['Status','status','states'],['Response time','num'],['Last 24 h','avail','availability'],['Last check','seen'],['Problem','problem']],L.map(([x,s])=>{const t=x.target,f=shown(x),live=['online','degraded'].includes(s.cat)||s.t==='Partly failing',av=f.coverage?.availability_pct;
+  return {id:t.id,href:'#network/'+t.id,name:esc(t.name),sub:(SCHEME[t.protocol]?'':KIND[t.protocol]+' · ')+esc(dest(t)),attrs:'data-cat="'+s.cat+'"',cells:[U.chip(s.t,s.c),live?ms(lat(f.latest)):'—',av!=null?U.pct(av):'—',f.latest?U.ago(f.latest.ts_ms):'—',U.problem(s.p||'')],menu:U.menu('data-net="menu" data-id="'+t.id+'"',t.name)}}),flat);
 const plural=(n,t)=>n+' '+t+(n===1?'':'s');
 function summary(S){const c=k=>S.filter(s=>s.cat===k).length,l=[[c('offline'),'failing'],[c('degraded'),'degraded'],[c('unknown'),'without a result'],[c('paused'),'paused']].filter(x=>x[0]);
   return c('online')+' of '+plural(S.length,'monitor')+' healthy'+l.map(x=>' · '+x[0]+' '+x[1]).join('')}
@@ -125,13 +126,7 @@ function groups(L){
 }
 
 // ---- one monitor -------------------------------------------------------------------
-// Checks run every interval_s: a bucket shorter than that is not a gap.
-function regroup(d,interval){
-  if(!d?.step_ms)return d;const k=Math.ceil(interval*1000/d.step_ms-.001);if(k<=1)return d;
-  const step=k*d.step_ms,m=new Map();for(const p of d.points||[]){const t=Math.floor(p.t/step)*step,g=m.get(t)||m.set(t,{t,ok:0,fail:0,unknown:0,s:0,n:0}).get(t);g.ok+=p.ok||0;g.fail+=p.fail||0;g.unknown+=p.unknown||0;if(Number.isFinite(p.v)){g.s+=p.v;g.n++}}
-  return {...d,step_ms:step,points:[...m.values()].map(g=>({...g,v:g.n?g.s/g.n:null}))}}
 const words=a=>a.join(', ').replace(/, ([^,]*)$/,' and $1');
-const metrics=a=>'<div class="metrics">'+a.filter(m=>m[1]!=null).map(m=>'<div><small>'+m[0]+'</small><b>'+m[1]+'</b></div>').join('')+'</div>';
 function events(d){
   const ev=[];
   for(const r of d.runs||[]){const w=why(r),n=r.checks,m=n+' check'+(n>1?'s':'')+(r.to_ms>r.from_ms?' over '+U.span(r.to_ms-r.from_ms):'');ev.push(r.outcome==='ok'?[r.from_ms,'mint','Checks succeeded',m]:[r.from_ms,r.outcome==='failed'?'bad':'warn',w[0],m])}
@@ -145,34 +140,36 @@ function oneHtml([id],st){
   const x=find(id),back=U.back('network','Network');
   if(!list)return st.failed?back+A.lost('This monitor'):'';
   if(!x)return back+U.box(U.empty('warn','This monitor no longer exists','It was deleted, and its history with it.'));
-  const t=x.target,s=state(x),D=one?.id===+id?one:null,fam=D?.fam||family||s.f?.family||shown(x).family||'v4',f=x.families.find(z=>z.family===fam)||{},n=D?.d?.stats||{},H=D&&regroup(D.h,t.interval_s);
+  const t=x.target,s=state(x),D=one?.id===+id?one:null,fam=D?.fam||family||s.f?.family||shown(x).family||'v4',f=x.families.find(z=>z.family===fam)||{},n=D?.d?.stats||{},E=U.stored(D?.q||{}),H=E.v?.monitor,O=window.IVMOverview;
   const total=(n.ok||0)+(n.failed||0)+(n.unknown||0),e=D?.ql?.explanation,bad=['offline','degraded'].includes(s.cat);
-  const dn=U.dense(H,['v']),marks=U.bands(H,p=>p.fail>0&&!p.ok,'Checks failed'),has=dn.sets[0]?.some(Number.isFinite)||marks.length;
   const b=f.quality?.baseline;
   return back+'<div class="between wrap head"><div class="grow"><h2>'+esc(t.name)+'</h2><small>'+esc(dest(t))+' · checked from '+esc(srcName(x))+'</small></div><div class="flex">'+(t.enabled?IVMDiag.button('monitor',id,t.name,isNode(x)?srcName(x):''):U.btn('data-net="enable" data-id="'+id+'"','Resume','play','primary'))+U.menu('data-net="menu" data-id="'+id+'"',t.name)+'</div></div>'
     +'<section class="card pad stack" id="monState" data-cat="'+s.cat+'"><div class="between"><b>'+esc(s.head)+'</b>'+U.chip(s.t,s.c)+'</div>'+(s.text||s.f?'<p>'+esc(s.text||'Measured '+U.ago(s.f.latest.ts_ms)+'.')+'</p>':'')+(bad&&e?IVMDiag.brief(e,{impact:IVMDiag.impact(s.cat==='offline'?'check_failure':{loss:'packet_loss',latency:'latency',jitter:'jitter',intermittent:'check_unstable',certificate:'target_certificate'}[f.quality?.why?.[0]])})+IVMDiag.more(e,{from:srcName(x)}):'')+'</section>'
-    +U.box('<div class="between wrap"><h2>Response time'+U.hint('latency')+'</h2><div class="flex wrap">'+(x.families.length>1?U.tabs(x.families.map(z=>[z.family,ipv(z.family)]),fam,v=>'data-nfam="'+v+'"'):'')+U.tabs(U.RANGES,range,v=>'data-nrange="'+v+'"')+'</div></div>'
-      +metrics([['Now',f.fresh&&f.latest?.outcome==='ok'?ms(lat(f.latest)):'—'],['Average',n.avg_ms!=null?ms(n.avg_ms):'—'],['Availability'+U.hint('availability'),D?.d?.coverage?.availability_pct!=null?U.pct(D.d.coverage.availability_pct):'—'],['Packet loss'+U.hint('loss'),n.sent?U.pct(loss(n.sent,n.received)):null]])
-      +(!D?'<div class="skel plotskel"></div>':!D.h?'<p class="mnone">History could not be loaded. This page retries by itself.</p>':has?'<div class="histplot">'+U.plot('mon',[dn.sets[0]],dn.times,'ms',{draw:false,marks,label:'Response time of '+t.name})+'</div>':'<p class="mnone">'+(total?'No check succeeded in this range, so there is no response time to draw.':'No check was recorded in this range.')+'</p>'))
-    +(D?.d?U.box('<h2>History</h2>'+(total||D.d.runs?.length?evList(events(D.d)):'<p class="small">Nothing was recorded in this range.</p>')):'')
-    +'<details class="card pad more" data-k="setup"><summary>Details</summary>'+U.stats([['Type',KIND[t.protocol]+' ('+PROTO[t.protocol]+')'],['Checked every',every(t.interval_s)],['Waits for an answer',t.timeout_ms/1000+' s'],...(t.expect&&t.protocol!=='udp'?[['Expects',esc(t.expect)]]:[]),['Usual response time',b?ms(b.ms)+' (from '+b.checks+' checks)':'Learning'],...(n.jitter_ms!=null?[['Jitter'+U.hint('jitter'),ms(n.jitter_ms)]]:[]),...(n.min_ms!=null?[['Lowest and highest',ms(n.min_ms)+' to '+ms(n.max_ms)]]:[]),...(total?[['Checks in this range',(n.ok||0)+' succeeded, '+(n.failed||0)+' failed'+(n.unknown?', '+n.unknown+' not measured':'')]]:[]),['Group',GROUP[t.group]||esc(t.group)]])+'</details>';
+    +U.pane('Measurements',(H?O.monitor(H,'mon',metric,t.name)+U.older(E):U.pending(D?E:{})),'<div class="flex wrap">'+(x.families.length>1?U.tabs(x.families.map(z=>[z.family,ipv(z.family)]),fam,v=>'data-nfam="'+v+'"'):'')+U.tabs(O.METRIC,metric,v=>'data-nmetric="'+v+'"')+U.ranges()+'</div>','id="monChart"')
+    +(D?.d?U.box('<h2>What happened</h2>'+(total||D.d.runs?.length?evList(events(D.d)):'<p class="small">Nothing was recorded in this range.</p>')):'')
+    +'<details class="card pad more" data-k="setup"><summary>Details</summary>'+U.stats([['Type',KIND[t.protocol]+' ('+PROTO[t.protocol]+')'],['Checked every',every(t.interval_s)],['Waits for an answer',t.timeout_ms/1000+' s'],...(t.expect&&t.protocol!=='udp'?[['Expects',esc(t.expect)]]:[]),['Usual response time',b?ms(b.ms)+' (from '+b.checks+' checks)':'Learning'],...(n.jitter_ms!=null?[['Jitter'+U.hint('jitter'),ms(n.jitter_ms)]]:[]),...(total?[['Checks in this range',(n.ok||0)+' succeeded, '+(n.failed||0)+' failed'+(n.unknown?', '+n.unknown+' not measured':'')]]:[]),['Group',GROUP[t.group]||esc(t.group)]])+'</details>';
 }
-async function load([id],first){
+const sub=w=>IVMDiag.WHAT.some(x=>x[0]===w)?w:'incidents';
+async function load([id,what],first){
   if(first)U.get('api/v1/agents').then(r=>{agents=r.agents||[]}).catch(()=>{});
   list=(await U.get('api/v1/targets?range=1d')).targets||[];
+  if(id==='diagnostics')return IVMDiag.loadTools(list);if(id==='history')return IVMDiag.loadHistory(sub(what),list);
   const x=id&&find(id);if(!x)return;
-  const fam=x.families.some(f=>f.family===family)?family:(state(x).f||shown(x)).family||'v4',r=range.toLowerCase(),g=p=>U.get('api/v1/targets/'+id+'/'+p).catch(()=>null);
-  const [h,d,ql]=await Promise.all([g('history?range='+r+'&family='+fam),g('details?range='+r+'&family='+fam),g('quality?family='+fam)]);one={id:+id,fam,h,d,ql};
+  const fam=x.families.some(f=>f.family===family)?family:(state(x).f||shown(x)).family||'v4',r=U.range().toLowerCase(),q={parts:'monitor',monitor:id,family:fam},g=p=>U.get('api/v1/targets/'+id+'/'+p).catch(()=>null);
+  const [d,ql]=await Promise.all([g('details?range='+r+'&family='+fam),g('quality?family='+fam),U.history(q)]);one={id:+id,fam,d,ql,q};
 }
-A.page('network',{every:10000,ready:()=>!!list,load,enter(p){if(!p[0]||one?.id!==+p[0]){one=null;family=''}},html:(p,s)=>p[0]?oneHtml(p,s):listHtml(p,s)});
+A.page('network',{every:10000,ready:()=>!!list,load,enter(p){if(!p[0]||one?.id!==+p[0]){one=null;family=''}if(p[0]==='history')IVMDiag.enter(sub(p[1]))},
+  html(p,s){if(p[0]&&!TABS.some(t=>t[0]===p[0]))return oneHtml(p,s);const k=p[0]||'';
+    return '<nav class="tabs" id="netTabs" aria-label="Network">'+TABS.map(([v,t])=>'<a href="#network'+(v&&'/'+v)+'" class="'+(v===k?'active':'')+'"'+(v===k?' aria-current="page"':'')+'>'+t+'</a>').join('')+'</nav>'
+      +(!list&&k?(s.failed?A.lost('This page'):'<div class="card skel"></div>'):k==='diagnostics'?IVMDiag.tools(p[1]):k==='history'?IVMDiag.history(sub(p[1])):listHtml(p,s))}});
 
 // ---- actions ---------------------------------------------------------------------------
 function menu(b,id){const x=find(id);if(!x)return;const t=x.target,on=t.enabled;
-  IVMPop.open(b,[...(A.path()[0]?[]:[{v:'diag',t:'Diagnose',icon:'search',off:!on}]),{v:'run',t:'Check now',icon:'refresh',off:!on},{v:'edit',t:'Edit',icon:'edit'},{v:on?'disable':'enable',t:on?'Pause':'Resume',icon:on?'pause':'play'},null,{v:'remove',t:'Delete',icon:'trash',danger:true}],a=>act(a,x),{label:'Actions for '+t.name})}
+  IVMPop.open(b,[...(A.path()[0]?[]:[{v:'diag',t:'Diagnose',icon:'search',off:!on}]),{v:'run',t:'Check now',icon:'refresh',off:!on},{v:'tool',t:'Test with a single tool',icon:'trend'},{v:'edit',t:'Edit',icon:'edit'},{v:on?'disable':'enable',t:on?'Pause':'Resume',icon:on?'pause':'play'},null,{v:'remove',t:'Delete',icon:'trash',danger:true}],a=>act(a,x),{label:'Actions for '+t.name})}
 async function act(a,x){
   const t=x.target;
   if(a==='diag')return IVMDiag.open({kind:'monitor',subject:t.id,name:t.name,from:isNode(x)?srcName(x):''});
-  if(a==='edit')return openForm(x);
+  if(a==='edit')return openForm(x);if(a==='tool')return IVMDiag.use(x,{dns:'dns',tcp:'tcp',https:'tls',tls:'tls',quic:'quic'}[t.protocol]);
   if(a==='remove')return A.ask('Delete monitor','<p><b>'+esc(t.name)+'</b></p><p>Deletes the monitor and its stored history. This cannot be undone. To stop the checks and keep the history, pause it instead.</p>','Delete',async()=>{const r=await U.api('DELETE','api/v1/targets/'+t.id);if(!r.ok)return 'The monitor could not be deleted. Try again.';A.toast('Monitor deleted');if(A.path()[0])location.hash='#network';else A.run()});
   const r=await U.api('POST','api/v1/targets/'+t.id+'/'+a).catch(()=>null);
   A.toast(a==='run'?(r?.status===202?'The node checks it with its next report':r?.ok?'Checked':r?.status===429?'Checked a moment ago. Wait a few seconds':'The check could not run'):r?.ok?(a==='disable'?'Monitor paused':'Monitor resumed'):'The change could not be saved. Try again');A.run();
@@ -260,7 +257,7 @@ document.addEventListener('submit',e=>{if(e.target.id==='nform'){e.preventDefaul
 document.addEventListener('click',e=>{const g=s=>e.target.closest(s);let b;
   if((b=g('[data-mproto]'))){const f=b.closest('form');if(f.protocol.value!==b.dataset.mproto){f.protocol.value=b.dataset.mproto;applyProto(f);unconfirm(f)}return}
   if((b=g('[data-npreset]'))){usePreset(b.closest('form'),b.dataset.npreset);unconfirm(b.closest('form'));return}
-  if((b=g('[data-nrange]'))){range=b.dataset.nrange;return A.run(true)}
+  if((b=g('[data-nmetric]'))){metric=b.dataset.nmetric;return A.paint(true)}
   if((b=g('[data-nfam]'))){family=b.dataset.nfam;return A.run(true)}
   if((b=g('[data-group]'))){const k=b.dataset.group;if(q.trim()||cat){shut.has(k)?shut.delete(k):shut.add(k)}else{opened.has(k)?opened.delete(k):opened.add(k);try{localStorage.setItem(OPEN,JSON.stringify([...opened]))}catch{}}return A.paint(true)}
   if(!(b=g('[data-net]')))return;const a=b.dataset.net;

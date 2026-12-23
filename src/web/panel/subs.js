@@ -4,8 +4,7 @@
 // configuration secrets never reach this page.
 (()=>{
 const U=window.UI,A=window.IVMApp,by=id=>document.getElementById(id),esc=U.esc,ic=U.ic,n=U.count;
-const SPAN={'6H':6,'12H':12,'24H':24,'7D':168,'30D':720};
-let data=null,range='24H',hist=null,q='',cat='',sub='',all=false,job=null;const testing=new Set();
+let data=null,hist=null,q='',cat='',sub='',all=false,job=null;const testing=new Set();
 const proto=f=>(data?.families||[]).find(x=>x.id===f)?.label||f;
 const live=x=>x.configs.filter(c=>c.config.removed_ms==null);
 const rows=()=>(data?.subscriptions||[]).flatMap(x=>live(x).map(c=>({c:c.config,h:c.health||{},sub:x.subscription,s:state(c,x.subscription)})));
@@ -27,7 +26,14 @@ function state(x,s){const h=x.health||{},o=h.last_outcome;
 // Why a link could not be read, in words that lead to a next step.
 const feedWhy=e=>{const c=/HTTP status (\d+)/.exec(e||'')?.[1];return !e?'It could not be read':/timed out/.test(e)?'The server behind the link did not answer in time':/not resolve/.test(e)?'The name in the link does not exist':/certificate/.test(e)?'The certificate behind the link is not valid':c?+c<500?'The link was refused ('+c+'). It may have been changed or removed':'The server behind the link has an error of its own ('+c+')':e};
 const summary=R=>{const c=f=>R.filter(f).length,l=[[c(r=>r.s.t==='Failing'),'failing'],[c(r=>r.s.t==='Degraded'),'slow'],[c(r=>r.s.cat==='unknown'),'without a clear result'],[c(r=>r.s.cat==='paused'),'paused']].filter(x=>x[0]);return n(c(r=>r.s.cat==='online'||r.s.t==='Degraded'))+' of '+n(R.length)+' configurations work'+l.map(x=>' · '+n(x[0])+' '+x[1]).join('')};
+// Exact counts of the current results; a slow configuration still works.
+const counts=R=>{const c=f=>R.filter(f).length,un=r=>r.s.cat==='unknown',o=r=>r.h.last_outcome;const x={paused:c(r=>r.s.cat==='paused'),ok:c(r=>r.s.cat==='online'||r.s.t==='Degraded'),bad:c(r=>r.s.t==='Failing'),unsupported:c(r=>un(r)&&o(r)==='unsupported'),pending:c(r=>un(r)&&(!o(r)||o(r)==='waiting'||r.s.t==='Checking'))};
+  x.total=R.length-x.paused;x.unknown=x.total-x.ok-x.bad-x.unsupported-x.pending;return x};
+const lastTest=R=>Math.max(0,...R.map(r=>r.h.last_ms||r.h.last_success_ms||0));
+function healthPane(R,q){const e=U.stored(q),h=e.v?.subs,O=window.IVMOverview,C=counts(R),tested=C.ok+C.bad,t=lastTest(R);
+  return '<section class="card pad pane" id="subHealth"><div class="between wrap"><h2>Configuration health</h2>'+U.ranges()+'</div>'+U.older(e)+'<div class="duo even"><div class="stack">'+O.donut(C)+'<p class="small">'+n(tested)+' of '+n(C.total)+' have a clear result'+(t?' · last test '+U.ago(t):'')+'</p></div><div>'+(h?O.trend(h,'subs',true):U.pending(e))+'</div></div></section>'}
 // ---- list ------------------------------------------------------------------------
+const ALL={parts:'subs'};
 const RANK=['problem','unknown','online','paused'],LIMIT=100;
 function listHtml(st){
   if(!data)return st.failed?A.lost('The subscriptions'):'';
@@ -37,7 +43,7 @@ function listHtml(st){
   const S=data.subscriptions.map(x=>x.subscription),err=S.filter(s=>s.enabled&&s.last_error),opt=(a,v)=>a.map(([x,t])=>'<option value="'+x+'"'+(String(x)===v?' selected':'')+'>'+esc(t)+'</option>').join('');
   return '<div class="tools" id="subTools" data-keep><label class="search"><span class="sr">Search configurations</span>'+ic('search')+'<input type="search" id="subQ" autocomplete="off" spellcheck="false" placeholder="Search" value="'+esc(q)+'"></label><select id="subCat" aria-label="Status">'+opt([['','All'],['problem','With a problem'],['online','Working'],['unknown','Unknown'],['paused','Paused']],cat)+'</select>'
     +U.btn('data-sub="links"','Links','subs')+add+'</div>'
-    +(job?'<p class="small" role="status">Checked '+job.done+' of '+job.total+' configurations…</p>':R.length?'<p class="small" id="subSum">'+summary(R)+'</p>':'')
+    +healthPane(R,ALL)+(job?'<p class="small" role="status">Checked '+job.done+' of '+job.total+' configurations…</p>':R.length?'<p class="small" id="subSum">'+summary(R)+'</p>':'')
     +(err.length?U.note('<b>'+esc(err.length===1?err[0].name+' cannot be refreshed':err.length+' subscription links cannot be refreshed')+'</b><small>The last valid configurations stay in place and are still tested. <button type="button" class="mini" data-sub="links">Show links</button></small>'):'')
     +(data.engine.installed?'':U.note('The VPN test engine is not installed, so VLESS, VMess, Trojan, Shadowsocks, SOCKS5 and HTTP configurations cannot be tested.'))
     +(show.length?U.table('subs','VPN configurations',[['Configuration','name'],['Status','status','states'],['Response time','num'],['Successful tests','avail','availability'],['Last success','seen'],['Problem','problem']],show.map(r=>({id:r.c.id,href:'#subs/config/'+r.c.id,lead:U.flag(r.c.country?.toLowerCase()||U.cc(r.c.name)),name:esc(nameOf(r.c)),sub:esc(proto(r.c.family))+(S.length>1?' · '+esc(r.sub.name):''),attrs:'data-cat="'+r.s.cat+'"',cells:[U.chip(r.s.t,r.s.c),r.h.last_outcome==='verified'&&r.s.cat!=='paused'?U.ms(r.h.latency_ms):'—',r.h.attempts>=3&&r.h.availability_pct!=null?U.pct(r.h.availability_pct):'—',r.h.last_success_ms?U.ago(r.h.last_success_ms):'—',U.problem(r.s.p||'',r.h.last_reason||'')],menu:U.menu('data-sub="menu" data-id="'+esc(r.c.id)+'"',nameOf(r.c))})))
@@ -47,15 +53,15 @@ function listHtml(st){
 
 // ---- one configuration ----------------------------------------------------------------
 function configHtml(id,st){
-  const back=U.back('subs','Subscriptions'),r=find(id),D=hist?.id===id?hist.x:null;
+  const back=U.back('subs','Subscriptions'),r=find(id),D=hist?.id===id&&hist.range===U.range()?hist.x:null;
   if(!data)return st.failed?back+A.lost('This configuration'):'';
   if(!r)return back+U.box(U.empty('warn','This configuration is no longer in its subscription',''));
-  const {c,h,s}=r,H=D?.history,x=H?.stats||{},lat=H?U.dense({from_ms:H.from,to_ms:H.to,step_ms:H.bucket_ms,points:H.buckets},['lat_avg']):null,marks=(H?.outages||[]).map(o=>({from:o.start_ms,to:o.end_ms??H.to,label:'Not working'})),os=(H?.outages||[]).slice(-8).reverse();
+  const {c,h,s}=r,H=D?.history,x=H?.stats||{},lat=H?U.dense({from_ms:H.from,to_ms:H.to,step_ms:H.bucket_ms,points:H.buckets},['lat_avg','lat_max']):null,marks=(H?.outages||[]).map(o=>({from:o.start_ms,to:o.end_ms??H.to,label:'Not working'})),os=(H?.outages||[]).slice(-8).reverse();
   const bad=s.c==='bad',head=bad?s.p:s.cat==='online'?'This configuration works':s.p||(s.cat==='paused'?'The subscription is paused':s.t==='Checking'?'A test is running':'No test has finished yet');
   return back+'<div class="between wrap head"><div class="grow"><h2>'+U.flag(c.country?.toLowerCase()||U.cc(c.name))+esc(nameOf(c))+'</h2><small>'+esc(proto(c.family))+' · <a href="#subs/feed/'+r.sub.id+'">'+esc(r.sub.name)+'</a></small></div>'+(r.sub.enabled?IVMDiag.button('config',id,nameOf(c)):'')+'</div>'
     +'<section class="card pad stack" id="cfgState" data-cat="'+s.cat+'"><div class="between"><b>'+esc(head)+'</b>'+U.chip(s.t,s.c)+'</div><p>'+(s.cat==='online'?'Traffic passed through this configuration '+U.ago(h.last_success_ms)+'.':h.last_success_ms?'Last success '+U.ago(h.last_success_ms)+'.'+(bad?' Press Diagnose to find out where it stops.':''):'It has not worked since it was added.')+'</p>'+(h.cert_unverified?'<p class="small warnline">This configuration does not check that it talks to the right server (certificate check is off).</p>':'')+'</section>'
-    +U.box('<div class="between wrap"><h2>Response time'+U.hint('latency')+'</h2>'+U.tabs(U.RANGES,range,v=>'data-srg="'+v+'"')+'</div><div class="metrics">'+[['Now',s.cat==='online'||s.t==='Degraded'?U.ms(h.latency_ms):'—'],['Average',U.ms(x.latency_avg)],['Successful tests'+U.hint('availability'),x.known>=3?U.pct(x.availability_pct):'—'],['Failed tests',H?n(x.failures):'—']].map(m=>'<div><small>'+m[0]+'</small><b>'+m[1]+'</b></div>').join('')+'</div>'
-      +(!D?'<div class="skel plotskel"></div>':D.failed?'<p class="mnone">History could not be loaded. This page retries by itself.</p>':lat.sets[0].some(Number.isFinite)||marks.length?'<div class="histplot">'+U.plot('cfg',[lat.sets[0]],lat.times,'ms',{draw:false,marks,label:'Response time of '+nameOf(c)})+'</div>':'<p class="mnone">No successful test in this range.</p>'))
+    +U.box('<div class="between wrap"><h2>Response time'+U.hint('latency')+'</h2>'+U.ranges()+'</div><div class="metrics">'+[['Now',s.cat==='online'||s.t==='Degraded'?U.ms(h.latency_ms):'—'],['Average',U.ms(x.latency_avg)],['Successful tests'+U.hint('availability'),x.known>=3?U.pct(x.availability_pct):'—'],['Failed tests',H?n(x.failures):'—']].map(m=>'<div><small>'+m[0]+'</small><b>'+m[1]+'</b></div>').join('')+'</div>'
+      +(!D?'<div class="skel plotskel"></div>':D.failed?'<p class="mnone">History could not be loaded. This page retries by itself.</p>':U.chart('cfg',lat.g,[{n:'Response time',v:lat.c[0],max:lat.c[1]}],{unit:'ms',tall:true,marks,label:'Response time of '+nameOf(c),none:'No successful test in this range.'})))
     +(H?U.box('<h2>Outages</h2>'+(os.length?'<ol class="tline">'+os.map(o=>'<li><i class="point '+(o.end_ms?'muted':'bad')+'"></i><div class="grow"><b>'+(o.end_ms?'Not working for '+U.span(o.end_ms-o.start_ms):'Not working')+'</b><small>'+esc(o.reason||'')+'</small></div><time>'+U.time(o.start_ms,true)+'</time></li>').join('')+'</ol>':'<p class="small">'+(x.known?'None in this range.':'No completed test in this range.')+'</p>')):'')}
 
 // ---- one link ----------------------------------------------------------------------------
@@ -65,12 +71,12 @@ function feedHtml(id,st){
   const s=x.subscription,pasted=s.host_hint==='pasted',L=live(x),work=L.filter(c=>c.state==='working').length,F=(f?.fetches||[]).filter(r=>!r.ok).slice(-6).reverse();
   return back+'<div class="between wrap head"><div class="grow"><h2>'+esc(s.name)+'</h2><small>'+(pasted?'Pasted configurations':s.host_hint==='…'?'Subscription link':'Link to '+esc(s.host_hint))+'</small></div><div class="flex">'+(s.enabled&&!pasted?U.btn('data-sub="refresh" data-id="'+id+'"','Refresh now','refresh'):'')+U.menu('data-sub="fmenu" data-id="'+id+'"',s.name)+'</div></div>'
     +'<section class="card pad stack"><div class="between"><b>'+(s.last_error?'The link cannot be refreshed':!s.enabled?'This subscription is paused':n(work)+' of '+n(L.length)+' configurations work')+'</b>'+U.chip(!s.enabled?'Paused':s.last_error?'Refresh failing':'Active',!s.enabled?'muted':s.last_error?'bad':'mint')+'</div>'+(s.last_error?'<p>'+esc(feedWhy(s.last_error))+'. The last valid list from '+U.time(s.last_ok_ms,true)+' stays in place and is still tested.</p>':'')+'</section>'
-    +U.box(U.stats([...(pasted?[['Added',U.ago(s.last_ok_ms)]]:[['Last refresh',U.ago(s.last_ok_ms)],['Refreshed every',U.span(s.interval_s*1000)]]),['Configurations',n(L.length)+(s.duplicates?' ('+n(s.duplicates)+' duplicates merged)':'')],['Unreadable lines',n(s.parse_issues||0)],...(pasted?[]:[['Successful refreshes, 30 days',f?.stats?U.pct(f.stats.success_pct):'—']])]))
+    +healthPane(rows().filter(r=>r.sub.id===s.id),{parts:'subs',sub:s.id})+U.box(U.stats([...(pasted?[['Added',U.ago(s.last_ok_ms)]]:[['Last refresh',U.ago(s.last_ok_ms)],['Refreshed every',U.span(s.interval_s*1000)]]),['Configurations',n(L.length)+(s.duplicates?' ('+n(s.duplicates)+' duplicates merged)':'')],['Unreadable lines',n(s.parse_issues||0)],...(pasted?[]:[['Successful refreshes, 30 days',f?.stats?U.pct(f.stats.success_pct):'—']])]))
     +(F.length?U.box('<h2>Failed refreshes</h2><ol class="tline">'+F.map(r=>'<li><i class="point bad"></i><div class="grow"><b>'+esc(feedWhy(r.error))+'</b></div><time>'+U.time(r.ts,true)+'</time></li>').join('')+'</ol>'):'')}
 async function load([k,id]){
-  data=await U.get('api/v1/subscriptions');if(!id)return;
-  const to=Date.now(),h=k==='feed'?720:SPAN[range];
-  const x=await U.get('api/v1/'+(k==='feed'?'subscriptions/':'configs/')+encodeURIComponent(id)+'/history?from='+(to-h*36e5)+'&to='+to).catch(()=>({failed:true}));hist={id,x}}
+  const q=!id?ALL:k==='feed'?{parts:'subs',sub:+id}:null;[data]=await Promise.all([U.get('api/v1/subscriptions'),q&&U.history(q)]);if(!id)return;
+  const to=Date.now(),h=k==='feed'?720:U.hours();
+  const x=await U.get('api/v1/'+(k==='feed'?'subscriptions/':'configs/')+encodeURIComponent(id)+'/history?from='+(to-h*36e5)+'&to='+to).catch(()=>({failed:true}));hist={id,x,range:U.range()}}
 A.page('subs',{every:15000,ready:()=>!!data,load,enter(p){if(hist?.id!==p[1])hist=null},html:([k,id],s)=>k==='config'?configHtml(id,s):k==='feed'?feedHtml(id,s):listHtml(s)});
 
 // ---- adding --------------------------------------------------------------------------------
@@ -102,7 +108,6 @@ async function feedAct(a,id){
 document.addEventListener('input',e=>{if(e.target.id==='subQ'){q=e.target.value;A.paint(true)}});
 document.addEventListener('change',e=>{if(e.target.id==='subCat'){cat=e.target.value;A.paint(true)}});
 document.addEventListener('click',e=>{let b;
-  if((b=e.target.closest('[data-srg]'))){range=b.dataset.srg;hist=null;A.paint(true);return A.run(true)}
   if(!(b=e.target.closest('[data-sub]')))return;const a=b.dataset.sub,id=b.dataset.id;
   if(a==='add')addForm();if(a==='links')links();if(a==='all'){all=true;A.paint(true)}if(a==='refresh')feedAct('refresh',id);
   if(a==='clear'){q=cat='';by('subTools')?.remove();A.paint(true)}

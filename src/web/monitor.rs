@@ -647,6 +647,7 @@ pub async fn traffic_history(
 pub fn traffic_window(r: &str) -> Option<(i64, i64)> {
     const H: i64 = 3_600_000;
     Some(match r {
+        "1h" => (H, 60_000),
         "6h" => (6 * H, 60_000),
         "12h" => (12 * H, 120_000),
         "24h" => (24 * H, 300_000),

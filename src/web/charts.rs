@@ -251,7 +251,29 @@ fn monitor(
         col[6][k] = Some(f as f64);
     }
     let since = first(&g, &[&col[4]]);
+    // Of all successful checks, not of the averages that are drawn.
+    let (n, low, avg, high): (i64, Option<f64>, Option<f64>, Option<f64>) = c
+        .prepare_cached(
+            "SELECT COUNT(v), MIN(v), AVG(v), MAX(v) FROM (SELECT COALESCE(rtt_avg_ms, latency_ms) v FROM check_results
+              WHERE target_id = ?1 AND family = ?2 AND slot_start_ms >= ?3 AND outcome = 'ok')",
+        )?
+        .query_row(params![id, family, g.from], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?;
+    // Below 20 checks the 95th percentile is only the highest value.
+    let p95: Option<f64> = if n < 20 {
+        None
+    } else {
+        c.prepare_cached(
+            "SELECT COALESCE(rtt_avg_ms, latency_ms) v FROM check_results
+              WHERE target_id = ?1 AND family = ?2 AND slot_start_ms >= ?3 AND outcome = 'ok' AND v IS NOT NULL
+              ORDER BY v LIMIT 1 OFFSET ?4",
+        )?
+        .query_row(params![id, family, g.from, (n * 95 + 99) / 100 - 1], |r| r.get(0))
+        .optional()?
+    };
     Ok(Some(g.json(json!({
+        "min": short(low), "avg": short(avg), "p95": short(p95), "max": short(high),
         "id": id, "family": family, "since": since,
         "ms": column(&col[0]), "ms_max": column(&col[1]), "jitter": column(&col[2]),
         "loss": column(&col[3]), "up": column(&col[4]),
@@ -693,6 +715,13 @@ mod tests {
         assert_eq!(m["up"][i], json!(66.7), "unknown is no failure");
         assert!(m["up"][i + 1].is_null() && m["up"][i - 1].is_null());
         assert_eq!((m["ok"].as_i64(), m["failed"].as_i64()), (Some(2), Some(1)));
+        assert_eq!((&m["min"], &m["avg"], &m["max"]), (&json!(10), &json!(20), &json!(30)));
+        assert!(m["p95"].is_null(), "two checks have no 95th percentile");
+        for k in 0..100 {
+            add(200 + k, "ok", 1, 1, Some(1.0 + k as f64));
+        }
+        let v = answer(c, &ask("24h", "monitor"), NOW).unwrap();
+        assert_eq!(v["monitor"]["p95"], json!(95));
     }
 
     fn panel(c: &Connection, id: i64, reads: &[(i64, Option<(u64, u64)>)]) {
