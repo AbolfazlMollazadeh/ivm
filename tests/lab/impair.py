@@ -2,7 +2,7 @@
 """A Mother and a node with a link between them that is made bad on purpose.
 
 Loss, delay, jitter, a link that comes and goes, an outage,
-connection resets, DNS and TLS failures, a changed route and a node that loses
+connection resets, DNS and certificate failures, a changed route and a node that loses
 its connection: each has its own destination address, so all run at once. The
 lab checks that IVM reports each one as what it is, blames nothing else, and
 notices the recovery. No packet leaves the private network namespaces.
@@ -191,7 +191,7 @@ def api(method, path, body=None):
 
 
 def monitor(name, protocol, host, port=None, agent=None, timeout=2000):
-    return api("POST", "targets", dict(name=name, group="custom", protocol=protocol, host=host, port=port, path=None, expect=None, families="v4",
+    return api("POST", "targets", dict(name=name, group="custom", protocol=protocol, host=host, port=port, path="/" if protocol == "https" else None, expect=None, families="v4",
                                        interval_s=10, timeout_ms=timeout, approved=True, agent_id=agent))["id"]
 
 
@@ -201,8 +201,16 @@ def incidents(state):
 
 
 def state(t):
-    q = api("GET", f"targets/{t}/quality")
-    return q["state"], q.get("why")
+    """What the monitor list shows for it."""
+    x = next(x for x in api("GET", "targets")["targets"] if x["target"]["id"] == t)
+    f = x["families"][0]
+    if x["source"].get("state", "online") != "online":
+        return "source_offline"
+    if not f["latest"]:
+        return "waiting"
+    if not f["fresh"]:
+        return "stale"
+    return {"ok": x["warning"] or "healthy", "failed": "failed"}.get(f["latest"]["outcome"], "unknown")
 
 
 def newest(t):
@@ -219,14 +227,9 @@ def until(name, seconds, f):
     check(name, got is True, got)
 
 
-def diagnose(monitor):
-    d = api("POST", "diagnose", dict(kind="monitor", subject=str(monitor)))["id"]
-    for _ in range(95):
-        x = api("GET", f"diagnose/{d}")
-        if x["state"] not in ("queued", "running"):
-            return x.get("report") or {"error": x}
-        time.sleep(1)
-    return {"error": "no result"}
+def cause(name):
+    """The likely cause that the open incident of a monitor names."""
+    return next((i["explanation"]["cause"] for i in incidents("open") if i["resource"].startswith(name) and i["explanation"]), None)
 
 
 def usual(targets):
@@ -273,6 +276,7 @@ try:
 
     m, n = ["--config", f"{W}/m.toml"], ["--config", f"{W}/n.toml"]
     sh(BIN, *m, "init", "--state-dir", f"{W}/m")
+    sh("sed", "-i", r"/^\[collection\]/a default_monitors = false", f"{W}/m.toml")  # nothing public here
     sh(BIN, *m, "web", "setup", "--bind", MOTHER, "--port", "20911", "--public-host", MOTHER, "--allow", "10.90.0.0/16", "--tls", "lab",
        "--panel-path", BASE[1:], "--yes")
     sh("script", "-qec", f"{BIN} --config {W}/m.toml auth reset --custom", "/dev/null", input=f"{PIN}\n{PIN}\n")
@@ -304,23 +308,26 @@ try:
         "reset": monitor("reset", "http", SERVICES, 8005), "dns": monitor("dns", "dns", f"lab.example@{SERVICES}"),
         "node": monitor("node", "http", CLEAN, 80, agent=agent()["id"]),
     }
-    until("all monitors are healthy on a good link", 90, lambda: all(state(t)[0] == "healthy" for t in T.values()) or {k: state(t) for k, t in T.items()})
-    T["tls"] = monitor("tls", "tls", SERVICES, 443)
+    until("all monitors are healthy on a good link", 90, lambda: all(state(t) == "healthy" for t in T.values()) or {k: state(t) for k, t in T.items()})
+    T["tls"] = monitor("tls", "https", SERVICES, 443)
     usual((T["slow"], T["jitter"]))
     far = monitor("far", "tcp", FAR, 80)
-    cause = lambda r: r.get("explanation", {}).get("cause")
-    r = diagnose(far)
-    check("a filtered port is told apart from a server that is off", cause(r) == "port_filtered", r)
-    check("the route shows the router in the middle", any(ROUTER_A in x for s in r.get("steps", []) for row in s["rows"] for x in row), r)
+    route = api("POST", "routes", {"target": FAR})["id"]
+    paths = lambda: next(w for w in api("GET", "routes")["routes"] if w["id"] == route)
+    until("a route is recorded with the router in the middle", 60, lambda: any([ROUTER_A] in x["hops"] for x in paths()["routes"]) or paths())
+    check("a filtered port is a timeout, not a refusal", newest(far).get("reason") == "timeout", newest(far))
 
     bad.update(on=True, node=True, router=ROUTER_B)
     began = time.time()
-    r = diagnose(far)
-    check("a changed route is reported", ROUTER_B in json.dumps(r) and any("hops differ" in e for e in r["explanation"]["evidence"]), r)
+    api("POST", f"routes/{route}/check", {})
+    until("another router is a suspicion first", 60, lambda: paths()["unconfirmed"] and len(paths()["routes"]) == 1 or paths())
+    api("POST", f"routes/{route}/check", {})
+    until("a second measurement confirms the changed route", 60, lambda: paths()["routes"][0]["kind"] == "changed" or paths())
+    api("DELETE", f"routes/{route}")
     api("DELETE", f"targets/{far}")
 
     seen = {"lost packets": ("loss", "packet_loss"), "a slow path": ("slow", "latency"), "uneven delay": ("jitter", ("jitter", "latency")),
-            "a link that comes and goes": ("flap", "check_unstable"), "an outage": ("dead", "check_failure"),
+            "a link that comes and goes": ("flap", "outage_risk"), "an outage": ("dead", "check_failure"),
             "connection resets": ("reset", "check_failure"), "a failing DNS server": ("dns", "check_failure"),
             "an untrusted certificate": ("tls", "check_failure")}
     opened = lambda name, rule: any(i["rule"] in rule and i["resource"].startswith(name) for i in incidents("open")) or [
@@ -328,16 +335,15 @@ try:
     for what, (name, rule) in seen.items():
         until(f"{what}: incident {rule}", max(20, 540 - (time.time() - began)), lambda: opened(name, (rule,) if isinstance(rule, str) else rule))
         s = state(T[name])
-        check(f"{what}: not shown as healthy", name == "flap" and s[0] == "failed" or s[0] in ("degraded", "failed"), s)
+        check(f"{what}: not shown as healthy", s in ("degraded", "risk", "failed"), s)
     for name, why in (("dead", "no_replies"), ("reset", "reset"), ("dns", "servfail"), ("tls", "cert_untrusted")):
         got = newest(T[name]).get("reason")
         check(f"the reason given for {name} is {why}", got == why, got)
-    for name, why in (("dead", "no_packets"), ("reset", "connection_cut"), ("loss", "loss_single")):
-        r = diagnose(T[name])
-        check(f"diagnosis of {name}", cause(r) == why, r)
+    for name, why in (("dead", "no_packets"), ("reset", "connection_cut"), ("loss", "loss_single"), ("flap", "unstable")):
+        check(f"the likely cause of {name} is {why}", cause(name) == why, cause(name))
     until("the disconnected node: one incident", 260, lambda: any(i["rule"] == "agent_offline" for i in incidents("open")) or "none")
-    check("its monitor is not called healthy or failed", state(T["node"])[0] == "source_offline", state(T["node"]))
-    check("undisturbed destinations stay healthy", all(state(T[x])[0] == "healthy" for x in ("clean", "clean ping")), (state(T["clean"]), state(T["clean ping"])))
+    check("its monitor is not called healthy or failed", state(T["node"]) == "source_offline", state(T["node"]))
+    check("undisturbed destinations stay healthy", all(state(T[x]) == "healthy" for x in ("clean", "clean ping")), (state(T["clean"]), state(T["clean ping"])))
     want = {(r, v[0]) for v in seen.values() for r in ((v[1],) if isinstance(v[1], str) else v[1])} | {("agent_offline", "Server node")}
     extra = [(i["rule"], i["resource"]) for i in incidents("open") if not any(i["rule"] == a and i["resource"].startswith(b) for a, b in want)]
     check("nothing else has an incident", not extra, extra)
@@ -353,7 +359,7 @@ try:
     check("its results from the time without connection arrive", n >= (healed - began) / 10 - 3, f"{n} in {healed - began:.0f} s")
     api("DELETE", f"targets/{T.pop('tls')}")
     until("every incident closes after the recovery", 780, lambda: not incidents("open") or [(i["rule"], i["resource"]) for i in incidents("open")])
-    until("every monitor is healthy again", 420, lambda: all(state(t)[0] == "healthy" for t in T.values()) or {k: state(t) for k, t in T.items()})
+    until("every monitor is healthy again", 420, lambda: all(state(t) == "healthy" for t in T.values()) or {k: state(t) for k, t in T.items()})
     text = "".join(open(f"{W}/{k}.log").read() for k in "mn")
     check("no panic in the logs", "panick" not in text, text[-600:])
 finally:

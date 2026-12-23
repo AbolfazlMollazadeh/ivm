@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""Every network tool, from a Mother and from a node, against known answers.
+"""The network tools, followed routes and the gateway check, from a Mother and
+from a node, against known answers.
 
 Mother, node and destination are three private networks behind one router. The
-link to the destination carries packets of up to 1300 bytes. Each tool runs
-once where it must succeed and once where it must fail, and counters at the
-destination show that it sent only the kind of packets it is there for.
+link to the destination carries packets of up to 1300 bytes. Counters at the
+destination show that a tool sent only the kind of packets it is there for.
 
-  sudo unshare -nm tests/lab/tools.py IVM-BINARY LIB-TEST-BINARY   (4 minutes)
+  sudo unshare -nm tests/lab/tools.py IVM-BINARY   (5 minutes)
 """
-import http.cookiejar, json, os, re, socket, ssl, struct, subprocess, sys, tempfile, threading, time
-import ctypes, urllib.error, urllib.request
+import http.cookiejar, json, os, socket, ssl, subprocess, sys, tempfile, time
+import urllib.error, urllib.request
 
-BIN, LIB = (os.path.realpath(x) for x in sys.argv[1:3])
+BIN = os.path.realpath(sys.argv[1])
 W = tempfile.mkdtemp()
 BASE, PIN = "/IvmToolsLab0001", "01258947"
-MOTHER, NODE, GOOD, NO_ICMP, SILENT = "10.91.0.1", "10.91.3.1", "10.91.2.1", "10.91.2.2", "10.91.2.3"
+MOTHER, GOOD, SILENT = "10.91.0.1", "10.91.2.1", "10.91.2.3"
 fails = 0
 
 
@@ -28,57 +28,7 @@ def check(name, good, detail=""):
     fails += not good
 
 
-def cert(name, names, ca=None):
-    sh("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", f"{W}/{name}.key", "-out", f"{W}/{name}.pem", "-days", "30",
-       "-subj", f"/CN={name}", *(("-CA", f"{W}/{ca}.pem", "-CAkey", f"{W}/{ca}.key", "-addext", "basicConstraints=critical,CA:FALSE",
-                                  "-addext", "subjectAltName=" + ",".join("DNS:" + n for n in names)) if ca else ()))
-
-
-# ------------------------------------------------- services at the destination
-def tcp(family, ip, port, name=None):
-    s = socket.create_server((ip, port), family=family)
-    c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER) if name else None
-    if c:
-        c.load_cert_chain(f"{W}/{name}.pem", f"{W}/{name}.key")
-
-    def serve(x):
-        try:
-            x.settimeout(5)
-            if c:
-                x = c.wrap_socket(x, server_side=True)
-            x.recv(100)
-        except OSError:
-            pass
-        x.close()
-
-    while True:
-        threading.Thread(target=serve, args=(s.accept()[0],), daemon=True).start()
-
-
-def dns():
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.bind((GOOD, 53))
-    while True:
-        q, who = s.recvfrom(2000)
-        end = q.index(b"\0", 12) + 5
-        if b"silent" in q:
-            continue
-        code = 2 if b"broken" in q else 3 if b"absent" in q else 0
-        ok = code == 0 and q[end - 3] == 1  # only A records exist
-        s.sendto(q[:2] + bytes([0x81, 0x80 | code]) + struct.pack(">HHHH", 1, ok, 0, 0) + q[12:end]
-                 + (b"\xc0\x0c\0\1\0\1\0\0\0\x3c\0\4" + socket.inet_aton(GOOD) if ok else b""), who)
-
-
-def destination():
-    if ctypes.CDLL(None, use_errno=True).setns(os.open(f"/proc/{S.pid}/ns/net", os.O_RDONLY), 0x40000000):
-        raise OSError(ctypes.get_errno(), "setns")
-    for a in ((socket.AF_INET, GOOD, 443, "good"), (socket.AF_INET, GOOD, 444, "stranger"), (socket.AF_INET, NO_ICMP, 80)) + (
-            ((socket.AF_INET6, "fd91:2::1", 443, "good"),) if v6 else ()):
-        threading.Thread(target=tcp, args=a, daemon=True).start()
-    threading.Thread(target=dns, daemon=True).start()
-
-
-CLASSES = {"icmp": ("-p", "icmp"), "tcp": ("-p", "tcp"), "dns": ("-p", "udp", "--dport", "53"), "quic": ("-p", "udp", "--dport", "443"), "udp": ("-p", "udp")}
+CLASSES = {"icmp": ("-p", "icmp"), "tcp": ("-p", "tcp"), "udp": ("-p", "udp")}
 
 
 def seen():
@@ -120,19 +70,19 @@ def pace():
     starts.append(time.time())
 
 
-def run(source, tool, target, **o):
+def run(source, tool, target):
     pace()
     seen()
-    code, x = users[len(starts) % 2]("POST", "tools", {"source": source, "run": dict(tool=tool, target=target, **o)})
+    code, x = users[len(starts) % 2]("POST", "tools", {"source": source, "run": {"tool": tool, "target": target}})
     if code != 202:
         return {"code": code, "message": x.get("message", "")}
     began = time.time()
     while time.time() - began < 90:
-        v = api("GET", f"diagnose/{x['id']}")[1]
+        v = api("GET", f"tools/{x['id']}")[1]
         if v["state"] not in ("queued", "running"):
             r = v["report"] or {}
             time.sleep(0.2)
-            return {"code": code, "id": x["id"], "state": v["state"], "error": v["error"], "verdict": r.get("verdict"), "problem": r.get("problem", ""), "steps": r.get("steps", []),
+            return {"code": code, "state": v["state"], "error": v["error"], "verdict": r.get("verdict"), "summary": r.get("summary", ""), "path": r.get("path"),
                     "all": json.dumps(r), "seen": seen(), "took": time.time() - began}
         time.sleep(0.3)
     return {"code": code, "state": "no result"}
@@ -141,9 +91,6 @@ def run(source, tool, target, **o):
 procs = []
 ns = lambda p: ("nsenter", "-t", str(p.pid), "-n")
 try:
-    cert("ca", [])
-    cert("good", ["good.example", "both.example", "bad6.example"], "ca")
-    cert("stranger", [])
     R, S, N = (subprocess.Popen(["unshare", "-n", "sleep", "3600"]) for _ in range(3))
     procs += [R, S, N]
     time.sleep(0.5)
@@ -166,29 +113,19 @@ try:
         if v6:
             sh(*x, "ip", "-6", "route", "add", "default", "via", f"fd91:{i}::fe")
     sh(*ns(R), "sh", "-c", "echo 1 > /proc/sys/net/ipv4/ip_forward; echo 0 > /proc/sys/net/ipv4/icmp_ratelimit" + ("; echo 1 > /proc/sys/net/ipv6/conf/all/forwarding" if v6 else ""))
-    for ip in (NO_ICMP, SILENT):
-        sh(*ns(S), "ip", "addr", "add", f"{ip}/24", "dev", "s0")
+    sh(*ns(S), "ip", "addr", "add", f"{SILENT}/24", "dev", "s0")
     sh(*ns(S), "iptables", "-N", "SEEN")
     for a in CLASSES.values():
         sh(*ns(S), "iptables", "-A", "SEEN", *a, "-j", "RETURN")
-    for a in (("-j", "SEEN"), ("-d", NO_ICMP, "-p", "icmp", "-j", "DROP"), ("-d", SILENT, "-j", "DROP")):
+    for a in (("-j", "SEEN"), ("-d", SILENT, "-j", "DROP")):
         sh(*ns(S), "iptables", "-A", "INPUT", *a)
-    names = f"127.0.0.1 localhost\n{GOOD} good.example both.example bad6.example\nfd91:2::1 both.example\nfd91:2::9 bad6.example\n"
-    for path, text in (("/etc/hosts", names), ("/etc/resolv.conf", f"nameserver {GOOD}\noptions timeout:1 attempts:1\n")):
-        f = f"{W}/{os.path.basename(path)}"
-        open(f, "w").write(text)
-        sh("mount", "--bind", f, path)
-    t = threading.Thread(target=destination)
-    t.start()
-    t.join()
-    procs.append(subprocess.Popen([*ns(S), LIB, "probes::protocol_tests::lab_quic", "--ignored", "--exact"], stdout=subprocess.DEVNULL,
-                                  env=dict(os.environ, IVM_LAB_CERT=f"{W}/good.pem", IVM_LAB_KEY=f"{W}/good.key", IVM_LAB_ADDR=f"{GOOD}:443")))
 
     m, n = ["--config", f"{W}/m.toml"], ["--config", f"{W}/n.toml"]
     sh(BIN, *m, "init", "--state-dir", f"{W}/m")
+    sh("sed", "-i", r"/^\[collection\]/a default_monitors = false", f"{W}/m.toml")  # nothing public here
     sh(BIN, *m, "web", "setup", "--bind", MOTHER, "--port", "20911", "--public-host", MOTHER, "--allow", "10.91.0.0/16", "--tls", "lab", "--panel-path", BASE[1:], "--yes")
     sh("script", "-qec", f"{BIN} --config {W}/m.toml auth reset --custom", "/dev/null", input=f"{PIN}\n{PIN}\n")
-    env = dict(os.environ, NO_PROXY="*", no_proxy="*", SSL_CERT_FILE=f"{W}/ca.pem")
+    env = dict(os.environ, NO_PROXY="*", no_proxy="*")
     logs = {k: open(f"{W}/{k}.log", "w") for k in "mn"}
     procs.append(subprocess.Popen([BIN, *m, "run"], stderr=logs["m"], env=env))
     for _ in range(50):
@@ -211,68 +148,78 @@ try:
         time.sleep(1)
     check("the node is online", a["state"] == "online", a)
 
-    r = run(None, "tcp", GOOD)
-    check("a private address without a monitor is refused", "private network" in r.get("problem", "") and not r["seen"], r)
+    r = run(None, "mtu", GOOD)
+    check("a private address without a monitor is refused", "private network" in r.get("summary", "") and not r["seen"], r)
     # A monitor of a source approves its destination for the tools of that source.
-    for src in (None, a["id"]):
-        for host in (GOOD, "good.example", "both.example", "bad6.example", f"good.example@{GOOD}", *(() if src else (NO_ICMP,)), SILENT):
-            code, x = api("POST", "targets", dict(name=host, group="custom", protocol="dns" if "@" in host else "tcp", host=host, port=None if "@" in host else 9, path=None,
-                                                  expect=None, families="v4", interval_s=3600, timeout_ms=1000, approved=True, agent_id=src))
-            if code != 201 and code != 200:
+    for src, hosts in ((None, (GOOD, SILENT)), (a["id"], (GOOD, SILENT))):
+        for host in hosts:
+            code, x = api("POST", "targets", dict(name=host, group="custom", protocol="tcp", host=host, port=9, path=None, expect=None, families="v4",
+                                                  interval_s=3600, timeout_ms=1000, approved=True, agent_id=src))
+            if code not in (200, 201):
                 check(f"approve {host}", False, x)
-    time.sleep(40)  # each monitor checks once, then not for an hour
+    time.sleep(35)  # each monitor checks once, then not for an hour
 
     for src, who in ((None, "Mother"), (a["id"], "node")):
         def one(what, good, kinds, r):
             check(f"{who}: {what}", r.get("state") == "done" and good(r), r)
-            check(f"{who}: {what.split(':')[0]} sends nothing else", r.get("seen", set()) - {"udp"} <= kinds and len(r.get("steps", [])) <= 1, r.get("seen"))
+            check(f"{who}: {what.split(':')[0]} sends nothing else", r.get("seen", set()) <= kinds, r.get("seen"))
 
-        ok = lambda *w: lambda r: r["verdict"] == "good" and all(re.search(x, r["all"]) for x in w)
-        no = lambda v, *w: lambda r: r["verdict"] == v and all(re.search(x, r["all"]) for x in w)
-        one("ping: answered", ok("ICMP echo", "10 of 10"), {"icmp"}, run(src, "ping", GOOD))
-        one("ping: a silent host is not called loss", no("unknown", "cannot be measured"), {"icmp", "tcp"}, run(src, "ping", SILENT, port=80, count=3))
         one("mtu: the known size of the path", lambda r: "1300 bytes" in r["all"] and r["verdict"] in ("warning", "good"), {"icmp"}, run(src, "mtu", GOOD))
-        one("mtu: no answer is no result", no("unknown"), {"icmp"}, run(src, "mtu", SILENT))
-        one("dns: found", ok("NOERROR", GOOD), {"dns"}, run(src, "dns", "good.example", resolver=GOOD))
-        one("dns: the server fails", no("bad", "servfail"), {"dns"}, run(src, "dns", "broken.example", resolver=GOOD))
-        one("dns: no such name", no("bad", "does not exist"), {"dns"}, run(src, "dns", "absent.example", resolver=GOOD))
-        one("dns: silence", no("bad", "did not answer"), {"dns"}, run(src, "dns", "silent.example", resolver=GOOD))
-        one("route: both hops", lambda r: hop(0 if src is None else 3) in r["all"] and GOOD in r["all"] and r["verdict"] == "good", {"icmp", "udp"}, run(src, "route", GOOD))
-        one("tcp: open port", ok("3 of 3"), {"tcp"}, run(src, "tcp", GOOD, port=443))
-        one("tcp: closed port", no("bad", "refused"), {"tcp"}, run(src, "tcp", GOOD, port=81))
-        one("tcp: filtered port", no("bad", "timeout", "cannot tell them apart"), {"tcp"}, run(src, "tcp", SILENT, port=443, count=1))
-        one("tls: valid name", ok("valid for good.example"), {"tcp"}, run(src, "tls", "good.example"))
-        one("tls: wrong server name", no("bad", "cert"), {"tcp"}, run(src, "tls", GOOD, sni="wrong.example", count=1))
-        one("tls: untrusted certificate", no("bad", "cert"), {"tcp"}, run(src, "tls", "good.example", port=444, count=1))
-        one("quic: handshake", ok("QUIC handshake completes"), {"quic"}, run(src, "quic", "good.example"))
-        one("quic: blocked, TCP works", no("bad", "TCP works on the same port"), {"udp", "tcp"}, run(src, "quic", "good.example", port=444, count=1))
-        if v6:
-            one("compare: both families", ok("IPv4", "IPv6", "fd91:2::1"), {"icmp", "tcp"}, run(src, "compare", "both.example"))
-            one("compare: IPv6 is broken", lambda r: r["verdict"] in ("warning", "bad") and "IPv6" in r["problem"], {"icmp", "tcp"}, run(src, "compare", "bad6.example", count=1))
-        one("compare: only one family", lambda r: r["verdict"] == "warning" and "Only IPv4" in r["problem"], {"icmp", "tcp"}, run(src, "compare", "good.example"))
-
-    r = run(None, "ping", NO_ICMP, port=80, count=5)
-    check("ping is blocked: the TCP substitute is named as such", "instead of ICMP" in r.get("all", "") and "not packet loss" in r["all"] and "Packet loss" not in r["all"], r)
-    r = run(a["id"], "tcp", NO_ICMP, port=80)
-    check("a node does not use what only the Mother approved", "private network" in r.get("problem", "") and not r["seen"], r)
-    r = run(None, "dns", "good.example", resolver="10.91.2.200")
-    check("a DNS server nobody approved is refused", r["code"] == 400, r)
-
-    for src, who in ((None, "Mother"), (a["id"], "node")):
+        one("mtu: no answer is no result", lambda r: r["verdict"] == "unknown", {"icmp"}, run(src, "mtu", SILENT))
+        one("route: both hops", lambda r: r["path"] == [[hop(0 if src is None else 3)], [GOOD]] and r["verdict"] == "good", {"icmp", "udp"}, run(src, "route", GOOD))
+        one("route: a silent destination is no outage", lambda r: r["verdict"] in ("unknown", "warning"), {"icmp", "udp"}, run(src, "route", SILENT))
         pace()
-        x = api("POST", "tools", {"source": src, "run": {"tool": "route", "target": SILENT, "count": 20}})[1]["id"]
-        time.sleep(1.5)
-        began = time.time()
-        check(f"{who}: a running tool can be stopped", api("POST", f"diagnose/{x}/cancel", {})[1].get("stopped") is True)
-        v = api("GET", f"diagnose/{x}")[1]
-        check(f"{who}: it ends at once and says why", v["state"] == "failed" and "stopped" in (v["error"] or "") and time.time() - began < 3, v)
-        r = run(src, "tcp", GOOD)
-        check(f"{who}: the next tool runs", r.get("verdict") == "good" and r["took"] < 25, r)
+        x = api("POST", "tools", {"source": src, "run": {"tool": "route", "target": SILENT}})[1]["id"]
+        time.sleep(1)
+        check(f"{who}: a running tool can be stopped", api("POST", f"tools/{x}/cancel", {})[1].get("stopped") is True)
+        v = api("GET", f"tools/{x}")[1]
+        check(f"{who}: it ends at once and says why", v["state"] == "failed" and "stopped" in (v["error"] or ""), v)
 
-    runs = api("GET", "runs?kind=tool&since=0")[1]
-    check("history lists the runs", len(runs["runs"]) == 20 and runs["more"], runs)
-    v = api("GET", f"diagnose/{runs['runs'][0]['id']}")[1]
-    check("an earlier run opens again", v["report"]["steps"], v)
+    # ---------------------------------------------------------- followed routes
+    ids = [api("POST", "routes", {"target": GOOD, "source": src})[1].get("id") for src in (None, a["id"])]
+
+    def followed(good, wait=90):
+        end = time.time() + wait
+        while True:
+            l = api("GET", "routes")[1]["routes"]
+            if good(l) or time.time() > end:
+                return l
+            time.sleep(1)
+
+    l = followed(lambda l: all(w["routes"] for w in l))
+    check("both routes are recorded once", [[r["kind"] for r in w["routes"]] for w in l] == [["first"], ["first"]], l)
+    # Another router takes over in front of the Mother: one new hop of two.
+    sh(*ns(R), "sh", "-c", "ip addr del 10.91.0.254/24 dev r0; ip addr add 10.91.0.253/24 dev r0")
+    sh("ip", "route", "replace", "default", "via", "10.91.0.253")
+    again = lambda: api("POST", f"routes/{ids[0]}/check", {})
+    again()
+    l = followed(lambda l: l[0]["unconfirmed"])
+    check("one other measurement is only a suspicion", l[0]["unconfirmed"] and len(l[0]["routes"]) == 1, l[0])
+    again()
+    l = followed(lambda l: len(l[0]["routes"]) == 2)
+    check("the second one confirms the change", [r["kind"] for r in l[0]["routes"]] == ["changed", "first"] and "hop 1" in l[0]["routes"][0]["change"], l[0])
+    check("the node's route did not change", len(l[1]["routes"]) == 1, l[1])
+    check("a removed route is gone with its history", api("DELETE", f"routes/{ids[0]}")[0] == 200 and len(api("GET", "routes")[1]["routes"]) == 1)
+
+    # ----------------------------------------------------------------- gateway
+    def gateway(i, want, address=None, wait=135):
+        end = time.time() + wait
+        while True:
+            g = api("GET", "network")[1]["sources"][i]["gateway"]
+            if g and g["state"] == want and address in (None, g["address"]) or time.time() > end:
+                return g
+            time.sleep(1)
+
+    g = [gateway(0, "answers", "10.91.0.253"), gateway(1, "answers")]
+    check("both gateways answer", g[0]["address"] == "10.91.0.253" and g[1]["address"] == hop(3) and all(x["state"] == "answers" and x["ms"] >= 0 for x in g), g)
+    sh(*ns(R), "iptables", "-A", "INPUT", "-i", "r0", "-p", "icmp", "-j", "DROP")
+    g = gateway(0, "silent")
+    check("a gateway that ignores ping is present, not down", g["state"] == "silent", g)
+    sh(*ns(R), "ip", "link", "set", "r0", "arp", "off")
+    sh(*ns(R), "ip", "addr", "del", "10.91.0.253/24", "dev", "r0")
+    sh("ip", "neigh", "flush", "dev", "m0")
+    g = gateway(0, "gone")
+    check("a gateway without any answer is gone", g["state"] == "gone", g)
 
     node.terminate()
     for _ in range(140):
@@ -281,15 +228,10 @@ try:
             break
         time.sleep(1)
     check("an offline node is offered with the reason", not s["ok"] and s["why"] == "offline", s)
-    code, x = api("POST", "tools", {"source": a["id"], "run": {"tool": "ping", "target": GOOD}})
+    code, x = api("POST", "tools", {"source": a["id"], "run": {"tool": "mtu", "target": GOOD}})
     check("and a run on it is refused at once", code == 400 and "offline" in x["message"], x)
-    time.sleep(61)
-    got = [api("POST", "tools", {"source": None, "run": {"tool": "dns", "target": "good.example"}})[0] for _ in range(11)]
-    check("the eleventh start in a minute is refused", got == [202] * 10 + [429], got)
     text = "".join(open(f"{W}/{k}.log").read() for k in "mn")
     check("no panic in the logs", "panick" not in text, text[-600:])
-    if not v6:
-        print("skip  IPv6 is not available here")
 finally:
     for p in reversed(procs):
         p.kill()

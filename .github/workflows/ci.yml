@@ -120,28 +120,20 @@ jobs:
           if-no-files-found: error
 
   network-lab:
-    name: monitoring lab (paths, node compatibility, resource limits, network page)
+    name: monitoring lab (paths, node compatibility, resource limits)
     # Private network namespaces only; no traffic leaves the runner.
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Install Playwright (test harness only, not shipped)
-        run: |
-          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm install playwright@1.63.0
-          echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
-      - run: shellcheck tests/lab/run.sh tests/perf/run.sh tests/agents/compat.sh tests/browser/network.sh
+      - run: shellcheck tests/lab/run.sh tests/perf/run.sh tests/agents/compat.sh
       - run: cargo build --release --locked && cargo test --lib --no-run --locked
       - name: Route tracing and MTU discovery against a known path
         run: |
           T=$(cargo test --lib --no-run --locked --message-format=json | jq -r 'select(.profile.test == true) | .executable')
           sudo tests/lab/run.sh "$T"
-          echo "LIB_TEST=$T" >> "$GITHUB_ENV"
-      - name: Every network tool, from a Mother and a node, against known answers
-        run: sudo unshare -nm tests/lab/tools.py "$PWD/target/release/ivm" "$LIB_TEST"
+      - name: Network tools, followed routes and gateway, from a Mother and a node, against known answers
+        run: sudo unshare -nm tests/lab/tools.py "$PWD/target/release/ivm"
       - name: Nodes and Mothers of the last release keep working with this one
         run: |
           mkdir "$RUNNER_TEMP/old" && cd "$RUNNER_TEMP/old"
@@ -158,12 +150,6 @@ jobs:
         run: sudo unshare -n tests/lab/impair.py "$PWD/target/release/ivm"
       - name: Memory and CPU limits of a Mother and a node
         run: sudo unshare -n tests/perf/run.sh "$PWD/target/release/ivm"
-      - run: tests/browser/network.sh "$RUNNER_TEMP/evidence"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: network-evidence
-          path: ${{ runner.temp }}/evidence
 
   arm64:
     name: arm64 cross build (run under QEMU)
@@ -251,7 +237,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm install playwright@1.63.0
           echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
-      - name: Build for the stand-in Telegram API (journey.mjs, telegram-proxy.mjs)
+      - name: Build for the stand-in Telegram API (telegram-proxy.mjs)
         run: cargo build --locked --features test-hooks --target-dir "$RUNNER_TEMP/hooks"
       - run: IVM_HOOKS_BIN="$RUNNER_TEMP/hooks/debug/ivm" tests/browser/run.sh "$RUNNER_TEMP/evidence"
       - name: The interactive preview works without a server

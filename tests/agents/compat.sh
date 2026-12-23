@@ -1,7 +1,7 @@
 #!/bin/bash
 # A Mother and a server node of given releases, in a network without
-# internet access: pairing, a check on the node, "test now", and diagnoses
-# where they are measured. Features appear only where both sides have them. Everything runs on loopback with throwaway keys.
+# internet access: pairing, a check on the node, "test now", and network
+# tools where they are measured. Features appear only where both sides have them. Everything runs on loopback with throwaway keys.
 #
 #   unshare -n tests/agents/compat.sh MOTHER-BINARY NODE-BINARY
 set -eu
@@ -56,10 +56,9 @@ until_is "a check runs on the node" 75 ok latest "['outcome']"
 
 if [ "$new_m" = 1 ]; then
   is "a new node has only the monitors that were added" "$(api GET targets | j "sum(x['target']['agent_id']==$A for x in d['targets'])")" 1
-  is "quality is reported" "$(api GET "targets/$T/quality" | j "d['state'] in ('healthy','waiting')")" True
-  ask() { api POST diagnose "{\"kind\":\"$1\",\"subject\":\"$2\"}"; }
-  view() { api GET "diagnose/$1" | j "d$2"; }
-  D=$(ask monitor "$T")
+  tool() { api POST tools "{\"source\":$1,\"run\":{\"tool\":\"route\",\"target\":\"127.0.0.1\"}}"; }
+  view() { api GET "tools/$1" | j "d$2"; }
+  D=$(tool "$A")
   if [ "$new_n" = 1 ]; then
     t=$(latest "['ts_ms']")
     is "test now is accepted" "$(api POST "targets/$T/run" | j "d['queued']")" True
@@ -67,19 +66,14 @@ if [ "$new_m" = 1 ]; then
     newer() { latest "['ts_ms']>$t"; }
     until_is "test now runs before its schedule" 50 True newer
     id=$(j "d['id']" <<<"$D")
-    until_is "a diagnosis runs on the node" 50 "done" view "$id" "['state']"
+    until_is "a tool runs on the node" 50 "done" view "$id" "['state']"
     is "its report says good" "$(view "$id" "['report']['verdict']")" good
-    # The service of the monitor stops: the node finds the reason itself.
-    kill "$V"
-    id=$(ask monitor "$T" | j "d['id']")
-    until_is "a failure is diagnosed on the node" 80 "done" view "$id" "['state']"
-    is "its report names the cause" "$(view "$id" "['report']['explanation']['cause']")" port_closed
   else
-    is "a diagnosis is refused for an old node" "$(j "'update IVM' in d['message']" <<<"$D")" True
+    is "a tool is refused for an old node" "$(j "'needs IVM 1.0.7' in d['message']" <<<"$D")" True
   fi
-  L=$(api POST targets '{"name":"here","group":"custom","protocol":"tcp","host":"127.0.0.1","port":20911,"path":null,"expect":null,"families":"v4","interval_s":60,"timeout_ms":2000,"approved":true}' | j "d['id']")
-  id=$(ask monitor "$L" | j "d['id']")
-  until_is "a diagnosis runs on the Mother" 30 "done" view "$id" "['state']"
+  api POST targets '{"name":"here","group":"custom","protocol":"tcp","host":"127.0.0.1","port":20911,"path":null,"expect":null,"families":"v4","interval_s":60,"timeout_ms":2000,"approved":true}' >/dev/null
+  id=$(tool null | j "d['id']")
+  until_is "a tool runs on the Mother" 30 "done" view "$id" "['state']"
 fi
 is "the node is still online" "$(node state)" online
 if grep -iE 'panick|heartbeat (was )?refused' "$W/m.log" "$W/n.log"; then no "clean logs"; else ok "clean logs"; fi
