@@ -301,7 +301,7 @@ jobs:
       - name: Upgrade the published release and install fresh, with systemd, on Ubuntu 22.04, 24.04 and Debian 12
         run: |
           D=$(ls -d "$RUNNER_TEMP"/dist/ivm-*-linux-*/)
-          tests/installer/systemd-containers.sh "$D" "$D/DEV-TRUST-ROOT.pub" v1.0.5 "$RUNNER_TEMP/systemd"
+          tests/installer/systemd-containers.sh "$D" "$D/DEV-TRUST-ROOT.pub" v1.0.6 "$RUNNER_TEMP/systemd"
       - name: Tampered package is refused
         run: |
           cd "$RUNNER_TEMP/dist" && cd ivm-*-linux-*/

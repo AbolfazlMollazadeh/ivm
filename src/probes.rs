@@ -529,18 +529,36 @@ fn ms(d: Duration) -> f64 {
 /// Addresses that are never checked, even if an operator enters them:
 /// cloud metadata endpoints and unspecified/multicast addresses.
 pub fn forbidden(ip: &IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            v4.octets()[..2] == [169, 254]
-                || v4.is_unspecified()
-                || v4.is_multicast()
-                || v4.is_broadcast()
+    // An IPv4 address can be written, and is reachable, inside an IPv6 one.
+    let inner = match ip {
+        IpAddr::V4(v4) => Some(*v4),
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            let last = || {
+                let [a, b, c, d] = (u32::from(s[6]) << 16 | u32::from(s[7])).to_be_bytes();
+                std::net::Ipv4Addr::new(a, b, c, d)
+            };
+            // Mapped, compatible, and translated (NAT64) forms.
+            let embeds = (s[..5] == [0; 5] && (s[5] == 0xffff || (s[5] == 0 && s[6] != 0)))
+                || s[..6] == [0x64, 0xff9b, 0, 0, 0, 0];
+            embeds.then(last)
         }
+    };
+    if let Some(v4) = inner {
+        return v4.is_link_local()
+            || v4.is_unspecified()
+            || v4.is_multicast()
+            || v4.is_broadcast()
+            // Metadata services outside the link-local range.
+            || [[100, 100, 100, 200], [192, 0, 0, 192]].contains(&v4.octets());
+    }
+    match ip {
+        IpAddr::V4(_) => false,
         IpAddr::V6(v6) => {
             v6.is_unspecified()
                 || v6.is_multicast()
                 || (v6.segments()[0] & 0xffc0) == 0xfe80
-                || *v6 == "fd00:ec2::254".parse::<std::net::Ipv6Addr>().unwrap_or(*v6)
+                || v6.segments() == [0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254]
         }
     }
 }

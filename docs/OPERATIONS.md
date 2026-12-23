@@ -19,6 +19,26 @@ Run the newer package's `install.sh` the same way. Before changing anything it
 writes and verifies `/var/lib/ivm/backups/pre-upgrade-<time>.ivmbak`; if that
 fails, nothing is installed. Database migrations run forward at the next start.
 
+### From 1.0.6 to 1.0.7
+
+The database changes to a new schema once, at the first start. The installer
+takes a backup before. Settings, history, panels, pairings and certificates
+stay. Update the Mother first, then the nodes: older nodes keep working with
+their existing monitors, and gain the new types, diagnoses and server
+measurements when they are updated.
+
+To go back, restore the backup from before the update. 1.0.6 refuses the new
+database rather than damaging it:
+
+```bash
+sudo ivm release rollback 1.0.6
+sudo systemctl stop ivm
+sudo ivm backup restore /var/lib/ivm/backups/pre-upgrade-<time>.ivmbak --yes
+sudo systemctl start ivm
+```
+
+Measurements made after the update are not in that backup.
+
 ## Roll back
 `sudo ivm release list` then `sudo ivm release rollback <version>` switches the
 installed release atomically and restarts the service. If the older release

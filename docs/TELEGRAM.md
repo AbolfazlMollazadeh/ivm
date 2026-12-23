@@ -8,7 +8,7 @@
 
 To pair with a numeric ID, use **Enter the chat ID manually instead**.
 Nothing is stored unless the test message is delivered. Language, time zone
-(automatic: Asia/Tehran for Persian, UTC for English), milestones and the
+(automatic by message language, or any zone you choose), milestones and the
 daily summary are under **Notifications**.
 
 The token is stored encrypted and never shown again. Turning Telegram off

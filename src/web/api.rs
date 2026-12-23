@@ -496,11 +496,27 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
+/// Session and CSRF token before the body of an API request is even read.
+/// Handlers check again, so neither check stands alone.
+async fn signed_in(st: &AppState, path: &str, m: &Method, h: &HeaderMap) -> Result<(), Response> {
+    let open = ["auth/login", "auth/logout", "session"];
+    match path.split_once("/api/v1/") {
+        Some((_, p)) if !open.contains(&p) => {
+            let change = !matches!(*m, Method::GET | Method::HEAD);
+            st.require(h, change).await.map(|_| ())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Host/Origin validation, forwarded-header rejection, content-type checks
 /// and security headers for every response.
 async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Response {
     let w = &st.inner.cfg.web;
-    let h = req.headers();
+    // Copies: a request with its body cannot be shared across an await.
+    let (path, method) = (req.uri().path().to_string(), req.method().clone());
+    let headers = req.headers().clone();
+    let h = &headers;
     let mut resp = if FORWARDED_HEADERS.iter().any(|n| h.contains_key(*n)) {
         err(StatusCode::BAD_REQUEST, "forwarded_header_rejected")
     } else if !h
@@ -528,6 +544,8 @@ async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Response
             })
     {
         err(StatusCode::UNSUPPORTED_MEDIA_TYPE, "json_required")
+    } else if let Err(r) = signed_in(&st, &path, &method, &headers).await {
+        r
     } else {
         next.run(req).await
     };

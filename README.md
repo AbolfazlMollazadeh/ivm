@@ -84,11 +84,12 @@ Manual verification and offline installation: [installation guide](docs/INSTALL.
 
 | Area | What you get |
 | --- | --- |
-| **Server** | CPU, memory, swap, disks, traffic, uptime and capacity advice |
-| **Network** | Ping, TCP, UDP, DNS, HTTP and HTTPS checks with latency, loss and events |
-| **Nodes** | Check the same destination from several servers, each paired with one command |
+| **Server** | CPU, memory, disks, traffic, TCP and kernel limits, with incidents for each server |
+| **Network** | 17 monitor types: ICMP, TCP, UDP, DNS, HTTP, HTTPS, TLS, QUIC, HTTP/2, HTTP/3, WebSocket, DoH, DoT, DoQ, NTP, SSH and STUN |
+| **Diagnosis** | Where a failure arises, with evidence and confidence; route, MTU, DNS, server name, IPv4/IPv6 and speed tests |
+| **Nodes** | Check from several servers; a new node starts with default monitors |
 | **VPN panels** | Users, traffic and node health through read-only panel APIs |
-| **Subscriptions** | Real HTTPS requests through each configuration, not just an open port |
+| **Subscriptions** | Real HTTPS requests through each configuration, and an optional quality benchmark |
 | **Alerts** | Incidents with separate opening and recovery conditions, silencing and maintenance windows |
 | **Telegram** | Alerts, a daily summary and a read-only status menu, optionally through a proxy |
 
@@ -124,7 +125,7 @@ Choose **Network** → **Add monitor**, then the protocol, the destination and t
 
 <p align="center"><a href="assets/screenshots/network.png"><img src="assets/screenshots/network.png" alt="Network monitors with status, latency and trends" width="100%"></a></p>
 
-Open a monitor for its latency history, events and the reason of the last failure. **Waiting** means that no result has arrived yet.
+Open a monitor for its history, its usual latency and an explanation of the last failure. What each type proves, all states and the diagnoses are described in [Network monitoring](docs/MONITORING.md).
 
 <p align="center"><a href="assets/screenshots/network-detail.png"><img src="assets/screenshots/network-detail.png" alt="Latency history of one monitor" width="100%"></a></p>
 
@@ -302,7 +303,7 @@ See [Contributing](CONTRIBUTING.md) and the [test evidence](ACCEPTANCE.md).
 
 | Topic | Guides |
 | --- | --- |
-| Use | [Installation](docs/INSTALL.md) · [Configuration](docs/CONFIGURATION.md) · [Operations](docs/OPERATIONS.md) · [Telegram](docs/TELEGRAM.md) · [Backup](docs/BACKUP-RESTORE.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) |
+| Use | [Installation](docs/INSTALL.md) · [Network monitoring](docs/MONITORING.md) · [Configuration](docs/CONFIGURATION.md) · [Operations](docs/OPERATIONS.md) · [Telegram](docs/TELEGRAM.md) · [Backup](docs/BACKUP-RESTORE.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) |
 | Compatibility | [Linux](docs/COMPATIBILITY.md) · [VPN panels](docs/PANEL-COMPATIBILITY.md) · [Protocols](docs/PROTOCOL-COMPATIBILITY.md) |
 | Project | [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Release process](RELEASE.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Support](SUPPORT.md) |
 

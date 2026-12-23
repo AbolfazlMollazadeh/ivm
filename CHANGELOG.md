@@ -3,6 +3,40 @@
 All notable changes to IVM (Intelligent VPN Monitor). Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.7] - Unreleased
+
+Network intelligence: IVM now explains where a connection breaks, from which server, and on what evidence.
+
+### Added
+- 11 new monitor types: TLS, QUIC, HTTP/2, HTTP/3, WebSocket, DoH, DoT, DoQ, NTP, SSH and STUN, 17 in total.
+- A monitor learns its usual latency and jitter and reports a lasting deviation. Loss is judged over enough packets.
+- Failures are explained layer by layer, with evidence, likely causes and their confidence, other explanations and what was not measured.
+- Diagnoses on request, on any server: route (compared with the last one), MTU, DNS integrity, server name, IPv4 and IPv6, speed and bufferbloat.
+- Server measurements: pressure, disk latency, link use, TCP retransmissions, full queues, UDP errors, connection table, ports, open files and gateway, with incidents for the Mother and each node.
+- One incident for a server whose destinations fail together, and one for a node that goes offline.
+- Alert limits per rule and per server.
+- Default monitors for new nodes. Your changes to them are kept; nodes paired earlier get them only on request.
+- The Network page is grouped by the server that measures.
+- Optional quality benchmark for VPN configurations: off by default, with a traffic limit.
+
+### Fixed
+- Heavy packet loss was shown as healthy, and the loss rule could not open at the default interval.
+- Ping lost its packet counts when it reached its deadline.
+- A valid HTTP answer on a kept-open connection was reported as a timeout, and an answer that is not HTTP counted as success.
+- A DNS answer for another name was accepted, and a shortened one was reported as no answer.
+- Incidents did not name the server that measured, and stayed open after a monitor was deleted or paused.
+- The block on cloud metadata addresses could be passed by writing them inside an IPv6 address.
+- All checks of a node started at the same moment.
+- The installer left a copy of itself in `/tmp` when it restarted with sudo.
+
+### Changed
+- The program is optimized for size: with 12 busy monitors a node uses about 19 MB of memory.
+- The command line and installer are in English only.
+
+### Upgrade note
+- The database changes to schema 14 at the first start. Going back to 1.0.6 needs the backup that the installer takes before the update.
+- Update the Mother first. Older nodes keep working and gain the new functions when they are updated.
+
 ## [1.0.6] - 2026-12-22
 
 Hotfix for panel access, certificates and server node pairing. The dashboard design and the database are unchanged.

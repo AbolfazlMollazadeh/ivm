@@ -43,6 +43,22 @@ fn forbidden_destinations() {
     assert!(forbidden(&"169.254.169.254".parse().unwrap()));
     assert!(forbidden(&"fe80::1".parse().unwrap()));
     assert!(forbidden(&"0.0.0.0".parse().unwrap()));
+    for hidden in [
+        "::ffff:169.254.169.254",
+        "::169.254.169.254",
+        "64:ff9b::a9fe:a9fe",
+        "::ffff:0.0.0.0",
+        "fd00:ec2::254",
+        "100.100.100.200",
+        "192.0.0.192",
+        "::",
+        "ff02::1",
+    ] {
+        assert!(forbidden(&hidden.parse().unwrap()), "{hidden}");
+    }
+    for fine in ["::1", "::ffff:10.0.0.1", "64:ff9b::808:808", "2001:db8::1"] {
+        assert!(!forbidden(&fine.parse().unwrap()), "{fine}");
+    }
     assert!(!forbidden(&"10.0.0.1".parse().unwrap()));
     assert!(!forbidden(&"127.0.0.1".parse().unwrap()));
     assert_eq!(

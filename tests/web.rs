@@ -898,3 +898,69 @@ fn access_code_change_and_web_backup() {
     assert_eq!(w.login("40719385").status, 200);
     w.stop();
 }
+
+/// Every API route, read from the router's source so that none is forgotten.
+fn api_routes() -> Vec<(String, String)> {
+    let src = include_str!("../src/web/api.rs");
+    let mut out = Vec::new();
+    for part in src.split(".route(").skip(1) {
+        let mut q = part.split('"');
+        let path = q.nth(1).unwrap();
+        // The handler ends where the parenthesis of `.route(` closes.
+        let (mut depth, mut end) = (1, part.len());
+        for (i, ch) in part.char_indices() {
+            depth += i32::from(ch == '(') - i32::from(ch == ')');
+            if depth == 0 {
+                end = i;
+                break;
+            }
+        }
+        let handler = &part[..end];
+        for m in ["get", "post", "put", "delete", "patch"] {
+            let call = format!("{m}(");
+            let used = handler
+                .match_indices(&call)
+                .any(|(i, _)| !handler[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_'));
+            if used && path.starts_with("/api/") {
+                out.push((m.to_uppercase(), path.replace("{id}", "1")));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn every_api_route_needs_a_session_and_every_change_a_csrf_token() {
+    // Open by design: sign-in and its state. Calls of nodes are not below
+    // /api and carry their own credentials.
+    let open = |p: &str| {
+        [
+            "/api/v1/auth/login",
+            "/api/v1/auth/logout",
+            "/api/v1/session",
+        ]
+        .contains(&p)
+    };
+    let mut w = Web::new("127.0.0.1/32");
+    w.start();
+    let routes = api_routes();
+    assert!(routes.len() > 60, "only {} routes found", routes.len());
+    let cookie = w.login(PIN).cookie();
+    let mut wrong = Vec::new();
+    for (m, p) in routes.iter().filter(|r| !open(&r.1)) {
+        let p = p.replace('{', "").replace('}', "");
+        let body = (m != "GET").then_some("{}");
+        let r = w.req(m, &p, &[], body);
+        if r.status != 401 {
+            wrong.push(format!("{m} {p} without session: {}", r.status));
+        }
+        if m != "GET" {
+            let r = w.req(m, &p, &[("Cookie", cookie.as_str())], body);
+            if r.status != 403 {
+                wrong.push(format!("{m} {p} without token: {}", r.status));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    w.stop();
+}
