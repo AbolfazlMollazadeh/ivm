@@ -210,6 +210,7 @@ pub fn router(state: AppState) -> Router {
         .route("/network.js", get(super::panel::network_js))
         .route("/pop.js", get(super::panel::pop_js))
         .route("/monitors.js", get(super::panel::monitors_js))
+        .route("/insight.js", get(super::panel::insight_js))
         .route("/nodes.js", get(super::panel::nodes_js))
         .route("/tgproxy.js", get(super::panel::tgproxy_js))
         .route("/alerts.js", get(super::panel::alerts_js))
@@ -270,6 +271,11 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/targets/{id}/details",
             get(super::monitor::target_details),
+        )
+        .route("/api/v1/sources", get(super::insight_api::sources))
+        .route(
+            "/api/v1/sources/{id}/history",
+            get(super::insight_api::source_history),
         )
         .route(
             "/api/v1/targets/{id}/quality",

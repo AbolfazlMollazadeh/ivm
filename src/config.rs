@@ -238,7 +238,7 @@ impl WebConfig {
 pub struct ObserverConfig {
     /// Stable identifier for this observation point.
     pub id: ObserverId,
-    /// Human-readable location label, for example "Mother server (Tehran)".
+    /// Human-readable location label, for example "Mother server (Paris)".
     pub label: String,
 }
 

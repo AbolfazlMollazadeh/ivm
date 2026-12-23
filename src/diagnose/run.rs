@@ -144,8 +144,9 @@ fn route_report(addr: IpAddr, kind: trace::Kind, hops: &[Hop]) -> Report {
     } else {
         r.verdict = Verdict::Good;
         r.summary = format!(
-            "The destination answers after {} hops with {loss:.0}% loss.",
-            end.ttl
+            "The destination answers after {} hop{} with {loss:.0}% loss.",
+            end.ttl,
+            if end.ttl == 1 { "" } else { "s" }
         );
     }
     if hops

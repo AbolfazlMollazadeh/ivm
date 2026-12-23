@@ -93,7 +93,7 @@ await p.click('#side nav [data-act="alerts"]');
 await p.waitForSelector('#incList');
 const t0 = Date.now();
 while (Date.now() - t0 < 150000) {
-  if (/Target unreachable/.test(await p.locator('#incList').innerText())) break;
+  if (/Destination unreachable/.test(await p.locator('#incList').innerText())) break;
   await p.waitForTimeout(3000);
   // The reopened page shows "Loading" until its list has arrived.
   const listed = p.waitForResponse((r) => r.url().endsWith('/api/v1/incidents'));
@@ -102,7 +102,7 @@ while (Date.now() - t0 < 150000) {
   await p.waitForTimeout(500);
 }
 const inc = await p.locator('#incList').innerText();
-check('sustained target failure opened one incident', /INC-\d+ · Target unreachable[\s\S]*Closed local port \(IPv4\)[\s\S]*Open/.test(inc) && (inc.match(/Target unreachable/g) || []).length === 1, `after ${Math.round((Date.now() - t0) / 1000)} s`);
+check('sustained target failure opened one incident', /INC-\d+ · Destination unreachable[\s\S]*Closed local port \(IPv4\)[\s\S]*Open/.test(inc) && (inc.match(/Destination unreachable/g) || []).length === 1, `after ${Math.round((Date.now() - t0) / 1000)} s`);
 check('evidence and next check shown', /consecutive failed checks[\s\S]*Next check/.test(inc));
 await p.click('#incList [data-aact=ack]');
 await p.waitForFunction(() => /acknowledged/.test(document.querySelector('#incList')?.innerText || ''));

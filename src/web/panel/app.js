@@ -90,7 +90,7 @@ function settingsPage(){
  const disc=(id,t,v)=>'<details class="setrow"><summary class="row"><b class="grow">'+t+'</b><small>'+v+'</small>'+U.ic('next')+'</summary><div class="setbody" id="'+id+'"></div></details>';
  return '<div class="two">'+U.stack(
    U.box(U.title('Appearance')+themeChoice()+U.setting('data-act="zone"','Time zone',esc(tz)))
-  +U.box(U.title('Monitoring')+disc('thresholds','Alert thresholds','CPU, memory, disk, latency')+U.setting('data-act="subs-dest"','Test destination','<span id="destVal">Subscriptions</span>')+U.setting('data-act="maint"','Maintenance windows','Pause alerts'))
+  +U.box(U.title('Monitoring')+disc('thresholds','Alert thresholds','CPU, memory, disk, latency')+disc('provision','Default monitors','For new nodes')+U.setting('data-act="subs-dest"','Test destination','<span id="destVal">Subscriptions</span>')+U.setting('data-act="maint"','Maintenance windows','Pause alerts'))
  )+U.stack(
    U.box(U.title('Access')+U.setting('data-act="code"','Access code','Change')+U.setting('data-act="logout"','Sign out','This browser')+U.setting('data-act="backup"','Backup','Create now'))
   +U.box(U.title('System')+disc('sysinfo','About this server','Version, certificate, retention')+disc('geoip','Location data','GeoIP table, host names')+disc('sponsor','Sponsorship','Your own sponsor card')+U.setting('data-act="details"','Connection details','Dashboard data'))
@@ -162,7 +162,7 @@ document.addEventListener('ivm-theme',()=>{const el=by('themePref');if(el)el.out
  if(motion())by('bar').querySelector('[data-act=theme] svg')?.animate?.([{transform:'rotate(-45deg) scale(.8)'},{transform:'none'}],{duration:280,easing:'ease-out'})});
 let toastId;
 function toast(m){put('toast',m);by('toast').classList.add('visible');clearTimeout(toastId);toastId=setTimeout(()=>by('toast').classList.remove('visible'),2700)}
-const ZONES=['Asia/Tehran','UTC','Asia/Dubai','Europe/Istanbul','Europe/Berlin','Europe/London','America/New_York'];
+const ZONES=['UTC',...(Intl.supportedValuesOf?.('timeZone')||[]).filter(z=>z!=='UTC')];
 function zoneSheet(){
  let auto='';try{auto=Intl.DateTimeFormat().resolvedOptions().timeZone}catch{}
  const cur=(()=>{try{return localStorage.getItem('ivm-tz')||''}catch{return ''}})();

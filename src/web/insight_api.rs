@@ -391,3 +391,253 @@ pub async fn provision_apply(
         None => unavailable(),
     }
 }
+
+// ----------------------------------------------------------------- sources
+
+/// Current numbers of this server under the names nodes use.
+fn mother_now(c: &rusqlite::Connection) -> rusqlite::Result<(Value, Option<i64>)> {
+    use crate::linux::host::stack::EXTRA;
+    let mut kinds: Vec<&str> = EXTRA.iter().map(|e| e.1).collect();
+    kinds.extend(["host.net.rx_bps", "host.net.tx_bps"]);
+    let l = crate::history::latest(c, &kinds)?;
+    let newest = l.iter().map(|x| x.ts_ms).max();
+    // Series of an interface or disk that is gone end; they are not current.
+    let current = |k: &'static str| {
+        l.iter()
+            .filter(move |x| x.kind == k && newest.is_some_and(|n| n - x.ts_ms < 180_000))
+            .filter(|x| !x.subject.contains('|') || x.subject.ends_with("|physical"))
+            .filter_map(|x| x.value)
+    };
+    let mut m = serde_json::Map::new();
+    for (name, kind, fold) in EXTRA {
+        if let Some(v) = fold.of(current(kind)) {
+            m.insert((*name).into(), json!(v));
+        }
+    }
+    for (name, kind) in [("rx_bps", "host.net.rx_bps"), ("tx_bps", "host.net.tx_bps")] {
+        let v: Vec<f64> = current(kind).collect();
+        if !v.is_empty() {
+            m.insert(name.into(), json!(v.iter().sum::<f64>()));
+        }
+    }
+    Ok((Value::Object(m), newest))
+}
+
+/// Every place checks run from: this server and its nodes, with their
+/// current interface, traffic and stack readings and open incidents. What a
+/// server cannot measure is missing, never zero.
+pub async fn sources(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    let label = st.cfg().observer.label.clone();
+    let r = st
+        .with_db(move |db| -> Result<Value, crate::agents::AgentError> {
+            let c = db.connection();
+            let now = UnixMillis::now();
+            let open = c
+                .prepare(
+                    "SELECT rule, source, key, severity FROM incidents WHERE state = 'open'",
+                )?
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let agents = crate::agents::list(c, now)?;
+            let count = |who: &dyn Fn(&(String, Option<String>, String, String)) -> bool| {
+                let v: Vec<_> = open.iter().filter(|i| who(i)).collect();
+                json!({ "open": v.len(), "critical": v.iter().filter(|i| i.3 == "critical").count() })
+            };
+            let (values, at) = mother_now(c)?;
+            let names: Vec<&str> = agents.iter().map(|a| a.name.as_str()).collect();
+            let mut out = vec![json!({
+                "id": 0,
+                "name": label,
+                "state": "online",
+                "last_ms": at,
+                "now": values,
+                "incidents": count(&|i| i.1.as_deref().is_none_or(|s| !names.contains(&s))),
+            })];
+            for a in &agents {
+                let extra: Option<String> = c
+                    .query_row(
+                        "SELECT extra FROM agent_samples WHERE agent_id = ?1 ORDER BY ts_ms DESC LIMIT 1",
+                        [a.id],
+                        |r| r.get(0),
+                    )
+                    .or_else(|e| match e {
+                        rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                        e => Err(e),
+                    })?;
+                let mut now_v: serde_json::Map<String, Value> = extra
+                    .and_then(|x| serde_json::from_str(&x).ok())
+                    .unwrap_or_default();
+                if let Some(s) = &a.latest {
+                    for (k, v) in [("rx_bps", s.rx_bps), ("tx_bps", s.tx_bps)] {
+                        if let Some(v) = v {
+                            now_v.insert(k.into(), json!(v));
+                        }
+                    }
+                }
+                out.push(json!({
+                    "id": a.id,
+                    "name": a.name,
+                    "state": a.state,
+                    "version": a.version,
+                    "extended": crate::agents::is_extended(a.version.as_deref().unwrap_or_default()),
+                    "last_ms": a.last_seen_ms,
+                    "now": now_v,
+                    "incidents": count(&|i| i.1.as_deref() == Some(a.name.as_str())),
+                }));
+            }
+            Ok(json!({ "sources": out }))
+        })
+        .await;
+    match r {
+        Some(Ok(v)) => Json(v).into_response(),
+        _ => unavailable(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SeriesQ {
+    key: String,
+    range: Option<String>,
+}
+
+/// History of one named reading of a source.
+pub async fn source_history(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Query(q): Query<SeriesQ>,
+) -> Response {
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    let Some((span, step)) = super::monitor::traffic_window(q.range.as_deref().unwrap_or("24h"))
+    else {
+        return err(StatusCode::BAD_REQUEST, "bad_range");
+    };
+    let r = st
+        .with_db(move |db| series(db.connection(), id, &q.key, UnixMillis::now().0, span, step))
+        .await;
+    match r {
+        Some(Ok(Some(v))) => Json(v).into_response(),
+        Some(Ok(None)) => bad("this reading does not exist"),
+        _ => unavailable(),
+    }
+}
+
+fn series(
+    c: &rusqlite::Connection,
+    source: i64,
+    key: &str,
+    now: i64,
+    span: i64,
+    step: i64,
+) -> rusqlite::Result<Option<Value>> {
+    use crate::linux::host::stack::{EXTRA, Fold};
+    let from = (now - span) / step * step;
+    let known = EXTRA
+        .iter()
+        .find(|e| e.0 == key)
+        .map(|e| (e.1, e.2))
+        .or(match key {
+            "rx_bps" => Some(("host.net.rx_bps", Fold::Sum)),
+            "tx_bps" => Some(("host.net.tx_bps", Fold::Sum)),
+            _ => None,
+        });
+    let Some((kind, fold)) = known else {
+        return Ok(None);
+    };
+    let mut buckets: std::collections::BTreeMap<i64, Vec<f64>> = Default::default();
+    let mut add = |t: i64, v: f64| buckets.entry(t).or_default().push(v);
+    let mut fold = fold;
+    if source == 0 {
+        let sql = if span <= crate::history::RAW_RETENTION_MS {
+            "SELECT (x.ts_ms / ?2) * ?2 t, AVG(x.value) FROM samples x JOIN series s ON s.id = x.series_id
+              WHERE s.kind = ?3 AND (instr(s.subject, '|') = 0 OR s.subject LIKE '%|physical')
+                AND x.ts_ms >= ?1 AND x.value IS NOT NULL GROUP BY s.id, t"
+        } else {
+            "SELECT (r.bucket_start_ms / ?2) * ?2 t, SUM(r.sum) / SUM(r.n) FROM rollups r JOIN series s ON s.id = r.series_id
+              WHERE r.bucket_s = 300 AND s.kind = ?3 AND (instr(s.subject, '|') = 0 OR s.subject LIKE '%|physical')
+                AND r.bucket_start_ms >= ?1 AND r.n > 0 GROUP BY s.id, t"
+        };
+        let mut st = c.prepare(sql)?;
+        let rows = st.query_map(rusqlite::params![from, step, kind], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+        for r in rows {
+            let (t, v) = r?;
+            add(t, v);
+        }
+    } else {
+        // `key` is one of the fixed names above, never free text.
+        let col = match key {
+            "rx_bps" | "tx_bps" => key.to_string(),
+            k => format!("json_extract(extra, '$.{k}')"),
+        };
+        let mut st = c.prepare(&format!(
+            "SELECT (ts_ms / ?2) * ?2 t, AVG({col}) FROM agent_samples
+              WHERE agent_id = ?3 AND ts_ms >= ?1 AND {col} IS NOT NULL GROUP BY t"
+        ))?;
+        let rows = st.query_map(rusqlite::params![from, step, source], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+        for r in rows {
+            let (t, v) = r?;
+            add(t, v);
+        }
+        fold = Fold::One;
+    }
+    let points: Vec<Value> = buckets
+        .into_iter()
+        .filter_map(|(t, v)| Some(json!({ "t": t, "v": fold.of(v.into_iter())? })))
+        .collect();
+    Ok(Some(
+        json!({ "from_ms": from, "to_ms": now, "step_ms": step, "points": points }),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn readings_are_named_alike_and_missing_ones_stay_missing() {
+        let d = tempfile::tempdir().unwrap();
+        let mut db = crate::storage::Db::open(
+            &d.path().join("s.db"),
+            crate::storage::OpenMode::ReadWriteMigrate,
+        )
+        .unwrap();
+        let c = db.connection_mut();
+        c.execute_batch(
+            "INSERT INTO agents(id, name, token_hash, created_ms) VALUES (4,'n',x'01',1);
+             INSERT INTO agent_samples(agent_id, ts_ms, rx_bps, extra) VALUES (4, 7200000, 10, '{\"tcp_retrans_pct\":1.5}'), (4, 7230000, 30, NULL);",
+        )
+        .unwrap();
+        let now = 7_260_000;
+        let get = |k: &str, s: i64| series(c, s, k, now, 21_600_000, 60_000).unwrap();
+        let n = |v: Option<Value>| v.unwrap()["points"].as_array().unwrap().clone();
+        assert_eq!(
+            n(get("rx_bps", 4)),
+            vec![json!({"t": 7_200_000, "v": 20.0})]
+        );
+        assert_eq!(
+            n(get("tcp_retrans_pct", 4)),
+            vec![json!({"t": 7_200_000, "v": 1.5})]
+        );
+        assert!(n(get("conntrack_pct", 4)).is_empty(), "not zero");
+        assert!(get("x') --", 4).is_none());
+        assert!(n(get("tcp_retrans_pct", 0)).is_empty());
+        let (v, at) = mother_now(c).unwrap();
+        assert_eq!((v, at), (json!({}), None));
+    }
+}

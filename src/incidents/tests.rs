@@ -872,6 +872,49 @@ fn a_shared_cause_is_told_once_and_a_remaining_problem_is_told_after_it() {
 }
 
 #[test]
+fn an_outage_is_one_message_although_checks_run_at_different_moments() {
+    let (_d, mut db) = db();
+    let ids: Vec<i64> = (1..=5)
+        .map(|i| monitor(&mut db, &format!("D{i}"), &format!("192.0.2.{i}"), None))
+        .collect();
+    let p = Profile::default();
+    let sent = |db: &Db| {
+        queue(db)
+            .into_iter()
+            .map(|q| (q.0, q.1))
+            .collect::<Vec<_>>()
+    };
+    for i in 0..5 {
+        for (n, id) in ids.iter().enumerate() {
+            // Everything fails from minute 2 on, one monitor after another.
+            let at = T1 + i * MIN + n as i64 * 5_000;
+            result(&db, *id, at, if i < 2 { 10 } else { 0 }, 20.0);
+            round(&mut db, at + 1_000, &p);
+        }
+    }
+    assert_eq!(
+        sent(&db),
+        [("open".to_string(), "source_network".to_string())]
+    );
+    assert_eq!(list(db.connection(), true, 10).unwrap().len(), 6);
+    // One failing destination alone never looks like the source.
+    let (_d, mut db) = self::db();
+    let a = monitor(&mut db, "A", "192.0.2.1", None);
+    let b = monitor(&mut db, "B", "192.0.2.2", None);
+    let c = monitor(&mut db, "C", "192.0.2.3", None);
+    for i in 0..5 {
+        result(&db, a, T1 + i * MIN, 0, 20.0);
+        result(&db, b, T1 + i * MIN, 10, 20.0);
+        result(&db, c, T1 + i * MIN, if i == 4 { 0 } else { 10 }, 20.0);
+        round(&mut db, T1 + i * MIN + 1_000, &p);
+    }
+    assert_eq!(
+        sent(&db),
+        [("open".to_string(), "check_failure".to_string())]
+    );
+}
+
+#[test]
 fn a_flapping_monitor_does_not_flood() {
     let (_d, mut db) = db();
     let sig = |v| {

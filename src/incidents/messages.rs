@@ -261,7 +261,7 @@ fn rule_name(rule: &str, lang: Lang) -> &'static str {
         ("host_disk", Lang::Fa) => "پر شدن دیسک",
         ("host_io", Lang::En) => "Disk I/O pressure",
         ("host_io", Lang::Fa) => "فشار ورودی/خروجی دیسک",
-        ("check_failure", Lang::En) => "Target unreachable",
+        ("check_failure", Lang::En) => "Destination unreachable",
         ("check_failure", Lang::Fa) => "در دسترس نبودن مقصد",
         ("packet_loss", Lang::En) => "Packet loss",
         ("packet_loss", Lang::Fa) => "گم شدن بسته‌ها",

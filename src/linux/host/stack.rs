@@ -458,7 +458,7 @@ impl HostCollector {
 
 /// How several subjects become the one number a node reports.
 #[derive(Clone, Copy)]
-enum Fold {
+pub enum Fold {
     One,
     Max,
     Min,
@@ -466,7 +466,7 @@ enum Fold {
 }
 
 /// Names of the further node metrics, in the order of the interface.
-const EXTRA: &[(&str, &str, Fold)] = &[
+pub const EXTRA: &[(&str, &str, Fold)] = &[
     ("cpu_count", "host.cpu.count", Fold::One),
     ("cpu_iowait", "host.cpu.iowait", Fold::One),
     ("cpu_steal", "host.cpu.steal", Fold::One),
@@ -509,13 +509,24 @@ const EXTRA: &[(&str, &str, Fold)] = &[
     ("ivm_rss", "ivm.rss", Fold::One),
 ];
 
+impl Fold {
+    pub fn of(self, mut v: impl Iterator<Item = f64>) -> Option<f64> {
+        match self {
+            Fold::One => v.next(),
+            Fold::Max => v.reduce(f64::max),
+            Fold::Min => v.reduce(f64::min),
+            Fold::Sum => v.reduce(|a, b| a + b),
+        }
+    }
+}
+
 /// The further readings of one sample as named numbers. What is missing is
 /// left out.
 pub fn extra(ms: &[Metric]) -> BTreeMap<String, f64> {
     EXTRA
         .iter()
         .filter_map(|(name, kind, fold)| {
-            let mut v = ms
+            let v = ms
                 .iter()
                 // Counters of loopback and virtual links repeat traffic.
                 .filter(|m| {
@@ -523,12 +534,7 @@ pub fn extra(ms: &[Metric]) -> BTreeMap<String, f64> {
                         && (!m.subject.contains('|') || m.subject.ends_with("|physical"))
                 })
                 .filter_map(|m| m.value.ok());
-            let x = match fold {
-                Fold::One => v.next(),
-                Fold::Max => v.reduce(f64::max),
-                Fold::Min => v.reduce(f64::min),
-                Fold::Sum => v.reduce(|a, b| a + b),
-            }?;
+            let x = fold.of(v)?;
             Some(((*name).to_string(), (x * 1000.0).round() / 1000.0))
         })
         .collect()

@@ -6,7 +6,8 @@ const by=id=>document.getElementById(id),U=window.UI;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ago=ms=>{if(!ms)return '—';const s=Math.max(0,Math.round((Date.now()-ms)/1000));return s<60?s+' s ago':s<3600?Math.round(s/60)+' min ago':s<172800?Math.round(s/3600)+' h ago':Math.round(s/86400)+' d ago'};
 const dur=ms=>{const m=Math.max(1,Math.round(ms/60000));return m<60?m+' min':m<2880?Math.floor(m/60)+' h '+(m%60)+' min':Math.floor(m/1440)+' d'};
-const RULE={host_cpu:'CPU pressure',host_memory:'Low memory',host_disk:'Disk almost full',host_io:'Disk I/O pressure',check_failure:'Target unreachable',packet_loss:'Packet loss',panel_read:'Panel connection lost',node_down:'Node disconnected',node_traffic:'Node traffic drop',nodes_multi:'Several nodes down',subscription_refresh:'Subscription refresh failing',config_failure:'Configuration failing',certificate:'Certificate renewal due',notification_queue:'Notification queue stuck'};
+const RULE={host_cpu:'CPU pressure',host_memory:'Low memory',host_disk:'Disk almost full',host_io:'Disk I/O pressure',check_failure:'Destination unreachable',packet_loss:'Packet loss',panel_read:'Panel connection lost',node_down:'Node disconnected',node_traffic:'Node traffic drop',nodes_multi:'Several nodes down',subscription_refresh:'Subscription refresh failing',config_failure:'Configuration failing',certificate:'Certificate renewal due',notification_queue:'Notification queue stuck'};
+let titles={};const title=k=>RULE[k]||titles[k]||k;
 const DSTATE={pending:'Pending',delivered:'Delivered',expired:'Expired',uncertain:'Uncertain (may have been delivered)',failed:'Failed',dropped:'Dropped (queue full)',grouped:'Delivered in a summary'};
 let csrf='',timer=0;
 async function token(){if(csrf)return csrf;const r=await fetch('api/v1/session',{credentials:'same-origin',cache:'no-store'});if(r.status===401){document.dispatchEvent(new CustomEvent('ivm-session-expired'));throw new Error('signed out')}csrf=(await r.json()).csrf||'';return csrf}
@@ -17,17 +18,18 @@ function ev(e){if(!e)return '';const p=[];if(e.detail)p.push(esc(e.detail));if(e
 let amode='open';
 async function renderIncidents(){
   const el=by('incList'),dv=by('deliv');if(!el)return;
+  if(!Object.keys(titles).length){const q=await api('GET','api/v1/settings/alerts');if(q.status===200)names(q.body)}
   const r=await api('GET','api/v1/incidents');if(r.status!==200)return;
   const list=r.body.incidents,open=list.filter(x=>x.incident.state==='open'),done=list.filter(x=>x.incident.state!=='open');
   const shown=(amode==='open'?open:done).slice(0,60);
   const rowsH=shown.map(x=>{const i=x.incident,isOpen=i.state==='open',silenced=i.silence_until_ms&&i.silence_until_ms>Date.now();
-    const sub=[esc(i.resource),ev(isOpen?i.last_evidence:(i.recover_evidence||i.last_evidence)),(isOpen?'open for ':'lasted ')+dur((i.resolved_ms||Date.now())-i.opened_ms)+' · opened '+ago(i.opened_ms),i.ack_ms&&'acknowledged '+ago(i.ack_ms),silenced&&'silenced until '+U.time(i.silence_until_ms),isOpen&&i.open_evidence?.next_check&&'Next check: '+esc(i.open_evidence.next_check)].filter(Boolean).join(' · ');
+    const sub=[i.source&&'On '+esc(i.source),esc(i.resource),ev(isOpen?i.last_evidence:(i.recover_evidence||i.last_evidence)),(isOpen?'open for ':'lasted ')+dur((i.resolved_ms||Date.now())-i.opened_ms)+' · opened '+ago(i.opened_ms),i.ack_ms&&'acknowledged '+ago(i.ack_ms),silenced&&'silenced until '+U.time(i.silence_until_ms),isOpen&&i.open_evidence?.next_check&&'Next check: '+esc(i.open_evidence.next_check)].filter(Boolean).join(' · ');
     const acts=isOpen?`<span class="flex rowacts">${i.ack_ms?'':U.btn('data-aact="ack"','Acknowledge','check')}${U.btn('data-aact="silence"','Silence 1 h','pause')}</span>`:'';
-    return `<div class="row incrow" data-iid="${i.id}">${U.cc(i.resource)?U.flagOf(i.resource):`<span class="mark">${U.ic('warn')}</span>`}<span class="grow"><b class="clip">${esc(x.code)} · ${esc(RULE[i.rule]||i.rule)}</b><small class="clip" title="${sub.replace(/<[^>]+>/g,'')}">${sub}</small></span>${acts}${U.chip(isOpen?(i.severity==='critical'?'Open':'Open'):'Recovered',isOpen?(i.severity==='warning'?'warn':'bad'):'mint')}</div>`}).join('');
+    return `<div class="row incrow" data-iid="${i.id}">${U.cc(i.resource)?U.flagOf(i.resource):`<span class="mark">${U.ic('warn')}</span>`}<span class="grow"><b class="clip">${esc(x.code)} · ${esc(title(i.rule))}</b><small class="clip" title="${sub.replace(/<[^>]+>/g,'')}">${sub}</small></span>${acts}${U.chip(isOpen?(i.severity==='critical'?'Open':'Open'):'Recovered',isOpen?(i.severity==='warning'?'warn':'bad'):'mint')}</div>${i.explanation?`<details class="incwhy" data-v="w${i.id}"><summary>${esc(i.explanation.likely_cause?'Likely cause: '+i.explanation.likely_cause:'What to check')}</summary>${window.IVMInsight?.explain(i.explanation,i.source||'the Mother server')||''}</details>`:''}`}).join('');
   const html=U.stack(U.tabs([['open','Open'],['recovered','Recovered']],amode,v=>'data-aact="amode" data-v="'+v+'"')
     +U.box(U.title(amode==='open'?(open.length?`${open.length} active incident${open.length>1?'s':''}`:'No open incidents'):'Recent recoveries')+(shown.length?U.rows(rowsH):`<p class="small">${amode==='open'?'Nothing needs attention.':'No recovered incident yet.'}</p>`)+'<p class="small">Opening requires sustained evidence with enough coverage; missing data never closes an incident.</p>')
     +U.btn('data-act="thresholds"','Alert thresholds','settings','wide'));
-  if(el._h!==html){el._h=html;el.innerHTML=html}
+  if(el._h!==html){const was=[...el.querySelectorAll('details[open]')].map(d=>d.dataset.v);el._h=html;el.innerHTML=html;for(const d of el.querySelectorAll('details'))d.open=was.includes(d.dataset.v)}
   if(dv){const d=r.body.delivery||{},rows=r.body.outbox.slice(0,12);
     const h=U.title('Notification delivery')+(Object.keys(d).length?U.stats(Object.entries(d).map(([k,v])=>[esc(DSTATE[k]||k),v])):'<p class="small">Nothing queued yet.</p>')
       +(rows.length?U.rows(rows.map(o=>`<div class="row"><span class="grow"><b class="clip">${esc(o.kind)}${o.incident_id?' · INC-'+o.incident_id:''}</b><small>${o.delivered_ms?ago(o.delivered_ms):ago(o.created_ms)}${o.last_error?' · '+esc(o.last_error):''}</small></span>${U.chip(esc(DSTATE[o.state]||o.state),o.state==='delivered'?'mint':o.state==='failed'?'bad':'muted')}</div>`).join('')):'')
@@ -40,10 +42,13 @@ async function renderIncidents(){
 // preview of the bot's real menu screens. The token is never shown again.
 const BOTNAME=/^[A-Za-z0-9_]{5,32}$/;
 let tg=null,pair=null,pairTimer=0,prevScreen='m:home';
-const tz=[['','Automatic (Tehran for Persian, UTC for English)'],['Asia/Tehran','Asia/Tehran (UTC+03:30)'],['UTC','UTC'],['Asia/Dubai','Asia/Dubai (UTC+04:00)'],['Europe/Istanbul','Europe/Istanbul (UTC+03:00)'],['Asia/Kabul','Asia/Kabul (UTC+04:30)']];
+// Neutral choices: UTC and fixed offsets; a stored name stays selectable.
+const OFFS=['-10:00','-09:00','-08:00','-07:00','-06:00','-05:00','-04:00','-03:00','+00:00','+01:00','+02:00','+03:00','+03:30','+04:00','+04:30','+05:00','+05:30','+06:00','+07:00','+08:00','+09:00','+10:00','+12:00'];
+function tzs(cur){const m=-new Date().getTimezoneOffset(),mine=(m<0?'-':'+')+String(Math.floor(Math.abs(m)/60)).padStart(2,'0')+':'+String(Math.abs(m)%60).padStart(2,'0'),l=[['','Automatic, by message language'],['UTC','UTC'],...[...new Set([...OFFS,mine])].filter(o=>o!=='+00:00').sort((a,b)=>parseFloat(a.replace(':','.'))-parseFloat(b.replace(':','.'))).map(o=>[o,'UTC'+o+(o===mine?' · this browser now':'')])];
+  if(cur&&!l.some(x=>x[0]===cur))l.push([cur,cur]);return l}
 function prefsForm(s){return `<form id="tgprefs" novalidate>
     <label>Message language<select name="language"><option value="en" ${s?.language!=='fa'?'selected':''}>English</option><option value="fa" ${s?.language==='fa'?'selected':''}>Persian</option></select></label>
-    <label>Time zone for message times<select name="timezone">${tz.map(([v,l])=>`<option value="${v}" ${(s?.timezone||'')===v?'selected':''}>${l}</option>`).join('')}</select></label>
+    <label>Time zone for message times<select name="timezone">${tzs(s?.timezone).map(([v,l])=>`<option value="${v}" ${(s?.timezone||'')===v?'selected':''}>${l}</option>`).join('')}</select></label>
     <label class="row tgl"><span class="grow"><b>Healthy milestones</b><small>1 h … 30 days without incidents</small></span><input type="checkbox" role="switch" name="milestones" ${s?.milestones!==false?'checked':''}><i class="switch" aria-hidden="true"></i></label>
     <label class="row tgl"><span class="grow"><b>Daily report</b><small>Server and service health</small></span><input type="checkbox" role="switch" name="digest" ${s?.daily_digest?'checked':''}><i class="switch" aria-hidden="true"></i></label>
     <label>Daily summary after<select name="digest_hour">${Array.from({length:24},(_,h)=>`<option value="${h}" ${(s?.digest_hour_utc??5)===h?'selected':''}>${String(h).padStart(2,'0')}:00 UTC</option>`).join('')}</select></label>
@@ -116,8 +121,26 @@ async function renderThresholds(){
   el.innerHTML=`<p class="note">An alert opens only after a sustained window with enough observations, and closes at its own lower threshold, so it does not flap. Policy ${esc(r.body.policy_version)}.</p>
   <form id="thform" novalidate>${PF.map(([k,l])=>`<label>${l}<input name="${k}" inputmode="decimal" value="${esc(p[k])}"></label>`).join('')}
   <div class="flex wrap">${U.btn('type="submit"','Save thresholds','check','primary').replace('type="button" ','')}${U.btn('data-aact="thdefault"','Restore defaults','refresh')}</div></form><div id="thres" role="status"></div>`;
-  el._defaults=r.body.defaults;el._profile=p;
+  el._defaults=r.body.defaults;el._profile=p;names(r.body);el._rules=r.body;
+  el.insertAdjacentHTML('beforeend','<details class="ivm-more" id="ruleBox"><summary>All alert rules, per server</summary><div id="ruleEd"></div></details>');rules('');
 }
+function names(b){for(const x of b.rules||[])titles[x.id]=x.title;for(const x of b.switches||[])titles[x[0]]=x[1]}
+// Every rule can be switched off or given its own limits, for all servers or
+// for one. An empty limit follows the setting for all servers.
+const LEGACY={host_cpu:['cpu_open_pct','cpu_recover_pct'],host_memory:['mem_open_available_pct','mem_recover_available_pct'],host_disk:['disk_open_pct','disk_recover_pct']};
+let scope='';
+function rules(sc,msg=''){const el=by('ruleEd'),B=by('thresholds')._rules;if(!el)return;scope=sc;const p=B.profile.rules||{},at=k=>p[k+(sc?'@'+sc:'')]||{},all=k=>p[k]||{};
+  const S=[['','All servers'],['mother','Mother server'],...(window.IVMInsight?.list()||[]).filter(s=>s.id).map(s=>[String(s.id),s.name])],own=['panel_read','node_down','nodes_multi','node_traffic','subscription_refresh','config_failure','certificate','notification_queue'];
+  const lim=(x,w)=>{const L=LEGACY[x.id],i=w==='open'?0:1,base=all(x.id)[w]??(L?B.profile[L[i]]:x[w]);return sc||!L?`<label><small>${w==='open'?'Opens '+(x.up?'above':'below'):'Closes '+(x.up?'below':'above')}</small><input name="${w}:${x.id}" inputmode="decimal" placeholder="${esc(sc?base:x[w])}" value="${esc(at(x.id)[w]??'')}"></label>`:`<label><small>${w==='open'?'Opens':'Closes'}</small><input disabled value="${esc(base)}" title="Change it in the fields above"></label>`};
+  const row=(k,t,u,x)=>{const on=at(k).enabled??all(k).enabled??true;return `<div class="rulerow"><label class="row tgl"><span class="grow"><b>${esc(t)}</b>${u?`<small>${esc(u)}</small>`:''}</span><input type="checkbox" role="switch" name="on:${k}" aria-label="${esc(t)}"${on?' checked':''}><i class="switch" aria-hidden="true"></i></label>${x&&x.unit!=='reachable'&&x.unit!=='up'?`<div class="rlim">${lim(x,'open')}${lim(x,'recover')}</div>`:''}</div>`};
+  el.innerHTML=`<form id="ruleForm" novalidate><label>Applies to<select name="scope">${S.map(([v,t])=>`<option value="${esc(v)}"${v===sc?' selected':''}>${esc(t)}</option>`).join('')}</select></label>${sc?'<p class="small">Empty limits follow the setting for all servers.</p>':''}${B.rules.map(x=>row(x.id,x.title,x.unit==='reachable'||x.unit==='up'?'':x.unit,x)).join('')}${B.switches.filter(x=>!sc||!own.includes(x[0])).map(x=>row(x[0],x[1])).join('')}<div class="flex wrap mdelbtns"><button class="btn primary" type="submit">Save rules</button></div></form><p class="small" role="status">${esc(msg)}</p>`}
+async function saveRules(f){const B=by('thresholds')._rules,p={...B.profile,rules:{...(B.profile.rules||{})}},sc=scope;
+  for(const i of f.querySelectorAll('[name^="on:"]')){const id=i.name.slice(3),k=id+(sc?'@'+sc:''),o={},base=sc?(p.rules[id]?.enabled??true):true;if(i.checked!==base)o.enabled=i.checked;
+    for(const w of ['open','recover']){const v=f.elements[w+':'+id]?.value.trim();if(v){if(!Number.isFinite(+v)){rules(sc,title(id)+': enter a number.');return}o[w]=+v}}
+    if(Object.keys(o).length)p.rules[k]=o;else delete p.rules[k]}
+  const r=await api('POST','api/v1/settings/alerts',p);if(r.status===200){B.profile=p;by('thresholds')._profile=p}rules(sc,r.status===200?'Saved. The rules apply from the next evaluation.':r.body.message||'Not saved. Try again.')}
+document.addEventListener('change',e=>{if(e.target.name==='scope'&&e.target.form?.id==='ruleForm')rules(e.target.value)});
+document.addEventListener('submit',e=>{if(e.target.id==='ruleForm'){e.preventDefault();saveRules(e.target)}});
 const pad=n=>String(n).padStart(2,'0');
 const localInput=ms=>{const d=new Date(ms);return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`};
 async function renderMaint(){

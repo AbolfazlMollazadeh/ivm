@@ -458,7 +458,7 @@ fn checks(
         .into_iter()
         .filter(|t| t.enabled)
         .collect();
-    let mut sigs: Vec<(Option<i64>, String, Signal)> = Vec::new();
+    let mut sigs: Vec<(Option<i64>, String, bool, Signal)> = Vec::new();
     // Monitors slower than usual, to tell a shared cause from a single one.
     let mut slow = Vec::new();
     let mut quality = Vec::new();
@@ -539,7 +539,9 @@ fn checks(
             if run == Some(false) {
                 s.explanation = crate::autopsy::explain(c, t, fam, now).map_err(db_err)?;
             }
-            sigs.push((t.agent_id, t.host.clone(), s));
+            // Not confirmed yet, but its newest check failed.
+            let failing = fresh && seq.iter().flatten().next() == Some(&false);
+            sigs.push((t.agent_id, t.host.clone(), failing, s));
 
             // Fails again and again without failing steadily.
             let known: Vec<bool> = seq.iter().flatten().copied().collect();
@@ -701,11 +703,19 @@ fn checks(
 
     // Most destinations of one source failing together: one wide incident,
     // the single ones refer to it.
+    // Destinations are checked at different moments: one confirmed failure
+    // and the newest checks of the others open it, before each of them
+    // reaches its own limit and alerts separately.
     let mut by: BTreeMap<Option<i64>, HashMap<&str, (bool, &str)>> = BTreeMap::new();
-    for (agent, host, s) in &sigs {
+    let mut confirmed = std::collections::BTreeSet::new();
+    for (agent, host, failing, s) in &sigs {
         let bad = match s.verdict {
-            Verdict::Bad(_) => true,
+            Verdict::Bad(_) => {
+                confirmed.insert(*agent);
+                true
+            }
             Verdict::Good(_) => false,
+            Verdict::Unknown if *failing => true,
             _ => continue,
         };
         let e = by
@@ -726,7 +736,7 @@ fn checks(
             Some(a) => format!("source:agent-{a}"),
             None => format!("source:{}", env.observer),
         };
-        let verdict = if n * 5 >= all * 4 {
+        let verdict = if n * 5 >= all * 4 && confirmed.contains(agent) {
             Verdict::Bad(simple(
                 format!("{n} of {all} destinations fail at the same time"),
                 "Check the source server's own connection first.",
@@ -786,7 +796,7 @@ fn checks(
             }),
         });
     }
-    for (agent, _, mut s) in sigs {
+    for (agent, _, _, mut s) in sigs {
         s.parent = wide.iter().find(|w| w.0 == agent).map(|w| w.1.clone());
         out.push(s);
     }
