@@ -190,6 +190,7 @@ pub fn not_found() -> Response {
 }
 
 pub fn router(state: AppState) -> Router {
+    super::monitor::started();
     Router::new()
         .route("/", get(super::panel::dashboard))
         .route("/login", get(assets::index))
@@ -270,6 +271,25 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/diagnose/{id}",
             get(super::insight_api::diagnose_get),
+        )
+        .route(
+            "/api/v1/diagnose/{id}/cancel",
+            post(super::insight_api::diagnose_cancel),
+        )
+        .route("/api/v1/runs", get(super::insight_api::runs))
+        .route(
+            "/api/v1/tools",
+            get(super::insight_api::tool_sources).post(super::insight_api::tool_start),
+        )
+        .route("/api/v1/charts", get(super::charts::charts))
+        .route(
+            "/api/v1/sponsor",
+            get(super::sponsor_api::get).put(super::sponsor_api::set),
+        )
+        .route("/api/v1/sponsor/logo", get(super::sponsor_api::logo))
+        .route(
+            "/api/v1/sponsor/inmapp",
+            axum::routing::put(super::sponsor_api::set_inmapp),
         )
         .route("/api/v1/diagnosis", get(super::monitor::diagnosis))
         .route(

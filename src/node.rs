@@ -487,6 +487,8 @@ pub fn summarize(ms: &[crate::linux::host::Metric], uptime_s: Option<u64>) -> Me
 
 // ------------------------------------------------------------------ runner
 
+type Task = std::pin::Pin<Box<dyn Future<Output = crate::diagnose::TaskResult> + Send>>;
+
 enum HbError {
     Revoked,
     Other(String),
@@ -766,31 +768,50 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
                     wanted
                 });
                 for t in reply.tasks.into_iter().take(10) {
-                    // Only what this node measures anyway.
-                    let own = checks.iter().find(|c| c.id == t.target);
-                    let Some(a) = own.cloned() else { continue };
-                    tasks.entry(t.id).or_insert_with(|| {
+                    let start = |work: Task| {
                         let stop = shutdown.child_token();
                         let (tx, token) = (done_tx.clone(), stop.clone());
                         tokio::spawn(async move {
-                            let f = if t.family == "v6" {
-                                Family::V6
-                            } else {
-                                Family::V4
-                            };
-                            let both = a.families.list().len() > 1;
-                            let spec = a.spec();
-                            let work =
-                                crate::diagnose::monitor(&spec, f, both, t.trouble.as_deref());
                             tokio::select! {
                                 () = token.cancelled() => {}
-                                r = crate::diagnose::limited(t.id, work) => {
-                                    let _ = tx.send(r);
-                                }
+                                r = work => { let _ = tx.send(r); }
                             }
                         });
                         stop
+                    };
+                    if tasks.contains_key(&t.id) {
+                        continue;
+                    }
+                    if let Some(tool) = t.tool {
+                        // The node judges the destination by its own monitors
+                        // and keeps its own limit.
+                        let known = checks.iter().map(|c| c.host.clone()).collect();
+                        let work: Task = if crate::diagnose::tools::admit(b"mother") {
+                            Box::pin(crate::diagnose::tool(t.id, tool, known))
+                        } else {
+                            Box::pin(std::future::ready(crate::diagnose::TaskResult {
+                                id: t.id,
+                                report: Err("too many tests on this node in one minute".into()),
+                            }))
+                        };
+                        tasks.insert(t.id, start(work));
+                        continue;
+                    }
+                    // Only what this node measures anyway.
+                    let own = checks.iter().find(|c| c.id == t.target);
+                    let Some(a) = own.cloned() else { continue };
+                    let work: Task = Box::pin(async move {
+                        let f = if t.family == "v6" {
+                            Family::V6
+                        } else {
+                            Family::V4
+                        };
+                        let both = a.families.list().len() > 1;
+                        let spec = a.spec();
+                        let work = crate::diagnose::monitor(&spec, f, both, t.trouble.as_deref());
+                        crate::diagnose::limited(t.id, work).await
                     });
+                    tasks.insert(t.id, start(work));
                 }
                 backoff = Duration::from_secs(5);
                 st.last_ok_ms = Some(UnixMillis::now().0);

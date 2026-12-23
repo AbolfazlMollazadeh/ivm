@@ -11,11 +11,11 @@ use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::time::Duration;
 
-fn s(x: impl Into<String>) -> String {
+pub(super) fn s(x: impl Into<String>) -> String {
     x.into()
 }
 
-fn row(a: &str, b: impl Into<String>) -> (String, String) {
+pub(super) fn row(a: &str, b: impl Into<String>) -> (String, String) {
     (a.into(), b.into())
 }
 
@@ -165,31 +165,51 @@ pub(super) fn route_report(addr: IpAddr, kind: trace::Kind, hops: &[Hop]) -> Ste
 
 /// The largest packet on the path; `true` when larger ones disappear.
 pub(super) async fn mtu(addr: IpAddr) -> (Step, bool) {
+    mtu_within(addr, None).await
+}
+
+/// The same, trying only packets of these sizes.
+pub(super) async fn mtu_within(addr: IpAddr, sizes: Option<(u32, u32)>) -> (Step, bool) {
     let mut r = Step {
         title: s("Packet size"),
         measured: vec![row("Destination", addr.to_string())],
         ..Default::default()
     };
-    let m = match trace::mtu(addr).await {
+    let m = match trace::mtu(addr, sizes).await {
         Ok(m) => m,
         Err(why) => {
             r.summary = format!("The packet size cannot be measured: {why}.");
+            if let Some(m) = trace::local_mtu(addr) {
+                r.measured
+                    .push(row("MTU of the source's interface", format!("{m} bytes")));
+            }
+            r.notes.push(s(
+                "This says nothing about the path. Many servers and firewalls ignore ping. Try another destination behind the same path.",
+            ));
             r.missing
                 .push(s("An answer to ICMP echo from the destination"));
             return (r, false);
         }
     };
-    r.measured
-        .push(row("Link of the source", format!("{} bytes", m.local)));
     r.measured.push(row(
-        "Largest packet on the path",
-        format!("{} bytes", m.path),
+        "MTU of the source's interface",
+        format!("{} bytes", m.local),
     ));
+    r.measured.push(row(
+        "Largest packet on the path (path MTU)",
+        if m.path == m.tried && m.tried < m.local {
+            format!("at least {} bytes", m.path)
+        } else {
+            format!("{} bytes", m.path)
+        },
+    ));
+    r.measured
+        .push(row("Method", "ICMP echo that must not be split (DF)"));
     r.measured.push(row(
         "Limit reported by",
         match m.reported_by {
             Some(ip) => ip.to_string(),
-            None if m.path < m.local => s("nobody"),
+            None if m.path < m.tried => s("nobody"),
             None => s("no limit found"),
         },
     ));
@@ -209,6 +229,14 @@ pub(super) async fn mtu(addr: IpAddr) -> (Step, bool) {
             Verdict::Bad,
             format!(
                 "Packets above {} bytes disappear without a message.",
+                m.path
+            ),
+        )
+    } else if m.path == m.tried && m.tried < m.local {
+        (
+            Verdict::Good,
+            format!(
+                "Packets up to {} bytes pass. Larger ones were not tried.",
                 m.path
             ),
         )

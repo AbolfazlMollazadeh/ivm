@@ -119,29 +119,67 @@ fn monitors(c: &Connection, now: i64) -> Result<Count, crate::targets::TargetErr
     Ok(n)
 }
 
-fn configs(c: &Connection, now: i64) -> rusqlite::Result<Count> {
+/// Every configuration in exactly one category. Untested and unclear ones
+/// are neither working nor failed.
+#[derive(Default, Debug, PartialEq, serde::Serialize)]
+struct Configs {
+    /// All that are tested; paused ones are not in it.
+    total: u32,
+    ok: u32,
+    bad: u32,
+    /// Waiting for the first test.
+    pending: u32,
+    /// Tested without a clear result, or too long ago.
+    unknown: u32,
+    /// Of a type the test engine cannot run.
+    unsupported: u32,
+    paused: u32,
+}
+
+fn configs(c: &Connection, now: i64) -> rusqlite::Result<Configs> {
     let mut st = c.prepare(
-        "SELECT s.test_interval_s, t.outcome, t.ts_ms FROM sub_configs f
+        "SELECT s.test_interval_s, t.outcome, t.ts_ms, s.enabled FROM sub_configs f
          JOIN subscriptions s ON s.id = f.sub_id
          LEFT JOIN config_tests t ON t.config_id = f.id
               AND t.ts_ms = (SELECT MAX(ts_ms) FROM config_tests WHERE config_id = f.id)
-         WHERE f.removed_ms IS NULL AND s.enabled = 1",
+         WHERE f.removed_ms IS NULL",
     )?;
+    let mut n = Configs::default();
+    let mut rows = st.query([])?;
+    while let Some(r) = rows.next()? {
+        if r.get::<_, i64>(3)? == 0 {
+            n.paused += 1;
+            continue;
+        }
+        n.total += 1;
+        let outcome: Option<String> = r.get(1)?;
+        *match (
+            crate::subs::config_state(outcome.as_deref(), r.get(2)?, r.get(0)?, now),
+            outcome.as_deref(),
+        ) {
+            ("working", _) => &mut n.ok,
+            ("failed", _) => &mut n.bad,
+            (_, None | Some("waiting")) => &mut n.pending,
+            (_, Some("unsupported")) => &mut n.unsupported,
+            _ => &mut n.unknown,
+        } += 1;
+    }
+    Ok(n)
+}
+
+/// Subscription links: the last refresh worked, failed, or never happened.
+fn feeds(c: &Connection) -> rusqlite::Result<Count> {
     let mut n = Count::default();
-    let rows = st.query_map([], |r| {
-        Ok(crate::subs::config_state(
-            r.get::<_, Option<String>>(1)?.as_deref(),
-            r.get(2)?,
-            r.get(0)?,
-            now,
-        ))
-    })?;
-    for r in rows {
-        n.add(match r? {
-            "working" => Some(true),
-            "failed" => Some(false),
-            _ => None,
-        });
+    let mut st = c.prepare("SELECT last_ok_ms, last_error FROM subscriptions WHERE enabled = 1")?;
+    let mut rows = st.query([])?;
+    while let Some(r) = rows.next()? {
+        n.add(
+            match (r.get::<_, Option<i64>>(0)?, r.get::<_, Option<String>>(1)?) {
+                (_, Some(_)) => Some(false),
+                (Some(_), None) => Some(true),
+                _ => None,
+            },
+        );
     }
     Ok(n)
 }
@@ -278,6 +316,7 @@ fn snapshot(
         "vpn_nodes": p["vpn_nodes"],
         "online_users": p["online_users"],
         "configs": configs(c, now)?,
+        "feeds": feeds(c)?,
         "monitors": monitors(c, now)?,
         "alerts": open.len(),
         "incidents": open.iter().take(5).map(crate::incidents::view).collect::<Vec<_>>(),
@@ -346,10 +385,12 @@ mod tests {
             o = NOW - 90_000
         ))
         .unwrap();
-        let want = Count {
+        let want = Configs {
             total: 3,
             ok: 1,
             bad: 1,
+            pending: 1,
+            ..Configs::default()
         };
         assert_eq!(configs(c, NOW).unwrap(), want);
     }

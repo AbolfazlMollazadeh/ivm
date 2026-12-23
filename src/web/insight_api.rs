@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use super::api::{AppState, err};
 use crate::agents::AgentView;
-use crate::diagnose::{self, Kind, New, Report};
+use crate::diagnose::{self, Kind, New, Report, tools};
 use crate::domain::UnixMillis;
 use crate::quality::{self, Quality, Source, State as Q};
 use crate::targets::{self, Target, TargetError};
@@ -227,6 +227,7 @@ fn prepare(
         target: None,
         family: "v4",
         trouble: None,
+        tool: None,
     };
     let work: Option<Work> = match b.kind {
         Kind::Monitor => {
@@ -277,6 +278,7 @@ fn prepare(
             let s = diagnose::node::subject(c, number()?, now)?;
             Some(Box::pin(diagnose::node::diagnose(s)))
         }
+        Kind::Tool => return Err("a tool has its own address: /api/v1/tools".into()),
         Kind::Config => {
             let key = key.ok_or("the key of this server is not available")?;
             let known = crate::subs::configs(c, None, false)
@@ -316,18 +318,191 @@ pub async fn diagnose_start(
         Some(Ok((id, work))) => {
             if let Some(work) = work {
                 let st = st.clone();
-                tokio::spawn(async move {
-                    let r = diagnose::limited(id, work).await;
-                    st.with_db(move |db| {
-                        diagnose::finish(db.connection(), None, r, UnixMillis::now())
-                    })
-                    .await;
-                });
+                run_here(st, id, diagnose::limited(id, work));
             }
             (StatusCode::ACCEPTED, Json(json!({ "id": id }))).into_response()
         }
         Some(Err(m)) => bad(m),
         None => unavailable(),
+    }
+}
+
+/// Run it in the background and store the result, unless it is stopped.
+fn run_here(
+    st: AppState,
+    id: i64,
+    work: impl Future<Output = diagnose::TaskResult> + Send + 'static,
+) {
+    tokio::spawn(async move {
+        if let Some(r) = diagnose::stoppable(id, work).await {
+            st.with_db(move |db| diagnose::finish(db.connection(), None, r, UnixMillis::now()))
+                .await;
+        }
+    });
+}
+
+// ------------------------------------------------------------------- tools
+
+/// Where a tool can run and which DNS servers it may ask.
+pub async fn tool_sources(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    let icmp = crate::probes::trace::kind(std::net::Ipv4Addr::LOCALHOST.into())
+        == crate::probes::trace::Kind::Icmp;
+    match st
+        .with_db(|db| crate::agents::list(db.connection(), UnixMillis::now()))
+        .await
+    {
+        Some(Ok(l)) => {
+            let mut v =
+                vec![json!({ "id": null, "name": "Mother server", "ok": true, "icmp": icmp })];
+            v.extend(l.iter().map(|a| {
+                let why = tool_block(a);
+                json!({ "id": a.id, "name": a.name, "ok": why.is_none(), "why": why })
+            }));
+            let r: Vec<_> = tools::RESOLVERS
+                .iter()
+                .map(|r| json!({ "name": r.0, "ip": r.1 }))
+                .collect();
+            Json(json!({ "sources": v, "resolvers": r })).into_response()
+        }
+        _ => unavailable(),
+    }
+}
+
+/// Why a node cannot run a tool now.
+fn tool_block(a: &AgentView) -> Option<&'static str> {
+    if a.state != "online" {
+        Some("offline")
+    } else if !crate::agents::is_extended(a.version.as_deref().unwrap_or_default()) {
+        Some("needs IVM 1.0.7")
+    } else {
+        None
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewTool {
+    /// The node that measures; none: this server.
+    #[serde(default)]
+    source: Option<i64>,
+    run: tools::Tool,
+}
+
+/// Start one tool: exactly this measurement and nothing else.
+pub async fn tool_start(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let who = match st.require(&headers, true).await {
+        Ok(i) => i,
+        Err(r) => return r,
+    };
+    if body.len() > 4096 {
+        return err(StatusCode::PAYLOAD_TOO_LARGE, "too_large");
+    }
+    let b: NewTool = match serde_json::from_slice(&body) {
+        Ok(b) => b,
+        Err(_) => return bad("these settings are not valid"),
+    };
+    if let Err(m) = b.run.validate() {
+        return bad(m);
+    }
+    if !tools::admit(who.key()) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "too_many", "message": "too many tests in one minute; wait a moment" })),
+        )
+            .into_response();
+    }
+    let r = st
+        .with_db(move |db| -> Result<_, String> {
+            let (c, now) = (db.connection(), UnixMillis::now());
+            if let Some(id) = b.source {
+                let l = crate::agents::list(c, now).map_err(|e| e.to_string())?;
+                let a = l
+                    .iter()
+                    .find(|a| a.id == id)
+                    .ok_or("this node no longer exists")?;
+                if let Some(w) = tool_block(a) {
+                    return Err(format!("this node cannot run the test: {w}"));
+                }
+            }
+            let known: Vec<String> = targets::list(c)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .filter(|t| t.agent_id == b.source)
+                .map(|t| t.host)
+                .collect();
+            if b.run
+                .resolver
+                .is_some_and(|r| !tools::resolver_ok(r, &known))
+            {
+                return Err(
+                    "this DNS server is not on the list; add a DNS monitor that uses it first"
+                        .into(),
+                );
+            }
+            let new = New {
+                kind: Kind::Tool,
+                subject: &b.run.subject(),
+                agent: b.source,
+                target: None,
+                family: b.run.family.map_or("auto", crate::probes::Family::as_str),
+                trouble: None,
+                tool: Some(&b.run),
+            };
+            let id = diagnose::create(c, &new, now)?;
+            Ok((id, b, known))
+        })
+        .await;
+    match r {
+        Some(Ok((id, b, known))) => {
+            if b.source.is_none() {
+                run_here(st, id, diagnose::tool(id, b.run, known));
+            }
+            (StatusCode::ACCEPTED, Json(json!({ "id": id }))).into_response()
+        }
+        Some(Err(m)) => bad(m),
+        None => unavailable(),
+    }
+}
+
+pub async fn diagnose_cancel(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    match st
+        .with_db(move |db| diagnose::cancel(db.connection(), id, UnixMillis::now()))
+        .await
+    {
+        Some(Ok(stopped)) => Json(json!({ "stopped": stopped })).into_response(),
+        _ => unavailable(),
+    }
+}
+
+/// One page of earlier diagnoses and tests.
+pub async fn runs(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(f): Query<diagnose::Filter>,
+) -> Response {
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    match st
+        .with_db(move |db| diagnose::runs(db.connection(), &f, UnixMillis::now()))
+        .await
+    {
+        Some(Ok((v, more))) => Json(json!({ "runs": v, "more": more })).into_response(),
+        _ => unavailable(),
     }
 }
 

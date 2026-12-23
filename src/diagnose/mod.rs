@@ -4,15 +4,17 @@
 //! (path, packet size, name, server name) and compares the outcome with the
 //! results of other monitors. Nothing runs by itself and nothing is changed.
 //!
-//! A monitor is diagnosed where it is measured. The Mother sends a node only
-//! the number of a monitor it already runs, so it cannot make the node
-//! contact anything else. VPN configurations are diagnosed on the Mother
+//! A monitor is diagnosed where it is measured: the Mother sends a node only
+//! the number of a monitor it already runs. A single tool ([`tools`]) names
+//! its destination; the node applies the same rules to it as the Mother and
+//! refuses private addresses that none of its monitors use. VPN configurations are diagnosed on the Mother
 //! only: their credentials never leave it.
 
 pub mod config;
 mod monitor;
 pub mod node;
 pub mod run;
+pub mod tools;
 
 pub use monitor::monitor;
 
@@ -21,8 +23,9 @@ use crate::domain::UnixMillis;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -30,6 +33,7 @@ pub enum Kind {
     Monitor,
     Config,
     Node,
+    Tool,
 }
 
 impl Kind {
@@ -38,11 +42,13 @@ impl Kind {
             Kind::Monitor => "monitor",
             Kind::Config => "config",
             Kind::Node => "node",
+            Kind::Tool => "tool",
         }
     }
 }
 
-/// What a node is asked to diagnose: one of its own monitors.
+/// What a node is asked to do: diagnose one of its own monitors, or run one
+/// tool (`target` is 0 then).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Task {
     pub id: i64,
@@ -51,6 +57,8 @@ pub struct Task {
     /// Known quality problem: "loss" or "latency".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trouble: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<tools::Tool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -166,6 +174,58 @@ const LIMIT: Duration = Duration::from_secs(90);
 /// One at a time, so that measurements do not disturb each other.
 static TURN: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| tokio::sync::Semaphore::new(1));
 
+/// Tools have their own turns: a long diagnosis does not hold them up, and
+/// at most two run beside the monitors.
+static TOOL_TURN: LazyLock<tokio::sync::Semaphore> =
+    LazyLock::new(|| tokio::sync::Semaphore::new(2));
+
+pub async fn tool(id: i64, t: tools::Tool, known: Vec<String>) -> TaskResult {
+    let run = async {
+        let _turn = TOOL_TURN.acquire().await;
+        tools::run(&t, &known).await
+    };
+    TaskResult {
+        id,
+        report: tokio::time::timeout(tools::LIMIT, run)
+            .await
+            .map_err(|_| "the test took too long".to_string()),
+    }
+}
+
+/// What runs on this server and can be stopped.
+static RUNNING: LazyLock<Mutex<HashMap<i64, CancellationToken>>> = LazyLock::new(Mutex::default);
+
+fn running() -> std::sync::MutexGuard<'static, HashMap<i64, CancellationToken>> {
+    RUNNING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Run `work` until it is done or [`cancel`] names it.
+pub async fn stoppable(id: i64, work: impl Future<Output = TaskResult>) -> Option<TaskResult> {
+    let stop = CancellationToken::new();
+    running().insert(id, stop.clone());
+    let r = tokio::select! {
+        () = stop.cancelled() => None,
+        r = work => Some(r),
+    };
+    running().remove(&id);
+    r
+}
+
+/// Stop an open run. A node stops with its next report.
+pub fn cancel(c: &Connection, id: i64, now: UnixMillis) -> rusqlite::Result<bool> {
+    let n = c.execute(
+        "UPDATE diagnostics SET state = 'failed', result = ?3, finished_ms = ?2
+         WHERE id = ?1 AND state IN ('queued', 'running')",
+        params![id, now.0, STOPPED],
+    )?;
+    if let Some(t) = running().remove(&id) {
+        t.cancel();
+    }
+    Ok(n > 0)
+}
+
 pub async fn limited(id: i64, work: impl Future<Output = Report>) -> TaskResult {
     let run = async {
         let _turn = TURN.acquire().await;
@@ -196,9 +256,13 @@ pub struct View {
 /// Waiting and running diagnoses per source.
 const MAX_OPEN: i64 = 5;
 /// Diagnoses kept.
-const KEEP: i64 = 200;
+const KEEP: i64 = 500;
 /// Longest wait for a report before a diagnosis counts as lost.
 const LOST_MS: i64 = 4 * 60_000;
+/// Runs older than this are dropped, too.
+const KEEP_MS: i64 = 90 * 86_400_000;
+/// The stored result of a run the operator stopped.
+const STOPPED: &str = "stopped by you";
 
 const COLS: &str = "id, kind, subject, state, result, created_ms, finished_ms";
 
@@ -229,8 +293,8 @@ fn tidy(c: &Connection, now: i64) -> rusqlite::Result<()> {
         params![now, now - LOST_MS],
     )?;
     c.execute(
-        "DELETE FROM diagnostics WHERE id <= (SELECT MAX(id) FROM diagnostics) - ?1",
-        [KEEP],
+        "DELETE FROM diagnostics WHERE id <= (SELECT MAX(id) FROM diagnostics) - ?1 OR created_ms < ?2",
+        [KEEP, now - KEEP_MS],
     )?;
     Ok(())
 }
@@ -259,6 +323,117 @@ pub fn get(c: &Connection, id: i64) -> rusqlite::Result<Option<View>> {
     .optional()
 }
 
+/// Which finished and open runs a list shows.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Filter {
+    /// "mother" or the number of a node.
+    pub source: Option<String>,
+    /// "tool", "monitor", "node", "config" or the name of a tool.
+    pub kind: Option<String>,
+    /// "open", "failed", or a verdict.
+    pub status: Option<String>,
+    pub q: Option<String>,
+    pub since: Option<i64>,
+    /// Only runs older than this number (the next page).
+    pub before: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Run {
+    pub id: i64,
+    pub kind: String,
+    pub subject: String,
+    /// The monitor, node or configuration by name; a tool's destination.
+    pub name: Option<String>,
+    /// The node that measured; `None`: this server.
+    pub source: Option<String>,
+    pub state: String,
+    pub verdict: Option<String>,
+    pub text: Option<String>,
+    pub created_ms: i64,
+    pub finished_ms: Option<i64>,
+}
+
+/// Runs on one page of the history.
+pub const PAGE: i64 = 20;
+
+/// Runs, newest first, without their reports.
+pub fn runs(c: &Connection, f: &Filter, now: UnixMillis) -> rusqlite::Result<(Vec<Run>, bool)> {
+    tidy(c, now.0)?;
+    let like =
+        f.q.as_deref()
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .map(|q| {
+                let q: String = q.chars().take(80).collect();
+                let mut out = String::from("%");
+                for ch in q.chars() {
+                    if matches!(ch, '\\' | '%' | '_') {
+                        out.push('\\');
+                    }
+                    out.push(ch);
+                }
+                out + "%"
+            });
+    let agent = f
+        .source
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(|s| s.parse().unwrap_or(0));
+    let some = |x: &Option<String>| x.clone().filter(|x| !x.is_empty());
+    let mut l = c
+        .prepare_cached(
+            "SELECT id, kind, subject, name, source, state, verdict, text, created_ms, finished_ms FROM (
+               SELECT d.id, d.kind, d.subject, d.state, d.created_ms, d.finished_ms, IFNULL(d.agent_id, 0) agent,
+                 CASE d.kind WHEN 'monitor' THEN t.name WHEN 'node' THEN n.name WHEN 'config' THEN IFNULL(s.name, s.family)
+                      ELSE d.params ->> '$.tool.target' END name,
+                 a.name source, d.params ->> '$.tool.tool' tool,
+                 CASE d.state WHEN 'done' THEN d.result ->> 'verdict' END verdict,
+                 CASE d.state WHEN 'done' THEN d.result ->> 'problem' ELSE d.result END text
+               FROM diagnostics d LEFT JOIN agents a ON a.id = d.agent_id
+                 LEFT JOIN targets t ON t.id = d.target_id
+                 LEFT JOIN agents n ON d.kind = 'node' AND n.id = CAST(d.subject AS INTEGER)
+                 LEFT JOIN sub_configs s ON d.kind = 'config' AND s.id = d.subject)
+             WHERE (?1 IS NULL OR agent = ?1) AND (?2 IS NULL OR kind = ?2 OR tool = ?2)
+               AND (?3 IS NULL OR (?3 = 'open' AND state IN ('queued', 'running')) OR state = ?3 OR verdict = ?3)
+               AND (?4 IS NULL OR subject LIKE ?4 ESCAPE '\\' OR name LIKE ?4 ESCAPE '\\' OR text LIKE ?4 ESCAPE '\\')
+               AND created_ms >= ?5 AND id < ?6 ORDER BY id DESC LIMIT ?7",
+        )?
+        .query_map(
+            params![
+                agent,
+                some(&f.kind),
+                some(&f.status),
+                like,
+                f.since.unwrap_or(0),
+                f.before.unwrap_or(i64::MAX),
+                PAGE + 1
+            ],
+            |r| {
+                Ok(Run {
+                    id: r.get(0)?,
+                    kind: r.get(1)?,
+                    subject: r.get(2)?,
+                    name: r.get(3)?,
+                    source: r.get(4)?,
+                    state: r.get(5)?,
+                    verdict: r.get(6)?,
+                    text: r.get(7)?,
+                    created_ms: r.get(8)?,
+                    finished_ms: r.get(9)?,
+                })
+            },
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let more = l.len() as i64 > PAGE;
+    l.truncate(PAGE as usize);
+    Ok((l, more))
+}
+
+/// Ports of one destination in ten minutes; more look like a port scan.
+const MAX_PORTS: i64 = 5;
+
 /// Where a diagnosis runs and what it is about.
 pub struct New<'a> {
     pub kind: Kind,
@@ -268,16 +443,23 @@ pub struct New<'a> {
     pub target: Option<i64>,
     pub family: &'a str,
     pub trouble: Option<&'a str>,
+    pub tool: Option<&'a tools::Tool>,
 }
 
 pub fn create(c: &Connection, n: &New<'_>, now: UnixMillis) -> Result<i64, String> {
     let e = |e: rusqlite::Error| e.to_string();
     tidy(c, now.0).map_err(e)?;
+    let p = match n.tool {
+        Some(t) => serde_json::json!({ "family": n.family, "tool": t }),
+        None => serde_json::json!({ "family": n.family, "trouble": n.trouble }),
+    }
+    .to_string();
     // Pressing the button twice does not measure twice.
     let same: Option<i64> = c
         .query_row(
-            "SELECT id FROM diagnostics WHERE state IN ('queued', 'running') AND kind = ?1 AND subject = ?2",
-            [n.kind.as_str(), n.subject],
+            "SELECT id FROM diagnostics WHERE state IN ('queued', 'running') AND kind = ?1 AND subject = ?2
+               AND (kind <> 'tool' OR (params = ?3 AND agent_id IS ?4))",
+            params![n.kind.as_str(), n.subject, p, n.agent],
             |r| r.get(0),
         )
         .optional()
@@ -295,7 +477,23 @@ pub fn create(c: &Connection, n: &New<'_>, now: UnixMillis) -> Result<i64, Strin
     if open >= MAX_OPEN {
         return Err("several diagnoses are running already; let them finish first".into());
     }
-    let p = serde_json::json!({ "family": n.family, "trouble": n.trouble }).to_string();
+    if let Some(t) = n.tool {
+        let ports: i64 = c
+            .query_row(
+                "SELECT COUNT(DISTINCT IFNULL(params ->> '$.tool.port', 443)) FROM diagnostics
+                 WHERE kind = 'tool' AND created_ms > ?1 AND lower(params ->> '$.tool.target') = lower(?2)
+                   AND IFNULL(params ->> '$.tool.port', 443) <> ?3",
+                params![now.0 - 600_000, t.target, t.port()],
+                |r| r.get(0),
+            )
+            .map_err(e)?;
+        if ports >= MAX_PORTS {
+            return Err(
+                "five ports of this destination were tested in the last ten minutes; IVM does not scan ports"
+                    .into(),
+            );
+        }
+    }
     c.execute(
         "INSERT INTO diagnostics(agent_id, target_id, kind, subject, state, params, created_ms) VALUES (?1, ?2, ?3, ?4, 'queued', ?5, ?6)",
         params![n.agent, n.target, n.kind.as_str(), n.subject, p, now.0],
@@ -429,8 +627,8 @@ pub fn open_tasks(c: &Connection, agent: i64, now: UnixMillis) -> rusqlite::Resu
         [agent],
     )?;
     c.prepare_cached(
-        "SELECT id, target_id, params ->> 'family', params ->> 'trouble' FROM diagnostics
-         WHERE agent_id = ?1 AND state = 'running' AND target_id IS NOT NULL ORDER BY id",
+        "SELECT id, IFNULL(target_id, 0), params ->> 'family', params ->> 'trouble', params ->> 'tool' FROM diagnostics
+         WHERE agent_id = ?1 AND state = 'running' AND (target_id IS NOT NULL OR kind = 'tool') ORDER BY id",
     )?
     .query_map([agent], |r| {
         Ok(Task {
@@ -438,6 +636,9 @@ pub fn open_tasks(c: &Connection, agent: i64, now: UnixMillis) -> rusqlite::Resu
             target: r.get(1)?,
             family: r.get(2)?,
             trouble: r.get(3)?,
+            tool: r
+                .get::<_, Option<String>>(4)?
+                .and_then(|s| serde_json::from_str(&s).ok()),
         })
     })?
     .collect()

@@ -146,11 +146,20 @@ impl HostCollector {
     }
 }
 
+/// Not a disk made of other disks (device mapper, RAID) or of memory.
+pub fn real_disk(name: &str) -> bool {
+    !["dm-", "md", "zram", "nbd"]
+        .iter()
+        .any(|p| name.starts_with(p))
+}
+
 /// How several subjects become the one number a node reports.
 #[derive(Clone, Copy)]
 pub enum Fold {
     One,
     Max,
+    /// All of them together.
+    Sum,
 }
 
 /// Names of the further node metrics, in the order of the interface.
@@ -162,6 +171,8 @@ pub const EXTRA: &[(&str, &str, Fold)] = &[
     ("inode_pct", "host.fs.inodes_pct", Fold::Max),
     ("net_util_pct", "host.net.util_pct", Fold::Max),
     ("conntrack_pct", "host.conntrack.used_pct", Fold::One),
+    ("disk_read_bps", "host.disk.read_bps", Fold::Sum),
+    ("disk_write_bps", "host.disk.write_bps", Fold::Sum),
 ];
 
 impl Fold {
@@ -169,6 +180,7 @@ impl Fold {
         match self {
             Fold::One => v.next(),
             Fold::Max => v.reduce(f64::max),
+            Fold::Sum => v.reduce(|a, b| a + b),
         }
     }
 }
@@ -181,7 +193,7 @@ pub fn extra(ms: &[Metric]) -> BTreeMap<String, f64> {
         .filter_map(|(name, kind, fold)| {
             let x = fold.of(ms
                 .iter()
-                .filter(|m| m.kind == *kind)
+                .filter(|m| m.kind == *kind && real_disk(&m.subject))
                 .filter_map(|m| m.value.ok()))?;
             Some(((*name).to_string(), (x * 10.0).round() / 10.0))
         })

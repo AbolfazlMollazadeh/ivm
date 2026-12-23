@@ -29,6 +29,7 @@ fn new(agent: i64) -> New<'static> {
         target: Some(agent),
         family: "v4",
         trouble: None,
+        tool: None,
     }
 }
 
@@ -378,4 +379,140 @@ async fn a_silent_node_whose_address_answers_has_a_service_problem() {
     .unwrap();
     let r = node::diagnose(node::subject(c, 1, UnixMillis(T + 10 * MIN)).unwrap()).await;
     assert_eq!((r.verdict, r.steps.len()), (Verdict::Good, 0));
+}
+
+fn tool(port: u16) -> tools::Tool {
+    serde_json::from_value(
+        serde_json::json!({ "tool": "tcp", "target": "Web.example", "port": port }),
+    )
+    .unwrap()
+}
+
+fn start(c: &Connection, agent: Option<i64>, t: &tools::Tool, now: i64) -> Result<i64, String> {
+    let n = New {
+        kind: Kind::Tool,
+        subject: &t.subject(),
+        agent,
+        target: None,
+        family: "auto",
+        trouble: None,
+        tool: Some(t),
+    };
+    create(c, &n, UnixMillis(now))
+}
+
+#[test]
+fn a_tool_goes_to_its_source_only_and_can_be_stopped() {
+    let (_d, db) = db();
+    let c = db.connection();
+    monitors(c);
+    let now = UnixMillis(T);
+    let id = start(c, Some(1), &tool(443), T).unwrap();
+    assert_eq!(
+        start(c, Some(1), &tool(443), T).unwrap(),
+        id,
+        "pressed twice"
+    );
+    let other = start(c, None, &tool(443), T).unwrap();
+    assert_ne!(other, id, "another source is another test");
+    assert!(open_tasks(c, 2, now).unwrap().is_empty());
+    let t = open_tasks(c, 1, now).unwrap();
+    assert_eq!((t.len(), t[0].target), (1, 0));
+    assert_eq!(t[0].tool.as_ref(), Some(&tool(443)));
+    // A node of an earlier build of this release would skip it.
+    assert!(serde_json::to_value(&t[0]).unwrap()["tool"]["tool"] == "tcp");
+    assert!(cancel(c, id, now).unwrap());
+    assert!(!cancel(c, id, now).unwrap());
+    assert!(
+        open_tasks(c, 1, now).unwrap().is_empty(),
+        "the node stops it"
+    );
+    let late = TaskResult {
+        id,
+        report: Ok(Report::default()),
+    };
+    assert!(!finish(c, Some(1), late, now).unwrap(), "too late");
+    assert_eq!(
+        get(c, id).unwrap().unwrap().error.as_deref(),
+        Some("stopped by you")
+    );
+}
+
+#[tokio::test]
+async fn stopping_ends_the_measurement() {
+    let (_d, db) = db();
+    let c = db.connection();
+    let id = start(c, None, &tool(1), T).unwrap();
+    let work = stoppable(id, std::future::pending());
+    tokio::pin!(work);
+    assert!(futures_poll(work.as_mut()).await.is_none(), "still running");
+    cancel(c, id, UnixMillis(T)).unwrap();
+    let r = tokio::time::timeout(Duration::from_secs(5), work)
+        .await
+        .unwrap();
+    assert!(r.is_none());
+}
+
+async fn futures_poll<T>(f: std::pin::Pin<&mut impl Future<Output = T>>) -> Option<T> {
+    tokio::time::timeout(Duration::from_millis(20), f)
+        .await
+        .ok()
+}
+
+#[test]
+fn testing_many_ports_of_one_destination_is_refused() {
+    let (_d, db) = db();
+    let c = db.connection();
+    for p in 1..=5 {
+        let id = start(c, None, &tool(p), T).unwrap();
+        cancel(c, id, UnixMillis(T)).unwrap();
+    }
+    assert!(start(c, None, &tool(6), T).unwrap_err().contains("scan"));
+    assert!(start(c, None, &tool(5), T).is_ok(), "one of the five again");
+    assert!(start(c, None, &tool(7), T + 11 * MIN).is_ok(), "later");
+}
+
+#[test]
+fn earlier_runs_are_filtered_and_paged() {
+    let (_d, db) = db();
+    let c = db.connection();
+    monitors(c);
+    let now = UnixMillis(T);
+    let m = create(c, &new(1), now).unwrap();
+    let done = TaskResult {
+        id: m,
+        report: Ok(report("port_closed", &[])),
+    };
+    finish(c, Some(1), done, now).unwrap();
+    for i in 0..25 {
+        let id = start(c, None, &tool(443), T + i).unwrap();
+        cancel(c, id, UnixMillis(T + i)).unwrap();
+    }
+    let f = |v: serde_json::Value| -> Filter { serde_json::from_value(v).unwrap() };
+    let get = |v| runs(c, &f(v), now).unwrap();
+    let (a, more) = get(serde_json::json!({}));
+    assert_eq!((a.len(), more), (20, true));
+    let (b, more) = get(serde_json::json!({ "before": a[19].id }));
+    assert_eq!((b.len(), more), (6, false));
+    let (x, _) = get(serde_json::json!({ "source": "1" }));
+    assert_eq!(
+        (x.len(), x[0].name.as_deref(), x[0].source.as_deref()),
+        (1, Some("One"), Some("a"))
+    );
+    assert_eq!(x[0].verdict.as_deref(), Some("bad"));
+    assert_eq!(
+        get(serde_json::json!({ "source": "mother", "kind": "tcp" }))
+            .0
+            .len(),
+        20
+    );
+    assert_eq!(get(serde_json::json!({ "status": "bad" })).0.len(), 1);
+    assert_eq!(get(serde_json::json!({ "q": "web.EXAMPLE" })).0.len(), 20);
+    assert_eq!(
+        get(serde_json::json!({ "q": "100%" })).0.len(),
+        0,
+        "no wildcard"
+    );
+    assert_eq!(get(serde_json::json!({ "since": T + 20 })).0.len(), 5);
+    assert_eq!(get(serde_json::json!({ "q": "' OR 1=1 --" })).0.len(), 0);
 }

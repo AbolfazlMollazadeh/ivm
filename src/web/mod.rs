@@ -11,11 +11,13 @@ mod agents_api;
 mod alerts_api;
 mod api;
 mod assets;
+mod charts;
 mod insight_api;
 mod monitor;
 mod panel;
 mod panels_api;
 pub mod plain;
+mod sponsor_api;
 mod subs_api;
 
 pub use api::{AppState, router};

@@ -51,6 +51,32 @@ fn interval_s(st: &AppState) -> i64 {
     i64::try_from(st.cfg().collection.host_interval_secs).unwrap_or(10)
 }
 
+/// What IVM itself uses, apart from the rest of this server: memory now and
+/// processor time since it started.
+fn own() -> serde_json::Value {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let rss = status
+        .lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))
+        .and_then(|l| l.trim().split(' ').next()?.parse::<u64>().ok())
+        .map(|kb| kb * 1024);
+    let cpu = nix::sys::resource::getrusage(nix::sys::resource::UsageWho::RUSAGE_SELF).ok();
+    let secs = cpu.map(|u| {
+        let s = |t: nix::sys::time::TimeVal| t.tv_sec() as f64 + t.tv_usec() as f64 / 1e6;
+        s(u.user_time()) + s(u.system_time())
+    });
+    let up = STARTED.elapsed().as_secs_f64();
+    json!({ "memory": rss, "cpu_pct": secs.filter(|_| up > 60.0).map(|s| s / up * 100.0), "uptime": up as u64 })
+}
+
+static STARTED: std::sync::LazyLock<std::time::Instant> =
+    std::sync::LazyLock::new(std::time::Instant::now);
+
+/// Remember when the process started.
+pub(super) fn started() {
+    std::sync::LazyLock::force(&STARTED);
+}
+
 pub async fn server(State(st): State<AppState>, headers: HeaderMap) -> Response {
     if let Err(r) = st.require(&headers, false).await {
         return r;
@@ -82,6 +108,7 @@ pub async fn server(State(st): State<AppState>, headers: HeaderMap) -> Response 
                 "freshness": freshness,
                 "latest": latest,
                 "capacity": recs,
+                "process": own(),
                 "services": {
                     "certificate_days": cert.map(|t| (t - now.0).div_euclid(86_400_000)),
                     "engine": crate::subs::engine_path().is_some(),
