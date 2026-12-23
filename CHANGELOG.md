@@ -40,7 +40,7 @@ A calmer dashboard, and an explanation for each problem: what broke, the most li
 - After a dialog was closed, buttons on the next page could ignore clicks in Chromium-based browsers.
 
 ### Changed
-- The dashboard is redesigned: fewer panels, one compact list per page, problems first, details on request. Its files are 60% smaller.
+- The dashboard is redesigned: fewer panels, one compact list per page, problems first, details on request. Its files are 58% smaller.
 - It speaks plain English. Every problem says what happened, why it matters, the most likely cause, how sure IVM is and what to do; evidence, commands and technical values open on request. A "?" explains words such as jitter or packet loss.
 - Network lists monitors by the server that runs them, closed at first, and remembers which ones are open.
 - A new installation shows the first steps, and Telegram is set up step by step. The address of a new server node is optional.
