@@ -664,8 +664,26 @@ fn checks(
             });
         }
     }
+    // Loss, delay and jitter of one monitor have one cause: the first one that
+    // opens an incident stands for all three.
+    let mut open: Vec<String> = c
+        .prepare_cached(
+            "SELECT key FROM incidents WHERE state = 'open' AND rule IN ('packet_loss', 'latency', 'jitter')",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let monitor = |key: &str| key.split_once(':').map(|x| x.1.to_string());
     for (t, fam, mut s) in quality {
         if matches!(s.verdict, Verdict::Bad(_)) {
+            if open
+                .iter()
+                .any(|k| *k != s.key && monitor(k) == monitor(&s.key))
+            {
+                s.verdict = Verdict::Unknown;
+                out.push(s);
+                continue;
+            }
+            open.push(s.key.clone());
             s.explanation = Some(
                 crate::autopsy::explain_quality(c, t, fam, s.rule != "packet_loss", &slow, now)
                     .map_err(db_err)?,

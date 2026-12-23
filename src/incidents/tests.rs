@@ -790,6 +790,32 @@ fn heavy_loss_and_slower_answers_open_at_the_default_interval() {
 }
 
 #[test]
+fn loss_and_delay_of_one_monitor_are_one_incident() {
+    let (_d, mut db) = db();
+    let id = monitor(&mut db, "Bad path", "192.0.2.1", None);
+    let p = Profile::default();
+    let mut at = T1;
+    let mut add = |db: &Db, n: i64, got: i64, ms: f64| {
+        for _ in 0..n {
+            result(db, id, at, got, ms);
+            at += MIN;
+        }
+        at - MIN + 5000
+    };
+    add(&db, 180, 10, 40.0);
+    let now = add(&db, 20, 6, 180.0);
+    round(&mut db, now, &p);
+    round(&mut db, now + 30_000, &p);
+    let rules = |db: &Db| -> Vec<String> { open_rules(db).into_iter().map(|r| r.0).collect() };
+    assert_eq!(rules(&db), ["packet_loss"]);
+    // The loss ends, the delay stays: now that is told.
+    let now = add(&db, 15, 10, 180.0);
+    round(&mut db, now, &p);
+    round(&mut db, now + 30_000, &p);
+    assert_eq!(rules(&db), ["latency"]);
+}
+
+#[test]
 fn an_outage_beginning_inside_a_check_is_no_separate_loss() {
     let (_d, mut db) = db();
     let id = monitor(&mut db, "Dead", "192.0.2.1", None);
