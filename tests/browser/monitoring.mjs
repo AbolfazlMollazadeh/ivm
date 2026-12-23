@@ -1,7 +1,7 @@
 // The 3 AM investigation, end to end on a phone viewport: a fake PasarGuard
 // panel (synthetic), 30 days of seeded history (tests/fixtures/seed_history.py)
-// and the real UI: VPN Panels > Main > Nodes > Germany 01, its incident,
-// range control, metric switch, keyboard and touch inspection, deep links.
+// and the real UI: VPN Panels > Main > Nodes > Germany 01, its outage,
+// range control, metric switch, keyboard and touch inspection, gaps.
 // Usage: node tests/browser/monitoring.mjs <base-url> <evidence-dir> <ivm.db> [--serve]
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -52,97 +52,66 @@ check('fixture seeded', seed.samples > 50000, `${seed.samples} samples, incident
 if (mode === '--serve') { console.log(`serving fake panel on ${fake.port}; panel id ${pid}`); await browser.close(); await new Promise(() => {}); }
 
 const shot = async (n) => { await p.waitForTimeout(900); await p.screenshot({ path: path.join(outDir, n), fullPage: false }); };
+const one = async (sel) => (await p.locator(sel).innerText()).replace(/\s+/g, ' ');
 await p.goto(base + '/#panels');
-await p.waitForSelector('#psum');
-const banner = await p.textContent('#psum');
-check('panels list: banner says 5 of 7 nodes online', /5 of 7 nodes online/.test(banner), banner.trim());
-check('panel card never hides node outage behind green', /2 nodes offline/.test(await p.textContent('.pcard')));
+await p.waitForSelector('.t-panels .tb .tr');
+const line = (await p.locator('.t-panels .tb').textContent()).replace(/\s+/g, ' '); // phones hide the count, not the problem
+check('panels list: 5 of 7 nodes online, the outage in words', /5 \/ 7/.test(line) && /2 nodes offline/.test(await one('.t-panels .tb')), line);
 await shot('m01-panels-list.png');
-await p.click('.pcard');
-await p.waitForSelector('#panelsView .notice[data-v=nodes]');
-await p.click('#panelsView .notice[data-v=nodes]');
-await p.waitForSelector('.nrow');
+await p.click('.t-panels .tb .tr a');
+await p.waitForSelector('a.notice[href$="/nodes"]');
+await p.click('a.notice[href$="/nodes"]');
+await p.waitForSelector('.t-pnodes .tb .tr');
 check('nodes tab in the address bar', /#panels\/panel\/\d+\/nodes$/.test(p.url()));
-const names = await p.$$eval('.nrow .grow b', (b) => b.map((x) => x.textContent));
+const names = await p.$$eval('.t-pnodes .c-name b', (b) => b.map((x) => x.lastChild.textContent));
 check('affected nodes come first', ['Finland 01', 'France 01'].includes(names[0]) && ['Finland 01', 'France 01'].includes(names[1]) && names[2] === 'Turkey 01', names.join(', '));
-check('every node row has a trend line', (await p.$$('.nrow svg.spark:not(.empty)')).length >= 5);
+const tk = (await p.locator('.t-pnodes .tb .tr', { hasText: 'Turkey 01' }).innerText()).replace(/\s+/g, ' ');
+check('a traffic drop is a problem of a node that is online', /Online/.test(tk) && /Traffic -\d+% against usual/.test(tk), tk);
 await shot('m02-nodes.png');
-await p.click('[data-pact=nfilter][data-v=problems]');
-check('problem filter shows only affected nodes', (await p.$$('.nrow')).length === 3);
-await p.click('[data-pact=nfilter][data-v=all]');
 
 const t0 = Date.now();
-await p.click('.nrow:has-text("Germany 01")');
-await p.waitForSelector('#nChart svg.tlsvg');
-await p.waitForFunction(() => /Recovered|Offline|Download|No incidents/.test(document.getElementById('nSum').textContent));
+await p.click('.t-pnodes .tb .tr:has-text("Germany 01") a');
+await p.waitForSelector('.histplot .plot svg');
 check('node page opens with chart', true, `${Date.now() - t0} ms`);
-await p.waitForTimeout(900);
-check('the first drawing of the chart is visible', await p.evaluate(() => { for (let e = document.querySelector('#nChart .ln'); e && e.id !== 'view'; e = e.parentElement) if (+getComputedStyle(e).opacity < 0.99) return false; return true; }));
-const sum = await p.textContent('#nSum');
-check('summary: recovered at 03:24 after 12 min observed offline', /Recovered at (\w+ \d+ · )?03:24 after 12 min observed offline/.test(sum), sum.trim());
-const geo = await p.evaluate(() => { const c = document.getElementById('nChart').getBoundingClientRect(); const s = document.getElementById('nSum').getBoundingClientRect(); return { chartTop: c.top, chartBottom: c.bottom, vh: innerHeight, sumBottom: s.bottom }; });
-check('main chart sits directly below the summary, in the first viewport', geo.chartTop < geo.vh && geo.chartTop - geo.sumBottom < 200, JSON.stringify(geo));
+check('the chart is in the first screen', await p.evaluate(() => document.querySelector('.histplot .plot').getBoundingClientRect().top < innerHeight));
+const ev = await p.$$eval('#page .tline li', (l) => l.map((x) => x.innerText.replace(/\s+/g, ' ')));
+check('events: the outage with its length and the last good observation, in the chosen time zone', ev.some((x) => /Offline for 12 min.*Last seen online .*03:11.*03:12/.test(x)), ev.join(' | '));
+check('events: the traffic drop before it, with the usual value and no verdict', ev.some((x) => /Traffic dropped.*From a usual 8\d Mbps to 20 Mbps.*does not prove a fault.*03:05/.test(x)), ev.join(' | '));
+check('drop and outage are separate events, newest first', ev.findIndex((x) => /Offline for 12/.test(x)) < ev.findIndex((x) => /03:05/.test(x)));
+check('the outage is marked on the chart', (await p.$$('.histplot .pmark')).length >= 1);
 await shot('m03-node-24h.png');
-const steps = await p.$$eval('.evlist .steps li', (l) => l.map((x) => x.querySelector('time').textContent + ' ' + x.querySelector('span').textContent));
-const want = [/03:05 Download fell from a usual 8\d Mbps to 20 Mbps, down 7\d%/, /03:11 Last successful observation before the outage/, /03:12 First observed offline/, /03:24 First observed online again/, /03:29 Download returned to 78 Mbps/];
-check('drop, disconnect and recovery are distinct steps', want.every((re) => steps.some((s) => re.test(s))), steps.slice(0, 6).join(' | '));
-// Select the incident, then refresh: the selection must come back.
-const inc = p.locator('.evlist > li').filter({ hasText: 'Offline for 12 min' }).first();
-await inc.locator('summary').click();
-await inc.locator('[data-pact=evfocus]').click();
-await p.waitForFunction(() => /ev=/.test(location.hash));
-check('selecting an incident puts it in the address', /ev=/.test(p.url()));
-check('selected incident is highlighted on the chart', (await p.$$('#nChart .ev.sel')).length >= 1);
-check('the crosshair moves to the incident', await p.isVisible('#nChart .tltip'));
-await shot('m04-incident.png');
-await p.reload();
-await p.waitForSelector('.evlist li.sel details[open]');
-check('selected incident restored after a refresh', true);
-// Evidence and sampling precision
-const ev = await p.textContent('.evlist li.sel');
-check('evidence names the observation window and sampling', /between 03:11 and 03:12/.test(ev) && /every 1 min/.test(ev), '');
-check('drop evidence shows the baseline comparison', /median of \d+ samples at this time of day/.test(ev));
 // Keyboard inspection
-await p.focus('#nChart');
-await p.keyboard.press('End');
-await p.keyboard.press('ArrowLeft');
-const tip = await p.textContent('#nChart .tltip');
-check('keyboard inspection shows date, time and time zone', /GMT\+3:30/.test(tip) && /\d\d:\d\d/.test(tip), tip.replace(/\s+/g, ' '));
-// Touch inspection
+await p.focus('.histplot .plot');
+await p.keyboard.press('ArrowLeft'); await p.keyboard.press('ArrowRight');
+const tip = await one('.histplot .bubble');
+check('keyboard inspection shows date, time and both directions', /\d{2} \w{3},? \d\d:\d\d/.test(tip) && /↓/.test(tip) && /↑/.test(tip), tip);
 await p.keyboard.press('Escape');
-const box = await p.locator('#nChart svg').boundingBox();
-await p.touchscreen.tap(box.x + box.width * 0.5, box.y + 60);
-check('tap shows a tooltip pinned inside the viewport', await p.evaluate(() => { const t = document.querySelector('#nChart .tltip'); if (!t || t.hidden) return false; const r = t.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; }));
+check('Escape ends the inspection', (await p.locator('.histplot .bubble').count()) === 0);
+// Touch inspection
+const box = await p.locator('.histplot .plot').boundingBox();
+await p.touchscreen.tap(box.x + box.width * 0.97, box.y + 60);
+check('tap shows a tooltip inside the viewport', await p.evaluate(() => { const t = document.querySelector('.histplot .bubble'); if (!t) return false; const r = t.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; }));
+await p.touchscreen.tap(box.x + 20, box.y - 200 > 0 ? box.y - 200 : 5);
 // Range control
-for (const [k, label] of [['6h', '6H'], ['12h', '12H'], ['7d', '7D'], ['30d', '30D'], ['24h', '24H']]) {
+for (const [label, hours] of [['6H', 6], ['12H', 12], ['7D', 168], ['30D', 720], ['24H', 24]]) {
   const t1 = Date.now();
   const resp = p.waitForResponse((r) => r.url().includes('/history?') && r.status() === 200);
-  await p.click(`[data-pact=nrange][data-v="${k}"]`);
+  await p.click(`[data-prange="${label}"]`);
   const body = await (await resp).json();
-  await p.waitForFunction((n) => document.querySelectorAll('#nChart .xt text').length > 0 && document.querySelector('[data-pact=nrange][aria-pressed=true]').dataset.v === n, k);
-  const labels = await p.$$eval('#nChart .xt text', (t) => t.map((x) => x.textContent));
-  const span = body.to - body.from;
-  const expect = { '6h': 6, '12h': 12, '24h': 24, '7d': 168, '30d': 720 }[k] * 3600e3;
-  check(`${label}: queries its own window, labels unique, points bounded`, Math.abs(span - expect) < 120e3 && new Set(labels).size === labels.length && body.buckets.length <= 400, `${body.buckets.length} points, ${Date.now() - t1} ms, ${labels.join(' ')}`);
-  if (k === '30d') {
-    check('30D keeps the 12-minute outage visible', (await p.$$('#nChart rect.s-down, #nChart rect.s-partial')).length >= 1);
-    check('30D keeps the 25-minute panel outage visible as missing data', (await p.$$('#nChart rect.s-gap')).length >= 1);
+  await p.waitForFunction((n) => document.querySelector('.histplot .plot') && document.querySelector('[data-prange][aria-pressed=true]').dataset.prange === n, label);
+  const labels = await p.$$eval('.scale span', (t) => t.map((x) => x.textContent));
+  check(`${label}: queries its own window, labels unique, points bounded`, Math.abs(body.to - body.from - hours * 3600e3) < 120e3 && new Set(labels).size === labels.length && body.buckets.length <= 400, `${body.buckets.length} points, ${Date.now() - t1} ms, ${labels.join(' ')}`);
+  if (label === '30D') {
+    check('30D keeps the 12-minute outage visible', await p.$$eval('.histplot .pmark', (m) => m.some((e) => e.getBoundingClientRect().width >= 1)));
     check('30D keeps raw transition times', body.events.some((e) => e.kind === 'offline' && e.last_ok_ms && e.observed_ms === 12 * 60e3));
     await shot('m05-node-30d.png');
   }
 }
 // Metric switch keeps the range
-await p.click('[data-pact=nrange][data-v="7d"]');
-await p.waitForFunction(() => /r=7d/.test(location.hash));
-await p.click('[data-pact=nmetric][data-v=cpu]');
-check('metric switch keeps the range', /r=7d/.test(p.url()) && /m=cpu/.test(p.url()));
+await p.click('[data-prange="7D"]'); await p.waitForSelector('[data-prange="7D"][aria-pressed=true]');
+await p.click('[data-pnm=cpu]');
+check('metric switch keeps the range', (await p.getAttribute('[data-prange="7D"]', 'aria-pressed')) === 'true' && (await p.getAttribute('[data-pnm=cpu]', 'aria-pressed')) === 'true' && /%/.test(await p.locator('.yax').innerText()));
 await shot('m06-node-cpu-7d.png');
-// History navigation
-await p.click('[data-pact=nshift][data-v="-1"]');
-await p.waitForSelector('[data-pact=nlive]');
-check('previous window shows Back to live', true);
-await p.click('[data-pact=nlive]');
-await p.waitForFunction(() => !document.querySelector('[data-pact=nlive]'));
 // Other scenarios
 const api = async (u) => (await p.request.get(base + u)).json();
 const nodes = (await api(`/api/v1/panels/${pid}/nodes`)).nodes;
@@ -155,29 +124,25 @@ const now = Date.now();
 const sw = await api(`/api/v1/panels/${pid}/nodes/${nid('Sweden 01')}/history?from=${now - 3 * 864e5}&to=${now}`);
 const gapB = sw.buckets.filter((b) => b.t >= seed.gap[0] && b.t + sw.bucket_ms <= seed.gap[1]);
 check('missing observations stay missing (no zero traffic)', gapB.length === 0 && sw.stats.coverage_pct < 95, `coverage ${sw.stats.coverage_pct?.toFixed(1)}%`);
+await p.goto(`${base}/#panels/panel/${pid}/node/${encodeURIComponent(nid('Sweden 01'))}`);
+await p.click('[data-pnm=down_avg]'); await p.click('[data-prange="7D"]');
+await p.waitForSelector('.histplot .gapband', { timeout: 10000 }).catch(() => {});
+check('and are drawn as a gap', (await p.locator('.histplot .gapband').count()) >= 1);
 const outage = (await api(`/api/v1/panels/${pid}/nodes/${nid('Germany 01')}/history?from=${now - 3 * 864e5}&to=${now}`)).events.filter((e) => e.kind === 'panel_unreachable');
 check('panel outage shows as panel unreachable, not node offline', outage.length === 1);
-// Back returns to the nodes list
-await p.goBack();
-await p.waitForSelector('.nrow');
-check('Back returns to the nodes list', /\/nodes$/.test(p.url()));
-// Overview → the recent incident → that node and time range.
+await p.goto(`${base}/#panels/panel/${pid}/node/${encodeURIComponent(nid('Germany 01'))}`);
+await p.waitForFunction(() => /The panel did not answer/.test(document.querySelector('#page').innerText), null, { timeout: 10000 }).catch(() => {});
+check('and the page says that the node state was unknown then', /The panel did not answer.*state of the node was unknown/.test(await one('#page')));
+await p.click('.backlink'); await p.waitForSelector('.t-pnodes .tb .tr');
+check('the back link returns to the nodes list', /\/nodes$/.test(p.url()));
+await p.reload(); await p.waitForSelector('.t-pnodes .tb .tr');
+check('a reload keeps the page', /\/nodes$/.test(p.url()));
+// Panel history and Overview.
+await p.goto(`${base}/#panels/panel/${pid}/history`); await p.waitForSelector('.histplot .plot svg', { timeout: 10000 });
+for (const m of ['traffic', 'lat', 'host', 'online']) { await p.click(`[data-pmetric=${m}]`); await p.waitForSelector(`[data-pmetric=${m}][aria-pressed=true]`); check(`panel history: ${m}`, (await p.locator('.histplot .plot').count()) === 1); }
 await p.goto(base + '/#home');
-await p.waitForSelector('#attn a', { timeout: 15000 });
-// Sources answer independently; read once every source has answered.
-await p.waitForFunction(() => !document.querySelector('#view [aria-busy=true]'), null, { timeout: 15000 });
-const lead0 = await p.locator('#attn').innerText();
-check('history is collapsed behind "View all"', /View all \d+ incidents|View recent history/.test(await p.getAttribute('[data-ovtoggle]', 'aria-label')) && !/Germany 01 recovered/.test(lead0), lead0.slice(0, 160));
-await p.click('[data-ovtoggle]');
-await p.waitForTimeout(400);
-const attn = await p.locator('#attn').innerText();
-check('overview leads with an active problem, not a green summary', (await p.locator('#attn .attnlead.bad, #attn .attnlead.warn').count()) === 1 && (await p.locator('#attn .nok').count()) === 0 && /offline/.test(attn.split('\n').slice(0, 3).join(' ')), attn.slice(0, 120));
-check('overview lists the recent Germany 01 incident', /Germany 01 recovered\s*at (\w{3} \d+ · )?03:24 after 12 min observed offline/.test(attn), attn);
-await p.locator('#attn a', { hasText: 'Germany 01 recovered' }).click();
-await p.waitForSelector('#nChart svg', { timeout: 15000 });
-const h = await p.evaluate(() => location.hash);
-check('the overview link opens that node with the incident selected', /\/node\/[^?]+\?.*ev=offline%3A\d+|\/node\/[^?]+\?.*ev=offline:\d+/.test(h) && (await p.locator('.evlist li.sel, .evlist .sel').count()) >= 1, h);
-check('the linked window contains the incident', /end=\d+/.test(h) || !/r=/.test(h));
+await p.waitForFunction(() => /VPN nodes[\s\S]*5 \/ 7/.test(document.querySelector('#avail')?.innerText || ''), null, { timeout: 20000 });
+check('overview leads with the problem, not a green summary', (await p.getAttribute('#verdict', 'data-state')) === 'nwarn' && /not working|active problem/.test(await one('#verdict')), await one('#verdict'));
 check('no page errors', errors.length === 0, errors.join(' | '));
 
 await browser.close();

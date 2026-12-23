@@ -25,8 +25,8 @@ async function signedIn(viewport) {
   await p.goto(base + '/');
   await p.waitForURL(base + '/login');
   await signIn(p, base);
-  await p.waitForSelector('#side nav');
-  await p.waitForFunction(() => /Live|Healthy|Degraded/.test(document.querySelector('#mode')?.textContent || ''), null, { timeout: 15000 });
+  await p.waitForSelector('#side nav', { state: 'attached' });
+  await p.waitForFunction(() => /Live/.test(document.querySelector('#mode')?.textContent || ''), null, { timeout: 15000 });
   await p.waitForTimeout(1200);
   return { ctx, p, errors, overview };
 }
@@ -37,34 +37,25 @@ async function signedIn(viewport) {
   const text = await p.evaluate(() => document.body.innerText);
   check('English only (no Arabic-script text), LTR', !/[\u0600-\u06FF]/.test(text) && (await p.evaluate(() => document.documentElement.dir)) === 'ltr');
   check('no demo or sample content', !/\bDemo\b|Sample incident|Simulate outage|sample data/i.test(text));
-  check('charts rendered, globe removed', (await p.locator('#traffic svg').count()) > 0 && (await p.locator('#earth').count()) === 0);
   check('no page errors (CSP-clean)', errors.length === 0, errors.join(' | '));
   await p.screenshot({ path: `${outDir}/dashboard-1440.png` });
-  // Overview leads with attention or a truthful summary, then services.
-  await p.waitForSelector('#attn .attnlead', { timeout: 15000 });
-  check('overview starts with an attention line', /Nothing monitored yet|All monitored services working|not confirmed|Needs attention|active incidents|unavailable/i.test(await p.locator('#attn').innerText()));
-  check('no CPU/RAM duplicate on the overview', (await p.locator('#view .stats').count()) === 0);
-  // Telegram Bot is one page in the navigation; the preview shows real bot text.
-  await p.click('#side nav [data-act="bot"]');
-  await p.waitForSelector('#tgprev .tgmsg', { timeout: 10000 });
-  const prev = await p.locator('#tgprev').innerText();
-  check('Telegram Bot page: real menu preview with buttons, nothing sent', /IVM/.test(prev) && (await p.locator('#tgprev .tgkb button').count()) >= 4, prev.slice(0, 80));
-  await p.locator('#tgprev .tgkb button').first().click();
-  await p.waitForFunction((x) => document.querySelector('#tgprev').innerText !== x, prev, { timeout: 8000 }).catch(() => {});
-  check('preview button opens the next real screen', (await p.locator('#tgprev').innerText()) !== prev);
-  check('bot token field is masked and never animated', await p.evaluate(() => { const i = document.querySelector('#tgpair [name=token]'); return i.type === 'password' && i.placeholder.indexOf('example') < 0; }));
-  check('no separate bot card in the header', (await p.locator('#bar [data-act="bot"]').count()) === 0);
+  await p.waitForSelector('#verdict', { timeout: 15000 });
+  check('overview starts with one sentence about the state', /Nothing is monitored yet|Everything works|not confirmed|active problem|not working|not known/i.test(await p.locator('#page > :first-child').innerText()));
+  await p.click('#side a[href="#bot"]');
+  await p.waitForSelector('#tgpair', { timeout: 10000 });
+  check('bot token field is masked and carries no sample token', await p.evaluate(() => { const i = document.querySelector('#tgpair [name=token]'); return i.type === 'password' && i.value === '' && !/\d{6,}:/.test(i.placeholder); }));
+  check('the page never asks for the dashboard code', (await p.locator('#view [name=pin], #view [name=current]').count()) === 0);
   await p.screenshot({ path: `${outDir}/dashboard-bot-1440.png` });
   // Sign out from the header menu.
   {
     const g = await p.evaluate(() => { const t = Date.now() - 6e5, ts = [0, 1, 2, 3, 4, 5].map((i) => t + i * 6e4); const d = document.createElement('div'); d.innerHTML = window.UI.plot('gaptest', [[1, 2, null, null, 5, 6]], ts, 'Mbps', {}); document.body.append(d); window.UI.hydrate(d); const b = d.querySelectorAll('.gapband'); const r = { n: b.length, left: b[0]?.style.left, bg: b[0] ? getComputedStyle(b[0]).backgroundImage : '' }; d.remove(); return r; });
     check('missing samples draw one striped gap band, never a zero line', g.n === 1 && /%$/.test(g.left) && /repeating-linear-gradient/.test(g.bg), JSON.stringify(g));
   }
-  check('header navigation lists every page in order', (await p.locator('#side nav [data-act]').evaluateAll((a) => a.map((x) => x.dataset.act).join(','))) === 'home,server,agents,network,panels,subs,alerts,bot,settings');
+  check('header navigation lists every page in order', (await p.locator('#side nav a').evaluateAll((a) => a.map((x) => x.getAttribute('href').slice(1)).join(','))) === 'home,server,agents,network,panels,subs,alerts,bot,settings');
   await p.click('#side [data-act="logout"]');
   await p.waitForURL(base + '/login', { timeout: 8000 });
   check('sign out from the header menu returns to sign-in', true);
-  const back = await p.request.get(base + '/api/v1/overview?range=300');
+  const back = await p.request.get(base + '/api/v1/overview');
   check('session invalidated after sign-out', back.status() === 401);
   await ctx.close();
 }

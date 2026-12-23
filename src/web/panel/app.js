@@ -107,7 +107,9 @@ try{if(sessionStorage.getItem('ivm-glide')){sessionStorage.removeItem('ivm-glide
 
 window.IVMApp={page:(r,g)=>{pages[r]=g},show,ask,toast,lost,run,paint,feed,live:()=>live,
   // The Overview and the Server page use the snapshot of the header.
-  snapshot:async()=>{if(!live||Date.now()-liveAt>4000)await feed();if(!live&&liveErr)throw Error('offline');return live},
+  snapshot:async()=>{if(!live||Date.now()-liveAt>4000)await feed();if(liveErr)throw Error('offline');return live},
+  // Whether the newest snapshot can be trusted as the state right now.
+  current:()=>status()[1]==='mint',
   route:()=>route,path:()=>path.slice(1)};
 document.addEventListener('DOMContentLoaded',()=>{go(false);if(!feeding)feed();setInterval(()=>{if(!document.hidden)paintStatus()},5000)});
 })();

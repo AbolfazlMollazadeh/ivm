@@ -48,7 +48,9 @@ pub async fn list(State(st): State<AppState>, headers: HeaderMap) -> Response {
         .await;
     let families: Vec<_> = subs::parse::Family::ALL
         .iter()
-        .map(|f| json!({ "id": f.id(), "label": f.label(), "engine": crate::proxytest::engine_name(*f) }))
+        .map(
+            |f| json!({ "id": f, "label": f.label(), "engine": crate::proxytest::engine_name(*f) }),
+        )
         .collect();
     match r {
         Some(Ok((list, (dest, mode)))) => Json(json!({

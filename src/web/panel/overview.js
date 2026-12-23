@@ -13,6 +13,8 @@ function verdict(d){
   const critical=d.incidents.some(i=>i.incident.severity==='critical');
   if(d.alerts)return ['nwarn'+(critical?' crit':''),'warn',s(d.alerts,'active problem'),bad.map(([k,t])=>s(d[k].bad,t)+' not working').join(' · ')||'The cause and the next step are below.'];
   if(bad.length)return ['nwarn','warn',bad.map(([k,t])=>s(d[k].bad,t)+' not working').join(' · '),'An alert opens if this lasts.'];
+  // Earlier values never count as a healthy present.
+  if(!A.current())return ['nunk','clock','The state right now is not known','The last measurement is from '+U.ago(d.at)+'.'];
   if(!total)return ['nunk','info','Nothing is monitored yet','Add a monitor, a subscription, a VPN panel or a node.'];
   if(open)return ['nunk','clock','No active problem',s(open,'result')+' not confirmed yet'];
   return ['nok','check','Everything works','Every node, configuration and monitor answered its last check.'];
@@ -20,8 +22,8 @@ function verdict(d){
 const chip=c=>!c.total?'<span class="muted">—</span>':U.chip(n(c.ok)+' / '+n(c.total),c.bad?'bad':c.ok<c.total?'muted':'mint');
 const line=(h,icon,t,c,sub)=>U.row(h,icon,t,sub??(!c.total?'None added':c.bad?n(c.bad)+' not working':c.ok<c.total?n(c.total-c.ok)+' not confirmed':'All working'),chip(c));
 const part=(t,v)=>v==null?'':t+' '+Math.round(v)+'%';
-function html(){
-  if(!d)return A.live()===null&&failed?A.lost('The overview'):failed503();
+function html(_,st){
+  if(!d)return !st.loaded?'':failed?A.lost('The overview'):failed503();
   const [c,ic,t,sub]=verdict(d);
   const inc=d.incidents.map(x=>{const i=x.incident;return '<a class="row inc" href="#alerts/'+i.id+'"><i class="point '+(i.severity==='critical'?'bad':'warn')+'"></i><span class="grow"><b class="clip">'+esc(x.title)+'</b><small class="clip">'+esc(i.resource)+(i.source?' · from '+esc(i.source):'')+'</small>'+(x.cause?'<small class="cause">'+esc(x.cause)+'</small>':'')+'</span><small>'+U.span(Date.now()-i.opened_ms)+'</small></a>'}).join('');
   // An open problem is already in the list above it.

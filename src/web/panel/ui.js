@@ -71,7 +71,7 @@ const problem=(t,title='')=>t?'<span class="prob clip" title="'+esc(title||t)+'"
 // ---- API ---------------------------------------------------------------------
 let csrf='';
 async function api(method,path,body){
-  const h={Accept:'application/json'},f=(p,o)=>fetch(p,{credentials:'same-origin',cache:'no-store',...o});
+  const h={Accept:'application/json'},f=(p,o)=>fetch(p,{credentials:'same-origin',cache:'no-store',...(o.method&&o.method!=='GET'?{}:{signal:AbortSignal.timeout(15000)}),...o});
   const out=()=>{csrf='';document.dispatchEvent(new CustomEvent('ivm-session-expired'));throw new Error('signed out')};
   if(method!=='GET'){
     if(!csrf){const r=await f('api/v1/session',{headers:h});if(r.status===401)out();csrf=(await r.json()).csrf||''}
@@ -79,11 +79,11 @@ async function api(method,path,body){
   const r=await f(path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body)});
   if(r.status===401&&!path.startsWith('api/v1/auth/'))out();
   if(r.status===403)csrf='';
-  let j={};try{j=await r.json()}catch{}
-  return {status:r.status,ok:r.ok,body:j};
+  let j={},bad=false;try{j=await r.json()}catch{bad=true}
+  return {status:r.status,ok:r.ok,body:j,bad};
 }
 // The body of a GET, or an error: a page never shows a failed read as data.
-async function get(path){const r=await api('GET',path);if(!r.ok)throw Object.assign(new Error(r.body.error||'HTTP '+r.status),{status:r.status});return r.body}
+async function get(path){const r=await api('GET',path);if(!r.ok||r.bad)throw Object.assign(new Error(r.body.error||'HTTP '+r.status),{status:r.status});return r.body}
 
 // ---- times and numbers ---------------------------------------------------------
 const TZ='ivm-tz';

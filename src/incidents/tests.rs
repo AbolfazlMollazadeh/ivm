@@ -1220,3 +1220,29 @@ fn restarts_and_a_wrong_clock_of_a_node_are_told() {
     round(&mut db, T1 + 16 * MIN, &p);
     assert!(open_rules(&db).is_empty());
 }
+
+/// The dashboard links an alert to what it is about, from its key alone.
+#[test]
+fn an_incident_knows_what_it_is_about() {
+    let of = |k: &str| {
+        let (kind, id) = super::subject(k);
+        format!("{kind}/{}", id.unwrap_or_default())
+    };
+    for (key, want) in [
+        ("target:mother:12:v4", "monitor/12"),
+        ("target:agent-3:12:v6", "monitor/12"),
+        ("panel:mother:2", "panel/2"),
+        ("nodes:mother:2", "panel/2"),
+        ("node:mother:2:abc", "panel/2"),
+        ("nodetraffic:mother:2:abc", "panel/2"),
+        ("feed:mother:4", "feed/4"),
+        ("config:mother:0123456789abcdef", "config/0123456789abcdef"),
+        ("configs:mother", "subs/"),
+        ("queue:telegram", "telegram/"),
+        ("host_cpu:mother", "server/"),
+        ("host_cpu:agent-3", "node/3"),
+        ("something:new:7", "server/"),
+    ] {
+        assert_eq!(of(key), want, "{key}");
+    }
+}

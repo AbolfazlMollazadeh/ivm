@@ -21,7 +21,7 @@ function state(x,s){const h=x.health||{},o=h.last_outcome;
   if(x.state==='working')return h.latency_ms>1500?{cat:'problem',t:'Online',c:'warn',p:'Slow: '+U.ms(h.latency_ms)}:{cat:'online',t:'Online',c:'mint'};
   if(x.state==='failed')return {cat:'problem',t:'Offline',c:'bad',p:failure(h)};
   if(!o||o==='waiting')return {cat:'unknown',t:'Waiting',c:'muted'};
-  if(o==='unsupported')return {cat:'unknown',t:'Not supported',c:'muted',p:'This protocol cannot be tested'};
+  if(o==='unsupported')return /not installed/.test(h.last_reason||'')?{cat:'unknown',t:'Not tested',c:'muted',p:'Test engine not installed'}:{cat:'unknown',t:'Not supported',c:'muted',p:'This protocol cannot be tested'};
   return {cat:'unknown',t:'Unknown',c:'warn',p:o==='inconclusive'?'Test destination not reachable':'No recent result'}}
 
 // ---- list ------------------------------------------------------------------------
@@ -59,10 +59,10 @@ function configHtml(id,st){
 function feedHtml(id,st){
   const back=U.back('subs','Subscriptions'),x=data?.subscriptions.find(s=>s.subscription.id===+id),f=hist?.id===id?hist.x:null;
   if(!data)return st.failed?back+A.lost('This subscription'):'';if(!x)return back+U.box(U.empty('warn','This subscription was removed',''));
-  const s=x.subscription,L=live(x),work=L.filter(c=>c.state==='working').length,F=(f?.fetches||[]).filter(r=>!r.ok).slice(-6).reverse();
-  return back+'<div class="between wrap head"><div class="grow"><h2>'+esc(s.name)+'</h2><small>'+esc(s.host_hint||'Pasted configurations')+'</small></div><div class="flex">'+(s.enabled&&s.host_hint?U.btn('data-sub="refresh" data-id="'+id+'"','Refresh now','refresh'):'')+U.menu('data-sub="fmenu" data-id="'+id+'"',s.name)+'</div></div>'
+  const s=x.subscription,pasted=s.host_hint==='pasted',L=live(x),work=L.filter(c=>c.state==='working').length,F=(f?.fetches||[]).filter(r=>!r.ok).slice(-6).reverse();
+  return back+'<div class="between wrap head"><div class="grow"><h2>'+esc(s.name)+'</h2><small>'+(pasted?'Pasted configurations':s.host_hint==='…'?'Subscription link':'Link to '+esc(s.host_hint))+'</small></div><div class="flex">'+(s.enabled&&!pasted?U.btn('data-sub="refresh" data-id="'+id+'"','Refresh now','refresh'):'')+U.menu('data-sub="fmenu" data-id="'+id+'"',s.name)+'</div></div>'
     +'<section class="card pad stack"><div class="between"><b>'+(s.last_error?'The link cannot be refreshed':!s.enabled?'This subscription is paused':n(work)+' of '+n(L.length)+' configurations work')+'</b>'+U.chip(!s.enabled?'Paused':s.last_error?'Refresh failing':'Active',!s.enabled?'muted':s.last_error?'bad':'mint')+'</div>'+(s.last_error?'<p>'+esc(s.last_error)+'. The last valid list from '+U.time(s.last_ok_ms,true)+' stays in place and is still tested.</p>':'')+'</section>'
-    +U.box(U.stats([['Last refresh',U.ago(s.last_ok_ms)],['Refreshed every',U.span(s.interval_s*1000)],['Configurations',n(L.length)+(s.duplicates?' ('+n(s.duplicates)+' duplicates merged)':'')],['Unreadable lines',n(s.parse_issues||0)],['Successful refreshes, 30 days',f?.stats?U.pct(f.stats.success_pct):'—']]))
+    +U.box(U.stats([...(pasted?[['Added',U.ago(s.last_ok_ms)]]:[['Last refresh',U.ago(s.last_ok_ms)],['Refreshed every',U.span(s.interval_s*1000)]]),['Configurations',n(L.length)+(s.duplicates?' ('+n(s.duplicates)+' duplicates merged)':'')],['Unreadable lines',n(s.parse_issues||0)],...(pasted?[]:[['Successful refreshes, 30 days',f?.stats?U.pct(f.stats.success_pct):'—']])]))
     +(F.length?U.box('<h2>Failed refreshes</h2><ol class="tline">'+F.map(r=>'<li><i class="point bad"></i><div class="grow"><b>'+esc(r.error||'Failed')+'</b></div><time>'+U.time(r.ts,true)+'</time></li>').join('')+'</ol>'):'')}
 async function load([k,id]){
   data=await U.get('api/v1/subscriptions');if(!id)return;
@@ -91,7 +91,7 @@ async function check(ids){
   if(job||!ids.length)return;job={total:ids.length,done:0};A.paint(true);const todo=[...ids];
   try{await Promise.all([0,1,2].map(async()=>{for(let id;id=todo.shift();){testing.add(id);await U.api('POST','api/v1/configs/'+encodeURIComponent(id)+'/test').catch(()=>{});testing.delete(id);job.done++;if(A.route()==='subs')A.paint()}}))}finally{job=null;testing.clear();if(A.route()==='subs')A.run()}}
 function links(){
-  A.show('Subscription links','<div class="rows">'+data.subscriptions.map(x=>{const s=x.subscription;return U.row('subs/feed/'+s.id,'',esc(s.name),n(live(x).length)+' configurations · refreshed '+U.ago(s.last_ok_ms),U.chip(!s.enabled?'Paused':s.last_error?'Refresh failing':'Active',!s.enabled?'muted':s.last_error?'bad':'mint'))}).join('')+'</div><div class="flex actions">'+U.btn('data-sub="testall"','Check all configurations','refresh')+'</div>')}
+  A.show('Subscription links','<div class="rows">'+data.subscriptions.map(x=>{const s=x.subscription;return U.row('subs/feed/'+s.id,'',esc(s.name),n(live(x).length)+' configurations'+(s.host_hint==='pasted'?' · pasted':' · refreshed '+U.ago(s.last_ok_ms)),U.chip(!s.enabled?'Paused':s.last_error?'Refresh failing':'Active',!s.enabled?'muted':s.last_error?'bad':'mint'))}).join('')+'</div><div class="flex actions">'+U.btn('data-sub="testall"','Check all configurations','refresh')+'</div>')}
 async function feedAct(a,id){
   if(a==='remove')return A.ask('Remove subscription','<p>Removes this link, its configurations and their history from IVM. The VPN service is not changed.</p>','Remove',async()=>{const r=await U.api('DELETE','api/v1/subscriptions/'+id);if(!r.ok)return 'It could not be removed. Try again.';A.toast('Subscription removed');location.hash='#subs'});
   const r=await U.api('POST','api/v1/subscriptions/'+id+'/'+a).catch(()=>null);

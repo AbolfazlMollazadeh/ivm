@@ -11,8 +11,7 @@
     try { sessionStorage.clear(); } catch { /* storage unavailable */ }
     location.replace('login');
   };
-  // live.js signals on window; the page scripts signal on document.
-  window.addEventListener('ivm-session-expired', toLogin);
+  // The page scripts signal on document.
   document.addEventListener('ivm-session-expired', toLogin);
   document.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-act="logout"]');

@@ -69,10 +69,10 @@ i=0
 until (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; do
   i=$((i + 1)); [ $i -gt 100 ] && { cat "$W2/engine.log"; exit 1; }; sleep 0.1
 done
-python3 -m http.server --bind 127.0.0.1 17781 >/dev/null 2>&1 &
+python3 -m http.server --bind 127.0.0.1 $((PORT + 1)) >/dev/null 2>&1 &
 HTTP_PID=$!
 trap 'kill "$PID" "$HTTP_PID" 2>/dev/null || true; rm -rf "$WORK"' EXIT
-t server.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" 17781
+t server.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" $((PORT + 1))
 
 # Telegram proxy: a test-hooks build talks to a local fake Bot API instead of
 # Telegram (IVM_HOOKS_BIN; release builds have no such switch).

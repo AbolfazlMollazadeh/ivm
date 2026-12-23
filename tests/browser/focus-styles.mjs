@@ -61,12 +61,12 @@ let state;
 await Promise.all([['dark', 1280], ['light', 390]].map(async ([mode, width]) => {
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true, storageState: state, viewport: { width, height: 860 }, colorScheme: mode, reducedMotion: 'reduce' });
   const p = await ctx.newPage(); p.setDefaultTimeout(8000);
-  for (const page of ['home', 'server', 'agents', 'network', 'panels', 'subs', 'panels/connect', 'subs/add', 'alerts', 'bot', 'settings']) {
-    await p.goto(base + '/#' + page); await p.reload(); await p.waitForSelector('#view > *'); await p.waitForTimeout(500);
+  for (const page of ['home', 'server', 'agents', 'network', 'panels', 'subs', 'alerts', 'bot', 'settings']) {
+    await p.goto(base + '/#' + page); await p.reload(); await p.waitForSelector('#page > :not(.skel)'); await p.waitForTimeout(500);
     await walk(p, `${mode} ${width} ${page}`); await headings(p, `${mode} ${page}`);
   }
   // Dialogs opened from their own buttons.
-  for (const [page, button] of [['network', '#netMonitors [data-mact=add]:visible'], ['agents', '#agentsView [data-nd=join]:visible']]) {
+  for (const [page, button] of [['network', '#page [data-net=add]'], ['agents', '#page [data-nd=join]'], ['panels', '#page [data-pn=add]'], ['subs', '#page [data-sub=add]'], ['settings', '[data-set=limits]']]) {
     await p.goto(base + '/#' + page); await p.reload();
     const b = p.locator(button).first();
     if (!(await b.waitFor({ timeout: 8000 }).then(() => true, () => false))) { check(`${mode} ${page}: dialog button found`, false); continue; }

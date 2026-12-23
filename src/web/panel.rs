@@ -345,7 +345,11 @@ mod tests {
             o = NOW - 90_000
         ))
         .unwrap();
-        let want = Count { total: 3, ok: 1, bad: 1 };
+        let want = Count {
+            total: 3,
+            ok: 1,
+            bad: 1,
+        };
         assert_eq!(configs(c, NOW).unwrap(), want);
     }
 

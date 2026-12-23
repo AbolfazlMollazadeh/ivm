@@ -30,10 +30,10 @@ function more(e,{steps=[],key='more',from=''}={}){
 let run=0;
 const HEAD={good:['nok','No problem found'],warning:['nwarn',''],bad:['nwarn crit',''],unknown:['nunk','']};
 function report(v,o){
-  const r=v.report,e=r.explanation||{},good=r.verdict==='good',h=HEAD[r.verdict]||HEAD.unknown,p=r.problem||h[1]||'The cause could not be determined';
+  const r=v.report,e=r.explanation||{},good=r.verdict==='good',h=HEAD[r.verdict]||HEAD.unknown,p=good?h[1]:r.problem||'The cause could not be determined';
   const s=r.steps||[],sum=s.find(x=>x.verdict===r.verdict)?.summary||'';
   return U.note('<b>'+esc(p)+'</b><small>'+esc(o.name)+' · '+U.time(v.finished_ms||Date.now(),false,true)+'</small>',h[0])
-    +(good?'<p>'+esc(sum||'Every check that fits this item succeeded.')+'</p>':brief(e))+more(e,{steps:s,key:'diag',from:o.from})
+    +(good?'<p>'+esc([r.problem,sum||'Every check that fits this item succeeded.'].filter(Boolean).join(' '))+'</p>':brief(e))+more(e,{steps:s,key:'diag',from:o.from})
     +'<div class="flex actions">'+U.btn('data-act="close"','Close')+U.btn('data-diag-again','Diagnose again','refresh','primary')+'</div>'}
 async function open(o){
   const my=++run,mine=()=>my===run&&by('diag');

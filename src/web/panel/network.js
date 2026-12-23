@@ -176,7 +176,7 @@ function form(t,from){
 function openForm(x,from){
   editing=x||null;confirmed=false;A.show(x?'Edit monitor':'Add monitor',form(x?.target,from));const f=by('nform');applyProto(f,true);
   // Nodes may have changed since the page loaded.
-  U.get('api/v1/agents').then(r=>{agents=r.agents||[];if(!f.isConnected)return;const s=f.elements.src,v=s.value;s.innerHTML=sources(v)}).catch(()=>{});
+  U.get('api/v1/agents').then(r=>{agents=r.agents||[];if(!f.isConnected)return;const s=f.elements.src,had=[...s.options].some(o=>o.value===String(from));s.innerHTML=sources(from&&!had?from:s.value)}).catch(()=>{});
 }
 function applyProto(f,first){
   const p=f.protocol.value;f.querySelector('[data-hostlabel]').textContent=p==='icmp'?'IP address or domain':p==='dns'?'Name to query':SCHEME[p]?'URL':'Host';f.host.placeholder=EX[p];f.querySelector('[data-hint]').textContent=HINT[p];
