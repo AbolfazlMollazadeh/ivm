@@ -32,16 +32,20 @@ MON = [  # name, group, protocol, host, port, path, expect, interval, node, base
     ("Backup storage", "custom", "tcp", "storage.example.org", 22, None, None, 300, 2, 58, "flaky"),
     ("Istanbul upstream", "domestic", "icmp", "203.0.113.1", None, None, None, 60, 3, 22, "ok"),
     ("Old landing page", "custom", "http", "old.example.org", 80, "/", None, 300, 1, 120, "paused"),
+    ("Website over HTTP/3", "international", "http3", "www.example.com", 443, "/", "200", 60, 1, 61, "ok"),
+    ("Private resolver", "custom", "dot", "dns.example.net", 853, None, None, 60, 1, 28, "ok"),
+    ("Tunnel relay", "custom", "stun", "relay.example.net", 3478, None, None, 60, 1, 17, "ok"),
 ]
 for i, (name, host, addr, state, *_r) in enumerate(NODES, 1):
     db.execute("INSERT INTO agents(id,name,token_hash,hostname,version,last_addr,created_ms,last_seen_ms) VALUES(?,?,?,?,?,?,?,?)",
-               (i, name, hashlib.sha256(name.encode()).digest(), host, "1.0.4", addr, T0 - 40 * DAY, T0))
+               (i, name, hashlib.sha256(name.encode()).digest(), host, "1.0.7", addr, T0 - 40 * DAY, T0))
 for i, m in enumerate(MON, 1):
     db.execute("INSERT INTO targets(id,name,grp,protocol,host,port,path,expect,families,interval_s,timeout_ms,enabled,approved_at_ms,created_ms,agent_id) VALUES(?,?,?,?,?,?,?,?,?,?,5000,?,?,?,?)",
                (i, m[0], m[1], m[2], m[3], m[4], m[5], m[6], "v4", m[7], m[10] != "paused", T0 - 30 * DAY, T0 - 30 * DAY, m[8]))
     db.execute("INSERT INTO target_schedule VALUES(?,?,1,?)", (i, m[7], T0 - 30 * DAY))
     if m[10] == "paused":
         db.execute("INSERT INTO target_schedule VALUES(?,?,0,?)", (i, m[7], T0 - 5 * 3_600_000))
+RESULT = 'target_id,family,slot_start_ms,ts_ms,outcome,stage,reason,latency_ms,rtt_min_ms,rtt_avg_ms,rtt_max_ms,jitter_ms,sent,received,detail'
 OFF = T0 - 47 * 60_000  # when the offline node and the failing monitor stopped
 
 
@@ -64,14 +68,14 @@ def result(i, m, t):
         row += ["ok", "reply", None, None, v * .94, v, v * 1.09, abs(rnd.gauss(0, base * .05)), 5, got, None]
     else:
         row += ["ok", "response", None, v] + [None] * 7
-    db.execute(f"INSERT OR IGNORE INTO check_results VALUES({','.join('?' * 15)})", row)
+    db.execute(f"INSERT OR IGNORE INTO check_results({RESULT}) VALUES({','.join('?' * 15)})", row)
 
 
 def sample(i, n, t):
     if n[3] == "offline" and t > OFF:
         return
     w = lambda b, a: max(1, min(99, b + a * math.sin(t / 7.3e6 + i) + rnd.gauss(0, a * .3)))
-    db.execute("INSERT OR IGNORE INTO agent_samples VALUES(?,?,?,?,?,?,?,?,?,?)",
+    db.execute("INSERT OR IGNORE INTO agent_samples(agent_id,ts_ms,cpu_pct,mem_pct,disk_pct,swap_pct,load1,rx_bps,tx_bps,uptime_s) VALUES(?,?,?,?,?,?,?,?,?,?)",
                (i, t, w(n[4], 9), w(n[5], 4), n[6], 2, n[4] / 40, w(9, 4) * 1e6 / 8, w(4, 2) * 1e6 / 8, (t - T0 + 12 * DAY) // 1000))
     db.execute("UPDATE agents SET last_seen_ms=? WHERE id=?", (t, i))
 

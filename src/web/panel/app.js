@@ -107,7 +107,8 @@ function update(){
   const h='<i class="pulse"></i>'+ct+age;if(mode._h!==h){mode._h=h;mode.innerHTML=h}}
  put('clock',U.time()+' · '+U.zone());
  const na=by('navAlerts');if(na){na.hidden=!(d.alerts>0);put('navAlerts',num(d.alerts))}
- const [ht,hc]=fresh()?health[d.status]||health.unknown:[CHIP[s][0],'muted'];html('serverState',U.chip(ht,hc));
+ if(alertsSeen!==d.alerts){alertsSeen=d.alerts;document.dispatchEvent(new CustomEvent('ivm-alerts'))}
+ const [ht,hc]=fresh()?health[d.server_status]||health.unknown:[CHIP[s][0],'muted'];html('serverState',U.chip(ht,hc));
  put('uptime',uptime(d.uptime));
  if(by('resources'))html('resources',U.stats([['Host',esc(d.host||'—')],['Uptime',uptime(d.uptime)],['Sampled every',d.interval?num(d.interval)+' s':'—'],['Latency (ICMP)',Number.isFinite(d.ping?.at(-1))?num(d.ping.at(-1))+' ms':'—'],['Packet loss',Number.isFinite(d.loss?.at(-1))?num(d.loss.at(-1),1)+' %':'—'],['Capacity',fresh()?U.chip((health[d.capacity]||health.unknown)[0],(health[d.capacity]||health.unknown)[1]):'—']]));
  if(by('usersSpark'))html('usersSpark',users.filter(Number.isFinite).length>1?U.spark(users):'');
@@ -147,6 +148,7 @@ async function loadHist(){
   U.hydrate(el);
  }catch{if(my===histSeq&&by('traffic'))by('traffic').innerHTML='<p class="small empty">Traffic history is unavailable right now. Live values are not affected.</p>'}
 }
+let alertsSeen;
 setInterval(()=>{if(HIST.includes(trange)&&!document.hidden&&by('traffic')&&!U.inspecting())loadHist()},60000);
 function details(){return U.stats([['Host',esc(d.host||'—')],['Last update',d.at?U.time(d.at,true,true):'—'],['Sample interval',d.interval?num(d.interval)+' s':'—'],['Dashboard',CHIP[state()][0]],['Times shown in',esc(U.zone())]])+'<p class="small">The dashboard refreshes every few seconds; each source is measured at its own interval.</p>'}
 function show(t,body){

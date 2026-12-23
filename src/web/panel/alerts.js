@@ -15,6 +15,8 @@ async function api(method,path,body){const h={'Accept':'application/json'};if(me
 
 function ev(e){if(!e)return '';const p=[];if(e.detail)p.push(esc(e.detail));if(e.value!=null)p.push(`${esc(e.value)} ${esc(e.unit)} (threshold ${esc(e.threshold)})`);if(e.coverage_pct!=null)p.push(`coverage ${esc(e.coverage_pct)}%, ${e.observations} observations`);return p.join(' · ')}
 
+// The count beside Alerts changed: the list must not say otherwise.
+document.addEventListener('ivm-alerts',()=>{if(by('incList'))renderIncidents().catch(()=>{})});
 let amode='open';
 async function renderIncidents(){
   const el=by('incList'),dv=by('deliv');if(!el)return;

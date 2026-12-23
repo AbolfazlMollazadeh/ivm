@@ -22,7 +22,9 @@ CS=$(req -X POST "$O/$P/api/v1/auth/login" -d '{"pin":"01258947"}' | get csrf)
 J=$(req -X POST -H "X-CSRF-Token: $CS" "$O/$P/api/v1/agents/pair" -d '{"name":"Edge One"}')
 "$BIN" --config "$W/n.toml" init --state-dir "$W/n" >/dev/null
 CMD=$(get join <<<"$J" | sed "s#^sudo ivm#$BIN --config $W/n.toml#")
-get code <<<"$J" | bash -c "$CMD --code-stdin" >/dev/null
+# Joining needs root; a user namespace is enough for a throwaway directory.
+AS=(); [ "$(id -u)" = 0 ] || AS=(unshare --user --map-root-user)
+get code <<<"$J" | "${AS[@]}" bash -c "$CMD --code-stdin" >/dev/null
 "$BIN" --config "$W/n.toml" run 2>"$W/n.log" & PIDS+=($!)
 sleep 4
 node tests/browser/network.mjs "$O/$P" "$EVIDENCE" "Edge One" 9 $((PORT + 1))

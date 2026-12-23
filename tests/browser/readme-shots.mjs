@@ -61,11 +61,13 @@ const want = n => !only.length || only.includes(n);
 const shot = async (p, name, opt = {}) => { await p.mouse.move(0, 0); await p.screenshot({ path: `${out}/${name}.png`, ...opt }); console.log(name); };
 const range = async (p, v) => { await p.click(`[data-act=trange][data-v="${v}"]`); await p.waitForTimeout(1300); };
 
+// The page lists monitors below the server that measures them.
+const network = async p => { await go(p, 'network'); const b = p.locator('.srcb', { hasText: 'Frankfurt edge' }); if (await b.getAttribute('aria-expanded') !== 'true') await b.click(); const m = p.locator('.srcb', { hasText: 'Mother server' }); if (await m.getAttribute('aria-expanded') === 'true') await m.click(); await p.waitForTimeout(1200); };
 const desktop = {
   overview: async p => { await go(p, 'home'); await range(p, '24H'); },
   server: async p => { await go(p, 'server'); await range(p, '24H'); },
-  network: p => go(p, 'network'),
-  'network-detail': async p => { await go(p, 'network'); await p.locator('text=Public API').first().click(); await p.waitForTimeout(2200); },
+  network,
+  'network-detail': async p => { await network(p); await p.locator('text=Public API').first().click(); await p.waitForTimeout(2200); },
   nodes: p => go(p, 'agents'),
   pairing: async p => {
     await go(p, 'agents'); await p.click('#agentsView [data-nd=join]'); await p.waitForTimeout(500);
@@ -91,7 +93,7 @@ await Promise.all(pages);
 if (want('login')) { const { ctx, p } = await open(1440, 900); await p.goto(base + '/login'); await p.waitForTimeout(1200); await shot(p, 'login'); await ctx.close(); }
 if (want('mobile')) {
   const { ctx, p } = await open(390, 844); await login(p);
-  for (const [n, h] of [['overview', 'home'], ['network', 'network'], ['nodes', 'agents'], ['subscriptions', 'subs']]) { await go(p, h); if (h === 'home') await range(p, '24H'); await shot(p, 'mobile-' + n); }
+  for (const [n, h] of [['overview', 'home'], ['network', 'network'], ['nodes', 'agents'], ['subscriptions', 'subs']]) { await (h === 'network' ? network(p) : go(p, h)); if (h === 'home') await range(p, '24H'); await shot(p, 'mobile-' + n); }
   await ctx.close();
 }
 if (want('pairing')) { const { ctx, p } = await open(1440, 900); await ctx.grantPermissions(['clipboard-read', 'clipboard-write']); await login(p); await desktop.pairing(p); await shot(p, 'pairing'); await ctx.close(); }

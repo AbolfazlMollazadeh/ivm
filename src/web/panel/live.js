@@ -10,13 +10,13 @@ window.IVMFeed=(()=>{
  const group=x=>list(x).map(a=>({name:cleanText(a.name),ms:finite(a.ms),online:finite(a.online),status:cleanStatus(a.status),history:list(a.history).slice(-18).map(x=>[1,0].includes(x)?x:null)}));
  function normalize(data){
    if(!data||data.range!==range||!Number.isSafeInteger(data.at)||data.at>Date.now()+30000||data.at<1||!(data.interval>=1&&data.interval<=3600&&Number.isFinite(data.interval)))throw Error('Missing snapshot or invalid clock');
-   const out={at:data.at,range,interval:data.interval,host:cleanText(data.host),status:cleanStatus(data.status),telegram:cleanStatus(data.telegram),capacity:cleanStatus(data.capacity),
+   const out={at:data.at,range,interval:data.interval,host:cleanText(data.host),status:cleanStatus(data.status),server_status:cleanStatus(data.server_status),telegram:cleanStatus(data.telegram),capacity:cleanStatus(data.capacity),
    panels:group(data.panels),feeds:group(data.feeds),events:list(data.events).filter(e=>['down','recover'].includes(e.kind)&&Number.isSafeInteger(e.at)).map(e=>({name:cleanText(e.name),kind:e.kind,at:e.at})),
    history:(Array.isArray(data.history)?data.history:[]).slice(-400).map(x=>({at:finite(x.at),rx:finite(x.rx),tx:finite(x.tx)}))};
    for(const k of ['cpu','ram','ping','loss'])out[k]=list(data[k]).slice(-30).map(finite);
    for(const k of ['online','uptime','disk','alerts'])out[k]=finite(data[k]);
    if(Date.now()-out.at>Math.max(10000,out.interval*3000)){
-     out.status=out.telegram=out.capacity='stale';
+     out.status=out.server_status=out.telegram=out.capacity='stale';
      for(const a of [...out.panels,...out.feeds])a.status='stale';
    }
    return out;

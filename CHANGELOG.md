@@ -26,6 +26,8 @@ Network intelligence: IVM now explains where a connection breaks, from which ser
 - A DNS answer for another name was accepted, and a shortened one was reported as no answer.
 - Incidents did not name the server that measured, and stayed open after a monitor was deleted or paused.
 - The block on cloud metadata addresses could be passed by writing them inside an IPv6 address.
+- The Server page could show the packet loss, latency or trouble of a node as those of the Mother.
+- The Alerts page could say that nothing is open for some seconds after an incident opened.
 - All checks of a node started at the same moment.
 - The installer left a copy of itself in `/tmp` when it restarted with sudo.
 
