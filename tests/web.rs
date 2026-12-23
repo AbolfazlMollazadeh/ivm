@@ -948,7 +948,7 @@ fn every_api_route_needs_a_session_and_every_change_a_csrf_token() {
     let cookie = w.login(PIN).cookie();
     let mut wrong = Vec::new();
     for (m, p) in routes.iter().filter(|r| !open(&r.1)) {
-        let p = p.replace('{', "").replace('}', "");
+        let p = p.replace(['{', '}'], "");
         let body = (m != "GET").then_some("{}");
         let r = w.req(m, &p, &[], body);
         if r.status != 401 {

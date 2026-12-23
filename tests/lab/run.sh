@@ -13,6 +13,7 @@ trap cleanup EXIT
 for n in "$c" "$r" "$s"; do
   ip netns add "$n"
   ip -n "$n" link set lo up
+  # shellcheck disable=SC2016 # expanded by the inner shell
   ip netns exec "$n" sh -c 'echo 0 2147483647 > /proc/sys/net/ipv4/ping_group_range
     for f in /proc/sys/net/ipv6/conf/*/accept_dad; do echo 0 > "$f"; done' 2>/dev/null || true
 done
