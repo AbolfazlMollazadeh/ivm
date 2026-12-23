@@ -4,3 +4,9 @@
 # every build. See docs/SECURITY-REVIEW.md (finding 8).
 [build]
 rustflags = ["--cfg", 'curve25519_dalek_backend="serial"']
+
+# SQLite without what IVM never uses: full-text search, geographic indexes,
+# table statistics and loading of extensions. Less code in memory, and no way
+# to load a library through the database.
+[env]
+LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_FTS3 -USQLITE_ENABLE_FTS3_PARENTHESIS -USQLITE_ENABLE_FTS5 -USQLITE_ENABLE_RTREE -USQLITE_ENABLE_DBSTAT_VTAB -USQLITE_ENABLE_LOAD_EXTENSION -DSQLITE_OMIT_LOAD_EXTENSION"
