@@ -24,7 +24,7 @@ const freePort = () => new Promise((r) => { const s = net.createServer(); s.list
 
 // Destination: echoes the nonce.
 let hits = 0;
-const dest = https.createServer(tls, (req, res) => { hits++; const n = new URL(req.url, 'https://x').searchParams.get('ivm-test') || ''; res.end(`ivm-ok ${n}`); });
+const dest = https.createServer(tls, (req, res) => { if (req.url === '/up') { req.resume(); req.on('end', () => res.end('ok')); return; } if (req.url === '/down') { if (req.method === 'HEAD') return res.end(); res.end(Buffer.alloc(4e6)); return; } hits++; const n = new URL(req.url, 'https://x').searchParams.get('ivm-test') || ''; res.end(`ivm-ok ${n}`); });
 await new Promise((r) => dest.listen(0, '127.0.0.1', r));
 // Independent proxy server.
 const trojanPort = await freePort();
@@ -139,6 +139,32 @@ await p.click('#subsView [data-sact=go][data-v=board]');
 await p.waitForSelector('#subsView .cgrid .ccard2');
 await p.waitForFunction(() => document.querySelectorAll('#subsView .cgrid .ccard2').length === 2, null, { timeout: 5000 }).catch(() => {});
 check('empty feed keeps the previous configurations, not marked offline', (await cards.count()) === 2 && /Working/.test(await cards.filter({ hasText: 'Customer-A' }).textContent()));
+// Quality benchmark: manual, with the expected traffic shown first.
+const cid = (await (await p.request.get(base + '/api/v1/subscriptions')).json()).subscriptions[0].configs.find((c) => /Customer-A/.test(c.config.name || c.config.label)).config.id;
+await p.goto(`${base}/#subs/config/${cid}`); await p.evaluate((h) => { location.hash = h; }, `#subs/config/${cid}`);
+await p.waitForSelector('#cfgBench [data-ins=bench]', { timeout: 15000 });
+check('no benchmark runs by itself', /No benchmark has run yet/.test(await p.locator('#cfgBench').innerText()) && /Repeat\s*Off/.test(await p.locator('#cfgBench').innerText()));
+await p.click('#cfgBench [data-ins=bench]'); await p.waitForSelector('#benchForm');
+check('the expected traffic is stated before the start', /Expected traffic: up to 25 MB/.test(await p.locator('#benchForm').innerText()));
+const du = `https://127.0.0.1:${dest.address().port}`;
+await p.fill('#benchForm [name=download]', 'http://127.0.0.1/down'); await p.click('#benchForm [type=submit]');
+await p.waitForFunction(() => document.querySelector('#insErr').textContent.length > 5);
+check('plain HTTP is refused', true);
+await p.fill('#benchForm [name=download]', du + '/down'); await p.fill('#benchForm [name=upload]', du + '/up'); await p.click('#benchForm [type=submit]');
+await p.waitForSelector('#insReport .dsum', { timeout: 60000 });
+const br = await p.locator('#insReport').innerText();
+check('a benchmark measures both directions through the tunnel', /Every connection worked/.test(br) && /5 of 5/.test(br) && (br.match(/[\d.]+ Mbps/g) || []).length === 2, br.replace(/\n/g, ' '));
+await p.screenshot({ path: `${outDir}/benchmark.png` });
+await p.keyboard.press('Escape');
+await p.waitForSelector('#cfgBench [data-ins=report]');
+await p.click('#cfgBench [data-ins=bplan]'); await p.waitForSelector('#benchForm[data-plan="1"]');
+await p.fill('#benchForm [name=download]', 'https://speed.cloudflare.com/__down?bytes=50000000'); await p.fill('#benchForm [name=upload]', 'https://speed.cloudflare.com/__up'); await p.click('#benchForm [type=submit]');
+await p.waitForFunction(() => /Every 24 h/.test(document.querySelector('#cfgBench').innerText));
+await p.click('#cfgBench [data-ins=bplan]'); await p.click('[data-ins=bstop]');
+await p.waitForFunction(() => /Repeat\s*Off/.test(document.querySelector('#cfgBench').innerText));
+check('repeating can be switched on and off', true);
+await p.screenshot({ path: `${outDir}/benchmark-card.png`, fullPage: true });
+await p.evaluate(() => { location.hash = '#subs'; });
 // Pasted import: sing-box JSON, recognized automatically, nothing fetched.
 await p.click('#subsView [data-sact=add]');
 await p.click('#sform label:has(input[value=paste])');

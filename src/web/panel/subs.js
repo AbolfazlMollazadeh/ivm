@@ -235,6 +235,7 @@ function configView(){
     <div class="kfacts"><span><small>Availability</small><b>${enough?T.pct(s.availability_pct):'—'}</b><small>${fmt(s.known)} completed tests</small></span><span><small>Last success</small><b>${s.last_success_ms?T.when(s.last_success_ms):'—'}</b><small>${s.last_success_ms?T.ago(s.last_success_ms):''}</small></span><span><small>Failures</small><b>${fmt(s.failures)}</b>${s.inconclusive?`<small>${fmt(s.inconclusive)} inconclusive</small>`:''}</span><span><small>Longest outage</small><b>${s.longest_outage_ms?T.dur(s.longest_outage_ms):(h?.outages||[]).some(o=>!o.end_ms)?'ongoing':h?'none':'—'}</b>${s.last_recovery_ms?`<small>recovered ${T.when(s.last_recovery_ms)}</small>`:''}</span></div>
   </section>
   <section class="card pad full"><div class="between cardHead"><h2>Outages</h2><button class="secondary" data-sact="test" data-v="${esc(id)}" ${testing.has(id)?'disabled':''}>${testing.has(id)?'Testing…':'Test now'}</button></div>${h?outageList(h):'<p class="note">Loading…</p>'}</section>
+  <section class="card pad full" id="cfgBench" data-keep></section>
   <section class="card pad full only"><details class="ivm-more"><summary>Details</summary><dl class="ivm-kv"><dt>Protocol</dt><dd>${esc(protoOf(c.family))}</dd><dt>Transport</dt><dd>${esc(c.transport)}</dd><dt>Label</dt><dd>${esc(c.label)}</dd><dt>Test interval</dt><dd>${s.precision_ms?'every '+T.dur(s.precision_ms):'—'}</dd><dt>Coverage</dt><dd>${T.pct(s.coverage_pct)}</dd>${s.last_reason?`<dt>Last result</dt><dd>${esc(s.last_reason)}</dd>`:''}${f?.c.health?.cert_unverified?'<dt>Note</dt><dd class="ivm-warn">This configuration does not verify the server certificate.</dd>':''}<dt>Traffic</dt><dd>Not measured per configuration</dd></dl></details></section></div>`;
 }
 function cfgChart(){
@@ -294,7 +295,7 @@ function draw(force){
   const y=window.scrollY;
   const html=view==='add'?addView():view.startsWith('config:')?configView():view.startsWith('feed:')?feedView():boardView();
   if(!force&&el.firstElementChild)IVMFx.patch(el,html);else el.innerHTML=html;
-  U.hydrate(el);cfgChart();feedChart();
+  U.hydrate(el);cfgChart();feedChart();if(view.startsWith('config:'))window.IVMInsight?.bench(view.slice(7));
   if(view==='add'||destOpen)document.dispatchEvent(new CustomEvent('ivm-examples'));
   if(Math.abs(window.scrollY-y)>2)window.scrollTo(0,y);
   window.IVMNav?.restore();

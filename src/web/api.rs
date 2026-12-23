@@ -291,7 +291,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/api/v1/diagnostics/{id}",
-            axum::routing::delete(super::insight_api::diagnose_delete),
+            get(super::insight_api::diagnose_get).delete(super::insight_api::diagnose_delete),
         )
         .route(
             "/api/v1/provision",
@@ -361,6 +361,14 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/subscriptions/{id}/history",
             get(super::subs_api::feed_history),
+        )
+        .route(
+            "/api/v1/configs/{id}/benchmarks",
+            get(super::insight_api::benchmarks).post(super::insight_api::benchmark_start),
+        )
+        .route(
+            "/api/v1/configs/{id}/benchmark-schedule",
+            axum::routing::put(super::insight_api::benchmark_schedule),
         )
         .route(
             "/api/v1/configs/{id}/test",

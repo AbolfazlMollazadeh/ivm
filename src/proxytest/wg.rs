@@ -455,9 +455,11 @@ pub async fn run(c: &ProxyConfig, server: SocketAddr, dest: &Destination, env: &
     }
     let handshake_ms = ms(t);
     // Stage 4: TCP inside the tunnel, then HTTPS with the test nonce.
+    // One request fits a small window; a throughput test needs a larger one.
+    let window = if env.load.is_some() { 1 << 20 } else { 65536 };
     let mut sock = tcp::Socket::new(
-        tcp::SocketBuffer::new(vec![0; 65536]),
-        tcp::SocketBuffer::new(vec![0; 65536]),
+        tcp::SocketBuffer::new(vec![0; window]),
+        tcp::SocketBuffer::new(vec![0; window]),
     );
     sock.set_timeout(Some(smoltcp::time::Duration::from_secs(10)));
     let local_port = 49152 + (index % 16000) as u16;

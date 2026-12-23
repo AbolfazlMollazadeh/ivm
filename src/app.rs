@@ -232,6 +232,13 @@ impl Engine {
                 .job(),
         });
         s.add(JobSpec {
+            id: TaskId::new("benchmarks.dispatch").expect("static id"),
+            interval: Duration::from_secs(60),
+            offset: Duration::from_millis(2750),
+            deadline: Duration::from_secs(10),
+            run: crate::bench::job(self.db.clone(), self._key.clone()),
+        });
+        s.add(JobSpec {
             id: TaskId::new("panels.dispatch").expect("static id"),
             interval: Duration::from_secs(5),
             offset: Duration::from_millis(750),

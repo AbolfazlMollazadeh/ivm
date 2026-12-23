@@ -11,6 +11,7 @@ pub mod app;
 pub mod auth;
 pub mod autopsy;
 pub mod backup;
+pub mod bench;
 pub mod checks;
 pub mod cli;
 pub mod cli_i18n;

@@ -90,7 +90,7 @@ try {
   await p.waitForFunction(() => /Online/.test(document.querySelector('#agentsView [data-agent]')?.textContent || ''), null, { timeout: 15000 });
   check('nothing is waiting to join any more', !(await p.locator('.nwait').count()));
   const row = await p.locator('#agentsView [data-agent]').innerText();
-  check('node card: online, heartbeat age, resources, version', /Edge 01/.test(row) && /Heartbeat \d+ s ago/.test(row) && /CPU\s*[\d.]+%/.test(row) && /Memory\s*[\d.]+%/.test(row) && /0 monitors/.test(row) && /v\d/.test(row), row.replace(/\n/g, ' '));
+  check('node card: online, heartbeat age, resources, default monitors, version', /Edge 01/.test(row) && /Heartbeat \d+ s ago/.test(row) && /CPU\s*[\d.]+%/.test(row) && /Memory\s*[\d.]+%/.test(row) && /\b11 monitors/.test(row) && /v\d/.test(row), row.replace(/\n/g, ' '));
   // Card menu: rename.
   await p.click('#agentsView [data-agent] [data-nd=menu]');
   const its = (await p.locator('.pop:not([inert]) [role=menuitem]').allInnerTexts()).join('|');

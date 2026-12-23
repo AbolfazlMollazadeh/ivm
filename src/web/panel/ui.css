@@ -429,3 +429,4 @@ svg:has(>.stroke){animation:tlreveal .6s cubic-bezier(.2,.7,.2,1) backwards}
 .incwhy{border-top:0!important;padding:0 0 10px 47px}.incwhy>summary{cursor:pointer;font-size:12.5px;color:var(--dim)}.incwhy[open]>summary{margin-bottom:8px}.incwhy .autopsy{box-shadow:none}
 .rulerow{border-top:1px solid var(--line);padding:4px 0 10px}#ruleForm .tgl{padding:8px 0}.rlim{display:grid;grid-template-columns:1fr 1fr;gap:10px}.rlim input{min-height:38px;margin-top:4px}.rlim input:disabled{opacity:.55}
 @media(max-width:730px){.incwhy{padding-left:0}}
+#insReport .statsRow{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}

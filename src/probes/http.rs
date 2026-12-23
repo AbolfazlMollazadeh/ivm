@@ -606,9 +606,15 @@ pub(super) async fn websocket(spec: &TargetSpec, cx: &mut Ctx) -> Result<Done, F
 // --------------------------------------------------------------- transfers
 
 /// Zero bytes for an upload, counted as they leave.
-struct Zeros {
+pub struct Zeros {
     left: u64,
     count: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl Zeros {
+    pub fn new(left: u64, count: std::sync::Arc<std::sync::atomic::AtomicU64>) -> Self {
+        Self { left, count }
+    }
 }
 
 impl hyper::body::Body for Zeros {

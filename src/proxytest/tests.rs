@@ -16,6 +16,10 @@ fn engine() -> Option<PathBuf> {
         .filter(|p| p.is_file())
 }
 
+/// The orphan check counts and stops every worker of this process, so tests
+/// that start workers take turns.
+static WORKERS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 struct Lab {
     _dir: tempfile::TempDir,
     cert: PathBuf,
@@ -151,6 +155,7 @@ fn env(lab: &Lab, engine: Option<PathBuf>) -> Env {
         dest_roots: Some(lab.roots.clone()),
         proxy_roots: Some(lab.roots.clone()),
         deadline: Duration::from_secs(20),
+        load: None,
     }
 }
 
@@ -170,6 +175,7 @@ async fn all_supported_families_verify_end_to_end_and_fail_closed() {
         eprintln!("skipped: set IVM_SHOES to the pinned shoes binary");
         return;
     };
+    let _turn = WORKERS.lock().await;
     let lab = lab();
     let (dport, hits) = destination(&lab).await;
     let e = env(&lab, Some(eng.clone()));
@@ -399,14 +405,14 @@ mod wireguard {
     use smoltcp::socket::tcp;
     use smoltcp::wire::{IpAddress, IpCidr};
 
-    fn b64(k: &[u8; 32]) -> String {
+    pub(super) fn b64(k: &[u8; 32]) -> String {
         let s = base64::engine::general_purpose::STANDARD.encode(k);
         s.replace('+', "%2B")
             .replace('/', "%2F")
             .replace('=', "%3D")
     }
 
-    fn lab_for(host: &str) -> Lab {
+    pub(super) fn lab_for(host: &str) -> Lab {
         let dir = tempfile::tempdir().unwrap();
         let cert = dir.path().join("s.pem");
         let key = dir.path().join("s.key");
@@ -438,7 +444,7 @@ mod wireguard {
 
     /// Responder: accepts one in-tunnel TCP connection on 192.0.2.1:443 and
     /// relays it to the local HTTPS destination.
-    async fn responder(
+    pub(super) async fn responder(
         server: [u8; 32],
         client_pub: [u8; 32],
         psk: Option<[u8; 32]>,
@@ -477,7 +483,7 @@ mod wireguard {
         port
     }
 
-    fn keys(n: u8) -> ([u8; 32], [u8; 32]) {
+    pub(super) fn keys(n: u8) -> ([u8; 32], [u8; 32]) {
         let s = StaticSecret::from([n; 32]);
         (s.to_bytes(), PublicKey::from(&s).to_bytes())
     }
@@ -588,6 +594,7 @@ async fn wireguard_kernel_peer() {
         dest_roots: Some(roots.clone()),
         proxy_roots: Some(roots),
         deadline: Duration::from_secs(20),
+        load: None,
     };
     let d = Destination::parse(&var("IVM_WG_DEST"), 200, Some("ivm-ok".into()), true).unwrap();
     for _ in 0..10 {
@@ -597,4 +604,223 @@ async fn wireguard_kernel_peer() {
     }
     let r = run(&parse_uri(&var("IVM_WG_BAD_URI")).unwrap(), &d, &e).await;
     assert_eq!((r.outcome, r.stage), (Outcome::HandshakeFailed, 3), "{r:?}");
+}
+
+/// Speed-test destination: `HEAD`, a paced endless `/down` and `/up`. With
+/// `h2` it offers HTTP/2. `/cut` breaks the connection after some data.
+mod quality {
+    use super::*;
+    use crate::bench::{self, Params};
+    use crate::diagnose::Verdict;
+    use bytes::Bytes;
+    use http_body_util::{BodyExt, combinators::BoxBody};
+    use hyper::body::Frame;
+
+    async fn serve(lab: &Lab, h2: bool) -> u16 {
+        let mut cfg = (*lab.server_cfg).clone();
+        cfg.alpn_protocols = if h2 {
+            vec![b"h2".to_vec(), b"http/1.1".to_vec()]
+        } else {
+            vec![b"http/1.1".to_vec()]
+        };
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(cfg));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = l.accept().await {
+                let a = acceptor.clone();
+                tokio::spawn(async move {
+                    let Ok(s) = a.accept(tcp).await else { return };
+                    let two = s.get_ref().1.alpn_protocol() == Some(b"h2");
+                    let io = hyper_util::rt::TokioIo::new(s);
+                    let svc = hyper::service::service_fn(answer);
+                    if two {
+                        let _ = hyper::server::conn::http2::Builder::new(
+                            hyper_util::rt::TokioExecutor::new(),
+                        )
+                        .serve_connection(io, svc)
+                        .await;
+                    } else {
+                        let _ = hyper::server::conn::http1::Builder::new()
+                            .serve_connection(io, svc)
+                            .await;
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    async fn answer(
+        r: http::Request<hyper::body::Incoming>,
+    ) -> Result<http::Response<BoxBody<Bytes, std::io::Error>>, std::io::Error> {
+        let path = r.uri().path().to_string();
+        let head = r.method() == http::Method::HEAD;
+        let empty = || http_body_util::Empty::new().map_err(|e| match e {}).boxed();
+        if path == "/missing" {
+            return Ok(http::Response::builder().status(404).body(empty()).unwrap());
+        }
+        if head {
+            return Ok(http::Response::new(empty()));
+        }
+        if path == "/up" {
+            let mut b = r.into_body();
+            while let Some(f) = b.frame().await {
+                f.map_err(std::io::Error::other)?;
+                tokio::time::sleep(Duration::from_millis(3)).await;
+            }
+            return Ok(http::Response::new(empty()));
+        }
+        // About 32 Mbps per request.
+        let (tx, rx) = tokio::sync::mpsc::channel(2);
+        tokio::spawn(async move {
+            for i in 0.. {
+                let x = if path == "/cut" && i == 20 {
+                    Err(std::io::Error::other("cut"))
+                } else {
+                    Ok(Frame::data(Bytes::from(vec![7u8; 40_000])))
+                };
+                if tx.send(x).await.is_err() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        Ok(http::Response::new(Paced(rx).boxed()))
+    }
+
+    struct Paced(tokio::sync::mpsc::Receiver<Result<Frame<Bytes>, std::io::Error>>);
+
+    impl hyper::body::Body for Paced {
+        type Data = Bytes;
+        type Error = std::io::Error;
+        fn poll_frame(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+            self.0.poll_recv(cx)
+        }
+    }
+
+    fn params(port: u16, down: &str, up: Option<&str>, max_mb: u32) -> Params {
+        let u = |p: &str| format!("https://127.0.0.1:{port}{p}");
+        Params {
+            config: "0123456789abcdef".into(),
+            download: Some(u(down)),
+            upload: up.map(u),
+            max_mb,
+        }
+    }
+
+    fn value<'a>(r: &'a crate::diagnose::Report, k: &str) -> &'a str {
+        r.measured
+            .iter()
+            .find(|x| x.0 == k)
+            .map_or("", |x| x.1.as_str())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn benchmark_measures_wireguard() {
+        use super::wireguard::{b64, keys, lab_for, responder};
+        let lab = lab_for("192.0.2.1");
+        let port = serve(&lab, true).await;
+        let ((cpriv, cpub), (spriv, spub)) = (keys(3), keys(5));
+        let wg = responder(spriv, cpub, None, port).await;
+        let c = parse_uri(&format!(
+            "wireguard://{}@127.0.0.1:{wg}?publickey={}&address=10.7.0.2/32&mtu=1380",
+            b64(&cpriv),
+            b64(&spub)
+        ))
+        .unwrap();
+        let mut p = params(443, "/down", Some("/up"), 8);
+        for u in [&mut p.download, &mut p.upload].into_iter().flatten() {
+            *u = u.replace("127.0.0.1", "192.0.2.1");
+        }
+        let r = bench::run(&p, &c, None, &env(&lab, None)).await.unwrap();
+        assert_eq!(r.verdict, Verdict::Good, "{r:?}");
+        assert!(r.rows[1..].iter().all(|x| x[1].ends_with("Mbps")), "{r:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn benchmark_measures_real_transfers_through_the_tunnel() {
+        let Some(eng) = engine() else {
+            eprintln!("skipped: set IVM_SHOES to the pinned shoes binary");
+            return;
+        };
+        let _turn = WORKERS.lock().await;
+        let lab = lab();
+        let (dport, _) = destination(&lab).await;
+        let e = env(&lab, Some(eng.clone()));
+        let (cert, key) = (
+            lab.cert.display().to_string(),
+            lab.key.display().to_string(),
+        );
+        let (p, uh) = (free_port(), free_udp());
+        let _srv = shoes_server(&eng, serde_json::json!([
+            {"address": format!("127.0.0.1:{p}"), "protocol": {"type": "tls", "default_tls_target": {"cert": cert, "key": key, "protocol": {"type": "trojan", "password": "tr-pass"}}}},
+            {"address": format!("127.0.0.1:{uh}"), "transport": "quic", "quic_settings": {"cert": cert, "key": key, "alpn_protocols": ["h3"]}, "protocol": {"type": "hysteria2", "password": "hy-pass"}},
+        ]), Some(p)).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let good = parse_uri(&format!(
+            "trojan://tr-pass@127.0.0.1:{p}?sni=127.0.0.1&allowInsecure=1"
+        ))
+        .unwrap();
+        let quic = parse_uri(&format!(
+            "hysteria2://hy-pass@127.0.0.1:{uh}?sni=127.0.0.1&insecure=1"
+        ))
+        .unwrap();
+        let wrong = parse_uri(&format!(
+            "trojan://wrong@127.0.0.1:{p}?sni=127.0.0.1&allowInsecure=1"
+        ))
+        .unwrap();
+        let (h2, h1) = (serve(&lab, true).await, serve(&lab, false).await);
+        let probe = dest(dport);
+
+        let full = params(h2, "/down", Some("/up"), 30);
+        let old = params(h1, "/down", Some("/up"), 4);
+        let cut = params(h2, "/cut", None, 30);
+        let (a, b, c, d, w) = tokio::join!(
+            bench::run(&full, &good, Some(&probe), &e),
+            bench::run(&old, &good, Some(&probe), &e),
+            bench::run(&cut, &good, None, &e),
+            bench::run(&old, &wrong, Some(&probe), &e),
+            bench::run(&old, &quic, Some(&probe), &e),
+        );
+        let a = a.unwrap();
+        assert_eq!(a.verdict, Verdict::Good, "{a:?}");
+        assert_eq!(value(&a, "Connections that worked"), "5 of 5");
+        assert_eq!(a.rows.len(), 3);
+        for r in &a.rows[1..] {
+            assert!(r[1].ends_with("Mbps") && r[3].ends_with("ms"), "{r:?}");
+        }
+        let mbps: f64 = a.rows[2][1].trim_end_matches(" Mbps").parse().unwrap();
+        assert!((20.0..110.0).contains(&mbps), "three paced streams: {mbps}");
+        let used: f64 = value(&a, "Traffic used by the transfers")
+            .split(' ')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(used > 1.0 && used <= 30.5, "{used}");
+
+        let b = b.unwrap();
+        assert_eq!(b.verdict, Verdict::Good, "{b:?}");
+        assert!(b.missing.iter().any(|m| m.contains("HTTP/1.1")), "{b:?}");
+
+        let c = c.unwrap();
+        assert_eq!(c.verdict, Verdict::Warning, "{c:?}");
+        assert!(value(&c, "Breaks and stalls").contains("cut off"), "{c:?}");
+
+        let d = d.unwrap();
+        assert_eq!(d.verdict, Verdict::Bad, "{d:?}");
+        assert!(d.summary.starts_with("No connection worked"));
+        assert_eq!(
+            value(&d, "Traffic used by the transfers"),
+            "0.0 of at most 4 MB"
+        );
+
+        let w = w.unwrap();
+        assert_eq!(w.verdict, Verdict::Good, "{w:?}");
+        assert!(value(&w, "Protocol handshake").ends_with("ms"), "{w:?}");
+    }
 }

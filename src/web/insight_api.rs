@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::api::{AppState, err};
 use crate::agents::AgentView;
+use crate::bench;
 use crate::diagnose::{self, Kind, Params, Task};
 use crate::domain::UnixMillis;
 use crate::provision;
@@ -300,6 +301,161 @@ pub async fn diagnose_delete(
     }
 }
 
+pub async fn diagnose_get(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    match st
+        .with_db(move |db| diagnose::get(db.connection(), id))
+        .await
+    {
+        Some(Ok(Some(v))) => Json(v).into_response(),
+        Some(Ok(None)) => err(StatusCode::NOT_FOUND, "not_found"),
+        _ => unavailable(),
+    }
+}
+
+// ------------------------------------------- benchmarks of configurations
+
+pub async fn benchmarks(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    let r = st
+        .with_db(move |db| {
+            let c = db.connection();
+            let s = bench::schedule(c)?;
+            let mine = s.items.iter().find(|p| p.config == id).cloned();
+            Ok::<_, rusqlite::Error>(json!({
+                "benchmarks": bench::list(c, &id)?,
+                "schedule": mine.map(|p| json!({ "every_h": s.every_h, "daily_mb": s.daily_mb, "params": p })),
+                "every_h": s.every_h,
+                "daily_mb": s.daily_mb,
+            }))
+        })
+        .await;
+    match r {
+        Some(Ok(v)) => Json(v).into_response(),
+        _ => unavailable(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewBenchmark {
+    #[serde(default)]
+    download: Option<String>,
+    #[serde(default)]
+    upload: Option<String>,
+    max_mb: u32,
+    /// The operator saw the expected traffic and agrees.
+    approved: bool,
+}
+
+pub async fn benchmark_start(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    let b: NewBenchmark = match serde_json::from_slice(&body) {
+        Ok(b) => b,
+        Err(e) => return bad(e.to_string()),
+    };
+    if !b.approved {
+        return bad("agree to the expected traffic first");
+    }
+    let Some(key) = st.secret_key() else {
+        return unavailable();
+    };
+    let p = bench::Params {
+        config: id,
+        download: b.download,
+        upload: b.upload,
+        max_mb: b.max_mb,
+    };
+    let db = st.db_arc();
+    let rt = tokio::runtime::Handle::current();
+    let r = tokio::task::spawn_blocking(move || {
+        let _in = rt.enter();
+        bench::start(&db, &key, p)
+    })
+    .await;
+    match r {
+        Ok(Ok(id)) => (StatusCode::ACCEPTED, Json(json!({ "id": id }))).into_response(),
+        Ok(Err(m)) => bad(m),
+        Err(_) => unavailable(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleIn {
+    enabled: bool,
+    #[serde(default)]
+    download: Option<String>,
+    #[serde(default)]
+    upload: Option<String>,
+    #[serde(default)]
+    max_mb: u32,
+    #[serde(default)]
+    every_h: u32,
+    #[serde(default)]
+    daily_mb: u32,
+}
+
+/// Switch the repeated benchmark of one configuration on or off.
+pub async fn benchmark_schedule(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    if let Err(r) = st.require(&headers, true).await {
+        return r;
+    }
+    let b: ScheduleIn = match serde_json::from_slice(&body) {
+        Ok(b) => b,
+        Err(e) => return bad(e.to_string()),
+    };
+    let r = st
+        .with_db(move |db| -> Result<(), String> {
+            let c = db.connection();
+            let e = |e: rusqlite::Error| e.to_string();
+            let mut s = bench::schedule(c).map_err(e)?;
+            s.items.retain(|p| p.config != id);
+            if b.enabled {
+                s.items.push(bench::Params {
+                    config: id,
+                    download: b.download,
+                    upload: b.upload,
+                    max_mb: b.max_mb,
+                });
+                s.every_h = b.every_h;
+                s.daily_mb = b.daily_mb;
+            }
+            s.validate()?;
+            bench::set_schedule(c, &s).map_err(e)
+        })
+        .await;
+    match r {
+        Some(Ok(())) => Json(json!({ "ok": true })).into_response(),
+        Some(Err(m)) => bad(m),
+        None => unavailable(),
+    }
+}
+
 // ------------------------------------------------------------ provisioning
 
 pub async fn provision_get(State(st): State<AppState>, headers: HeaderMap) -> Response {
@@ -437,21 +593,19 @@ pub async fn sources(State(st): State<AppState>, headers: HeaderMap) -> Response
             let now = UnixMillis::now();
             let open = c
                 .prepare(
-                    "SELECT rule, source, key, severity FROM incidents WHERE state = 'open'",
+                    "SELECT source, severity FROM incidents WHERE state = 'open'",
                 )?
                 .query_map([], |r| {
                     Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, Option<String>>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, String>(3)?,
+                        r.get::<_, Option<String>>(0)?,
+                        r.get::<_, String>(1)?,
                     ))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             let agents = crate::agents::list(c, now)?;
-            let count = |who: &dyn Fn(&(String, Option<String>, String, String)) -> bool| {
-                let v: Vec<_> = open.iter().filter(|i| who(i)).collect();
-                json!({ "open": v.len(), "critical": v.iter().filter(|i| i.3 == "critical").count() })
+            let count = |who: &dyn Fn(Option<&str>) -> bool| {
+                let v: Vec<_> = open.iter().filter(|i| who(i.0.as_deref())).collect();
+                json!({ "open": v.len(), "critical": v.iter().filter(|i| i.1 == "critical").count() })
             };
             let (values, at) = mother_now(c)?;
             let names: Vec<&str> = agents.iter().map(|a| a.name.as_str()).collect();
@@ -461,7 +615,7 @@ pub async fn sources(State(st): State<AppState>, headers: HeaderMap) -> Response
                 "state": "online",
                 "last_ms": at,
                 "now": values,
-                "incidents": count(&|i| i.1.as_deref().is_none_or(|s| !names.contains(&s))),
+                "incidents": count(&|i| i.is_none_or(|s| !names.contains(&s))),
             })];
             for a in &agents {
                 let extra: Option<String> = c
@@ -492,7 +646,7 @@ pub async fn sources(State(st): State<AppState>, headers: HeaderMap) -> Response
                     "extended": crate::agents::is_extended(a.version.as_deref().unwrap_or_default()),
                     "last_ms": a.last_seen_ms,
                     "now": now_v,
-                    "incidents": count(&|i| i.1.as_deref() == Some(a.name.as_str())),
+                    "incidents": count(&|i| i == Some(a.name.as_str())),
                 }));
             }
             Ok(json!({ "sources": out }))

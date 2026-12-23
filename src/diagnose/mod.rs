@@ -230,7 +230,7 @@ pub struct View {
 
 /// Waiting and running tasks per source.
 const MAX_OPEN: i64 = 5;
-/// Finished tasks kept.
+/// Diagnoses kept, and as many benchmarks of configurations.
 const KEEP: i64 = 300;
 /// Longest wait for a report before a task counts as lost.
 const LOST_MS: i64 = 6 * 60_000;
@@ -268,18 +268,30 @@ fn tidy(c: &Connection, now: i64) -> rusqlite::Result<()> {
         params![now, now - LOST_MS],
     )?;
     c.execute(
-        "DELETE FROM diagnostics WHERE id NOT IN (SELECT id FROM diagnostics ORDER BY id DESC LIMIT ?1)",
+        "DELETE FROM diagnostics WHERE id IN (SELECT id FROM
+           (SELECT id, ROW_NUMBER() OVER (PARTITION BY kind = 'config' ORDER BY id DESC) AS n FROM diagnostics)
+         WHERE n > ?1)",
         [KEEP],
     )?;
     Ok(())
 }
 
+/// Diagnoses; benchmarks of configurations are listed with those.
 pub fn list(c: &Connection, now: UnixMillis) -> rusqlite::Result<Vec<View>> {
+    list_kind(c, now, "kind <> ?1", crate::bench::KIND)
+}
+
+pub(crate) fn list_kind(
+    c: &Connection,
+    now: UnixMillis,
+    filter: &'static str,
+    arg: &str,
+) -> rusqlite::Result<Vec<View>> {
     tidy(c, now.0)?;
     c.prepare(&format!(
-        "SELECT {COLS} FROM diagnostics ORDER BY id DESC LIMIT 100"
+        "SELECT {COLS} FROM diagnostics WHERE {filter} ORDER BY id DESC LIMIT 100"
     ))?
-    .query_map([], view)?
+    .query_map([arg], view)?
     .collect()
 }
 
@@ -301,6 +313,19 @@ pub fn create(
     p: &Params,
     now: UnixMillis,
 ) -> Result<i64, String> {
+    let text = serde_json::to_string(p).unwrap_or_default();
+    insert(c, agent, target, kind.as_str(), &p.host, &text, now)
+}
+
+pub(crate) fn insert(
+    c: &Connection,
+    agent: Option<i64>,
+    target: Option<i64>,
+    kind: &str,
+    subject: &str,
+    p: &str,
+    now: UnixMillis,
+) -> Result<i64, String> {
     let e = |e: rusqlite::Error| e.to_string();
     tidy(c, now.0).map_err(e)?;
     let open: i64 = c
@@ -315,7 +340,7 @@ pub fn create(
     }
     c.execute(
         "INSERT INTO diagnostics(agent_id, target_id, kind, subject, state, params, created_ms) VALUES (?1, ?2, ?3, ?4, 'queued', ?5, ?6)",
-        params![agent, target, kind.as_str(), p.host, serde_json::to_string(p).unwrap_or_default(), now.0],
+        params![agent, target, kind, subject, p, now.0],
     )
     .map_err(e)?;
     Ok(c.last_insert_rowid())
@@ -404,16 +429,28 @@ static TURN: LazyLock<Arc<tokio::sync::Semaphore>> =
 
 /// Run a task until it ends or is cancelled, with a fixed limit.
 pub async fn perform(t: Task, stop: CancellationToken) -> TaskResult {
-    let id = t.id;
-    let _turn = TURN.acquire().await;
-    let report = match t.params.validate(t.kind) {
-        Err(m) => Err(m.to_string()),
-        Ok(()) => tokio::select! {
-            () = stop.cancelled() => Err("cancelled".into()),
-            r = tokio::time::timeout(std::time::Duration::from_secs(120), run::run(&t)) => {
-                r.unwrap_or_else(|_| Err("the diagnosis took too long".into()))
-            }
+    limited(
+        t.id,
+        async move {
+            t.params.validate(t.kind)?;
+            run::run(&t).await
         },
+        stop,
+    )
+    .await
+}
+
+async fn limited(
+    id: i64,
+    work: impl Future<Output = Result<Report, String>>,
+    stop: CancellationToken,
+) -> TaskResult {
+    let report = tokio::select! {
+        () = stop.cancelled() => Err("cancelled".into()),
+        r = async {
+            let _turn = TURN.acquire().await;
+            tokio::time::timeout(std::time::Duration::from_secs(150), work).await
+        } => r.unwrap_or_else(|_| Err("the diagnosis took too long".into())),
     };
     TaskResult { id, report }
 }
@@ -423,11 +460,23 @@ pub fn start<F>(t: Task, store: F)
 where
     F: FnOnce(TaskResult) + Send + 'static,
 {
-    let stop = CancellationToken::new();
-    running().insert(t.id, stop.clone());
     let id = t.id;
+    let work = async move {
+        t.params.validate(t.kind)?;
+        run::run(&t).await
+    };
+    spawn(id, work, store);
+}
+
+pub(crate) fn spawn<W, F>(id: i64, work: W, store: F)
+where
+    W: Future<Output = Result<Report, String>> + Send + 'static,
+    F: FnOnce(TaskResult) + Send + 'static,
+{
+    let stop = CancellationToken::new();
+    running().insert(id, stop.clone());
     tokio::spawn(async move {
-        let r = perform(t, stop).await;
+        let r = limited(id, work, stop).await;
         let _ = tokio::task::spawn_blocking(move || store(r)).await;
         running().remove(&id);
     });

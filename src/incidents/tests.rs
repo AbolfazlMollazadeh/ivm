@@ -881,6 +881,7 @@ fn an_outage_is_one_message_although_checks_run_at_different_moments() {
     let sent = |db: &Db| {
         queue(db)
             .into_iter()
+            .filter(|q| q.2 == "pending")
             .map(|q| (q.0, q.1))
             .collect::<Vec<_>>()
     };
