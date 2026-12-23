@@ -11,6 +11,8 @@ A calmer dashboard, and an explanation for each problem: what broke, the most li
 - **Diagnose**: one button on monitors, server nodes and VPN configurations. It finds the first layer that fails, measures only what can explain it, and reports cause, confidence, evidence and next steps. It changes nothing.
 - Incidents carry the same report. Failures with a shared cause become one incident instead of many messages.
 - Incidents for a server node that goes offline, with what it reported before, and for its CPU, memory, disk and I/O.
+- Charts on every page for 1 hour to 30 days: response time, jitter, loss, availability, configuration health, panel traffic, and CPU, memory, disk and network of every server. Gaps, partial data and unsupported values are shown as such.
+- **Network** has three tabs: Monitors, Diagnostics and History. Diagnostics has eight tools that run alone, from the Mother or a node: ping and loss, MTU, DNS, route, TCP port, TLS, QUIC, and IPv4 against IPv6. History keeps past incidents, availability and test results.
 - TLS and QUIC monitors.
 - A monitor learns its usual latency and jitter and reports a lasting deviation. Loss is judged over enough packets.
 - Background evidence: processor time taken by the host, processes killed for lack of memory, inodes, connection table, link use, disk waits, wrong clocks and restarts. It appears only when it explains a problem.
@@ -40,7 +42,7 @@ A calmer dashboard, and an explanation for each problem: what broke, the most li
 - After a dialog was closed, buttons on the next page could ignore clicks in Chromium-based browsers.
 
 ### Changed
-- The dashboard is redesigned: fewer panels, one compact list per page, problems first, details on request. Its files are 58% smaller.
+- The dashboard is redesigned: charts first on the Overview, one compact list per page, problems first, technical details on request. A page loads only the files it needs.
 - It speaks plain English. Every problem says what happened, why it matters, the most likely cause, how sure IVM is and what to do; evidence, commands and technical values open on request. A "?" explains words such as jitter or packet loss.
 - Network lists monitors by the server that runs them, closed at first, and remembers which ones are open.
 - A new installation shows the first steps, and Telegram is set up step by step. The address of a new server node is optional.
@@ -51,7 +53,7 @@ A calmer dashboard, and an explanation for each problem: what broke, the most li
 - The command line and installer are in English only.
 
 ### Removed
-- Sponsor card and INMAPP banner, the preview of Telegram messages, decorative animations, flags and bundled fonts, rarely used filters and custom date ranges. Reasons and the full list: [V1.0.7-SIMPLIFICATION.md](docs/V1.0.7-SIMPLIFICATION.md). Stored data is not deleted.
+- The sponsor card and INMAPP banner on the Overview (both links are now in Settings, About IVM), the preview of Telegram messages, decorative animations, flags and bundled fonts, rarely used filters and custom date ranges. Reasons and the full list: [V1.0.7-SIMPLIFICATION.md](docs/V1.0.7-SIMPLIFICATION.md). Stored data is not deleted.
 
 ### Upgrade note
 - The database changes to schema 14 at the first start. Going back to 1.0.6 needs the backup that the installer takes before the update.

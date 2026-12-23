@@ -41,6 +41,7 @@ t focus-styles.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 t dashboard.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 t overview.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 t perf.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" 300
+t charts.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 t panels.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 t monitoring.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" "$WORK/state/ivm.db"
 t alerts.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"

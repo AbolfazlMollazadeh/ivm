@@ -417,3 +417,30 @@ fn a_node_tells_about_stops_crashes_and_its_clock() {
     assert_eq!((l.stopped_ms, l.back_ms), (None, Some(1_200_000)));
     assert!(!l.outage.unwrap().contains('\u{1b}'));
 }
+
+#[test]
+fn a_node_reports_sooner_only_while_someone_tests_from_it() {
+    let (_d, mut db) = db();
+    let now = UnixMillis(1_000_000_000);
+    let mut ids = Vec::new();
+    for name in ["a", "b"] {
+        let (code, _) = pair(&mut db, name, now);
+        ids.push(
+            join(db.connection_mut(), &req(&code), "192.0.2.1", now)
+                .unwrap()
+                .unwrap()
+                .id,
+        );
+    }
+    let c = db.connection();
+    assert_eq!(next_report_s(c, ids[0], now).unwrap(), HEARTBEAT_S);
+    c.execute(
+        "INSERT INTO diagnostics(agent_id, kind, subject, state, params, created_ms) VALUES (?1, 'tool', 'ping x', 'done', '{}', ?2)",
+        params![ids[0], now.0],
+    )
+    .unwrap();
+    assert_eq!(next_report_s(c, ids[0], now).unwrap(), 10);
+    assert_eq!(next_report_s(c, ids[1], now).unwrap(), HEARTBEAT_S);
+    let later = UnixMillis(now.0 + 180_001);
+    assert_eq!(next_report_s(c, ids[0], later).unwrap(), HEARTBEAT_S);
+}

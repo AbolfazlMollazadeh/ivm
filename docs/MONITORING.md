@@ -104,7 +104,7 @@ used for incidents.
 | Server node | On the Mother | The node's last reports, the other nodes, and whether its last address still answers |
 | VPN configuration | On the Mother only | The test through the configuration, name, port, TLS with its server name, WebSocket path, clock, packet size, and the other configurations on the same server |
 
-- One diagnosis runs at a time for each server, for at most 90 seconds.
+- One diagnosis or tool runs at a time for each server, for at most 90 seconds.
 - A node receives only the number of a monitor it already runs. It never
   receives a VPN configuration.
 - Reports never contain passwords, keys, user IDs, secret paths or
@@ -118,6 +118,39 @@ used for incidents.
   from outside. The report says so.
 - Who drops packets on the way. Silent routers are normal, and the way back can
   differ from the way there.
+
+## Single tools
+
+**Network → Diagnostics** starts with the automatic diagnosis of a monitor.
+Below it, each tool can run alone, from the Mother or a node. Starting one
+never starts another, and none runs by itself.
+
+| Tool | Answers | Note |
+| --- | --- | --- |
+| Ping & loss | Loss, response time, jitter | Without permission for ICMP it opens TCP connections and says so; that is not packet loss |
+| MTU | Largest packet that passes, and the MSS that fits | Needs answers to ICMP echo; without them it reports the size as unknown |
+| DNS | Answer, time and differences between resolvers | |
+| Route | Routers on the way, and where answers end | Silent routers are normal |
+| TCP port | Open, refused or silent | |
+| TLS & certificate | Version, name, chain and expiry | |
+| QUIC | Whether UDP and QUIC reach the server | Silence can be a filter or a missing service; the result says that it cannot tell |
+| IPv4 / IPv6 | Which one works and is faster | |
+
+- A result names the source, the destination, the time, what was measured and
+  what it means. "Not measured" lists what could not be found out.
+- A running test can be stopped. Ten tests can start per minute.
+- An address inside a private network can be tested when a running monitor of
+  the same source uses it. This keeps the tools from exploring a network.
+- **History** keeps the last 500 results for up to 90 days, together with incidents and availability.
+
+## Charts
+
+Overview, Network, Subscriptions, VPN Panels, Server and Nodes share one range:
+1H, 6H, 24H, 7D or 30D. A gap in a line means that nothing was measured. A
+range that is only partly covered says since when there are values. The speed
+of a panel comes from the difference of two counter readings; a counter that
+starts again is left out. A panel without a traffic counter is named, never
+counted as zero. Charts of an offline node end at its last report.
 
 ## Resources
 

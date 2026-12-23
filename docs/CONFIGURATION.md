@@ -34,6 +34,21 @@ Use `sudo ivm web setup …` or the menu rather than editing `[web]` by hand.
   maintenance; under *Advanced settings*: alert limits, the website used to
   test VPN configurations, countries of nodes.
 
+### Sponsor and project links
+
+Settings, **About IVM** can show who supports your installation. Nothing is
+shown until you fill it in; no example, address or endorsement is built in.
+
+1. Open *Settings*, *About IVM*, *Edit links*.
+2. Enter a name. Text, link and logo are optional. Links must begin with
+   `https://`; a logo is a PNG, JPEG or WebP up to 64 KB and is stored in IVM.
+3. Turn on *Show the sponsor* and save.
+
+*INMAPP link* in the same dialog shows or hides the small link to the Telegram
+channel of the project. Both links open only when someone clicks them. The
+dashboard never contacts them and counts nothing. Settings from earlier
+versions are used again.
+
 ## Retention
 Raw samples 7 days, 5-minute rollups 30 days, hourly rollups 365 days;
 check, panel and configuration results 30 days; removed items keep history

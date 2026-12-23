@@ -63,7 +63,12 @@ No new high or critical findings.
 | Diagnosis on nodes | The Mother sends the number of a monitor the node already runs. The node applies its own address policy again. |
 | Diagnosis of configurations | On the Mother only. Reports leave out server address, path, user ID, keys and passwords (`src/diagnose/config.rs`, test `a_report_never_contains_a_secret`). |
 | Certificate requests (ACME) | Own small HTTPS client: HTTPS only, verified roots, one connection per request. Verified against the Pebble test CA, including refusal, renewal and rollback. |
-| Removed | Sponsor, benchmarks, load test, default monitors and free text dialogues: 11 API routes and the only features that could send large traffic. |
+| Single tools: `GET/POST /api/v1/tools`, `POST /api/v1/diagnose/{id}/cancel`, `GET /api/v1/runs` | Session, and CSRF for changes. The operator may enter a public destination, so this is the one place that accepts an address: names are checked before use, every resolved address passes the same block list as monitors, and the checked address is the one connected to. An address inside a private network is refused unless a running monitor of the same source already uses that destination. Ten starts per minute for a session and twenty for the server, one run at a time per source, 75 seconds, fixed limits for packets and attempts. No port ranges, address ranges or free text. |
+| Tools on nodes | The Mother sends the named fields of one tool. The node validates them again, applies its own address policy with its own monitors, and has its own limit. Unknown fields are refused. While an operator tests from a node, it reports every 10 instead of 30 seconds for three minutes. |
+| `GET /api/v1/charts` | Session; ranges are a fixed list; unknown monitors, links, panels and nodes answer 404; at most 300 values per line; read only. |
+| Sponsor and INMAPP link in Settings | Shown only when the operator filled it in. HTTPS links only, a raster logo up to 64 KB served from IVM itself, no request to the linked page. |
+| SQLite | Built without extension loading, full-text and geographic indexes. |
+| Removed | Benchmarks, load test, default monitors and free text dialogues: the only features that could send large traffic. |
 | Dashboard | CSP unchanged. Names from panels, feeds and nodes are escaped; the browser suites try markup in them. |
 
 No new high or critical findings.
