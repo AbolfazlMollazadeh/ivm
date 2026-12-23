@@ -22,7 +22,6 @@
 // would only add an allocation.
 #![allow(clippy::result_large_err)]
 
-pub mod load;
 pub mod quic;
 pub mod shoes;
 pub mod wg;
@@ -164,8 +163,6 @@ pub struct Env {
     /// Extra roots for QUIC proxy servers (None = system roots).
     pub proxy_roots: Option<Arc<rustls::RootCertStore>>,
     pub deadline: Duration,
-    /// Measure quality instead of sending one request.
-    pub load: Option<Arc<load::Load>>,
 }
 
 impl Env {
@@ -176,7 +173,6 @@ impl Env {
             dest_roots: None,
             proxy_roots: None,
             deadline: Duration::from_secs(20),
-            load: None,
         }
     }
 }
@@ -282,9 +278,6 @@ where
         .as_deref()
         .cloned()
         .unwrap_or_else(crate::probes::tls_roots);
-    if let Some(l) = &env.load {
-        return load::drive(stream, dest, roots, l).await;
-    }
     let cfg = rustls::ClientConfig::builder_with_provider(crate::tls::provider())
         .with_safe_default_protocol_versions()
         .map_err(|e| TestResult::new(Outcome::Inconclusive, 4, e.to_string()))?

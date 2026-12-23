@@ -200,14 +200,10 @@ impl NewTarget {
                 .expect
                 .as_deref()
                 .is_none_or(|e| e == crate::probes::UDP_DNS);
-            if self.options.send.is_none() && !echo_or_dns {
+            if !echo_or_dns {
                 return Err(Invalid(
-                    "without a text to send, a UDP monitor expects a DNS answer (\"dns\") or an echo (empty)",
+                    "a UDP monitor expects a DNS answer (\"dns\") or an echo (empty)",
                 ));
-            }
-            // Any datagram would count as an answer otherwise.
-            if self.options.send.is_some() && self.expect.as_deref().is_none_or(str::is_empty) {
-                return Err(Invalid("say what the UDP reply must contain"));
             }
         }
         if let Some((_, r)) = self.host.split_once('@') {
@@ -375,16 +371,7 @@ impl Target {
                 true,
             ),
             ("source", self.agent_id != t.agent_id, true),
-            (
-                "request",
-                self.options.request() != t.options.request(),
-                true,
-            ),
-            (
-                "sampling and thresholds",
-                self.options != t.options && self.options.request() == t.options.request(),
-                false,
-            ),
+            ("request", self.options != t.options, true),
             // Results are stored per address family: these stay comparable.
             ("address family", self.families != t.families, false),
             ("name", self.name != t.name.trim(), false),
@@ -567,10 +554,12 @@ pub struct Row<'a> {
     pub facts: Option<String>,
 }
 
-/// Facts as stored; `None` without any.
-pub fn facts_json<'a>(f: impl Iterator<Item = (&'a str, f64)>) -> Option<String> {
+/// Facts as stored; `None` without any. Those of a failure explain it. Of a
+/// success only the days left of its certificate are used later.
+pub fn facts_json<'a>(ok: bool, f: impl Iterator<Item = (&'a str, f64)>) -> Option<String> {
     let m: serde_json::Map<String, serde_json::Value> = f
-        .filter(|x| x.1.is_finite())
+        .filter(|x| x.1.is_finite() && (!ok || x.0 == "cert_days"))
+        .map(|(k, v)| (k, (v * 10.0).round() / 10.0))
         .map(|(k, v)| (k.to_string(), v.into()))
         .collect();
     (!m.is_empty()).then(|| serde_json::Value::Object(m).to_string())
@@ -591,7 +580,10 @@ impl CheckResult {
             sent: self.sent,
             received: self.received,
             detail: self.detail.as_deref(),
-            facts: facts_json(self.facts.iter().copied()),
+            facts: facts_json(
+                self.outcome == crate::probes::CheckOutcome::Ok,
+                self.facts.iter().copied(),
+            ),
         }
     }
 }
@@ -739,7 +731,7 @@ pub fn stats(
                 MIN(CASE WHEN outcome = 'ok' THEN COALESCE(rtt_min_ms, latency_ms) END),
                 MAX(CASE WHEN outcome = 'ok' THEN COALESCE(rtt_max_ms, latency_ms) END),
                 AVG(CASE WHEN outcome = 'ok' THEN jitter_ms END), SUM(sent), SUM(received)
-           FROM check_results WHERE target_id = ?1 AND family = ?2 AND ts_ms >= ?3",
+           FROM check_results WHERE target_id = ?1 AND family = ?2 AND slot_start_ms >= ?3",
         params![target, family, from],
         |r| {
             Ok(Stats {
@@ -780,7 +772,7 @@ pub fn runs(
     let mut st = conn.prepare(
         "WITH r AS (SELECT slot_start_ms s, ts_ms, outcome, stage, reason, detail,
                     LAG(outcome || ':' || IFNULL(reason, '')) OVER (ORDER BY slot_start_ms) p
-                FROM check_results WHERE target_id = ?1 AND family = ?2 AND ts_ms >= ?3),
+                FROM check_results WHERE target_id = ?1 AND family = ?2 AND slot_start_ms >= ?3),
               g AS (SELECT *, SUM(p IS NULL OR p != outcome || ':' || IFNULL(reason, '')) OVER (ORDER BY s) n FROM r)
          SELECT MIN(ts_ms), MAX(ts_ms), outcome, stage, reason, detail, COUNT(*) FROM g GROUP BY n ORDER BY n DESC LIMIT ?4",
     )?;

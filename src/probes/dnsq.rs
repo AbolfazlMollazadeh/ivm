@@ -1,7 +1,7 @@
-//! DNS monitors over UDP/TCP, TLS, HTTPS and QUIC. All of them ask one real
-//! question and accept only the answer to that question.
+//! DNS monitors (UDP, and TCP when an answer does not fit) and the resolver
+//! comparison of a diagnosis. Only the answer to the question asked counts.
 
-use super::{Ctx, Done, Fail, Family, TargetSpec, dns, http, ms, secure};
+use super::{Ctx, Done, Fail, Family, TargetSpec, dns, ms, secure};
 use std::net::{IpAddr, SocketAddr};
 use std::time::Instant;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -27,14 +27,6 @@ impl Question {
             name: name.into(),
             qtype,
         }
-    }
-    /// DoH, DoT and DoQ name the server; the question is separate.
-    fn encrypted(spec: &TargetSpec, family: Family) -> Self {
-        Self::of(
-            spec.options.query.as_deref().unwrap_or("example.com"),
-            spec,
-            family,
-        )
     }
     fn encode(&self, id: u16) -> Result<Vec<u8>, Fail> {
         dns::encode_query(id, &self.name, self.qtype).map_err(|w| Fail::unknown("query", w))
@@ -205,11 +197,6 @@ async fn ask(
     via: &str,
 ) -> Result<Done, Fail> {
     let t0 = Instant::now();
-    if spec.options.tcp == Some(true) {
-        let b = over_tcp(cx, server, query).await?;
-        let r = dns::parse_response(&b).map_err(|_| malformed())?;
-        return q.judge(spec, &r, ms(t0.elapsed()), via);
-    }
     let sock = super::icmp::datagram(server, None)
         .map_err(|e| Fail::new("query", super::icmp::unreachable_reason(&e)).detail(via))?;
     let mut buf = [0u8; 4096];
@@ -262,77 +249,6 @@ async fn ask(
     })?;
     let r = dns::parse_response(&b).map_err(|_| malformed())?;
     q.judge(spec, &r, ms(t0.elapsed()), via)
-}
-
-pub(super) async fn dot(spec: &TargetSpec, cx: &mut Ctx) -> Result<Done, Fail> {
-    let q = Question::encrypted(spec, cx.family);
-    let (tcp, _) = cx.connect(&spec.host, spec.port()?).await?;
-    let (mut s, _) = secure::tls_connect(cx, tcp, secure::server_name(spec), &["dot"]).await?;
-    let id = u16::from_be_bytes(
-        crate::secrets::random_bytes::<2>().map_err(|_| Fail::unknown("query", "rng"))?,
-    );
-    let query = q.encode(id)?;
-    let t0 = Instant::now();
-    let b = framed(cx, &mut s, &query).await?;
-    let took = ms(t0.elapsed());
-    cx.fact("query", took);
-    let r = dns::parse_response(&b).map_err(|_| malformed())?;
-    if r.id != id {
-        return Err(Fail::new("query", "wrong_answer"));
-    }
-    q.judge(spec, &r, took, "DNS over TLS")
-}
-
-pub(super) async fn doh(spec: &TargetSpec, cx: &mut Ctx) -> Result<Done, Fail> {
-    let q = Question::encrypted(spec, cx.family);
-    let url = http::Url::of(spec, true, "/dns-query")?;
-    // The id is 0 so that answers can be cached (RFC 8484, 4.1).
-    let query = q.encode(0)?;
-    let r = http::fetch(cx, &url, b"", Some(&query)).await?;
-    let took = cx.facts.iter().find(|f| f.0 == "ttfb").map_or(0.0, |f| f.1);
-    cx.fact("query", took);
-    cx.fact("status", f64::from(r.status));
-    if r.status != 200 {
-        return Err(Fail::new("response", "unexpected_status")
-            .after(took)
-            .detail(format!("HTTP {}", r.status)));
-    }
-    let kind = r.headers.get("content-type").and_then(|v| v.to_str().ok());
-    if !kind.is_some_and(|k| k.starts_with("application/dns-message")) {
-        return Err(Fail::new("response", "not_a_dns_answer").after(took));
-    }
-    let a = dns::parse_response(&r.body).map_err(|_| malformed())?;
-    q.judge(spec, &a, took, "DNS over HTTPS")
-}
-
-pub(super) async fn doq(spec: &TargetSpec, cx: &mut Ctx) -> Result<Done, Fail> {
-    let q = Question::encrypted(spec, cx.family);
-    let query = q.encode(0)?; // RFC 9250, 4.2.1
-    let c = secure::quic_connect(
-        cx,
-        &spec.host,
-        spec.port()?,
-        secure::server_name(spec),
-        &["doq"],
-    )
-    .await?;
-    let t0 = Instant::now();
-    let io = async {
-        let (mut tx, mut rx) = c.conn.open_bi().await.map_err(|e| e.to_string())?;
-        let mut m = (query.len() as u16).to_be_bytes().to_vec();
-        m.extend_from_slice(&query);
-        tx.write_all(&m).await.map_err(|e| e.to_string())?;
-        tx.finish().map_err(|e| e.to_string())?;
-        read_framed(&mut rx).await.map_err(|e| e.to_string())
-    };
-    let b = cx
-        .within(Fail::new("query", "no_response"), io)
-        .await?
-        .map_err(|e| Fail::new("query", "doq_error").detail(e))?;
-    let took = ms(t0.elapsed());
-    cx.fact("query", took);
-    let r = dns::parse_response(&b).map_err(|_| malformed())?;
-    q.judge(spec, &r, took, "DNS over QUIC")
 }
 
 /// How a resolver is asked in a comparison.

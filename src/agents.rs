@@ -119,6 +119,22 @@ pub struct Heartbeat {
     /// Finished diagnoses; only for a Mother that announces [`EXTENDED`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub done: Vec<crate::diagnose::TaskResult>,
+    /// Clock, stops and interruptions; only for such a Mother, too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub life: Option<LifeSigns>,
+}
+
+/// What a node says about itself, to explain silence and restarts later.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LifeSigns {
+    pub time_ms: i64,
+    /// The last report before an orderly stop.
+    pub stopping: bool,
+    /// The run before this one ended without a normal stop.
+    pub crashed: bool,
+    /// Why it could not report for a while, in its own words.
+    pub outage: Option<String>,
 }
 
 /// A network check the agent should run.
@@ -301,14 +317,12 @@ fn nonneg(v: Option<f64>) -> Option<f64> {
     v.filter(|x| x.is_finite() && *x >= 0.0)
 }
 
-/// Named numbers of a node, checked and bounded, as stored.
-fn numbers(m: &BTreeMap<String, f64>, max: usize) -> Option<String> {
-    targets::facts_json(
-        m.iter()
-            .filter(|(k, _)| code_ok(k))
-            .take(max)
-            .map(|(k, v)| (k.as_str(), *v)),
-    )
+/// Named numbers of a node, checked and bounded.
+fn numbers(m: &BTreeMap<String, f64>, max: usize) -> impl Iterator<Item = (&str, f64)> {
+    m.iter()
+        .filter(|(k, _)| code_ok(k))
+        .take(max)
+        .map(|(k, v)| (k.as_str(), *v))
 }
 
 // ------------------------------------------------------------------ store
@@ -561,17 +575,6 @@ pub fn join(
         params![now.0, id.to_string()],
     )?;
     tx.commit()?;
-    // A new node starts with the default monitors; a reconnected one keeps
-    // what it has. Pairing succeeds even if they cannot be created.
-    if again.is_none() {
-        crate::provision::forget(conn, id)?;
-        let p = crate::provision::profile(conn)?;
-        if p.enabled
-            && let Err(e) = crate::provision::apply(conn, id, &p, false, now)
-        {
-            tracing::warn!(error = %e, agent = id, "default monitors were not created");
-        }
-    }
     {
         let mut j = JOINED
             .lock()
@@ -630,7 +633,7 @@ pub fn assignments(conn: &Connection, agent: i64) -> Result<Vec<Assignment>, Age
         })?
         .into_iter()
         .filter(|t| t.enabled && t.agent_id == Some(agent))
-        .filter(|t| all || (t.protocol.in_first_release() && t.options.request().is_empty()))
+        .filter(|t| all || (t.protocol.in_first_release() && t.options.is_empty()))
         .map(|t| Assignment {
             id: t.id,
             protocol: t.protocol,
@@ -691,7 +694,8 @@ pub fn heartbeat(
         )
         .optional()?
         .flatten();
-    if last.is_none_or(|t| now.0 - t >= 10_000) {
+    let stopping = hb.life.as_ref().is_some_and(|l| l.stopping);
+    if !stopping && last.is_none_or(|t| now.0 - t >= 10_000) {
         let m = &hb.metrics;
         tx.execute(
             "INSERT OR REPLACE INTO agent_samples(agent_id, ts_ms, cpu_pct, mem_pct, disk_pct, swap_pct, load1, rx_bps, tx_bps, uptime_s, extra)
@@ -707,12 +711,29 @@ pub fn heartbeat(
                 nonneg(m.rx_bps),
                 nonneg(m.tx_bps),
                 m.uptime_s.and_then(|u| i64::try_from(u).ok()),
-                numbers(&m.extra, 80)
+                targets::facts_json(false, numbers(&m.extra, 40))
             ],
         )?;
         tx.execute(
             "DELETE FROM agent_samples WHERE agent_id = ?1 AND ts_ms < ?2",
             params![agent, now.0 - KEEP_SAMPLES_MS],
+        )?;
+    }
+    if let Some(x) = &hb.life {
+        let mut l = crate::diagnose::node::life(&tx, agent)?;
+        // The report was on its way for a moment; seconds do not matter.
+        l.clock_off_ms = Some((x.time_ms - now.0).clamp(-1 << 50, 1 << 50));
+        l.stopped_ms = x.stopping.then_some(now.0);
+        if x.crashed {
+            l.crashed_ms = Some(now.0);
+        }
+        if let Some(o) = &x.outage {
+            l.back_ms = Some(now.0);
+            l.outage = Some(clean_text(&crate::redact::redact(o), 200));
+        }
+        tx.execute(
+            "UPDATE agents SET life = ?2 WHERE id = ?1",
+            params![agent, serde_json::to_string(&l).unwrap_or_default()],
         )?;
     }
     for d in hb.done.iter().take(10) {
@@ -752,7 +773,7 @@ pub fn heartbeat(
             sent: r.sent,
             received: r.received,
             detail: detail.as_deref(),
-            facts: numbers(&r.facts, 24),
+            facts: targets::facts_json(r.outcome.as_str() == "ok", numbers(&r.facts, 24)),
         };
         let slot = targets::slot_start(UnixMillis(r.ts_ms), *interval);
         targets::record_row(&tx, r.target_id, slot, &row, UnixMillis(r.ts_ms.min(now.0))).map_err(
@@ -876,7 +897,6 @@ pub fn history(
 pub fn remove(conn: &Connection, agent: i64, now: UnixMillis) -> Result<bool, AgentError> {
     let n = conn.execute("DELETE FROM agents WHERE id = ?1", [agent])?;
     if n > 0 {
-        crate::provision::forget(conn, agent)?;
         conn.execute(
             "INSERT INTO audit(at_ms, actor, action, subject, outcome) VALUES (?1, 'web', 'agent.revoke', ?2, 'ok')",
             params![now.0, agent.to_string()],

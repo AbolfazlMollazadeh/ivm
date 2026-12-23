@@ -256,6 +256,10 @@ impl Client {
                 "{method} {path} is not an allowed read operation"
             )));
         }
+        // The log is read after one series of requests, never longer.
+        if self.log.len() >= 256 {
+            self.log.clear();
+        }
         let rec = self.log.len();
         self.log.push(OpRecord {
             method: method.into(),

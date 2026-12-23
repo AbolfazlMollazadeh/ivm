@@ -28,14 +28,9 @@ pub(super) fn datagram(
     tokio::net::UdpSocket::from_std(s.into())
 }
 
-/// Samples and spacing of one check; the last request leaves by half time.
-pub(super) fn schedule(spec: &TargetSpec, default: u8) -> (usize, Duration) {
-    let n = usize::from(spec.options.samples.unwrap_or(default).clamp(1, 20));
-    let wanted = spec
-        .options
-        .spacing_ms
-        .map_or(SPACING, |m| Duration::from_millis(u64::from(m)));
-    (n, wanted.min(spec.timeout / 2 / n as u32))
+/// Spacing of `n` requests in one check; the last one leaves by half time.
+pub(super) fn schedule(spec: &TargetSpec, n: u8) -> (usize, Duration) {
+    (usize::from(n), SPACING.min(spec.timeout / 2 / u32::from(n)))
 }
 
 pub(super) fn unreachable_reason(e: &std::io::Error) -> &'static str {

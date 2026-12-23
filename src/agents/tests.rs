@@ -123,25 +123,10 @@ fn heartbeat_stores_samples_and_only_own_results() {
         .iter()
         .map(|x| x.id)
         .collect();
-    assert!(
-        given_ids.contains(&mine) && !given_ids.contains(&theirs) && !given_ids.contains(&local)
-    );
-    // The rest are its default monitors, sent according to its release.
-    let given: i64 = db
-        .connection()
-        .query_row(
-            "SELECT COUNT(*) FROM provisioned WHERE source = ?1",
-            [a.id],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(
-        given as usize,
-        crate::provision::Profile::default().items.len()
-    );
-    assert!(given_ids.len() > 1 && given_ids.len() <= given as usize + 1);
+    assert_eq!(given_ids, [mine]);
     assert_eq!(list(db.connection(), now).unwrap()[0].state, "waiting");
     let hb = Heartbeat {
+        life: None,
         done: vec![],
         hostname: "edge-1".into(),
         version: "1.0.0".into(),
@@ -298,6 +283,7 @@ fn gaps_and_edited_checks() {
     let mine = target(&mut db, Some(a.id), "one.example");
     let mut beat = |at: i64, results: Vec<AgentResult>| {
         let hb = Heartbeat {
+            life: None,
             done: vec![],
             hostname: "e".into(),
             version: "1".into(),
@@ -354,6 +340,7 @@ fn gaps_and_edited_checks() {
     targets::update(db.connection_mut(), mine, &new, true, edit).unwrap();
     let mut beat = |at: i64, results: Vec<AgentResult>| {
         let hb = Heartbeat {
+            life: None,
             done: vec![],
             hostname: "e".into(),
             version: "1".into(),
@@ -371,4 +358,62 @@ fn gaps_and_edited_checks() {
     };
     assert_eq!(beat(t0 + 660_000, vec![result(mine, t0 + 655_000)]), 0);
     assert_eq!(beat(t0 + 690_000, vec![result(mine, t0 + 685_000)]), 1);
+}
+
+#[test]
+fn a_node_tells_about_stops_crashes_and_its_clock() {
+    let d = tempfile::tempdir().unwrap();
+    let mut db = Db::open(&d.path().join("d.db"), OpenMode::ReadWriteMigrate).unwrap();
+    db.connection()
+        .execute(
+            "INSERT INTO agents(id, name, token_hash, created_ms) VALUES (1, 'a', x'01', 1)",
+            [],
+        )
+        .unwrap();
+    let mut say = |at: i64, l: LifeSigns| {
+        let hb = Heartbeat {
+            life: Some(l),
+            done: vec![],
+            hostname: "edge".into(),
+            version: "1.0.7".into(),
+            metrics: Metrics::default(),
+            results: vec![],
+        };
+        heartbeat(db.connection_mut(), 1, &hb, "198.51.100.4", UnixMillis(at)).unwrap();
+        crate::diagnose::node::life(db.connection(), 1).unwrap()
+    };
+    let l = say(
+        1_000_000,
+        LifeSigns {
+            time_ms: 1_090_000,
+            crashed: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        (l.clock_off_ms, l.crashed_ms, l.stopped_ms),
+        (Some(90_000), Some(1_000_000), None)
+    );
+    let l = say(
+        1_100_000,
+        LifeSigns {
+            time_ms: 1_100_000,
+            stopping: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        (l.clock_off_ms, l.crashed_ms, l.stopped_ms),
+        (Some(0), Some(1_000_000), Some(1_100_000))
+    );
+    let l = say(
+        1_200_000,
+        LifeSigns {
+            time_ms: 1_200_000,
+            outage: Some("cannot reach the Mother server (\u{1b}[31mtimed out)".into()),
+            ..Default::default()
+        },
+    );
+    assert_eq!((l.stopped_ms, l.back_ms), (None, Some(1_200_000)));
+    assert!(!l.outage.unwrap().contains('\u{1b}'));
 }

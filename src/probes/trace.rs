@@ -414,35 +414,6 @@ pub async fn mtu(addr: IpAddr) -> Result<Mtu, &'static str> {
     Ok(out)
 }
 
-/// Echo requests every `every` until `stop`; answered round-trip times and
-/// the number sent.
-pub async fn ping_until(
-    addr: IpAddr,
-    every: Duration,
-    stop: tokio_util::sync::CancellationToken,
-) -> (Vec<f64>, u32) {
-    let k = kind(addr);
-    let mut set = tokio::task::JoinSet::new();
-    let mut sent = 0;
-    let mut tick = tokio::time::interval(every);
-    loop {
-        tokio::select! {
-            () = stop.cancelled() => break,
-            _ = tick.tick() => {
-                sent += 1;
-                set.spawn(one(addr, k, 0, 60, Duration::from_secs(2)));
-            }
-        }
-    }
-    let mut rtts = Vec::new();
-    while let Some(r) = set.join_next().await {
-        if let Ok(Reply::Reached(_, t)) = r {
-            rtts.push(t);
-        }
-    }
-    (rtts, sent)
-}
-
 /// First allowed address of a host in one family.
 pub async fn address(host: &str, family: Family) -> Result<IpAddr, String> {
     let ip = match host.parse::<IpAddr>() {

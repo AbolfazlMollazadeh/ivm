@@ -81,6 +81,34 @@ const MORE: &[(&str, &str, &str, &str, &str)] = &[
         "سرور نود و اتصال آن به این سرور را بررسی کنید.",
     ),
     (
+        "agent_restart",
+        "Node service restarted unexpectedly",
+        "سرویس نود ناگهان دوباره اجرا شد",
+        "Check the service log of the node.",
+        "لاگ سرویس نود را بررسی کنید.",
+    ),
+    (
+        "agent_clock",
+        "Clock of a node is wrong",
+        "ساعت نود نادرست است",
+        "Switch on time synchronization on the node.",
+        "هماهنگ‌سازی ساعت را روی نود روشن کنید.",
+    ),
+    (
+        "config_server",
+        "VPN server not working",
+        "سرور VPN کار نمی‌کند",
+        "Check the VPN server.",
+        "سرور VPN را بررسی کنید.",
+    ),
+    (
+        "config_degraded",
+        "Configuration slow or unstable",
+        "کانفیگ کند یا ناپایدار است",
+        "Compare with the other configurations.",
+        "با کانفیگ‌های دیگر مقایسه کنید.",
+    ),
+    (
         "source_network",
         "Most destinations unreachable",
         "بیشتر مقصدها در دسترس نیستند",
@@ -116,25 +144,11 @@ const MORE: &[(&str, &str, &str, &str, &str)] = &[
         "گواهی را روی سرور مقصد تمدید کنید.",
     ),
     (
-        "host_steal",
-        "CPU taken by the hypervisor",
-        "پردازنده در اختیار میزبان مجازی است",
-        "Ask the provider about the load of the physical host.",
-        "از ارائه‌دهنده درباره بار سرور فیزیکی بپرسید.",
-    ),
-    (
         "host_inodes",
         "Inodes almost used up",
         "اینودهای دیسک رو به اتمام است",
         "Find the directory with very many small files.",
         "پوشه‌ای را که فایل‌های کوچک زیادی دارد پیدا کنید.",
-    ),
-    (
-        "host_disk_latency",
-        "Slow disk",
-        "دیسک کند است",
-        "Check which processes load the disk and the kernel log.",
-        "پردازه‌های پرمصرف دیسک و لاگ کرنل را بررسی کنید.",
     ),
     (
         "host_bandwidth",
@@ -144,81 +158,11 @@ const MORE: &[(&str, &str, &str, &str, &str)] = &[
         "بررسی کنید کدام سرویس این ترافیک را ایجاد می‌کند.",
     ),
     (
-        "host_net_errors",
-        "Network interface errors",
-        "خطای کارت شبکه",
-        "Look at the interface counters or ask the provider.",
-        "شمارنده‌های کارت شبکه را ببینید یا از ارائه‌دهنده بپرسید.",
-    ),
-    (
-        "host_net_drops",
-        "Interface drops packets",
-        "کارت شبکه بسته‌ها را دور می‌اندازد",
-        "Compare with CPU load and packet rate.",
-        "با بار پردازنده و نرخ بسته‌ها مقایسه کنید.",
-    ),
-    (
-        "host_retrans",
-        "Many TCP retransmissions",
-        "ارسال دوباره TCP زیاد است",
-        "Compare with packet loss of this server's monitors.",
-        "با افت بسته در مانیتورهای همین سرور مقایسه کنید.",
-    ),
-    (
-        "host_listen_drops",
-        "Incoming connections dropped",
-        "اتصال‌های ورودی رد می‌شوند",
-        "Find the service whose accept queue is full.",
-        "سرویسی را که صف پذیرش آن پر است پیدا کنید.",
-    ),
-    (
-        "host_udp_errors",
-        "UDP packets lost in the server",
-        "بسته‌های UDP در خود سرور گم می‌شوند",
-        "Check the load of UDP services.",
-        "بار سرویس‌های UDP را بررسی کنید.",
-    ),
-    (
         "host_conntrack",
         "Connection table almost full",
         "جدول اتصال‌ها رو به پر شدن است",
         "Check what opens so many connections.",
         "بررسی کنید چه چیزی این همه اتصال باز می‌کند.",
-    ),
-    (
-        "host_ports",
-        "Local ports almost used up",
-        "پورت‌های محلی رو به اتمام است",
-        "Check which service opens most connections.",
-        "بررسی کنید کدام سرویس بیشترین اتصال را باز می‌کند.",
-    ),
-    (
-        "host_tcp_memory",
-        "TCP memory almost used up",
-        "حافظه TCP رو به اتمام است",
-        "Check the number of connections.",
-        "تعداد اتصال‌ها را بررسی کنید.",
-    ),
-    (
-        "host_files",
-        "Open files near the limit",
-        "تعداد فایل‌های باز نزدیک سقف است",
-        "Find the process with the most open files.",
-        "پردازه‌ای را که بیشترین فایل باز را دارد پیدا کنید.",
-    ),
-    (
-        "host_gateway",
-        "Default gateway does not answer",
-        "دروازه شبکه پاسخ نمی‌دهد",
-        "Check the interface, then ask the provider.",
-        "کارت شبکه را بررسی کنید و سپس از ارائه‌دهنده بپرسید.",
-    ),
-    (
-        "host_link",
-        "Network interface is down",
-        "کارت شبکه قطع است",
-        "Check the interface and the provider's console.",
-        "کارت شبکه و کنسول ارائه‌دهنده را بررسی کنید.",
     ),
     (
         "host_oom",
@@ -327,6 +271,8 @@ fn has_source(rule: &str) -> bool {
             | "node_traffic"
             | "subscription_refresh"
             | "config_failure"
+            | "config_server"
+            | "config_degraded"
             | "certificate"
             | "notification_queue"
     )
@@ -396,6 +342,7 @@ fn headline(rule: &str, kind: &str, lang: Lang) -> String {
             "🔐 Certificate renewal due",
             "🔐 زمان تمدید گواهی رسیده است",
         ),
+        "config_server" => t("🚨 VPN server not working", "🚨 سرور VPN کار نمی‌کند"),
         "agent_offline" => t("🔴 Server node is offline", "🔴 نود سرور آفلاین است"),
         "source_network" => t(
             "🚨 Most destinations are unreachable",

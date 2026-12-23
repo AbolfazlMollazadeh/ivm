@@ -10,6 +10,7 @@ use crate::secrets::{MasterKey, SecretError};
 use crate::storage::{Db, OpenMode, StorageError};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -195,67 +196,83 @@ impl Engine {
             deadline: self.cfg.host_deadline(),
             run: uptime_job(self.cfg.clone(), self.db.clone()),
         });
+        // Checked again by the maintenance job, so work added later starts
+        // within a minute.
+        let idle = Arc::new(AtomicBool::new(crate::node::reports_only(
+            &self.cfg, &self.db,
+        )));
+        let unless_idle = |run: JobFn| -> JobFn {
+            let idle = idle.clone();
+            Arc::new(move |ctx: JobCtx| {
+                if idle.load(Ordering::Relaxed) {
+                    return Box::pin(async { Ok(()) });
+                }
+                run(ctx)
+            })
+        };
         s.add(JobSpec {
             id: TaskId::new("host.metrics").expect("static id"),
             interval: self.cfg.host_interval(),
             offset: Duration::from_millis(250),
             deadline: self.cfg.host_deadline(),
-            run: crate::jobs::host_metrics_job(&self.cfg, self.db.clone()),
+            run: unless_idle(crate::jobs::host_metrics_job(&self.cfg, self.db.clone())),
         });
         s.add(JobSpec {
             id: TaskId::new("history.maintain").expect("static id"),
             interval: Duration::from_secs(60),
             offset: Duration::from_secs(5),
             deadline: Duration::from_secs(30),
-            run: crate::jobs::maintenance_job(self.db.clone()),
+            run: crate::jobs::maintenance_job(self.cfg.clone(), self.db.clone(), idle.clone()),
         });
         s.add(JobSpec {
             id: TaskId::new("targets.dispatch").expect("static id"),
             interval: Duration::from_secs(5),
             offset: Duration::from_millis(500),
             deadline: Duration::from_secs(4),
-            run: crate::jobs::TargetRunner::new(self.db.clone(), shutdown.clone()).job(),
+            run: unless_idle(
+                crate::jobs::TargetRunner::new(self.db.clone(), shutdown.clone()).job(),
+            ),
         });
         s.add(JobSpec {
             id: TaskId::new("incidents.evaluate").expect("static id"),
             interval: Duration::from_secs(30),
             offset: Duration::from_secs(7),
             deadline: Duration::from_secs(20),
-            run: crate::jobs::incidents_job(&self.cfg, self.db.clone()),
+            run: unless_idle(crate::jobs::incidents_job(&self.cfg, self.db.clone())),
         });
         s.add(JobSpec {
             id: TaskId::new("subs.dispatch").expect("static id"),
             interval: Duration::from_secs(5),
             offset: Duration::from_millis(1250),
             deadline: Duration::from_secs(4),
-            run: crate::subs::SubRunner::new(self.db.clone(), self._key.clone(), shutdown.clone())
-                .job(),
-        });
-        s.add(JobSpec {
-            id: TaskId::new("benchmarks.dispatch").expect("static id"),
-            interval: Duration::from_secs(60),
-            offset: Duration::from_millis(2750),
-            deadline: Duration::from_secs(10),
-            run: crate::bench::job(self.db.clone(), self._key.clone()),
+            run: unless_idle(
+                crate::subs::SubRunner::new(self.db.clone(), self._key.clone(), shutdown.clone())
+                    .job(),
+            ),
         });
         s.add(JobSpec {
             id: TaskId::new("panels.dispatch").expect("static id"),
             interval: Duration::from_secs(5),
             offset: Duration::from_millis(750),
             deadline: Duration::from_secs(4),
-            run: crate::panels::PanelRunner::new(
-                self.db.clone(),
-                self._key.clone(),
-                shutdown.clone(),
-            )
-            .job(),
+            run: unless_idle(
+                crate::panels::PanelRunner::new(
+                    self.db.clone(),
+                    self._key.clone(),
+                    shutdown.clone(),
+                )
+                .job(),
+            ),
         });
         s.add(JobSpec {
             id: TaskId::new("geoip.maintain").expect("static id"),
             interval: Duration::from_secs(20),
             offset: Duration::from_secs(3),
             deadline: Duration::from_secs(15),
-            run: crate::jobs::geoip_job(self.cfg.paths.state_dir.clone(), self.db.clone()),
+            run: unless_idle(crate::jobs::geoip_job(
+                self.cfg.paths.state_dir.clone(),
+                self.db.clone(),
+            )),
         });
         #[cfg(feature = "test-hooks")]
         crate::test_hooks::add_jobs(&mut s);

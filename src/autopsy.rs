@@ -165,11 +165,6 @@ const CAUSES: &[(&str, &str, &str)] = &[
         "سرور اتصال را می‌پذیرد اما برنامه به‌موقع پاسخ نمی‌دهد.",
     ),
     (
-        "redirected",
-        "The server sends visitors to another address, which this monitor does not follow.",
-        "سرور به آدرس دیگری هدایت می‌کند که این مانیتور دنبال نمی‌کند.",
-    ),
-    (
         "loss_shared",
         "Loss affects several destinations of this source, so it is likely near the source.",
         "چند مقصد این مبدأ دچار افت بسته‌اند؛ پس احتمالاً مشکل نزدیک مبدأ است.",
@@ -195,6 +190,216 @@ const CAUSES: &[(&str, &str, &str)] = &[
         "مقصد فقط گاهی پاسخ می‌دهد.",
     ),
     (
+        "port_filtered",
+        "The server is reachable, but this port gets no answer: a firewall drops it, or the service is not running.",
+        "سرور در دسترس است اما این پورت پاسخی نمی‌دهد: فایروال آن را دور می‌اندازد یا سرویس اجرا نیست.",
+    ),
+    (
+        "name_interrupted",
+        "Connections with this server name are cut off, with another name they are not. The server or something on the path reacts to the name.",
+        "اتصال با این نام سرور قطع می‌شود اما با نام دیگر نه. خود سرور یا چیزی در مسیر به این نام واکنش نشان می‌دهد.",
+    ),
+    (
+        "packet_size",
+        "Large packets disappear on the path without a message, so connections open and then stall.",
+        "بسته‌های بزرگ در مسیر بی‌صدا گم می‌شوند؛ اتصال برقرار می‌شود و سپس گیر می‌کند.",
+    ),
+    (
+        "resolver_here",
+        "The resolver of the source server fails, while other resolvers know the name.",
+        "سرور DNS سرور مبدأ کار نمی‌کند، اما سرورهای DNS دیگر این نام را می‌شناسند.",
+    ),
+    (
+        "one_family",
+        "Only one IP version fails; the other one works.",
+        "فقط یکی از نسخه‌های IP مشکل دارد و دیگری کار می‌کند.",
+    ),
+    (
+        "vpn_server_name",
+        "The address of the VPN server does not resolve.",
+        "نام سرور VPN به آدرس تبدیل نمی‌شود.",
+    ),
+    (
+        "vpn_server_down",
+        "The VPN server gets no connection: it is off, unreachable, or a firewall drops the port.",
+        "به سرور VPN وصل نمی‌شود: خاموش یا خارج از دسترس است یا فایروال پورت را بسته است.",
+    ),
+    (
+        "vpn_port_closed",
+        "The VPN server is reachable, but no service listens on the port of this configuration.",
+        "سرور VPN در دسترس است اما روی پورت این کانفیگ سرویسی اجرا نیست.",
+    ),
+    (
+        "vpn_udp_silent",
+        "UDP on the port of this configuration gets no answer: the service is off, the keys are wrong, or UDP is filtered.",
+        "UDP روی پورت این کانفیگ پاسخی ندارد: سرویس خاموش است، کلیدها اشتباه‌اند یا UDP فیلتر شده است.",
+    ),
+    (
+        "vpn_tls",
+        "The TLS connection to the VPN server fails before the VPN protocol starts.",
+        "اتصال TLS به سرور VPN پیش از شروع پروتکل شکست می‌خورد.",
+    ),
+    (
+        "vpn_handshake",
+        "The VPN server accepts the connection, but no tunnel opens: a disabled user, outdated settings or a TLS problem.",
+        "سرور VPN اتصال را می‌پذیرد اما تونل باز نمی‌شود: کاربر غیرفعال، تنظیمات قدیمی یا مشکل TLS.",
+    ),
+    (
+        "vpn_slow",
+        "The tunnel works but is slower than usual: a busy VPN server or congestion on the way.",
+        "تونل کار می‌کند اما کندتر از معمول است: سرور VPN شلوغ است یا مسیر ازدحام دارد.",
+    ),
+    (
+        "vpn_auth",
+        "The VPN server answers but does not accept this configuration: the user was removed or disabled, or its settings changed.",
+        "سرور VPN پاسخ می‌دهد اما این کانفیگ را نمی‌پذیرد: کاربر حذف یا غیرفعال شده یا تنظیمات عوض شده است.",
+    ),
+    (
+        "vpn_transport",
+        "The web server in front of the VPN answers, but not on the WebSocket path of this configuration.",
+        "وب‌سرور جلوی VPN پاسخ می‌دهد اما نه روی مسیر WebSocket این کانفیگ.",
+    ),
+    (
+        "vpn_no_traffic",
+        "The tunnel opens, but no traffic comes back: the VPN server cannot reach the internet, or large packets get lost.",
+        "تونل باز می‌شود اما ترافیکی برنمی‌گردد: سرور VPN به اینترنت دسترسی ندارد یا بسته‌های بزرگ گم می‌شوند.",
+    ),
+    (
+        "vpn_expired",
+        "The subscription has expired.",
+        "اعتبار اشتراک تمام شده است.",
+    ),
+    (
+        "vpn_quota",
+        "The traffic allowance of the subscription is used up.",
+        "حجم مجاز اشتراک تمام شده است.",
+    ),
+    (
+        "vpn_server_shared",
+        "The VPN server itself: all of its tested configurations fail together.",
+        "خود سرور VPN؛ همه کانفیگ‌های آزمایش‌شده آن هم‌زمان قطع شده‌اند.",
+    ),
+    (
+        "vpn_all_down",
+        "The connection of this monitoring server, since configurations of all VPN servers fail together.",
+        "اتصال همین سرور مانیتورینگ؛ چون کانفیگ‌های همه سرورها هم‌زمان قطع شده‌اند.",
+    ),
+    (
+        "node_silent",
+        "The node server is down, its IVM service stopped, or it cannot reach this server.",
+        "سرور نود خاموش است، سرویس IVM آن متوقف شده یا به این سرور دسترسی ندارد.",
+    ),
+    (
+        "node_stopped",
+        "The IVM service on the node was stopped or the server was shut down in an orderly way.",
+        "سرویس IVM روی نود متوقف شده یا سرور به‌صورت عادی خاموش شده است.",
+    ),
+    (
+        "node_memory",
+        "The node probably ran out of memory: it was almost used up in the last reports.",
+        "احتمالاً حافظه نود تمام شده است؛ در آخرین گزارش‌ها تقریباً پر بود.",
+    ),
+    (
+        "node_disk",
+        "The disk of the node was full in the last reports, so its services may have stopped.",
+        "دیسک نود در آخرین گزارش‌ها پر بود و ممکن است سرویس‌های آن متوقف شده باشند.",
+    ),
+    (
+        "node_network",
+        "The network of the node: its monitors already failed or lost packets before it went silent.",
+        "شبکه نود؛ مانیتورهای آن پیش از قطع گزارش خطا یا افت بسته داشتند.",
+    ),
+    (
+        "nodes_all_silent",
+        "This server's own connection or firewall, since all nodes went silent together.",
+        "اتصال یا فایروال همین سرور؛ چون همه نودها هم‌زمان ساکت شده‌اند.",
+    ),
+    (
+        "node_unreachable",
+        "The node server does not answer from here either: it is off, or its network is down.",
+        "سرور نود از اینجا هم پاسخ نمی‌دهد: خاموش است یا شبکه‌اش قطع است.",
+    ),
+    (
+        "node_service",
+        "The node server is up, but its IVM service does not report: the service stopped, or it cannot reach this server.",
+        "سرور نود روشن است اما سرویس IVM آن گزارش نمی‌دهد: متوقف شده یا به این سرور دسترسی ندارد.",
+    ),
+    (
+        "panel_unreachable",
+        "The panel does not answer: it is stopped, its server is down, or a firewall blocks this server.",
+        "پنل پاسخ نمی‌دهد: متوقف شده، سرور آن خاموش است یا فایروال این سرور را بسته است.",
+    ),
+    (
+        "panel_login",
+        "The panel refuses the stored login: the password, token or its rights changed.",
+        "پنل ورود ذخیره‌شده را نمی‌پذیرد: رمز، توکن یا دسترسی آن تغییر کرده است.",
+    ),
+    (
+        "panel_certificate",
+        "The certificate of the panel is not valid for this address.",
+        "گواهی پنل برای این آدرس معتبر نیست.",
+    ),
+    (
+        "panel_busy",
+        "The panel limits how often it may be asked.",
+        "پنل تعداد درخواست‌ها را محدود کرده است.",
+    ),
+    (
+        "panel_answer",
+        "The panel answers differently than expected: its address, path or version changed.",
+        "پاسخ پنل با انتظار فرق دارد: آدرس، مسیر یا نسخه آن تغییر کرده است.",
+    ),
+    (
+        "panel_node",
+        "The panel lost its connection to this node: the node server or its VPN service is down, or the way between them is blocked.",
+        "ارتباط پنل با این نود قطع شده: سرور نود یا سرویس VPN آن خاموش است یا مسیر بین آن‌ها بسته است.",
+    ),
+    (
+        "panel_nodes",
+        "Something the nodes share: the panel server, its network, or a certificate all nodes use.",
+        "چیزی که بین نودها مشترک است: سرور پنل، شبکه آن یا گواهی مشترک نودها.",
+    ),
+    (
+        "node_traffic_low",
+        "Fewer users, a limit at the provider, or a connection problem of the node. A drop alone proves none of them.",
+        "کاربر کمتر، محدودیت ارائه‌دهنده یا مشکل اتصال نود؛ افت به‌تنهایی هیچ‌کدام را ثابت نمی‌کند.",
+    ),
+    (
+        "feed_refused",
+        "The subscription server refuses the link: it was changed, disabled or has expired.",
+        "سرور اشتراک این لینک را نمی‌پذیرد: تغییر کرده، غیرفعال یا منقضی شده است.",
+    ),
+    (
+        "feed_unreachable",
+        "The subscription server does not answer from here.",
+        "سرور اشتراک از اینجا پاسخ نمی‌دهد.",
+    ),
+    (
+        "feed_content",
+        "The link answers, but not with a subscription IVM can read.",
+        "لینک پاسخ می‌دهد اما محتوای آن اشتراک قابل خواندن نیست.",
+    ),
+    (
+        "own_certificate",
+        "The certificate of this panel was not renewed in time.",
+        "گواهی این پنل به‌موقع تمدید نشده است.",
+    ),
+    (
+        "queue_stuck",
+        "Telegram cannot be reached from this server, or the bot settings are no longer valid.",
+        "تلگرام از این سرور در دسترس نیست یا تنظیمات ربات دیگر معتبر نیست.",
+    ),
+    (
+        "clock",
+        "The clock of the node is wrong, so its results get wrong times and certificates may be refused.",
+        "ساعت نود نادرست است؛ زمان نتایج اشتباه ثبت می‌شود و گواهی‌ها ممکن است رد شوند.",
+    ),
+    (
+        "service_crash",
+        "The IVM service on the node ended without a normal stop and started again.",
+        "سرویس IVM روی نود بدون توقف عادی پایان یافته و دوباره اجرا شده است.",
+    ),
+    (
         "unknown",
         "The measurements do not point to one cause.",
         "اندازه‌گیری‌ها به یک علت مشخص اشاره نمی‌کنند.",
@@ -208,7 +413,7 @@ pub fn cause_text(code: &str, fa: bool) -> Option<&'static str> {
         .map(|c| if fa { c.2 } else { c.1 })
 }
 
-fn set(e: &mut Explanation, code: &str, c: Confidence) {
+pub fn set(e: &mut Explanation, code: &str, c: Confidence) {
     e.cause = code.into();
     e.likely_cause = cause_text(code, false).unwrap_or_default().into();
     e.confidence = Some(c);
@@ -225,17 +430,16 @@ const LAYERS: [&str; 5] = [
 ];
 
 /// Layers a protocol uses, as indexes into [`LAYERS`].
-fn used(t: &Target) -> Vec<usize> {
+fn used(protocol: Protocol, host: &str) -> Vec<usize> {
     use Protocol::*;
-    let name = t.protocol != Dns && t.host.parse::<std::net::IpAddr>().is_err();
-    let rest: &[usize] = match t.protocol {
+    let name = protocol != Dns && host.parse::<std::net::IpAddr>().is_err();
+    let rest: &[usize] = match protocol {
         Icmp => &[1],
-        Tcp if t.options.send.is_none() && t.expect.is_none() => &[1, 2],
-        Tcp | Http | Ssh => &[1, 2, 4],
-        Udp | Dns | Ntp | Stun => &[1, 4],
+        Tcp => &[1, 2],
+        Http => &[1, 2, 4],
+        Udp | Dns => &[1, 4],
         Tls | Quic => &[1, 2, 3],
-        Websocket if t.options.plain == Some(true) => &[1, 2, 4],
-        Https | Http2 | Http3 | Websocket | Doh | Dot | Doq => &[1, 2, 3, 4],
+        Https => &[1, 2, 3, 4],
     };
     name.then_some(0)
         .into_iter()
@@ -253,14 +457,19 @@ fn failed_layer(stage: &str, reason: &str) -> usize {
         ("connect", _) => 2,
         ("quic", "quic_no_answer" | "refused") => 2,
         ("quic" | "tls", _) => 3,
-        ("ping", "no_replies") => 1,
         _ => 4,
     }
 }
 
-fn layers(t: &Target, outcome: &str, stage: &str, reason: &str) -> Vec<Layer> {
+pub(crate) fn layers(
+    protocol: Protocol,
+    host: &str,
+    outcome: &str,
+    stage: &str,
+    reason: &str,
+) -> Vec<Layer> {
     let bad = (outcome == "failed").then(|| failed_layer(stage, reason));
-    used(t)
+    used(protocol, host)
         .into_iter()
         .map(|i| Layer {
             name: LAYERS[i].into(),
@@ -362,7 +571,7 @@ pub fn spread(c: &Connection, agent: Option<i64>, now: i64) -> rusqlite::Result<
 // ------------------------------------------------------------ the autopsy
 
 /// Characters allowed in a suggested command without quoting.
-fn plain(s: &str) -> bool {
+pub(crate) fn plain(s: &str) -> bool {
     !s.is_empty()
         && !s.starts_with('-')
         && s.chars()
@@ -393,9 +602,9 @@ pub fn commands(t: &Target, family: &str) -> Vec<String> {
         .filter(|s| plain(s))
         .unwrap_or(host);
     let mut out = vec![format!("ping -{f} -c 20 {host}")];
-    let curl = |scheme: &str, more: &str| {
+    let curl = |scheme: &str| {
         format!(
-            "curl -{f} -sS -o /dev/null {more}-w '%{{http_code}} %{{http_version}} %{{time_total}}s\\n' --max-time 10 {scheme}://{url_host}:{port}/"
+            "curl -{f} -sS -o /dev/null -w '%{{http_code}} %{{http_version}} %{{time_total}}s\\n' --max-time 10 {scheme}://{url_host}:{port}/"
         )
     };
     let tls = || {
@@ -412,33 +621,27 @@ pub fn commands(t: &Target, family: &str) -> Vec<String> {
             let at = server.map_or(String::new(), |s| format!("@{s} "));
             out = vec![format!("dig {at}{host}"), format!("dig +tcp {at}{host}")];
         }
-        Http => out.extend([tcp(), curl("http", "")]),
-        Websocket if t.options.plain == Some(true) => out.extend([tcp(), curl("http", "")]),
-        Https | Websocket | Doh => out.extend([tls(), curl("https", "")]),
-        Http2 => out.extend([tls(), curl("https", "--http2 ")]),
-        Tls | Dot => out.extend([tcp(), tls()]),
+        Http => out.extend([tcp(), curl("http")]),
+        Https => out.extend([tls(), curl("https")]),
+        Tls => out.extend([tcp(), tls()]),
         // The usual curl has no HTTP/3, so only the TCP side is offered.
-        Quic | Http3 | Doq => out.push(tcp()),
-        Ntp => out = vec!["timedatectl status".into()],
-        Ssh => out.extend([tcp(), format!("ssh-keyscan -{f} -p {port} -T 5 {host}")]),
-        Stun => {}
+        Quic => out.push(tcp()),
     }
     out
 }
 
-fn why(stage: &str, reason: &str, tcp_answers: Option<bool>) -> (&'static str, Confidence) {
+pub(crate) fn why(
+    stage: &str,
+    reason: &str,
+    tcp_answers: Option<bool>,
+) -> (&'static str, Confidence) {
     use Confidence::*;
     match (stage, reason) {
         ("resolve", _) => ("name_resolution", High),
         (_, "nxdomain") => ("name_missing", High),
         (
             _,
-            "servfail"
-            | "refused_query"
-            | "rcode_error"
-            | "no_response"
-            | "doq_error"
-            | "tcp_fallback_failed",
+            "servfail" | "refused_query" | "rcode_error" | "no_response" | "tcp_fallback_failed",
         ) => ("dns_server", High),
         (_, "no_answer" | "unexpected_answer" | "wrong_answer") => ("dns_answer", High),
         (_, "unreachable" | "host_unreachable" | "network_unreachable" | "blocked_locally") => {
@@ -454,35 +657,21 @@ fn why(stage: &str, reason: &str, tcp_answers: Option<bool>) -> (&'static str, C
         (_, "cert_expired" | "cert_not_yet_valid") => ("certificate_expired", High),
         (_, "cert_name_mismatch") => ("certificate_name", High),
         (_, "cert_untrusted") => ("certificate_untrusted", Medium),
-        (
-            _,
-            "not_tls" | "not_ssh" | "malformed_response" | "not_a_dns_answer" | "upgrade_invalid"
-            | "upgrade_refused" | "ssh_version",
-        ) => ("not_expected_protocol", High),
-        (_, "http2_not_negotiated" | "alpn_not_negotiated" | "alpn_rejected" | "tls_version") => {
-            ("protocol_version", High)
-        }
+        (_, "not_tls" | "malformed_response") => ("not_expected_protocol", High),
+        (_, "alpn_not_negotiated" | "alpn_rejected" | "tls_version") => ("protocol_version", High),
         (_, "tls_timeout") => ("tls_silent", Medium),
         (_, "reset" | "closed_early" | "disconnected" | "quic_closed" | "write_failed") => {
             ("connection_cut", Medium)
         }
         ("tls" | "quic", _) => ("tls_refused", Medium),
-        (_, "redirect_elsewhere" | "redirect_to_plain_http" | "too_many_redirects") => {
-            ("redirected", High)
-        }
-        (_, "timeout" | "no_banner" | "body_incomplete" | "no_pong") => ("app_slow", Medium),
-        (
-            _,
-            "unexpected_status" | "marker_missing" | "unexpected_reply" | "http3_error"
-            | "ntp_refused" | "ntp_unsynchronized" | "stun_error" | "no_mapped_address"
-            | "no_key_exchange",
-        ) => ("app_error", High),
+        (_, "timeout" | "body_incomplete") => ("app_slow", Medium),
+        (_, "unexpected_status" | "marker_missing" | "unexpected_reply") => ("app_error", High),
         _ => ("unknown", Low),
     }
 }
 
 /// Steps that follow from a cause.
-fn steps(code: &str) -> Vec<String> {
+pub fn steps(code: &str) -> Vec<String> {
     v(match code {
         "source_network" => &[
             "Check the source server's network interface, gateway and firewall.",
@@ -494,7 +683,7 @@ fn steps(code: &str) -> Vec<String> {
             "Ask its provider about an outage.",
         ],
         "path_from_source" | "no_packets" | "loss_single" | "delay_single" => &[
-            "Run a route trace from the source to see where answers stop or slow down.",
+            "Press Diagnose to measure the path while the problem lasts.",
             "Check firewalls on both ends.",
             "Compare with another source.",
         ],
@@ -550,11 +739,118 @@ fn steps(code: &str) -> Vec<String> {
             "Compare with another server name on the same address.",
             "Check the load and TLS settings of the server.",
         ],
+        "port_filtered" | "vpn_udp_silent" => &[
+            "Check that the service runs and listens on this port.",
+            "Allow the port in the firewall of the server and of its provider.",
+        ],
+        "name_interrupted" => &[
+            "Diagnose the same destination from another node: if it works there, the path is the cause.",
+            "Check the server name the server is set up for.",
+        ],
+        "packet_size" | "vpn_no_traffic" => &[
+            "Check that the server itself reaches the internet and resolves names.",
+            "Lower the MTU of the tunnel, or allow ICMP \"packet too big\" on the way.",
+        ],
+        "resolver_here" => &[
+            "Check /etc/resolv.conf and the resolver it names.",
+            "Use another resolver on the source server.",
+        ],
+        "one_family" => &["Check the address record and the route of the failing IP version."],
+        "vpn_server_name" => &[
+            "Check the domain's records and its registration.",
+            "Refresh the subscription; the server may have a new name.",
+        ],
+        "vpn_server_down" | "vpn_server_shared" => &[
+            "Check with the provider that the VPN server runs.",
+            "Check the VPN service and the firewall on it.",
+        ],
+        "vpn_port_closed" => &[
+            "Start the VPN service on the server.",
+            "Check that its port is still the one in this configuration.",
+        ],
+        "vpn_tls" => &[
+            "Check the certificate and the server name on the VPN server.",
+            "Refresh the subscription; these settings may have changed.",
+        ],
+        "vpn_auth" | "vpn_handshake" => &[
+            "Check in the panel that this user exists and is active.",
+            "Refresh the subscription to get the current settings.",
+        ],
+        "vpn_transport" => &[
+            "Compare the WebSocket path of the server with this configuration.",
+            "Check the reverse proxy or CDN in front of the VPN service.",
+        ],
+        "vpn_slow" => &[
+            "Check the load and the traffic of the VPN server.",
+            "Compare with the other configurations at the same time.",
+        ],
+        "vpn_expired" | "vpn_quota" => {
+            &["Renew the subscription in the panel or with its provider."]
+        }
+        "vpn_all_down" => &["Check this server's internet connection and firewall."],
+        "node_stopped" => &["Start the service on the node: sudo systemctl start ivm"],
+        "node_memory" => &[
+            "Look for killed processes in the kernel log of the node.",
+            "Give the node more memory or swap, or stop what uses it.",
+        ],
+        "node_disk" => &["Free space on the node, then restart its services."],
+        "node_network" | "node_unreachable" => &[
+            "Check the server in the console of its provider.",
+            "Look for a provider notice about its network.",
+        ],
+        "nodes_all_silent" => &[
+            "Check that the port of this server's web address is open.",
+            "Check this server's own network connection.",
+        ],
+        "node_silent" => &[
+            "Check the node server with its provider or over SSH.",
+            "Check the service on it: systemctl status ivm",
+            "Check that it still reaches this server's address and port.",
+        ],
+        "node_service" => &[
+            "Check the service on the node: systemctl status ivm",
+            "Check that the node still reaches this server's address and port.",
+        ],
+        "panel_unreachable" => &[
+            "Check that the panel service runs on its server.",
+            "Allow this server's address in the panel's firewall.",
+        ],
+        "panel_login" => &["Enter the current login under VPN Panels."],
+        "panel_certificate" => {
+            &["Renew the panel's certificate, or add its private CA under VPN Panels."]
+        }
+        "panel_busy" => &["Lengthen the refresh interval of this panel."],
+        "panel_answer" => &[
+            "Check the panel address and its base path under VPN Panels.",
+            "Check whether the panel was updated.",
+        ],
+        "panel_node" => &[
+            "Check that the node server and its VPN service run.",
+            "Check the port between the panel and the node.",
+        ],
+        "panel_nodes" => &["Check the panel server and its network first."],
+        "node_traffic_low" => &[
+            "Compare with the number of online users.",
+            "Check the traffic allowance of the server at its provider.",
+        ],
+        "feed_refused" => &["Copy the current link from the panel or provider."],
+        "feed_unreachable" => &[
+            "Open the link from another place.",
+            "Check the DNS and outgoing HTTPS of this server.",
+        ],
+        "feed_content" => &["Check that the link is a subscription, not a web page."],
+        "own_certificate" => &["Renew it: sudo ivm tls renew"],
+        "queue_stuck" => &["Send a test message from the Telegram page."],
+        "clock" => &["Switch on time synchronization on the node: sudo timedatectl set-ntp true"],
+        "service_crash" => &[
+            "Read the end of the previous run in the service log of the node.",
+            "Check the kernel log for a process killed for lack of memory.",
+        ],
         "not_expected_protocol" => &[
             "Check that the port belongs to the expected service.",
             "A captive portal or proxy may answer instead.",
         ],
-        "app_error" | "redirected" => &[
+        "app_error" => &[
             "Open the address and compare the answer with what the monitor expects.",
             "Check the application log.",
         ],
@@ -564,7 +860,7 @@ fn steps(code: &str) -> Vec<String> {
         ],
         "loss_shared" | "delay_shared" => &[
             "Check the source server's bandwidth, load and interface errors.",
-            "Measure latency under load from this source.",
+            "Look for a backup, update or transfer that fills the link.",
         ],
         _ => &["Repeat the check and compare with another source."],
     })
@@ -607,10 +903,9 @@ pub fn explain(
         .and_then(|f| serde_json::from_str(&f).ok())
         .unwrap_or_default();
     let fact = |k: &str| facts.get(k).and_then(serde_json::Value::as_f64);
-    let all = latest(c, now)?;
     let mut e = Explanation {
         component: t.name.clone(),
-        layers: layers(t, &outcome, &stage, &reason),
+        layers: layers(t.protocol, &t.host, &outcome, &stage, &reason),
         ..Default::default()
     };
     if outcome == "unknown" {
@@ -647,7 +942,23 @@ pub fn explain(
             sent.unwrap_or(0)
         ));
     }
+    compare(c, t, family, outcome == "failed", &mut e, now)?;
+    e.steps = steps(&e.cause);
+    e.commands = commands(t, family);
+    Ok(Some(e))
+}
 
+/// Add what other monitors measured at the same time: it tells a broken
+/// destination from a broken path and a broken source.
+pub fn compare(
+    c: &Connection,
+    t: &Target,
+    family: &str,
+    failed: bool,
+    e: &mut Explanation,
+    now: i64,
+) -> Result<(), TargetError> {
+    let all = latest(c, now)?;
     // The same destination and service seen by others.
     let twin = |l: &&Latest| {
         l.id != t.id
@@ -671,7 +982,7 @@ pub fn explain(
         e.cause.as_str(),
         "no_packets" | "no_route" | "connection_cut" | "tls_silent" | "quic_blocked" | "app_slow"
     );
-    if outcome == "failed" {
+    if failed {
         if !up.is_empty() {
             e.evidence
                 .push(format!("Reachable at the same time from {}", list(&up)));
@@ -681,10 +992,10 @@ pub fn explain(
                 .push(format!("Also failing from {}", list(&down)));
         }
         if network && !up.is_empty() && down.is_empty() {
-            set(&mut e, "path_from_source", Confidence::Medium);
+            set(e, "path_from_source", Confidence::Medium);
         } else if network && up.is_empty() && !down.is_empty() {
             set(
-                &mut e,
+                e,
                 "destination_down",
                 if down.len() > 1 {
                     Confidence::High
@@ -699,7 +1010,7 @@ pub fn explain(
     }
     // Other destinations of the same source.
     let s = spread_of(&all, t.agent_id, |l| !l.ok);
-    if outcome == "failed" && s.hosts > 1 {
+    if failed && s.hosts > 1 {
         e.evidence.push(format!(
             "{} of {} destinations of this source fail",
             s.failing, s.hosts
@@ -707,7 +1018,7 @@ pub fn explain(
         if s.shared() && (network || e.cause == "path_from_source" || e.cause == "name_resolution")
         {
             set(
-                &mut e,
+                e,
                 "source_network",
                 if s.failing == s.hosts {
                     Confidence::High
@@ -716,23 +1027,22 @@ pub fn explain(
                 },
             );
         }
-    } else if outcome == "failed" {
+    } else if failed {
         e.missing
             .push("Another destination measured from this source".into());
     }
     // The other address family.
     if let Some(o) = all.iter().find(|l| l.id == t.id && l.family != family) {
         let fam = |f: &str| if f == "v4" { "IPv4" } else { "IPv6" };
-        if outcome == "failed" && o.ok {
+        if failed && o.ok {
             e.evidence.push(format!(
                 "{} works, only {} fails",
                 fam(&o.family),
                 fam(family)
             ));
-            e.alternatives.push(format!(
-                "The {} address or route of the destination is wrong",
-                fam(family)
-            ));
+            if network || e.cause == "path_from_source" {
+                set(e, "one_family", Confidence::High);
+            }
         }
     }
     e.alternatives.extend(match e.cause.as_str() {
@@ -752,9 +1062,7 @@ pub fn explain(
         "app_slow" => v(&["Packet loss on the path"]),
         _ => Vec::new(),
     });
-    e.steps = steps(&e.cause);
-    e.commands = commands(t, family);
-    Ok(Some(e))
+    Ok(())
 }
 
 /// Explain a persistent quality problem of a reachable destination.
@@ -775,7 +1083,7 @@ pub fn explain_quality(
     };
     let mut e = Explanation {
         component: t.name.clone(),
-        layers: layers(t, "ok", "", ""),
+        layers: layers(t.protocol, &t.host, "ok", "", ""),
         ..Default::default()
     };
     let shared = s.hosts >= 2 && s.failing >= 2 && s.failing * 2 >= s.hosts;
@@ -810,7 +1118,7 @@ pub fn explain_quality(
     e.alternatives
         .push("Congestion at busy hours; compare the time of day in the history".into());
     e.missing
-        .push("A route trace taken while the problem lasts".into());
+        .push("The path itself; Diagnose measures it while the problem lasts".into());
     e.steps = steps(&e.cause);
     e.commands = commands(t, family);
     Ok(e)
@@ -939,8 +1247,7 @@ mod tests {
             ("tls", "cert_expired"),
             ("quic", "quic_no_answer"),
             ("query", "servfail"),
-            ("upgrade", "upgrade_refused"),
-            ("response", "no_banner"),
+            ("response", "unexpected_status"),
             ("resolve", "dns_failure"),
             ("icmp", "no_replies"),
         ] {

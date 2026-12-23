@@ -164,7 +164,7 @@ type Series = Vec<Option<f64>>;
 fn icmp(conn: &Connection, from: i64) -> rusqlite::Result<(Series, Series)> {
     let mut st = conn.prepare(
         "SELECT c.outcome, c.rtt_avg_ms, c.sent, c.received FROM check_results c JOIN targets t ON t.id = c.target_id
-         WHERE t.protocol = 'icmp' AND t.enabled = 1 AND c.ts_ms >= ?1
+         WHERE t.protocol = 'icmp' AND t.enabled = 1 AND c.slot_start_ms >= ?1
            AND t.id = (SELECT MIN(id) FROM targets WHERE protocol = 'icmp' AND enabled = 1 AND agent_id IS NULL)
          ORDER BY c.ts_ms DESC LIMIT 30",
     )?;
@@ -201,7 +201,7 @@ fn icmp(conn: &Connection, from: i64) -> rusqlite::Result<(Series, Series)> {
 fn events(conn: &Connection, now: i64) -> rusqlite::Result<Vec<Value>> {
     let mut st = conn.prepare(
         "SELECT t.name, c.family, c.ts_ms, c.outcome FROM check_results c JOIN targets t ON t.id = c.target_id
-         WHERE c.ts_ms >= ?1 AND c.outcome != 'unknown' ORDER BY c.target_id, c.family, c.slot_start_ms",
+         WHERE c.slot_start_ms >= ?1 AND c.outcome != 'unknown' ORDER BY c.target_id, c.family, c.slot_start_ms",
     )?;
     let mut out = Vec::new();
     let mut prev: Option<(String, String, String)> = None;
@@ -236,7 +236,8 @@ fn server_incident(c: &Connection) -> rusqlite::Result<bool> {
     c.query_row(
         "SELECT EXISTS(SELECT 1 FROM incidents WHERE state = 'open' AND source IS NULL
            AND rule NOT IN ('panel_read', 'node_down', 'node_traffic', 'nodes_multi',
-             'subscription_refresh', 'config_failure', 'notification_queue'))",
+             'subscription_refresh', 'config_failure', 'config_server', 'config_degraded',
+             'notification_queue'))",
         [],
         |r| r.get(0),
     )

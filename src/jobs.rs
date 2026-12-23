@@ -8,6 +8,7 @@ use crate::linux::uptime;
 use crate::runtime::{JobCtx, JobError, JobFn};
 use crate::storage::Db;
 use crate::targets;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 
@@ -51,11 +52,12 @@ pub fn host_metrics_job(cfg: &Config, db: Arc<Mutex<Db>>) -> JobFn {
     })
 }
 
-pub fn maintenance_job(db: Arc<Mutex<Db>>) -> JobFn {
+pub fn maintenance_job(cfg: Config, db: Arc<Mutex<Db>>, idle: Arc<AtomicBool>) -> JobFn {
     Arc::new(move |_ctx: JobCtx| {
-        let db = db.clone();
+        let (cfg, db, idle) = (cfg.clone(), db.clone(), idle.clone());
         Box::pin(async move {
             let r = tokio::task::spawn_blocking(move || {
+                idle.store(crate::node::reports_only(&cfg, &db), Ordering::Relaxed);
                 let mut g = lock(&db);
                 crate::panels::prune(g.connection(), UnixMillis::now())
                     .map_err(|e| JobError(e.to_string()))?;

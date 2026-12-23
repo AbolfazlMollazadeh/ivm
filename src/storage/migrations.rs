@@ -513,7 +513,7 @@ ALTER TABLE node_locations_new RENAME TO node_locations;
         version: 14,
         name: "probe_engine",
         sql: r#"
--- 1.0.7: seventeen protocol types. The type is checked by the program, so a
+-- 1.0.7: TLS and QUIC monitors. The type is checked by the program, so a
 -- new one needs no table rebuild. `options` holds per-protocol settings.
 -- AUTOINCREMENT: a node may still measure a deleted monitor, so its number must
 -- never belong to a new one. The same holds for diagnostics and nodes.
@@ -546,42 +546,35 @@ CREATE TABLE agents_new (
     version TEXT,
     last_addr TEXT,
     created_ms INTEGER NOT NULL,
-    last_seen_ms INTEGER
+    last_seen_ms INTEGER,
+    -- Orderly stops, crashes, clock difference and last interruption (JSON).
+    life TEXT
 ) STRICT;
-INSERT INTO agents_new SELECT id, name, token_hash, hostname, version, last_addr, created_ms, last_seen_ms FROM agents;
+INSERT INTO agents_new SELECT id, name, token_hash, hostname, version, last_addr, created_ms, last_seen_ms, NULL FROM agents;
 DROP TABLE agents;
 ALTER TABLE agents_new RENAME TO agents;
--- Named numbers of a check (phases, percentiles, certificate days) as JSON.
+-- Named numbers of a check (phases, certificate days) as JSON.
 ALTER TABLE check_results ADD COLUMN facts TEXT;
+-- Deletion and rollups seek by series and monitor. These took a third of the
+-- space of the history.
+DROP INDEX samples_time;
+DROP INDEX check_results_time;
 -- Further server metrics of a node as JSON: missing stays missing.
 ALTER TABLE agent_samples ADD COLUMN extra TEXT;
 
--- Monitors IVM created by itself. The row outlives the monitor, so a deleted
--- one is never created again. source 0 is the Mother, else a server node.
-CREATE TABLE provisioned (
-    source INTEGER NOT NULL,
-    item TEXT NOT NULL,
-    target_id INTEGER REFERENCES targets(id) ON DELETE SET NULL,
-    created_ms INTEGER NOT NULL,
-    -- As created (JSON), to tell an edited monitor from an untouched one.
-    spec TEXT NOT NULL,
-    PRIMARY KEY (source, item)
-) STRICT, WITHOUT ROWID;
-
--- Diagnostics and quality tests, run on request. agent_id NULL: the Mother.
+-- Diagnoses, run on request. agent_id NULL: the Mother.
 CREATE TABLE diagnostics (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     agent_id INTEGER REFERENCES agents(id) ON DELETE CASCADE,
     target_id INTEGER REFERENCES targets(id) ON DELETE CASCADE,
     kind TEXT NOT NULL,
     subject TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'done', 'failed', 'cancelled')),
+    state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'done', 'failed')),
     params TEXT NOT NULL,
     result TEXT,
     created_ms INTEGER NOT NULL,
     finished_ms INTEGER
 ) STRICT;
-CREATE INDEX diagnostics_time ON diagnostics(created_ms);
 
 -- Usual latency and jitter of a monitor, recomputed every half hour.
 CREATE TABLE baselines (
@@ -595,6 +588,14 @@ CREATE TABLE baselines (
     jitter_spread REAL,
     PRIMARY KEY (target_id, family)
 ) STRICT, WITHOUT ROWID;
+
+-- What a feed says about its own validity (Subscription-Userinfo header).
+ALTER TABLE subscriptions ADD COLUMN used_bytes INTEGER;
+ALTER TABLE subscriptions ADD COLUMN total_bytes INTEGER;
+ALTER TABLE subscriptions ADD COLUMN expire_ms INTEGER;
+-- Configurations of one feed on the same server share the number of the
+-- first one; the server itself stays sealed.
+ALTER TABLE sub_configs ADD COLUMN server_group TEXT;
 
 -- An incident explained by a wider one, and the explanation itself (JSON).
 ALTER TABLE incidents ADD COLUMN parent_id INTEGER;

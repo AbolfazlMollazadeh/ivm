@@ -1,4 +1,4 @@
-//! Authorized target checks: seventeen protocol types on one probe engine.
+//! Authorized target checks: eight monitor types on one probe engine.
 //!
 //! Every check returns one final outcome per address family: `ok`, `failed`
 //! (the target was measured and did not meet expectations) or `unknown`
@@ -10,14 +10,13 @@
 //! Shared by all types: one deadline per check, name resolution and address
 //! choice ([`Ctx`]), the trust store, TLS and QUIC set-up ([`secure`]). Each
 //! module adds only what its protocol must prove. Measured values that are
-//! not the main latency (phases, certificate days, clock offset) are `facts`.
+//! not the main latency (phases, certificate days) are `facts`.
 
 pub mod dns;
 pub mod dnsq;
 pub(crate) mod http;
 mod icmp;
 pub(crate) mod secure;
-mod text;
 pub mod trace;
 mod udp;
 
@@ -39,19 +38,10 @@ pub enum Protocol {
     Https,
     Tls,
     Quic,
-    Http2,
-    Http3,
-    Websocket,
-    Doh,
-    Dot,
-    Doq,
-    Ntp,
-    Ssh,
-    Stun,
 }
 
 impl Protocol {
-    pub const ALL: [Protocol; 17] = [
+    pub const ALL: [Protocol; 8] = [
         Protocol::Icmp,
         Protocol::Tcp,
         Protocol::Udp,
@@ -60,15 +50,6 @@ impl Protocol {
         Protocol::Https,
         Protocol::Tls,
         Protocol::Quic,
-        Protocol::Http2,
-        Protocol::Http3,
-        Protocol::Websocket,
-        Protocol::Doh,
-        Protocol::Dot,
-        Protocol::Doq,
-        Protocol::Ntp,
-        Protocol::Ssh,
-        Protocol::Stun,
     ];
     pub fn as_str(self) -> &'static str {
         match self {
@@ -80,15 +61,6 @@ impl Protocol {
             Protocol::Https => "https",
             Protocol::Tls => "tls",
             Protocol::Quic => "quic",
-            Protocol::Http2 => "http2",
-            Protocol::Http3 => "http3",
-            Protocol::Websocket => "websocket",
-            Protocol::Doh => "doh",
-            Protocol::Dot => "dot",
-            Protocol::Doq => "doq",
-            Protocol::Ntp => "ntp",
-            Protocol::Ssh => "ssh",
-            Protocol::Stun => "stun",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -101,17 +73,7 @@ impl Protocol {
             Protocol::Icmp | Protocol::Tcp | Protocol::Udp => None,
             Protocol::Dns => Some(53),
             Protocol::Http => Some(80),
-            Protocol::Https
-            | Protocol::Tls
-            | Protocol::Quic
-            | Protocol::Http2
-            | Protocol::Http3
-            | Protocol::Websocket
-            | Protocol::Doh => Some(443),
-            Protocol::Dot | Protocol::Doq => Some(853),
-            Protocol::Ntp => Some(123),
-            Protocol::Ssh => Some(22),
-            Protocol::Stun => Some(3478),
+            Protocol::Https | Protocol::Tls | Protocol::Quic => Some(443),
         }
     }
     /// Known to nodes before 1.0.7. An older node cannot read a check list
@@ -219,100 +181,40 @@ impl CheckResult {
     }
 }
 
-/// Settings beyond destination and expectation; which ones apply depends on
-/// the protocol. Everything is optional and has a safe default.
+/// Settings beyond destination and expectation. All are optional.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Options {
-    /// ICMP, UDP, NTP, STUN, WebSocket: requests per check (1-20).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub samples: Option<u8>,
-    /// Milliseconds between them (50-2000).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub spacing_ms: Option<u16>,
-    /// TLS server name when it differs from the destination.
+    /// TLS and QUIC: server name when it differs from the destination.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sni: Option<String>,
     /// TLS and QUIC: application protocol to negotiate ("h3", "h2").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alpn: Option<String>,
-    /// DoH, DoT, DoQ: the name to ask for.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub query: Option<String>,
-    /// DNS types: record type; default A (IPv4) or AAAA (IPv6).
+    /// DNS: record type; default A (IPv4) or AAAA (IPv6).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record: Option<String>,
-    /// DNS: ask over TCP from the start.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tcp: Option<bool>,
-    /// HTTP types: follow redirects on the same host (at most 5).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub follow: Option<bool>,
-    /// WebSocket: without TLS.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub plain: Option<bool>,
-    /// TCP, UDP, WebSocket: text to send; `expect` must then be in the reply.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub send: Option<String>,
-    /// SSH: also read the server's key exchange offer (never logs in).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub handshake: Option<bool>,
-    /// Shown as degraded above these values.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub warn_ms: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub warn_loss_pct: Option<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub warn_jitter_ms: Option<u32>,
-    /// Certificate checks: warn this many days before expiry (default 14).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub warn_cert_days: Option<u16>,
 }
 
 impl Options {
-    /// Only what decides what is asked: the rest leaves results comparable.
-    pub fn request(&self) -> Self {
-        Self {
-            samples: None,
-            spacing_ms: None,
-            warn_ms: None,
-            warn_loss_pct: None,
-            warn_jitter_ms: None,
-            warn_cert_days: None,
-            ..self.clone()
-        }
-    }
-
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
 
     pub fn validate(&self) -> Result<(), &'static str> {
-        let name = |v: &Option<String>| {
-            v.as_ref().is_none_or(|n| {
-                let n = n.trim_end_matches('.');
-                !n.is_empty()
-                    && n.len() <= 253
-                    && n.split('.').all(|l| {
-                        !l.is_empty()
-                            && l.len() <= 63
-                            && l.bytes()
-                                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-                    })
-            })
+        let name = |n: &String| {
+            let n = n.trim_end_matches('.');
+            !n.is_empty()
+                && n.len() <= 253
+                && n.split('.').all(|l| {
+                    !l.is_empty()
+                        && l.len() <= 63
+                        && l.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                })
         };
-        let within = |v: Option<u32>, lo: u32, hi: u32| v.is_none_or(|x| (lo..=hi).contains(&x));
-        if !within(self.samples.map(u32::from), 1, 20) {
-            return Err("samples must be 1-20");
-        }
-        if !within(self.spacing_ms.map(u32::from), 50, 2000) {
-            return Err("sample spacing must be 50-2000 ms");
-        }
-        if !name(&self.sni) {
+        if !self.sni.as_ref().is_none_or(name) {
             return Err("the TLS server name must be a DNS name");
-        }
-        if !name(&self.query) {
-            return Err("the name to look up must be a DNS name");
         }
         if self
             .record
@@ -326,20 +228,6 @@ impl Options {
         }) {
             return Err("the application protocol must be 1-32 visible characters");
         }
-        if self
-            .send
-            .as_ref()
-            .is_some_and(|x| x.is_empty() || x.len() > 512)
-        {
-            return Err("text to send must be 1-512 characters");
-        }
-        if !within(self.warn_ms, 1, 60_000)
-            || !within(self.warn_jitter_ms, 1, 60_000)
-            || !within(self.warn_loss_pct.map(u32::from), 1, 100)
-            || !within(self.warn_cert_days.map(u32::from), 1, 365)
-        {
-            return Err("a warning threshold is out of range");
-        }
         Ok(())
     }
 }
@@ -352,7 +240,7 @@ pub struct TargetSpec {
     /// HTTP types: path, default "/".
     pub path: Option<String>,
     /// HTTP: expected status ("200", "2xx") and optional body marker after
-    /// "|"; DNS types: expected record; TCP, UDP, WebSocket: expected reply.
+    /// "|"; DNS: expected record; UDP: "dns" or an echo.
     pub expect: Option<String>,
     pub timeout: Duration,
     pub options: Options,
@@ -642,21 +530,23 @@ pub async fn check_with_roots(
 async fn run(spec: &TargetSpec, cx: &mut Ctx) -> Result<Done, Fail> {
     match spec.protocol {
         Protocol::Icmp => icmp::check(spec, cx).await,
-        Protocol::Tcp => text::tcp(spec, cx).await,
-        Protocol::Ssh => text::ssh(spec, cx).await,
+        Protocol::Tcp => tcp(spec, cx).await,
         Protocol::Udp => udp::check(spec, cx).await,
-        Protocol::Ntp => udp::ntp(spec, cx).await,
-        Protocol::Stun => udp::stun(spec, cx).await,
         Protocol::Dns => dnsq::plain(spec, cx).await,
-        Protocol::Dot => dnsq::dot(spec, cx).await,
-        Protocol::Doh => dnsq::doh(spec, cx).await,
-        Protocol::Doq => dnsq::doq(spec, cx).await,
-        Protocol::Http | Protocol::Https | Protocol::Http2 => http::check(spec, cx).await,
-        Protocol::Http3 => http::http3(spec, cx).await,
-        Protocol::Websocket => http::websocket(spec, cx).await,
+        Protocol::Http | Protocol::Https => http::check(spec, cx).await,
         Protocol::Tls => secure::tls(spec, cx).await,
         Protocol::Quic => secure::quic(spec, cx).await,
     }
+}
+
+async fn tcp(spec: &TargetSpec, cx: &mut Ctx) -> Result<Done, Fail> {
+    let (_, addr) = cx.connect(&spec.host, spec.port()?).await?;
+    let took = cx.facts.iter().find(|f| f.0 == "connect");
+    done("connect", took.map_or(0.0, |f| f.1), addr.to_string())
+}
+
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty() && hay.windows(needle.len()).any(|w| w == needle)
 }
 
 /// Requests per check and their spacing, where the protocol repeats.

@@ -16,6 +16,7 @@ use crate::config::Config;
 use crate::domain::UnixMillis;
 use crate::panels::PanelError;
 use crate::panels::http::{Allowed, Body, Client, Origin};
+use crate::probes::Family;
 use crate::redact::SecretString;
 use crate::secrets::{MasterKey, SecretStore};
 use crate::storage::Db;
@@ -491,18 +492,18 @@ enum HbError {
     Other(String),
 }
 
+/// `c` lives as long as the node: a kept TLS session makes every report
+/// after the first one much cheaper for both servers.
 async fn send_heartbeat(
-    nc: &NodeConfig,
-    token: &SecretString,
+    c: &mut Client,
+    pinned: bool,
     hb: &Heartbeat,
 ) -> Result<HeartbeatReply, HbError> {
-    let mut c = client(&nc.server, nc.ca_sha256.as_deref()).map_err(HbError::Other)?;
-    c.bearer = Some(token.clone());
     let v = serde_json::to_value(hb).map_err(|e| HbError::Other(e.to_string()))?;
     let r = c
         .send("POST", "agent/v1/heartbeat", Body::Value(v))
         .await
-        .map_err(|e| HbError::Other(explain(&e, nc.ca_sha256.is_some())))?;
+        .map_err(|e| HbError::Other(explain(&e, pinned)))?;
     match r.status.as_u16() {
         200 => serde_json::from_slice(&r.body)
             .map_err(|_| HbError::Other("unexpected heartbeat answer".into())),
@@ -530,6 +531,24 @@ fn credentials(
         .get(&lock(db), SECRET_ID)
         .map_err(|e| format!("server node token unavailable ({e}); run: sudo ivm node join"))?;
     Ok(Some((nc, token)))
+}
+
+/// Whether this server only reports to a Mother: paired, no web panel, and
+/// nothing of its own to watch or tell. Then the local history would have no
+/// reader. Anything unreadable counts as "no".
+pub fn reports_only(cfg: &Config, db: &Mutex<Db>) -> bool {
+    !cfg.web.enabled
+        && matches!(load(cfg), Ok(Some(_)))
+        && lock(db)
+            .connection()
+            .query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM targets) AND NOT EXISTS(SELECT 1 FROM panels)
+                    AND NOT EXISTS(SELECT 1 FROM subscriptions) AND NOT EXISTS(SELECT 1 FROM agents)
+                    AND NOT EXISTS(SELECT 1 FROM settings WHERE key = 'telegram')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(false)
 }
 
 /// Start the node loop when this server is paired. `None` otherwise. A
@@ -604,6 +623,15 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
         .ok()
         .and_then(|u| u.boot_id);
     let _ = collector.collect(Instant::now(), boot.as_deref());
+    let pinned = nc.ca_sha256.is_some();
+    let mut mother = match client(&nc.server, nc.ca_sha256.as_deref()) {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::error!(error = %e, "server node cannot start; run: sudo ivm node join");
+            return;
+        }
+    };
+    mother.bearer = Some(token);
     let mut checks: Vec<Assignment> = Vec::new();
     let runner = crate::checks::Runner::new(shutdown.clone());
     let mut extended = false;
@@ -618,11 +646,33 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
     let mut next_hb = Instant::now() + Duration::from_secs(1);
     let mut backoff = Duration::from_secs(5);
     let mut st = status(&cfg).unwrap_or_default();
+    // The run before this one did not log its stop: it was killed or crashed.
+    let mut life = crate::agents::LifeSigns {
+        crashed: st.events.back().is_some_and(|e| e.kind != "stopped"),
+        ..Default::default()
+    };
     st.log("started", None);
     let mut failing: Option<bool> = None;
     loop {
         tokio::select! {
             () = shutdown.cancelled() => {
+                if extended {
+                    // So that the Mother knows it from a failure.
+                    let hb = Heartbeat {
+                        hostname: hostname(),
+                        version: env!("CARGO_PKG_VERSION").into(),
+                        metrics: Default::default(),
+                        results: lock(&buffer).drain(..).collect(),
+                        done: Vec::new(),
+                        life: Some(crate::agents::LifeSigns {
+                            time_ms: UnixMillis::now().0,
+                            stopping: true,
+                            ..life.clone()
+                        }),
+                    };
+                    let bye = send_heartbeat(&mut mother, pinned, &hb);
+                    let _ = tokio::time::timeout(Duration::from_millis(1500), bye).await;
+                }
                 st.log("stopped", None);
                 let _ = write_private(
                     &status_path(&cfg),
@@ -669,10 +719,14 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
             metrics,
             results,
             done: if extended { done.clone() } else { Vec::new() },
+            life: extended.then(|| {
+                life.time_ms = UnixMillis::now().0;
+                life.clone()
+            }),
         };
         // Checks go on while the Mother takes its time or cannot be reached.
         let reply = {
-            let send = send_heartbeat(&nc, &token, &hb);
+            let send = send_heartbeat(&mut mother, pinned, &hb);
             tokio::pin!(send);
             loop {
                 tokio::select! {
@@ -683,6 +737,9 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
         };
         match reply {
             Ok(reply) => {
+                if hb.life.is_some() {
+                    life = Default::default();
+                }
                 extended = reply.features.iter().any(|f| f == crate::agents::EXTENDED);
                 checks = reply.checks;
                 awaited.retain(|id| checks.iter().any(|c| c.id == *id));
@@ -706,11 +763,28 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
                     wanted
                 });
                 for t in reply.tasks.into_iter().take(10) {
+                    // Only what this node measures anyway.
+                    let own = checks.iter().find(|c| c.id == t.target);
+                    let Some(a) = own.cloned() else { continue };
                     tasks.entry(t.id).or_insert_with(|| {
                         let stop = shutdown.child_token();
                         let (tx, token) = (done_tx.clone(), stop.clone());
                         tokio::spawn(async move {
-                            let _ = tx.send(crate::diagnose::perform(t, token).await);
+                            let f = if t.family == "v6" {
+                                Family::V6
+                            } else {
+                                Family::V4
+                            };
+                            let both = a.families.list().len() > 1;
+                            let spec = a.spec();
+                            let work =
+                                crate::diagnose::monitor(&spec, f, both, t.trouble.as_deref());
+                            tokio::select! {
+                                () = token.cancelled() => {}
+                                r = crate::diagnose::limited(t.id, work) => {
+                                    let _ = tx.send(r);
+                                }
+                            }
                         });
                         stop
                     });
@@ -752,6 +826,7 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
                 };
                 tracing::warn!(error = %msg, retry_s = backoff.as_secs(), "server node heartbeat failed");
                 st.log("failed", Some(msg.clone()));
+                life.outage = Some(msg.clone());
                 failing = Some(true);
                 st.last_error = Some(msg);
                 st.last_error_ms = Some(UnixMillis::now().0);

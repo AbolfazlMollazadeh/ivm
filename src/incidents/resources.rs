@@ -1,5 +1,5 @@
 //! Resource rules: the same limits for this server and for every node, each
-//! configurable and switchable for all sources or for one.
+//! from one table.
 
 use super::rules::{Env, Profile, evidence, simple};
 use super::{Signal, Verdict};
@@ -28,9 +28,6 @@ pub struct Rule {
     recover_s: i64,
     #[serde(skip)]
     label: &'static str,
-    /// Readings exist only while there is traffic, so gaps are normal.
-    #[serde(skip)]
-    sparse: bool,
     #[serde(skip)]
     cause: &'static str,
     #[serde(skip)]
@@ -40,7 +37,7 @@ pub struct Rule {
 }
 
 macro_rules! rule {
-    ($id:literal, $title:literal, $unit:literal, $dir:tt $open:literal / $rec:literal, $kind:literal, $node:literal, $w:literal / $r:literal, $label:literal, $sparse:literal, $cause:literal, $steps:expr, $cmds:expr) => {
+    ($id:literal, $title:literal, $unit:literal, $dir:tt $open:literal / $rec:literal, $kind:literal, $node:literal, $w:literal / $r:literal, $label:literal, $cause:literal, $steps:expr, $cmds:expr) => {
         Rule {
             id: $id,
             title: $title,
@@ -53,7 +50,6 @@ macro_rules! rule {
             window_s: $w,
             recover_s: $r,
             label: $label,
-            sparse: $sparse,
             cause: $cause,
             steps: &$steps,
             commands: &$cmds,
@@ -64,107 +60,34 @@ macro_rules! rule {
 }
 
 pub const RULES: &[Rule] = &[
-    rule!("host_cpu", "CPU pressure", "%", > 90.0 / 75.0, "host.cpu.util", "cpu_pct", 300 / 180, "CPU", false,
+    rule!("host_cpu", "CPU pressure", "%", > 90.0 / 75.0, "host.cpu.util", "cpu_pct", 300 / 180, "CPU",
         "One or more processes keep the processor busy.",
         ["Inspect the busiest processes before resizing the server.", "Compare the start time with deployments and scheduled jobs."],
         ["top -b -n 1 -o %CPU | head -n 20", "uptime"]),
-    rule!("host_memory", "Low memory", "% available", < 10.0 / 15.0, "host.mem.available_pct", "mem_pct", 300 / 180, "Memory", false,
+    rule!("host_memory", "Low memory", "% available", < 10.0 / 15.0, "host.mem.available_pct", "mem_pct", 300 / 180, "Memory",
         "Processes use nearly all memory.",
         ["Inspect the largest processes.", "Check for a process that grows steadily."],
         ["free -m", "ps aux --sort=-rss | head -n 15"]),
-    rule!("host_disk", "Disk almost full", "% used", > 90.0 / 85.0, "host.fs.used_pct", "disk_max_pct", 600 / 300, "Disk", false,
+    rule!("host_disk", "Disk almost full", "% used", > 90.0 / 85.0, "host.fs.used_pct", "disk_max_pct", 600 / 300, "Disk",
         "Files fill the filesystem; logs and old packages are common.",
         ["Find what grows. IVM never deletes files."],
         ["df -h", "du -xh --max-depth=2 / 2>/dev/null | sort -h | tail -n 20"]),
-    rule!("host_io", "Disk I/O pressure", "% waiting", > 20.0 / 10.0, "host.psi.io_some", "io_psi", 300 / 300, "Disk I/O", false,
+    rule!("host_io", "Disk I/O pressure", "% waiting", > 20.0 / 10.0, "host.psi.io_some", "io_psi", 300 / 300, "Disk I/O",
         "Processes wait for the disk.",
         ["Check which processes read and write most.", "Check the disk's health and the provider's limits."],
         ["cat /proc/pressure/io", "vmstat 5 3"]),
-    rule!("host_steal", "CPU taken by the hypervisor", "% stolen", > 20.0 / 10.0, "host.cpu.steal", "cpu_steal", 600 / 300, "CPU steal", false,
-        "The physical host is overcommitted, or this virtual server used up its CPU allowance.",
-        ["Ask the provider about the load of the physical host.", "Check the plan's CPU limits."],
-        ["vmstat 5 3"]),
-    rule!("host_inodes", "Inodes almost used up", "% used", > 90.0 / 85.0, "host.fs.inodes_pct", "inode_pct", 600 / 300, "Inodes", false,
+    rule!("host_inodes", "Inodes almost used up", "% used", > 90.0 / 85.0, "host.fs.inodes_pct", "inode_pct", 600 / 300, "Inodes",
         "Very many small files; new files fail although space is free.",
         ["Find the directory with the most files."],
         ["df -i"]),
-    rule!("host_disk_latency", "Slow disk", "ms per request", > 100.0 / 50.0, "host.disk.latency_ms", "disk_latency_ms", 600 / 600, "Disk latency", true,
-        "Requests wait long for the disk: heavy load, provider limits or failing hardware.",
-        ["Compare with disk throughput.", "Check the kernel log for disk errors."],
-        ["vmstat 5 3", "journalctl -k -p warning --since '1 hour ago'"]),
-    rule!("host_bandwidth", "Network link near its limit", "% of the link", > 90.0 / 75.0, "host.net.util_pct", "net_util_pct", 300 / 300, "Bandwidth", false,
+    rule!("host_bandwidth", "Network link near its limit", "% of the link", > 90.0 / 75.0, "host.net.util_pct", "net_util_pct", 300 / 300, "Bandwidth",
         "Traffic is close to the link speed, so packets queue and get lost.",
         ["Check which service causes the traffic.", "Compare with latency and packet loss of the same time."],
         ["ip -s link"]),
-    rule!("host_net_errors", "Network interface errors", "per second", > 1.0 / 0.1, "host.net.errors_ps", "net_errors_ps", 300 / 600, "Interface errors", false,
-        "The interface reports damaged or refused frames: driver, cable, or virtual switch.",
-        ["Look at the interface counters.", "On a virtual server, report it to the provider."],
-        ["ip -s link"]),
-    rule!("host_net_drops", "Packets dropped by the interface", "per second", > 20.0 / 5.0, "host.net.drops_ps", "net_drops_ps", 300 / 600, "Interface drops", false,
-        "Packets arrive faster than the system takes them.",
-        ["Compare with CPU load and packet rate.", "Check receive queues and offload settings."],
-        ["ip -s link", "cat /proc/net/softnet_stat"]),
-    rule!("host_retrans", "Many TCP retransmissions", "% of segments", > 5.0 / 2.0, "host.tcp.retrans_pct", "tcp_retrans_pct", 900 / 900, "TCP retransmissions", true,
-        "Segments get lost between this server and its peers.",
-        ["Compare with packet loss of this server's monitors.", "If all destinations show loss, the cause is near this server."],
-        ["nstat -az TcpRetransSegs TcpOutSegs", "ss -s"]),
-    rule!("host_listen_drops", "Incoming connections refused by a full queue", "per second", > 1.0 / 0.1, "host.tcp.listen_drops_ps", "listen_drops_ps", 300 / 600, "Listen queue", false,
-        "A service accepts connections too slowly, or its queue is short.",
-        ["Find the service whose receive queue is full.", "Check its load and backlog setting."],
-        ["ss -lnt", "nstat -az TcpExtListenDrops TcpExtListenOverflows"]),
-    rule!("host_udp_errors", "UDP packets lost in this server", "per second", > 10.0 / 1.0, "host.udp.errors_ps", "udp_errors_ps", 300 / 600, "UDP errors", false,
-        "UDP services read too slowly, so their socket buffers overflow. This affects QUIC and WireGuard users.",
-        ["Check the load of UDP services.", "Compare the socket buffer limits."],
-        ["nstat -az UdpInErrors UdpRcvbufErrors UdpSndbufErrors", "ss -lnu"]),
-    rule!("host_conntrack", "Connection table almost full", "% used", > 85.0 / 70.0, "host.conntrack.used_pct", "conntrack_pct", 180 / 300, "Connection tracking", false,
+    rule!("host_conntrack", "Connection table almost full", "% used", > 85.0 / 70.0, "host.conntrack.used_pct", "conntrack_pct", 180 / 300, "Connection tracking",
         "Too many tracked connections; when the table is full, new ones are dropped.",
         ["Check what opens so many connections.", "Consider a larger limit if memory allows."],
         ["cat /proc/sys/net/netfilter/nf_conntrack_count /proc/sys/net/netfilter/nf_conntrack_max", "ss -s"]),
-    rule!("host_ports", "Local ports almost used up", "% in use", > 85.0 / 70.0, "host.tcp.ports_pct", "tcp_ports_pct", 300 / 300, "Local ports", false,
-        "Very many connections are open or closing, so new outgoing ones may fail.",
-        ["Check which service opens most connections."],
-        ["ss -s", "cat /proc/sys/net/ipv4/ip_local_port_range"]),
-    rule!("host_tcp_memory", "TCP memory almost used up", "% used", > 85.0 / 70.0, "host.tcp.mem_pct", "tcp_mem_pct", 300 / 300, "TCP memory", false,
-        "Socket buffers use the kernel's TCP memory limit.",
-        ["Check the number of connections and their queues."],
-        ["cat /proc/net/sockstat", "ss -s"]),
-    rule!("host_files", "Open files near the system limit", "% used", > 85.0 / 70.0, "host.files.used_pct", "files_pct", 300 / 300, "Open files", false,
-        "Processes hold very many files or sockets open.",
-        ["Find the process with the most open files."],
-        ["cat /proc/sys/fs/file-nr"]),
-    rule!("host_gateway", "Default gateway does not answer", "reachable", < 0.0 / 1.0, "host.net.gateway", "gateway_ok", 180 / 180, "Default gateway", true,
-        "The router next to this server does not answer on the link.",
-        ["Check the interface and its address.", "Report it to the provider if the link is up."],
-        ["ip route", "ip neigh"]),
-    rule!("host_link", "Network interface is down", "up", < 0.0 / 1.0, "host.net.up", "", 180 / 180, "Interface", false,
-        "The interface has no carrier or was switched off.",
-        ["Check the interface state and the provider's console."],
-        ["ip -br link", "journalctl -k --since '1 hour ago'"]),
-];
-
-/// Rules without a plain limit, listed for the on/off switches.
-pub const SWITCHES: &[(&str, &str)] = &[
-    ("agent_offline", "Server node offline"),
-    (
-        "source_network",
-        "Most destinations of a source unreachable",
-    ),
-    ("check_failure", "Destination unreachable"),
-    ("check_unstable", "Destination answers only sometimes"),
-    ("packet_loss", "Packet loss"),
-    ("latency", "Latency above usual"),
-    ("jitter", "Jitter above usual"),
-    ("target_certificate", "Certificate of a destination expires"),
-    ("host_oom", "Process killed for lack of memory"),
-    ("host_reboot", "Server restarted"),
-    ("panel_read", "Panel connection lost"),
-    ("node_down", "Panel node disconnected"),
-    ("nodes_multi", "Several panel nodes down"),
-    ("node_traffic", "Panel node traffic drop"),
-    ("subscription_refresh", "Subscription refresh failing"),
-    ("config_failure", "Configuration failing"),
-    ("certificate", "Web certificate renewal due"),
-    ("notification_queue", "Notification queue stuck"),
 ];
 
 pub(super) const NODE_SAMPLE_S: i64 = 30;
@@ -195,19 +118,6 @@ fn values(c: &Connection, r: &Rule, f: &From<'_>, from: i64) -> rusqlite::Result
             st.query_map(params![agent, from], |r| r.get(0))?.collect()
         }
     }
-}
-
-fn judge(v: &[Option<f64>], window_s: i64, interval_s: i64, cmp: Cmp, sparse: bool) -> Assessment {
-    let mut a = assess(v, window_s, interval_s, cmp);
-    if sparse && a.state == Sustain::InsufficientData && a.observations >= 3 {
-        let hit = v.iter().flatten().filter(|x| cmp.hit(**x)).count();
-        a.state = match hit {
-            0 => Sustain::Normal,
-            n if n == a.observations => Sustain::Sustained,
-            _ => Sustain::Spike,
-        };
-    }
-    a
 }
 
 fn explanation(r: &Rule, a: &Assessment, now: Option<f64>) -> Explanation {
@@ -247,18 +157,16 @@ pub fn signals(
 ) -> rusqlite::Result<()> {
     let now = env.now;
     let who = agent.map_or(env.observer.to_string(), |a| format!("agent-{}", a.0));
-    let steal = match agent {
+    let steal: Vec<Option<f64>> = match agent {
         None => window_values(c, "host.cpu.steal", "cpu", now - 120_000)?,
-        Some((a, _)) => values(
-            c,
-            RULES.iter().find(|r| r.id == "host_steal").expect("listed"),
-            &From::Node { agent: a },
-            now - 120_000,
-        )?,
+        Some((a, _)) => c
+            .prepare_cached("SELECT CAST(extra ->> 'cpu_steal' AS REAL) FROM agent_samples WHERE agent_id = ?1 AND ts_ms >= ?2 ORDER BY ts_ms")?
+            .query_map(params![a, now - 120_000], |r| r.get(0))?
+            .collect::<Result<_, _>>()?,
     };
     let steal = steal.into_iter().flatten().next_back();
     for r in RULES {
-        let (open, recover) = p.limits(r, agent.map(|a| a.0));
+        let (open, recover) = p.limits(r);
         let list: Vec<String> = match agent {
             None => subjects(c, r.kind)?
                 .into_iter()
@@ -266,23 +174,12 @@ pub fn signals(
                 // Loopback and virtual links repeat what physical ones count.
                 .filter(|s| !s.contains('|') || s.ends_with("|physical"))
                 .collect(),
-            Some(_) if r.node.is_empty() => continue,
             Some(_) => vec![String::new()],
         };
         let step = match agent {
             Some(_) => NODE_SAMPLE_S,
             // Readings of `host::stack` are taken once a minute.
-            None if matches!(
-                r.id,
-                "host_cpu"
-                    | "host_memory"
-                    | "host_disk"
-                    | "host_io"
-                    | "host_steal"
-                    | "host_net_errors"
-                    | "host_net_drops"
-            ) =>
-            {
+            None if matches!(r.id, "host_cpu" | "host_memory" | "host_disk" | "host_io") => {
                 env.interval_s
             }
             None => 60,
@@ -303,17 +200,10 @@ pub fn signals(
                 Cmp::AtLeast(recover)
             };
             let w = values(c, r, &from, now - r.window_s * 1000)?;
-            let o = judge(&w, r.window_s, step, bad, r.sparse);
+            let o = assess(&w, r.window_s, step, bad);
             let w = values(c, r, &from, now - r.recover_s * 1000)?;
-            let g = judge(&w, r.recover_s, step, good, r.sparse);
-            // An interface that was never up is not in use.
-            let unused = r.id == "host_link"
-                && !c.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM samples x JOIN series s ON s.id = x.series_id WHERE s.kind = 'host.net.up' AND s.subject = ?1 AND x.value = 1)",
-                    [&subject],
-                    |r| r.get::<_, bool>(0),
-                )?;
-            let verdict = if o.state == Sustain::Sustained && !unused {
+            let g = assess(&w, r.recover_s, step, good);
+            let verdict = if o.state == Sustain::Sustained {
                 Verdict::Bad(evidence(
                     &o,
                     r.unit,
@@ -333,19 +223,13 @@ pub fn signals(
                 },
                 rule: r.id,
                 resource: if subject.is_empty()
-                    || matches!(
-                        name,
-                        "cpu" | "memory" | "io" | "tcp" | "all" | "conntrack" | "files" | "gateway"
-                    ) {
+                    || matches!(name, "cpu" | "memory" | "io" | "conntrack")
+                {
                     r.label.into()
                 } else {
                     format!("{} {name}", r.label)
                 },
-                severity: if matches!(r.id, "host_gateway" | "host_link") {
-                    "critical"
-                } else {
-                    "warning"
-                },
+                severity: "warning",
                 explanation: matches!(verdict, Verdict::Bad(_)).then(|| explanation(r, &o, steal)),
                 verdict,
                 source: agent.map(|a| a.1.to_string()),

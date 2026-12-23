@@ -10,8 +10,9 @@ use crate::config::LogFormat;
 use crate::redact::redact;
 use std::io::Write;
 use tracing_appender::non_blocking::{NonBlocking, NonBlockingBuilder, WorkerGuard};
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::fmt::MakeWriter;
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 /// Bounded number of queued log lines before new lines are dropped.
 pub const LOG_QUEUE_LINES: usize = 4_096;
@@ -54,16 +55,18 @@ pub fn init(level: &str, format: LogFormat) -> LogGuard {
         .thread_name("ivm-log")
         .finish(std::io::stderr());
     let writer = RedactingWriter { inner: nb };
-    let filter =
-        EnvFilter::try_new(format!("ivm={level},warn")).unwrap_or_else(|_| EnvFilter::new("info"));
+    let own: LevelFilter = level.parse().unwrap_or(LevelFilter::INFO);
+    let filter = Targets::new()
+        .with_target("ivm", own)
+        .with_default(LevelFilter::WARN);
     let builder = tracing_subscriber::fmt()
-        .with_env_filter(filter)
+        .with_max_level(own.max(LevelFilter::WARN))
         .with_writer(writer)
         .with_ansi(false)
         .with_target(false);
     let _ = match format {
-        LogFormat::Text => builder.try_init(),
-        LogFormat::Json => builder.json().try_init(),
+        LogFormat::Text => builder.finish().with(filter).try_init(),
+        LogFormat::Json => builder.json().finish().with(filter).try_init(),
     };
     install_panic_hook();
     LogGuard { _guard: guard }

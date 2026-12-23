@@ -4,9 +4,10 @@
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use super::resources::{self, RULES, Rule};
+use super::resources::{self, Rule};
 use super::{Evidence, Signal, Verdict};
 use crate::autopsy::{Confidence, Explanation};
+use crate::diagnose::{config, node};
 use crate::quality::{self, Trend};
 use crate::targets::Target;
 use std::collections::{BTreeMap, HashMap};
@@ -28,18 +29,6 @@ pub struct Profile {
     pub check_successes_to_recover: usize,
     pub panel_failures_to_open: usize,
     pub config_failures_to_open: usize,
-    /// Changes per rule: `host_cpu` for every source, `host_cpu@7` for the
-    /// node with id 7, `host_cpu@mother` for this server.
-    pub rules: BTreeMap<String, Override>,
-}
-
-/// What an operator changed about one rule.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
-#[serde(default, deny_unknown_fields)]
-pub struct Override {
-    pub enabled: Option<bool>,
-    pub open: Option<f64>,
-    pub recover: Option<f64>,
 }
 
 /// What the rules are evaluated for.
@@ -71,43 +60,20 @@ impl Default for Profile {
             check_successes_to_recover: 2,
             panel_failures_to_open: 3,
             config_failures_to_open: 3,
-            rules: BTreeMap::new(),
         }
     }
 }
 
 impl Profile {
-    /// The override that applies: the source's own before the general one.
-    fn over<T>(
-        &self,
-        rule: &str,
-        agent: Option<i64>,
-        f: impl Fn(&Override) -> Option<T>,
-    ) -> Option<T> {
-        let at = agent.map_or("mother".to_string(), |a| a.to_string());
-        self.rules
-            .get(&format!("{rule}@{at}"))
-            .and_then(&f)
-            .or_else(|| self.rules.get(rule).and_then(&f))
-    }
-
-    pub fn enabled(&self, rule: &str, agent: Option<i64>) -> bool {
-        self.over(rule, agent, |o| o.enabled).unwrap_or(true)
-    }
-
     /// Opening and recovery limit of a resource rule.
-    pub fn limits(&self, r: &Rule, agent: Option<i64>) -> (f64, f64) {
-        let (open, recover) = match r.id {
+    pub fn limits(&self, r: &Rule) -> (f64, f64) {
+        match r.id {
             "host_cpu" => (self.cpu_open_pct, self.cpu_recover_pct),
             "host_memory" => (self.mem_open_available_pct, self.mem_recover_available_pct),
             "host_disk" => (self.disk_open_pct, self.disk_recover_pct),
             "host_io" => (self.io_open_pct, self.io_open_pct / 2.0),
             _ => (r.open, r.recover),
-        };
-        (
-            self.over(r.id, agent, |o| o.open).unwrap_or(open),
-            self.over(r.id, agent, |o| o.recover).unwrap_or(recover),
-        )
+        }
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -145,39 +111,6 @@ impl Profile {
         ] {
             if !(1..=20).contains(&n) {
                 return Err("counts must be between 1 and 20".into());
-            }
-        }
-        if self.rules.len() > 500 {
-            return Err("too many rule changes".into());
-        }
-        for (key, o) in &self.rules {
-            let (id, at) = key.split_once('@').unwrap_or((key, "mother"));
-            let known = RULES.iter().find(|r| r.id == id);
-            if known.is_none() && !resources::SWITCHES.iter().any(|s| s.0 == id) {
-                return Err(format!("unknown alert rule {id}"));
-            }
-            if at != "mother" && at.parse::<i64>().is_err() {
-                return Err(format!("unknown source in {key}"));
-            }
-            let agent = at.parse().ok();
-            match known {
-                None if o.open.is_some() || o.recover.is_some() => {
-                    return Err(format!("{id} has no limits, only a switch"));
-                }
-                None => {}
-                Some(r) => {
-                    let (a, b) = self.limits(r, agent);
-                    let sane = |v: f64| v.is_finite() && (0.0..=1e6).contains(&v);
-                    if !sane(a) || !sane(b) || (r.unit.starts_with('%') && a.max(b) > 100.0) {
-                        return Err(format!("{}: limits are out of range", r.title));
-                    }
-                    if (r.up && b >= a) || (!r.up && b <= a) {
-                        return Err(format!(
-                            "{}: the recovery limit must be on the healthy side of the opening limit",
-                            r.title
-                        ));
-                    }
-                }
             }
         }
         Ok(())
@@ -245,17 +178,11 @@ pub fn evaluate(c: &Connection, env: &Env<'_>, p: &Profile) -> rusqlite::Result<
     let mut out = Vec::new();
     resources::signals(c, env, p, None, &mut out)?;
     for (id, name, seen) in &agents {
-        out.push(offline(env, *id, name, *seen));
+        node_signals(c, env, *id, name, *seen, &mut out)?;
         resources::signals(c, env, p, Some((*id, name)), &mut out)?;
     }
     checks(c, env, p, &agents, &mut out)?;
     services(c, env, p, &mut out)?;
-    // Switched-off rules measure nothing, so their incidents end.
-    for s in &mut out {
-        if !p.enabled(s.rule, agent_of(c, &s.key)?) {
-            s.verdict = Verdict::Ended("this alert was switched off".into());
-        }
-    }
     let known: std::collections::HashSet<&str> = out.iter().map(|s| s.key.as_str()).collect();
     let mut ended = Vec::new();
     for i in super::list(c, true, 10_000)? {
@@ -277,27 +204,6 @@ pub fn evaluate(c: &Connection, env: &Env<'_>, p: &Profile) -> rusqlite::Result<
     }
     out.extend(ended);
     Ok(out)
-}
-
-/// The node an incident key belongs to.
-fn agent_of(c: &Connection, key: &str) -> rusqlite::Result<Option<i64>> {
-    let mut part = key.split(':');
-    let rule = part.next().unwrap_or("");
-    let who = part.next().unwrap_or("");
-    if let Some(id) = who.strip_prefix("agent-") {
-        return Ok(id.parse().ok());
-    }
-    if TARGET_KEYS.contains(&rule)
-        && let Some(Ok(id)) = part.next().map(str::parse::<i64>)
-    {
-        return c
-            .query_row("SELECT agent_id FROM targets WHERE id = ?1", [id], |r| {
-                r.get(0)
-            })
-            .optional()
-            .map(Option::flatten);
-    }
-    Ok(None)
 }
 
 const TARGET_KEYS: [&str; 6] = ["check", "unstable", "loss", "latency", "jitter", "tcert"];
@@ -371,7 +277,8 @@ fn gone(c: &Connection, i: &super::Incident, now: i64) -> rusqlite::Result<Optio
             Some(false) => Some("the subscription was paused"),
             Some(true) => None,
         },
-        "config" => {
+        "configs" | "cserver" => Some("too few configurations are tested"),
+        "config" | "cquality" => {
             let live = crate::subs::list(c)?
                 .iter()
                 .filter(|s| s.enabled)
@@ -388,17 +295,50 @@ fn gone(c: &Connection, i: &super::Incident, now: i64) -> rusqlite::Result<Optio
     })
 }
 
-/// A node that stopped reporting. Its destinations become unknown, not
-/// failed: nobody measures them.
-fn offline(env: &Env<'_>, id: i64, name: &str, seen: Option<i64>) -> Signal {
-    let quiet = seen.map(|t| env.now - t);
+/// A node that stopped reporting, restarted, or has a wrong clock. Its
+/// destinations become unknown, not failed: nobody measures them.
+fn node_signals(
+    c: &Connection,
+    env: &Env<'_>,
+    id: i64,
+    name: &str,
+    seen: Option<i64>,
+    out: &mut Vec<Signal>,
+) -> rusqlite::Result<()> {
+    // Never connected.
+    let Some(seen) = seen else { return Ok(()) };
+    let life = node::life(c, id)?;
+    let mut add = |key: &str, rule, severity, verdict: Verdict, e: Option<Explanation>| {
+        out.push(Signal {
+            key: format!("{key}:agent-{id}"),
+            rule,
+            resource: "Server node".into(),
+            severity,
+            explanation: e.filter(|_| matches!(verdict, Verdict::Bad(_))),
+            verdict,
+            source: Some(name.into()),
+            parent: None,
+        });
+    };
+    let quiet = env.now - seen;
     let verdict = match quiet {
-        // Never connected, or this server itself was not listening.
-        None => Verdict::Unknown,
-        Some(q) if q <= crate::agents::OFFLINE_AFTER_MS => {
-            Verdict::Good(simple("the node reports again".into(), "", 1))
+        q if q <= crate::agents::OFFLINE_AFTER_MS => {
+            // Why it was silent is often known only now.
+            let why = life
+                .outage
+                .as_ref()
+                .filter(|_| life.back_ms.is_some_and(|t| env.now - t < 600_000));
+            Verdict::Good(simple(
+                match why {
+                    Some(w) => format!("the node reports again; meanwhile it saw: {w}"),
+                    None => "the node reports again".into(),
+                },
+                "",
+                1,
+            ))
         }
-        Some(q) if q > NODE_OFFLINE_MS && env.running_s * 1000 > NODE_OFFLINE_MS => {
+        // This server itself must have been listening.
+        q if q > NODE_OFFLINE_MS && env.running_s * 1000 > NODE_OFFLINE_MS => {
             let mut e = simple(
                 format!("no report for {} minutes", q / 60_000),
                 "Check that the node server runs and can reach this server.",
@@ -407,41 +347,65 @@ fn offline(env: &Env<'_>, id: i64, name: &str, seen: Option<i64>) -> Signal {
             e.window_s = q / 1000;
             Verdict::Bad(e)
         }
-        Some(_) => Verdict::Unknown,
+        _ => Verdict::Unknown,
     };
-    Signal {
-        key: format!("agent:agent-{id}"),
-        rule: "agent_offline",
-        resource: "Server node".into(),
-        severity: "critical",
-        explanation: matches!(verdict, Verdict::Bad(_)).then(|| Explanation {
-            component: "Server node".into(),
-            cause: "agent_offline".into(),
-            likely_cause:
-                "The node server is down, its IVM service stopped, or it cannot reach this server."
-                    .into(),
-            confidence: Some(Confidence::Low),
-            evidence: vec![
-                "The node connects by itself, so this server cannot tell these apart.".into(),
-                "Results of its monitors are unknown since then, not failed.".into(),
-            ],
-            missing: vec!["Any measurement from the node itself".into()],
-            steps: vec![
-                "Check the node server with its provider or over SSH.".into(),
-                "Check the IVM service on it.".into(),
-                "Check that it still reaches this server's address and port.".into(),
-            ],
-            commands: vec![
-                "systemctl status ivm --no-pager".into(),
-                "sudo ivm node status".into(),
-                "journalctl -u ivm -n 50 --no-pager".into(),
-            ],
-            ..Default::default()
-        }),
-        verdict,
-        source: Some(name.into()),
-        parent: None,
+    let why = match verdict {
+        Verdict::Bad(_) => Some(node::explain(c, id, seen)?),
+        _ => None,
+    };
+    add("agent", "agent_offline", "critical", verdict, why);
+
+    if quiet > crate::agents::OFFLINE_AFTER_MS {
+        return Ok(());
     }
+    if let Some(at) = life.crashed_ms {
+        let verdict = if env.now - at < 900_000 {
+            Verdict::Bad(simple(
+                "the IVM service on the node ended without a normal stop and started again".into(),
+                "Check the service log of the node.",
+                1,
+            ))
+        } else {
+            Verdict::Good(simple("the service has run for 15 minutes".into(), "", 1))
+        };
+        let mut e = because("IVM service of the node", "service_crash", Confidence::High);
+        e.alternatives
+            .push("The whole server lost power or was reset".into());
+        e.commands = vec![
+            "journalctl -u ivm -n 80 --no-pager".into(),
+            "journalctl -k --since '1 hour ago' | grep -i 'out of memory'".into(),
+        ];
+        add("crash", "agent_restart", "warning", verdict, Some(e));
+    }
+    if let Some(off) = life.clock_off_ms {
+        let verdict = if off.abs() >= node::CLOCK_BAD_MS {
+            Verdict::Bad(simple(
+                node::clock_text(off),
+                "Switch on time synchronization on the node.",
+                1,
+            ))
+        } else if off.abs() < node::CLOCK_BAD_MS / 2 {
+            Verdict::Good(simple("the clocks agree".into(), "", 1))
+        } else {
+            Verdict::Unknown
+        };
+        let mut e = because("Clock of the node", "clock", Confidence::High);
+        e.evidence.push(node::clock_text(off));
+        e.commands = vec!["timedatectl status".into()];
+        add("clock", "agent_clock", "warning", verdict, Some(e));
+    }
+    Ok(())
+}
+
+/// An explanation with its cause and next steps.
+fn because(component: &str, code: &str, c: Confidence) -> Explanation {
+    let mut e = Explanation {
+        component: component.into(),
+        steps: crate::autopsy::steps(code),
+        ..Default::default()
+    };
+    crate::autopsy::set(&mut e, code, c);
+    e
 }
 
 /// Destination checks of this server and of all nodes.
@@ -595,7 +559,7 @@ fn checks(
                 .map(|(_, r)| r.clone())
                 .collect();
             if answered.iter().any(|r| r.sent > 1) {
-                let open = quality::loss_warning(t, p.loss_open_pct);
+                let open = p.loss_open_pct;
                 let close = p.loss_recover_pct.min(open * 0.6);
                 let v = match quality::loss(&answered, now, i64::from(t.interval_s)) {
                     Some(l) if fresh => {
@@ -631,12 +595,12 @@ fn checks(
                 (
                     "latency",
                     "latency",
-                    quality::latency_shift(t, &rows, base.as_ref(), now),
+                    quality::latency_shift(&rows, base.as_ref(), now),
                 ),
                 (
                     "jitter",
                     "jitter",
-                    quality::jitter_shift(t, &rows, base.as_ref(), now),
+                    quality::jitter_shift(&rows, base.as_ref(), now),
                 ),
             ] {
                 let Some(x) = shift else { continue };
@@ -671,7 +635,7 @@ fn checks(
             }
         }
         if let Some((days, key)) = cert {
-            let limit = quality::cert_warning(t);
+            let limit = quality::CERT_WARNING_DAYS;
             let mut e = simple(
                 String::new(),
                 "Renew the certificate on the destination.",
@@ -845,6 +809,28 @@ fn services(
             Some(true) => Verdict::Good(simple("the panel answered again".into(), "", reads.len())),
             None => Verdict::Unknown,
         };
+        let why = matches!(verdict, Verdict::Bad(_)).then(|| {
+            let last = reads.last();
+            let kind = last.and_then(|r| r.error_kind.as_deref()).unwrap_or("");
+            let (code, c) = match kind {
+                "timeout" | "transport" => ("panel_unreachable", Confidence::Medium),
+                "bad_credentials" | "session_expired" | "insufficient_scope" => {
+                    ("panel_login", Confidence::High)
+                }
+                "certificate" => ("panel_certificate", Confidence::High),
+                "throttled" => ("panel_busy", Confidence::High),
+                _ => ("panel_answer", Confidence::Medium),
+            };
+            let mut e = because("Connection to the panel", code, c);
+            if let Some(d) = last.and_then(|r| r.detail.as_ref()) {
+                e.evidence.push(format!("Last read: {d}"));
+            }
+            if code == "panel_unreachable" && reads.iter().any(|r| r.ok) {
+                e.evidence
+                    .push("Earlier reads with the same settings succeeded".into());
+            }
+            e
+        });
         out.push(Signal {
             key: format!("panel:{observer}:{}", pn.id),
             rule: "panel_read",
@@ -853,7 +839,7 @@ fn services(
             verdict,
             source: None,
             parent: None,
-            explanation: None,
+            explanation: why,
         });
     }
 
@@ -873,6 +859,7 @@ fn services(
             .take(6)
             .collect();
         let Some(newest) = good.first() else { continue };
+        let multi = format!("nodes:{observer}:{}", pn.id);
         let need = p.panel_failures_to_open.clamp(1, 2);
         let mut down = Vec::new();
         for n in &newest.node_list {
@@ -916,10 +903,36 @@ fn services(
                 rule: "node_down",
                 resource: format!("Node {} · {}", n.name, pn.name),
                 severity: "warning",
+                explanation: matches!(verdict, Verdict::Bad(_)).then(|| {
+                    let mut e = because(
+                        "VPN node of the panel",
+                        "panel_node",
+                        if n.message.is_some() {
+                            Confidence::Medium
+                        } else {
+                            Confidence::Low
+                        },
+                    );
+                    if let Some(m) = &n.message {
+                        e.evidence.push(format!("The panel says: {m}"));
+                    }
+                    let up = newest
+                        .node_list
+                        .iter()
+                        .filter(|x| x.state == "online")
+                        .count();
+                    e.evidence.push(format!(
+                        "{up} of {} nodes of this panel are online",
+                        newest.node_list.len()
+                    ));
+                    e.missing
+                        .push("A check of this node from another place".into());
+                    e
+                }),
                 verdict,
                 source: None,
-                parent: None,
-                explanation: None,
+                // Several together are one problem.
+                parent: Some(multi.clone()),
             });
         }
         // Sustained download drops per node (same detector as the node
@@ -964,10 +977,17 @@ fn services(
                 rule: "node_traffic",
                 resource: format!("Node {} · {}", n.name, pn.name),
                 severity: "warning",
+                explanation: matches!(verdict, Verdict::Bad(_)).then(|| {
+                    let mut e = because("Traffic of the node", "node_traffic_low", Confidence::Low);
+                    if let Verdict::Bad(x) = &verdict {
+                        e.evidence.push(x.detail.clone());
+                    }
+                    e.alternatives.push("Fewer users than usual".into());
+                    e
+                }),
                 verdict,
                 source: None,
                 parent: None,
-                explanation: None,
             });
         }
         let verdict = if down.len() >= 2 {
@@ -984,14 +1004,23 @@ fn services(
             ))
         };
         out.push(Signal {
-            key: format!("nodes:{observer}:{}", pn.id),
+            key: multi,
             rule: "nodes_multi",
             resource: format!("Panel {}", pn.name),
             severity: "critical",
+            explanation: matches!(verdict, Verdict::Bad(_)).then(|| {
+                let mut e = because("Nodes of the panel", "panel_nodes", Confidence::Medium);
+                e.evidence.push(format!(
+                    "{} of {} nodes are offline: {}",
+                    down.len(),
+                    newest.node_list.len(),
+                    down.join(", ")
+                ));
+                e
+            }),
             verdict,
             source: None,
             parent: None,
-            explanation: None,
         });
     }
 
@@ -1017,51 +1046,27 @@ fn services(
             rule: "subscription_refresh",
             resource: format!("Subscription {}", s.name),
             severity: "warning",
+            explanation: matches!(verdict, Verdict::Bad(_)).then(|| {
+                let m = s.last_error.as_deref().unwrap_or("");
+                let (code, c) = if m.contains("HTTP status") {
+                    ("feed_refused", Confidence::High)
+                } else if m.contains("certificate") {
+                    ("certificate_untrusted", Confidence::Medium)
+                } else if m.contains("parse") {
+                    ("feed_content", Confidence::High)
+                } else {
+                    ("feed_unreachable", Confidence::Medium)
+                };
+                let mut e = because("Subscription link", code, c);
+                e.evidence.push(format!("Last refresh: {m}"));
+                e
+            }),
             verdict,
             source: None,
             parent: None,
-            explanation: None,
         });
-        for row in crate::subs::configs(c, Some(s.id), false)? {
-            let tests = crate::subs::recent_tests(c, &row.id, 10)?;
-            let seq: Vec<Option<bool>> = tests
-                .iter()
-                .rev()
-                .map(|t| match t.outcome.as_str() {
-                    "verified" => Some(true),
-                    "handshake_failed" | "traffic_failed" | "transport_failed"
-                    | "resolve_failed" => Some(false),
-                    _ => None,
-                })
-                .collect();
-            let verdict = match run_verdict(&seq, p.config_failures_to_open, 2) {
-                Some(false) => Verdict::Bad(simple(
-                    format!(
-                        "{} consecutive failed tests; last: stage {} {}",
-                        p.config_failures_to_open,
-                        tests.last().map_or(0, |t| t.stage),
-                        tests.last().map(|t| t.outcome.clone()).unwrap_or_default()
-                    ),
-                    "Open the Subscriptions page to see the failing stage.",
-                    tests.len(),
-                )),
-                Some(true) => {
-                    Verdict::Good(simple("traffic verified again".into(), "", tests.len()))
-                }
-                None => Verdict::Unknown,
-            };
-            out.push(Signal {
-                key: format!("config:{observer}:{}", row.id),
-                rule: "config_failure",
-                resource: row.label.clone(),
-                severity: "warning",
-                verdict,
-                source: None,
-                parent: None,
-                explanation: None,
-            });
-        }
     }
+    configs(c, env, p, out)?;
 
     // Web certificate.
     if let Some((nb, na)) = cert {
@@ -1086,10 +1091,18 @@ fn services(
             rule: "certificate",
             resource: "Web certificate".into(),
             severity: "warning",
+            explanation: matches!(verdict, Verdict::Bad(_)).then(|| {
+                let mut e = because(
+                    "Certificate of this panel",
+                    "own_certificate",
+                    Confidence::Medium,
+                );
+                e.commands = vec!["sudo ivm tls check".into()];
+                e
+            }),
             verdict,
             source: None,
             parent: None,
-            explanation: None,
         });
     }
 
@@ -1112,10 +1125,241 @@ fn services(
         rule: "notification_queue",
         resource: "Notification queue".into(),
         severity: "warning",
+        explanation: matches!(verdict, Verdict::Bad(_))
+            .then(|| because("Telegram delivery", "queue_stuck", Confidence::Medium)),
         verdict,
         source: None,
         parent: None,
-        explanation: None,
     });
+    Ok(())
+}
+
+/// VPN configurations. Those of one server that fail together are one
+/// incident, and so are failures on all servers.
+fn configs(
+    c: &Connection,
+    env: &Env<'_>,
+    p: &Profile,
+    out: &mut Vec<Signal>,
+) -> rusqlite::Result<()> {
+    let (observer, now) = (env.observer, env.now);
+    struct One {
+        signal: Signal,
+        group: Option<String>,
+        /// Newest known result failed.
+        failing: Option<bool>,
+        confirmed: bool,
+    }
+    let mut all: Vec<One> = Vec::new();
+    for s in crate::subs::list(c)?.into_iter().filter(|s| s.enabled) {
+        for row in crate::subs::configs(c, Some(s.id), false)? {
+            let tests = crate::subs::recent_tests(c, &row.id, 20)?;
+            let seq: Vec<Option<bool>> = tests
+                .iter()
+                .rev()
+                .map(|t| match t.outcome.as_str() {
+                    "verified" => Some(true),
+                    "handshake_failed" | "traffic_failed" | "transport_failed"
+                    | "resolve_failed" => Some(false),
+                    _ => None,
+                })
+                .collect();
+            let run = run_verdict(&seq, p.config_failures_to_open, 2);
+            let last = tests.last();
+            let sig = |key: &str, rule, verdict, explanation| Signal {
+                key: format!("{key}:{observer}:{}", row.id),
+                rule,
+                resource: row.label.clone(),
+                severity: "warning",
+                verdict,
+                source: None,
+                parent: None,
+                explanation,
+            };
+            let verdict = match run {
+                Some(false) => Verdict::Bad(simple(
+                    format!("{} consecutive failed tests", p.config_failures_to_open),
+                    "Press Diagnose on the Subscriptions page.",
+                    tests.len(),
+                )),
+                Some(true) => {
+                    Verdict::Good(simple("traffic verified again".into(), "", tests.len()))
+                }
+                None => Verdict::Unknown,
+            };
+            let why = match (run, last) {
+                (Some(false), Some(t)) => Some(config::explain(
+                    c,
+                    &row.id,
+                    &t.outcome,
+                    &t.reason,
+                    s.plan(),
+                    now,
+                )?),
+                _ => None,
+            };
+            all.push(One {
+                signal: sig("config", "config_failure", verdict, why),
+                group: row.group.as_ref().map(|g| format!("{}:{g}", s.id)),
+                failing: seq.iter().flatten().next().map(|ok| !ok),
+                confirmed: run == Some(false),
+            });
+
+            // Works, but slower than usual or only sometimes. Judged once per
+            // test; between tests nothing changes.
+            if last.is_none_or(|t| now - t.ts_ms > 90_000) {
+                continue;
+            }
+            let known: Vec<bool> = seq.iter().flatten().copied().collect();
+            let failed = known.iter().filter(|x| !**x).count();
+            let flips = known.windows(2).filter(|w| w[0] != w[1]).count();
+            let shift = quality::config_shift(c, &row.id, now)?;
+            let slow = shift.is_some_and(|x| x.trend == Trend::Degraded);
+            let unstable = known.len() >= 10 && failed * 10 >= known.len() * 3 && flips >= 3;
+            let (verdict, code) = if run == Some(false) || known.len() < 5 {
+                (Verdict::Unknown, "")
+            } else if unstable {
+                let mut e = simple(
+                    format!(
+                        "{failed} of the last {} tests failed, with successes in between",
+                        known.len()
+                    ),
+                    "Compare with the other configurations of this server.",
+                    known.len(),
+                );
+                e.value = Some((100.0 * failed as f64 / known.len() as f64).round());
+                e.unit = "% failed".into();
+                (Verdict::Bad(e), "unstable")
+            } else if let Some(x) = shift.filter(|_| slow) {
+                let mut e = simple(
+                    format!(
+                        "{:.0} ms, usually {:.0} ms",
+                        x.now,
+                        x.usual.unwrap_or_default()
+                    ),
+                    "Compare with the other configurations of this server.",
+                    x.checks,
+                );
+                e.value = Some(x.now.round());
+                e.unit = "ms".into();
+                e.threshold = format!("> {:.0}", x.limit);
+                e.window_s = x.window_s;
+                (Verdict::Bad(e), "vpn_slow")
+            } else if failed * 20 <= known.len() && shift.is_none_or(|x| x.trend == Trend::Normal) {
+                (
+                    Verdict::Good(simple(
+                        "steady and as fast as usual".into(),
+                        "",
+                        known.len(),
+                    )),
+                    "",
+                )
+            } else {
+                (Verdict::Unknown, "")
+            };
+            let why = (!code.is_empty()).then(|| {
+                let mut e = because("VPN configuration", code, Confidence::Medium);
+                if let Some(t) = tests.iter().rev().find(|t| t.outcome.ends_with("_failed")) {
+                    e.evidence.push(format!("Last failure: {}", t.reason));
+                }
+                e
+            });
+            out.push(sig("cquality", "config_degraded", verdict, why));
+        }
+    }
+
+    // One server, then all servers.
+    let mut groups: BTreeMap<&str, Vec<&One>> = BTreeMap::new();
+    for o in all.iter().filter(|o| o.failing.is_some()) {
+        if let Some(g) = &o.group {
+            groups.entry(g).or_default().push(o);
+        }
+    }
+    // Tests run at different moments: one confirmed failure and the newest
+    // test of the others open the wide incident before each one alerts.
+    let failing = |v: &[&One]| v.iter().all(|o| o.failing == Some(true));
+    let down = |v: &[&One]| failing(v) && v.iter().any(|o| o.confirmed);
+    let servers = groups.len();
+    let dead: Vec<&str> = groups.iter().filter(|g| down(g.1)).map(|g| *g.0).collect();
+    let everything = servers >= crate::autopsy::SHARED_HOSTS
+        && !dead.is_empty()
+        && groups.values().all(|v| failing(v));
+    let mut wide = Vec::new();
+    if servers >= crate::autopsy::SHARED_HOSTS {
+        let n = all.iter().filter(|o| o.failing == Some(true)).count();
+        let verdict = if everything {
+            Verdict::Bad(simple(
+                format!("{n} configurations on {servers} servers fail at the same time"),
+                "Check this server's own connection first.",
+                n,
+            ))
+        } else {
+            Verdict::Good(simple("not all servers fail".into(), "", n))
+        };
+        wide.push(Signal {
+            key: format!("configs:{observer}"),
+            rule: "config_server",
+            resource: "All VPN configurations".into(),
+            severity: "critical",
+            explanation: everything.then(|| {
+                let mut e = because("VPN configurations", "vpn_all_down", Confidence::Medium);
+                e.evidence
+                    .push(format!("All {servers} VPN servers fail together"));
+                e
+            }),
+            verdict,
+            source: None,
+            parent: None,
+        });
+    }
+    for (g, v) in groups.iter().filter(|g| g.1.len() >= 2) {
+        let bad = dead.contains(g);
+        let first = v.iter().find(|o| o.confirmed).unwrap_or(&v[0]);
+        let verdict = if bad {
+            Verdict::Bad(simple(
+                format!("all {} configurations of this server fail", v.len()),
+                "Check the VPN server.",
+                v.len(),
+            ))
+        } else {
+            Verdict::Good(simple("the server works again".into(), "", v.len()))
+        };
+        wide.push(Signal {
+            key: format!("cserver:{observer}:{g}"),
+            rule: "config_server",
+            resource: format!("VPN server of {}", first.signal.resource),
+            severity: "critical",
+            explanation: bad.then(|| {
+                let mut e = because("VPN server", "vpn_server_shared", Confidence::High);
+                e.evidence.push(format!(
+                    "All {} configurations of this server fail",
+                    v.len()
+                ));
+                if let Some(x) = &first.signal.explanation {
+                    e.evidence.extend(x.evidence.first().cloned());
+                    e.layers = x.layers.clone();
+                }
+                e
+            }),
+            verdict,
+            source: None,
+            parent: everything.then(|| format!("configs:{observer}")),
+        });
+    }
+    let parents: Vec<Option<String>> = all
+        .iter()
+        .map(|o| {
+            let g = o.group.as_deref()?;
+            if dead.contains(&g) && groups[g].len() >= 2 {
+                Some(format!("cserver:{observer}:{g}"))
+            } else {
+                everything.then(|| format!("configs:{observer}"))
+            }
+        })
+        .collect();
+    out.extend(wide);
+    for (o, parent) in all.into_iter().zip(parents) {
+        out.push(Signal { parent, ..o.signal });
+    }
     Ok(())
 }

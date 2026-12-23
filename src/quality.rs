@@ -42,7 +42,7 @@ pub fn recent(
 ) -> rusqlite::Result<Vec<Check>> {
     let mut st = c.prepare_cached(
         "SELECT slot_start_ms, ts_ms, outcome, stage, reason, COALESCE(rtt_avg_ms, latency_ms), jitter_ms, IFNULL(sent, 0), IFNULL(received, 0), facts
-         FROM check_results WHERE target_id = ?1 AND family = ?2 AND ts_ms >= ?3 ORDER BY slot_start_ms DESC LIMIT ?4",
+         FROM check_results WHERE target_id = ?1 AND family = ?2 AND slot_start_ms >= ?3 - 3600000 AND ts_ms >= ?3 ORDER BY slot_start_ms DESC LIMIT ?4",
     )?;
     st.query_map(params![target, family, since, limit], |r| {
         Ok(Check {
@@ -281,31 +281,39 @@ fn limit(usual: f64, spread: f64, floor: f64) -> f64 {
     usual + (usual * 0.5).max(5.0 * spread).max(floor)
 }
 
-pub fn latency_shift(t: &Target, rows: &[Check], b: Option<&Baseline>, now: i64) -> Option<Shift> {
+pub fn latency_shift(rows: &[Check], b: Option<&Baseline>, now: i64) -> Option<Shift> {
     let v: Vec<(i64, f64)> = rows
         .iter()
         .filter(|r| r.outcome == "ok")
         .filter_map(|r| Some((r.ts_ms, r.ms?)))
         .collect();
-    match (t.options.warn_ms, b) {
-        (Some(w), _) => shift(&v, now, b.map(|b| b.ms), f64::from(w)),
-        (None, Some(b)) => shift(&v, now, Some(b.ms), limit(b.ms, b.ms_spread, 25.0)),
-        _ => None,
-    }
+    b.and_then(|b| shift(&v, now, Some(b.ms), limit(b.ms, b.ms_spread, 25.0)))
 }
 
-pub fn jitter_shift(t: &Target, rows: &[Check], b: Option<&Baseline>, now: i64) -> Option<Shift> {
+pub fn jitter_shift(rows: &[Check], b: Option<&Baseline>, now: i64) -> Option<Shift> {
     let v: Vec<(i64, f64)> = rows
         .iter()
         .filter(|r| r.outcome == "ok")
         .filter_map(|r| Some((r.ts_ms, r.jitter_ms?)))
         .collect();
     let usual = b.and_then(|b| Some((b.jitter_ms?, b.jitter_spread?)));
-    match (t.options.warn_jitter_ms, usual) {
-        (Some(w), _) => shift(&v, now, usual.map(|u| u.0), f64::from(w)),
-        (None, Some((m, s))) => shift(&v, now, Some(m), limit(m, s, 20.0)),
-        _ => None,
+    usual.and_then(|(m, s)| shift(&v, now, Some(m), limit(m, s, 20.0)))
+}
+
+/// Request time through a VPN configuration against its own usual time:
+/// the tests of the last week without the newest twelve.
+pub fn config_shift(c: &Connection, config: &str, now: i64) -> rusqlite::Result<Option<Shift>> {
+    let v: Vec<(i64, f64)> = c
+        .prepare_cached(
+            "SELECT ts_ms, request_ms FROM config_tests WHERE config_id = ?1 AND ts_ms > ?2 AND outcome = 'verified' AND request_ms IS NOT NULL ORDER BY ts_ms DESC LIMIT 400",
+        )?
+        .query_map(params![config, now - 168 * HOUR], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut old: Vec<f64> = v.iter().skip(12).map(|x| x.1).collect();
+    if old.len() < MIN_BASELINE {
+        return Ok(None);
     }
+    Ok(center(&mut old).and_then(|(m, s)| shift(&v, now, Some(m), limit(m, s, 150.0))))
 }
 
 // ------------------------------------------------------------------ states
@@ -359,14 +367,7 @@ const NOT_MEASURABLE: &[&str] = &[
 ];
 
 /// Days before expiry at which a certificate is a warning.
-pub fn cert_warning(t: &Target) -> f64 {
-    f64::from(t.options.warn_cert_days.unwrap_or(14))
-}
-
-/// Loss above which a monitor is degraded.
-pub fn loss_warning(t: &Target, default: f64) -> f64 {
-    t.options.warn_loss_pct.map_or(default, f64::from)
-}
+pub const CERT_WARNING_DAYS: f64 = 14.0;
 
 pub fn assess(
     c: &Connection,
@@ -389,8 +390,8 @@ pub fn assess(
         state: State::Healthy,
         why: Vec::new(),
         loss: loss(&rows, now, i64::from(t.interval_s)),
-        latency: latency_shift(t, &rows, b.as_ref(), now),
-        jitter: jitter_shift(t, &rows, b.as_ref(), now),
+        latency: latency_shift(&rows, b.as_ref(), now),
+        jitter: jitter_shift(&rows, b.as_ref(), now),
         baseline: b,
         success_pct: (!measured.is_empty()).then(|| {
             100.0 * measured.iter().filter(|x| **x).count() as f64 / measured.len() as f64
@@ -423,9 +424,7 @@ pub fn assess(
             Some(r) if r.outcome == "unknown" => State::Unknown,
             Some(r) if r.outcome == "failed" => State::Failed,
             Some(_) => {
-                if q.loss
-                    .is_some_and(|l| l.pct >= loss_warning(t, 5.0) && l.low > 1.0)
-                {
+                if q.loss.is_some_and(|l| l.pct >= 5.0 && l.low > 1.0) {
                     q.why.push("loss");
                 }
                 // One check alone can already show heavy loss.
@@ -447,7 +446,7 @@ pub fn assess(
                 {
                     q.why.push("intermittent");
                 }
-                if q.cert_days.is_some_and(|d| d < cert_warning(t)) {
+                if q.cert_days.is_some_and(|d| d < CERT_WARNING_DAYS) {
                     q.why.push("certificate");
                 }
                 if q.why.is_empty() {
@@ -459,68 +458,6 @@ pub fn assess(
         }
     };
     Ok(q)
-}
-
-// ------------------------------------------------------- time-of-day pattern
-
-/// Hours of the day (UTC) in which a monitor is regularly worse.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Recurring {
-    pub hour_utc: u8,
-    pub days: usize,
-    pub ms: f64,
-    pub usual_ms: f64,
-}
-
-/// An hour counts when on at least four days, and on most measured days, its
-/// median was above the limit of the whole period.
-pub fn recurring(
-    c: &Connection,
-    target: i64,
-    family: &str,
-    since: i64,
-    now: i64,
-) -> rusqlite::Result<Vec<Recurring>> {
-    let mut st = c.prepare(
-        "SELECT slot_start_ms, COALESCE(rtt_avg_ms, latency_ms) FROM check_results
-         WHERE target_id = ?1 AND family = ?2 AND slot_start_ms >= ?3 AND outcome = 'ok'
-           AND COALESCE(rtt_avg_ms, latency_ms) IS NOT NULL",
-    )?;
-    let rows: Vec<(i64, f64)> = st
-        .query_map(
-            params![target, family, since.max(now - 14 * 24 * HOUR)],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?
-        .collect::<Result<_, _>>()?;
-    let mut all: Vec<f64> = rows.iter().map(|r| r.1).collect();
-    let Some((usual, spread)) = center(&mut all) else {
-        return Ok(Vec::new());
-    };
-    let line = limit(usual, spread, 25.0);
-    let mut by: std::collections::BTreeMap<(i64, i64), Vec<f64>> = Default::default();
-    for (t, v) in rows {
-        by.entry((t.div_euclid(HOUR).rem_euclid(24), t.div_euclid(24 * HOUR)))
-            .or_default()
-            .push(v);
-    }
-    let mut out = Vec::new();
-    for h in 0..24 {
-        let mut days: Vec<f64> = by
-            .iter_mut()
-            .filter(|(k, v)| k.0 == h && v.len() >= 3)
-            .filter_map(|(_, v)| median(v))
-            .collect();
-        let bad = days.iter().filter(|m| **m > line).count();
-        if bad >= 4 && bad * 3 >= days.len() * 2 {
-            out.push(Recurring {
-                hour_utc: h as u8,
-                days: bad,
-                ms: median(&mut days).unwrap_or_default(),
-                usual_ms: usual,
-            });
-        }
-    }
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -665,20 +602,5 @@ mod tests {
         assert_eq!(at(&t, ON, false, T0 + 11 * MIN), State::Unsupported);
         t.enabled = false;
         assert_eq!(at(&t, ON, false, T0 + 11 * MIN), State::Disabled);
-    }
-
-    #[test]
-    fn a_daily_busy_hour_is_found() {
-        let (_d, db, _t) = setup(600);
-        let c = db.connection();
-        let day0 = T0 / (24 * HOUR) * 24 * HOUR;
-        for i in 0..(7 * 144) {
-            let at = day0 + i * 10 * MIN;
-            let h = at.div_euclid(HOUR).rem_euclid(24);
-            put(c, at, "ok", if h == 20 { 180.0 } else { 40.0 }, 1.0, 10);
-        }
-        let r = recurring(c, 1, "v4", 0, day0 + 7 * 24 * HOUR).unwrap();
-        assert_eq!(r.len(), 1, "{r:?}");
-        assert_eq!((r[0].hour_utc, r[0].days), (20, 7));
     }
 }

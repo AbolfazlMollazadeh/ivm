@@ -272,34 +272,17 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/targets/{id}/details",
             get(super::monitor::target_details),
         )
-        .route("/api/v1/sources", get(super::insight_api::sources))
-        .route(
-            "/api/v1/sources/{id}/history",
-            get(super::insight_api::source_history),
-        )
         .route(
             "/api/v1/targets/{id}/quality",
             get(super::insight_api::target_quality),
         )
         .route(
-            "/api/v1/diagnostics",
-            get(super::insight_api::diagnostics).post(super::insight_api::diagnose_start),
+            "/api/v1/diagnose",
+            get(super::insight_api::diagnoses).post(super::insight_api::diagnose_start),
         )
         .route(
-            "/api/v1/diagnostics/{id}/cancel",
-            post(super::insight_api::diagnose_cancel),
-        )
-        .route(
-            "/api/v1/diagnostics/{id}",
-            get(super::insight_api::diagnose_get).delete(super::insight_api::diagnose_delete),
-        )
-        .route(
-            "/api/v1/provision",
-            get(super::insight_api::provision_get).put(super::insight_api::provision_set),
-        )
-        .route(
-            "/api/v1/provision/{source}",
-            post(super::insight_api::provision_apply),
+            "/api/v1/diagnose/{id}",
+            get(super::insight_api::diagnose_get),
         )
         .route("/api/v1/diagnosis", get(super::monitor::diagnosis))
         .route(
@@ -361,14 +344,6 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/subscriptions/{id}/history",
             get(super::subs_api::feed_history),
-        )
-        .route(
-            "/api/v1/configs/{id}/benchmarks",
-            get(super::insight_api::benchmarks).post(super::insight_api::benchmark_start),
-        )
-        .route(
-            "/api/v1/configs/{id}/benchmark-schedule",
-            axum::routing::put(super::insight_api::benchmark_schedule),
         )
         .route(
             "/api/v1/configs/{id}/test",

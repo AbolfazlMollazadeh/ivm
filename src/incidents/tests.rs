@@ -653,25 +653,11 @@ fn alerts_name_the_source_and_deleted_monitors_end_theirs() {
         text.contains("the monitor was deleted") && text.contains("not a recovery"),
         "{text}"
     );
-    // So do pausing, and switching the alert off.
+    // So does pausing.
     db.connection()
         .execute("UPDATE targets SET enabled = 0", [])
         .unwrap();
     assert_eq!(round(&mut db, now + 2000, &p).ended.len(), 1);
-    db.connection()
-        .execute("UPDATE targets SET enabled = 1", [])
-        .unwrap();
-    assert_eq!(round(&mut db, now + 3000, &p).opened.len(), 1);
-    let mut off = p.clone();
-    off.rules.insert(
-        "check_failure@2".into(),
-        super::rules::Override {
-            enabled: Some(false),
-            ..Default::default()
-        },
-    );
-    off.validate().unwrap();
-    assert_eq!(round(&mut db, now + 4000, &off).ended.len(), 1);
     assert!(open_rules(&db).is_empty());
 }
 
@@ -725,31 +711,23 @@ fn an_offline_node_alerts_once_and_does_not_fail_its_destinations() {
 }
 
 #[test]
-fn node_resources_alert_with_their_own_limits() {
+fn node_resources_alert_like_those_of_this_server() {
     let (_d, mut db) = db();
     let now = T1 + 40 * MIN;
     node(&db, 1, "Edge A", now);
     node(&db, 2, "Edge B", now);
     for i in 0..80 {
         let at = T1 + i * 30_000;
-        for (a, cpu) in [(1, 97.0), (2, 97.0)] {
+        for (a, cpu) in [(1, 97.0), (2, 60.0)] {
             db.connection()
                 .execute(
                     "INSERT INTO agent_samples(agent_id, ts_ms, cpu_pct, mem_pct, disk_pct, uptime_s, extra) VALUES (?1, ?2, ?3, 95.0, 50.0, 100000, ?4)",
-                    params![a, at, cpu, if a == 1 { "{\"conntrack_pct\":92.0,\"oom_kills\":0,\"gateway_ok\":1}" } else { "{}" }],
+                    params![a, at, cpu, if a == 1 { "{\"conntrack_pct\":92.0,\"oom_kills\":0}" } else { "{}" }],
                 )
                 .unwrap();
         }
     }
-    let mut p = Profile::default();
-    p.rules.insert(
-        "host_cpu@2".into(),
-        super::rules::Override {
-            open: Some(99.0),
-            ..Default::default()
-        },
-    );
-    p.validate().unwrap();
+    let p = Profile::default();
     round(&mut db, now, &p);
     let s = |r: &str, n: &str| (r.to_string(), Some(n.to_string()));
     assert_eq!(
@@ -770,22 +748,6 @@ fn node_resources_alert_with_their_own_limits() {
         r.contains(&s("host_oom", "Edge A")) && r.contains(&s("host_reboot", "Edge A")),
         "{r:?}"
     );
-    for bad in [
-        ("nonsense", Some(1.0)),
-        ("latency", Some(1.0)),
-        ("host_cpu@x", Some(95.0)),
-        ("host_cpu", Some(10.0)),
-    ] {
-        let mut p = Profile::default();
-        p.rules.insert(
-            bad.0.into(),
-            super::rules::Override {
-                open: bad.1,
-                ..Default::default()
-            },
-        );
-        assert!(p.validate().is_err(), "{bad:?}");
-    }
 }
 
 #[test]
@@ -980,11 +942,30 @@ fn a_flapping_monitor_does_not_flood() {
 
 #[test]
 fn new_rules_have_wording_in_both_languages() {
-    for id in super::resources::RULES
-        .iter()
-        .map(|r| r.id)
-        .chain(super::resources::SWITCHES.iter().map(|s| s.0))
-    {
+    for id in super::resources::RULES.iter().map(|r| r.id).chain([
+        "agent_offline",
+        "agent_restart",
+        "agent_clock",
+        "source_network",
+        "check_failure",
+        "check_unstable",
+        "packet_loss",
+        "latency",
+        "jitter",
+        "target_certificate",
+        "host_oom",
+        "host_reboot",
+        "panel_read",
+        "node_down",
+        "nodes_multi",
+        "node_traffic",
+        "subscription_refresh",
+        "config_failure",
+        "config_server",
+        "config_degraded",
+        "certificate",
+        "notification_queue",
+    ]) {
         for (lang, other) in [(Lang::En, "Issue"), (Lang::Fa, "مشکل")] {
             let p = Payload {
                 kind: "open".into(),
@@ -1012,4 +993,229 @@ fn new_rules_have_wording_in_both_languages() {
             assert!(!t.lines().next().unwrap().ends_with(other), "{id}: {t}");
         }
     }
+}
+
+// ------------------------------------------------- VPN configurations, nodes
+
+/// One feed with configurations `(id, server)`.
+fn feed(c: &Connection, configs: &[(&str, &str)]) {
+    c.execute_batch(
+        "INSERT INTO subscriptions(id, name, secret_id, host_hint, interval_s, test_interval_s, created_ms) VALUES (1, 'Feed', 's', 'h', 3600, 300, 1);",
+    )
+    .unwrap();
+    for (id, server) in configs {
+        c.execute(
+            "INSERT INTO sub_configs(id, sub_id, family, transport, secret_id, first_seen_ms, last_seen_ms, name, server_group) VALUES (?1, 1, 'vless', 'tcp', ?1, 1, 1, ?1, ?2)",
+            [id, server],
+        )
+        .unwrap();
+    }
+}
+
+fn vpn(c: &Connection, id: &str, at: i64, outcome: &str, reason: &str, ms: Option<f64>) {
+    c.execute(
+        "INSERT INTO config_tests(config_id, ts_ms, outcome, stage, reason, request_ms, cert_unverified, engine) VALUES (?1, ?2, ?3, 3, ?4, ?5, 0, 'x')",
+        params![id, at, outcome, reason, ms],
+    )
+    .unwrap();
+}
+
+fn pending(db: &Db) -> Vec<(String, String)> {
+    queue(db)
+        .into_iter()
+        .filter(|q| q.2 == "pending")
+        .map(|q| (q.0, q.1))
+        .collect()
+}
+
+#[test]
+fn configurations_of_one_dead_server_are_one_incident() {
+    let (_d, mut db) = db();
+    feed(
+        db.connection(),
+        &[("a1", "A"), ("a2", "A"), ("a3", "A"), ("b1", "B")],
+    );
+    let p = Profile::default();
+    for i in 0..5 {
+        for (n, id) in ["a1", "a2", "a3", "b1"].iter().enumerate() {
+            let at = T1 + i * 5 * MIN + n as i64 * 20_000;
+            if *id == "b1" || i == 0 {
+                vpn(db.connection(), id, at, "verified", "", Some(100.0));
+            } else {
+                vpn(
+                    db.connection(),
+                    id,
+                    at,
+                    "transport_failed",
+                    "TCP connect timed out",
+                    None,
+                );
+            }
+            round(&mut db, at + 1000, &p);
+        }
+    }
+    assert_eq!(
+        pending(&db),
+        [("open".to_string(), "config_server".to_string())]
+    );
+    let open = list(db.connection(), true, 10).unwrap();
+    assert_eq!(open.len(), 4, "each one is still listed");
+    let wide = open.iter().find(|i| i.rule == "config_server").unwrap();
+    let e = wide.explanation.as_ref().unwrap();
+    assert_eq!(e.cause, "vpn_server_shared");
+    assert!(open.iter().filter(|i| i.parent_id == Some(wide.id)).count() == 3);
+}
+
+#[test]
+fn one_failing_user_does_not_blame_the_server() {
+    let (_d, mut db) = db();
+    feed(db.connection(), &[("a1", "A"), ("a2", "A"), ("a3", "A")]);
+    let p = Profile::default();
+    for i in 0..4 {
+        let at = T1 + i * 5 * MIN;
+        vpn(
+            db.connection(),
+            "a1",
+            at,
+            "handshake_failed",
+            "the tunnel could not be established (worker reply 1)",
+            None,
+        );
+        for id in ["a2", "a3"] {
+            vpn(db.connection(), id, at, "verified", "", Some(100.0));
+        }
+        round(&mut db, at + 1000, &p);
+    }
+    let open = list(db.connection(), true, 10).unwrap();
+    assert_eq!(open.len(), 1);
+    let e = open[0].explanation.as_ref().unwrap();
+    assert_eq!(
+        (open[0].rule.as_str(), e.cause.as_str()),
+        ("config_failure", "vpn_auth")
+    );
+    assert!(
+        e.evidence.iter().any(|x| x.starts_with("2 of 2 other")),
+        "{e:?}"
+    );
+    // The subscription itself says that it is over.
+    db.connection()
+        .execute("UPDATE subscriptions SET expire_ms = ?1", [T1])
+        .unwrap();
+    round(&mut db, T1 + 15 * MIN + 2000, &p);
+    let open = list(db.connection(), true, 10).unwrap();
+    assert_eq!(open[0].explanation.as_ref().unwrap().cause, "vpn_expired");
+}
+
+#[test]
+fn failures_on_all_servers_blame_this_server() {
+    let (_d, mut db) = db();
+    let ids = ["a", "b", "c"];
+    feed(db.connection(), &ids.map(|i| (i, i)));
+    let p = Profile::default();
+    for i in 0..4 {
+        for (n, id) in ids.iter().enumerate() {
+            let at = T1 + i * 5 * MIN + n as i64 * 30_000;
+            let (o, r) = if i == 0 {
+                ("verified", "")
+            } else {
+                ("transport_failed", "TCP connect timed out")
+            };
+            vpn(db.connection(), id, at, o, r, None);
+            round(&mut db, at + 1000, &p);
+        }
+    }
+    assert_eq!(
+        pending(&db),
+        [("open".to_string(), "config_server".to_string())]
+    );
+    let open = list(db.connection(), true, 10).unwrap();
+    let wide = open.iter().find(|i| i.rule == "config_server").unwrap();
+    assert_eq!(wide.explanation.as_ref().unwrap().cause, "vpn_all_down");
+    // An unfinished or impossible test says nothing about a configuration.
+    let (_d, mut db) = self::db();
+    feed(db.connection(), &ids.map(|i| (i, i)));
+    for i in 0..5 {
+        for id in ids {
+            vpn(
+                db.connection(),
+                id,
+                T1 + i * 5 * MIN,
+                "inconclusive",
+                "engine",
+                None,
+            );
+        }
+        round(&mut db, T1 + i * 5 * MIN + 1000, &p);
+    }
+    assert!(open_rules(&db).is_empty());
+}
+
+#[test]
+fn a_configuration_is_slow_only_when_it_stays_slow() {
+    let (_d, mut db) = db();
+    feed(db.connection(), &[("a", "A")]);
+    let p = Profile::default();
+    let mut at = T1;
+    let mut test = |db: &mut Db, ms: f64| {
+        at += 5 * MIN;
+        vpn(db.connection(), "a", at, "verified", "", Some(ms));
+        round(db, at + 1000, &p)
+    };
+    for i in 0..50 {
+        test(&mut db, 200.0 + f64::from(i % 9));
+    }
+    for ms in [2500.0, 205.0, 210.0, 3000.0, 204.0] {
+        test(&mut db, ms);
+    }
+    assert!(open_rules(&db).is_empty(), "spikes are not an incident");
+    for _ in 0..5 {
+        test(&mut db, 900.0);
+    }
+    let open = list(db.connection(), true, 10).unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].rule, "config_degraded");
+    assert_eq!(open[0].explanation.as_ref().unwrap().cause, "vpn_slow");
+    for _ in 0..5 {
+        test(&mut db, 205.0);
+    }
+    assert!(open_rules(&db).is_empty());
+}
+
+#[test]
+fn restarts_and_a_wrong_clock_of_a_node_are_told() {
+    let (_d, mut db) = db();
+    node(&db, 1, "Edge A", T1);
+    let p = Profile::default();
+    let life = |db: &Db, s: &str, at: i64| {
+        db.connection()
+            .execute(
+                "UPDATE agents SET life = ?1, last_seen_ms = ?2",
+                params![s, at],
+            )
+            .unwrap();
+    };
+    life(&db, r#"{"clock_off_ms":3000}"#, T1);
+    round(&mut db, T1 + 1000, &p);
+    assert!(open_rules(&db).is_empty());
+    life(
+        &db,
+        &format!(r#"{{"clock_off_ms":-300000,"crashed_ms":{T1}}}"#),
+        T1,
+    );
+    round(&mut db, T1 + 1000, &p);
+    let mut r: Vec<_> = open_rules(&db).into_iter().map(|r| r.0).collect();
+    r.sort();
+    assert_eq!(r, ["agent_clock", "agent_restart"]);
+    let open = list(db.connection(), true, 10).unwrap();
+    assert!(
+        open.iter()
+            .any(|i| i.last_evidence.detail.contains("300 s behind"))
+    );
+    life(
+        &db,
+        &format!(r#"{{"clock_off_ms":100,"crashed_ms":{T1}}}"#),
+        T1 + 16 * MIN,
+    );
+    round(&mut db, T1 + 16 * MIN, &p);
+    assert!(open_rules(&db).is_empty());
 }
