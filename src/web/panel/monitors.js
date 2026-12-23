@@ -86,7 +86,7 @@ function state(x){
     text:(s.state==='waiting'?'The node is paired but has not sent its first heartbeat, so this monitor has no results.':'The node that runs this check stopped reporting'+(s.last_seen_ms?' '+ago(s.last_seen_ms):'')+'. The destination may be fine; nothing measures it right now.'),...pick(got[0])};
   if(!got.length&&x.state==='unsupported')return {cat:'waiting',t:'Needs update',c:'muted',icon:'info',head:'The node cannot run this check yet',text:'Update IVM on '+srcName(x)+' to 1.0.7 or newer. Until then this check is not sent to it.'};
   if(!got.length)return {cat:'waiting',t:'Waiting',c:'muted',icon:'clock',head:'Waiting for the first check',text:x.changed_ms?'The monitor was edited '+ago(x.changed_ms)+'. The first check of the new destination has not finished yet.':'No check has been recorded yet.'};
-  const cur=got.filter(f=>f.fresh);
+  const cur=x.state==='unsupported'?got:got.filter(f=>f.fresh);
   if(!cur.length)return {cat:'waiting',t:'No recent check',c:'warn',icon:'clock',head:'No recent check',text:'The last stored result is from '+ago(got[0].latest.ts_ms)+'. New results are expected every '+span(t.interval_s)+'.',...pick(got[0])};
   if(x.state==='maintenance')return {cat:'waiting',t:'Maintenance',c:'muted',icon:'pause',head:'A maintenance window is active',text:'Checks continue, but no alert is opened.',...pick(cur[0])};
   if(x.state==='unsupported'){const w=why(cur[0].latest);return {cat:'waiting',t:'Not available',c:'muted',icon:'info',head:'This check does not work from here',text:w[1]||'The source cannot run this type of check.',...pick(cur[0])}}

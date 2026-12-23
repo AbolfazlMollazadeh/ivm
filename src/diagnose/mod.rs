@@ -346,6 +346,84 @@ pub(crate) fn insert(
     Ok(c.last_insert_rowid())
 }
 
+/// Compare a finished route with the previous one from the same source to the
+/// same destination. Only hops that answered both times count: a silent
+/// router says nothing about the path.
+fn compare_route(
+    c: &Connection,
+    agent: Option<i64>,
+    id: i64,
+    new: &mut Report,
+) -> rusqlite::Result<()> {
+    let dest = |r: &Report| {
+        let d = r.measured.iter().find(|m| m.0 == "Destination");
+        d.map(|m| m.1.clone()).unwrap_or_default()
+    };
+    let to = dest(new);
+    let old = c
+        .prepare_cached(
+            "SELECT o.finished_ms, o.result FROM diagnostics o JOIN diagnostics n ON n.id = ?1
+             WHERE n.kind = 'route' AND o.kind = 'route' AND o.state = 'done' AND o.id < n.id
+               AND o.agent_id IS ?2 AND o.subject = n.subject ORDER BY o.id DESC LIMIT 10",
+        )?
+        .query_map(params![id, agent], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .filter_map(|(t, s)| Some((t, serde_json::from_str::<Report>(&s).ok()?)))
+        .find(|(_, r)| dest(r).contains(':') == to.contains(':') && !dest(r).is_empty());
+    let Some((at, old)) = old else {
+        return Ok(());
+    };
+    let hops = |r: &Report| -> HashMap<String, String> {
+        r.rows
+            .iter()
+            .filter(|x| x.len() > 1 && x[1].contains(['.', ':']))
+            .map(|x| (x[0].clone(), x[1].clone()))
+            .collect()
+    };
+    let (a, b) = (hops(&old), hops(new));
+    let mut both = 0;
+    let mut diff: Vec<(u32, String)> = Vec::new();
+    for (ttl, now) in &b {
+        let Some(was) = a.get(ttl) else { continue };
+        both += 1;
+        if !now.split(", ").any(|x| was.split(", ").any(|y| x == y)) {
+            let n = ttl.parse().unwrap_or(0);
+            diff.push((n, format!("hop {ttl} was {was}, now {now}")));
+        }
+    }
+    diff.sort_unstable();
+    let when = i64::max(0, (UnixMillis::now().0 - at) / 60_000);
+    let ago = match when {
+        0..=1 => "a minute ago".to_string(),
+        2..=119 => format!("{when} minutes ago"),
+        120..=2879 => format!("{} hours ago", when / 60),
+        _ => format!("{} days ago", when / 1440),
+    };
+    let moved = dest(&old) != to;
+    let text = if both == 0 {
+        "no hop answered both times".to_string()
+    } else if diff.is_empty() && !moved {
+        format!("same path as {ago} ({both} hops compared)")
+    } else if diff.is_empty() {
+        format!("same path as {ago}, other destination address")
+    } else {
+        format!("{} of {both} hops differ from {ago}", diff.len())
+    };
+    new.measured
+        .push(("Compared with the last route".into(), text));
+    if !diff.is_empty() {
+        let list: Vec<_> = diff.iter().take(4).map(|d| d.1.clone()).collect();
+        new.notes.push(format!(
+            "The path changed: {}. Routes change in normal operation and packets can take several paths at once; it matters only if loss or latency changed with it.",
+            list.join("; ")
+        ));
+    }
+    Ok(())
+}
+
 /// Store a result, once, for a task of this source that is still open.
 pub fn finish(
     c: &Connection,
@@ -354,10 +432,11 @@ pub fn finish(
     now: UnixMillis,
 ) -> rusqlite::Result<bool> {
     let (state, text) = match r.report {
-        Ok(x) => (
-            "done",
-            serde_json::to_string(&x.bounded()).unwrap_or_default(),
-        ),
+        Ok(x) => {
+            let mut x = x.bounded();
+            compare_route(c, agent, r.id, &mut x)?;
+            ("done", serde_json::to_string(&x).unwrap_or_default())
+        }
         Err(m) => (
             "failed",
             m.chars().filter(|c| !c.is_control()).take(300).collect(),
@@ -544,6 +623,45 @@ mod tests {
                 .iter()
                 .all(|v| v.finished_ms.is_some())
         );
+    }
+
+    #[test]
+    fn a_route_is_compared_with_the_last_one_from_the_same_source() {
+        let d = tempfile::tempdir().unwrap();
+        let db = Db::open(&d.path().join("d.db"), OpenMode::ReadWriteMigrate).unwrap();
+        let c = db.connection();
+        c.execute_batch("INSERT INTO agents(id, name, token_hash, created_ms) VALUES (1,'a',x'01',1),(2,'b',x'02',1);").unwrap();
+        let run = |agent, hops: &[&str]| {
+            let now = UnixMillis::now();
+            let id = create(c, Some(agent), None, Kind::Route, &p("example.com"), now).unwrap();
+            let report = Report {
+                measured: vec![("Destination".into(), "192.0.2.9".into())],
+                rows: hops
+                    .iter()
+                    .enumerate()
+                    .map(|(i, h)| vec![(i + 1).to_string(), (*h).to_string()])
+                    .collect(),
+                ..Default::default()
+            };
+            let r = TaskResult {
+                id,
+                report: Ok(report),
+            };
+            assert!(finish(c, Some(agent), r, now).unwrap());
+            let r = get(c, id).unwrap().unwrap().report.unwrap();
+            (r.measured.get(1).map(|m| m.1.clone()), r.notes)
+        };
+        let first = ["10.0.0.1", "198.51.100.1, 198.51.100.2", "192.0.2.9"];
+        assert_eq!(run(1, &first), (None, vec![]), "nothing to compare with");
+        // A silent hop and one of several shared routers are no change.
+        let (t, notes) = run(1, &["no answer", "198.51.100.2", "192.0.2.9"]);
+        assert_eq!(t.unwrap(), "same path as a minute ago (2 hops compared)");
+        assert!(notes.is_empty());
+        let (t, notes) = run(1, &["10.0.0.1", "203.0.113.7", "192.0.2.9"]);
+        assert_eq!(t.unwrap(), "1 of 2 hops differ from a minute ago");
+        assert!(notes[0].contains("hop 2 was 198.51.100.2, now 203.0.113.7"));
+        // Another server takes another path by nature.
+        assert_eq!(run(2, &["10.9.9.9", "192.0.2.9"]).0, None);
     }
 
     #[test]
