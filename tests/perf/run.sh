@@ -23,6 +23,9 @@ python3 -m http.server 8004 --bind 127.0.0.1 --directory "$W/www" >/dev/null 2>&
 "$B" --config "$W/m.toml" web setup --bind 127.0.0.1 --port 20911 --public-host 127.0.0.1 \
   --allow 127.0.0.1/32 --tls lab --panel-path "${P#/}" --yes >/dev/null 2>&1
 printf '%s\n%s\n' $PIN $PIN | script -qec "$B --config $W/m.toml auth reset --custom" /dev/null >/dev/null
+# The environment of the installed service.
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+while read -r e; do export "${e?}"; done < <(sed -n 's/^Environment=//p' "$ROOT/packaging/systemd/ivm.service")
 export SSL_CERT_FILE="$W/m/tls/lab-ca.pem"   # so that its certificate counts as trusted
 "$B" --config "$W/m.toml" run 2>"$W/m.log" & M=$!
 req() { curl -s --cacert "$W/m/tls/lab-ca.pem" -b "$W/jar" -c "$W/jar" -H "Origin: $O" -H 'Content-Type: application/json' "$@"; }
