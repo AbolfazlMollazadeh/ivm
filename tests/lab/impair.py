@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A Mother and a node with a link between them that is made bad on purpose.
 
-Loss, delay, jitter, limited bandwidth, a link that comes and goes, an outage,
+Loss, delay, jitter, a link that comes and goes, an outage,
 connection resets, DNS and TLS failures, a changed route and a node that loses
 its connection: each has its own destination address, so all run at once. The
 lab checks that IVM reports each one as what it is, blames nothing else, and
@@ -9,14 +9,14 @@ notices the recovery. No packet leaves the private network namespaces.
 
   sudo unshare -n tests/lab/impair.py IVM-BINARY     (about 20 minutes)
 """
-import collections, ctypes, fcntl, http.cookiejar, http.server, json, os, random, socket, ssl, struct
+import ctypes, fcntl, http.cookiejar, http.server, json, os, random, socket, ssl, struct
 import sqlite3, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 
 BIN = os.path.realpath(sys.argv[1])
 W = tempfile.mkdtemp()
 BASE, PIN = "/IvmImpairLab001", "01258947"
 MOTHER = "10.90.0.1"
-CLEAN, LOSS, SLOW, JITTER, FLAP, DEAD, THIN, SERVICES, NODE = (f"10.90.1.{n}" for n in range(1, 10))
+CLEAN, LOSS, SLOW, JITTER, FLAP, DEAD, SERVICES, NODE = (f"10.90.1.{n}" for n in range(1, 9))
 FAR, ROUTER_A, ROUTER_B = "10.90.2.1", "10.90.9.1", "10.90.9.2"
 random.seed(107)
 fails = 0
@@ -51,19 +51,6 @@ def csum(b):
 
 def relay(src, dst, peer):
     """Move packets from src to dst; the address behind the link picks the fault."""
-    queue, ready = collections.deque(), threading.Condition()
-
-    def send():
-        while True:
-            with ready:
-                while not queue:
-                    ready.wait()
-                due, p = queue.popleft()
-            time.sleep(max(0.0, due - time.monotonic()))
-            os.write(dst, p)
-
-    threading.Thread(target=send, daemon=True).start()
-    free = [0.0]
     slow = []  # delayed packets keep their order per destination
 
     def later():
@@ -92,7 +79,7 @@ def relay(src, dst, peer):
         h[10:12] = struct.pack(">H", csum(bytes(h)))
         p = bytes(h) + p[20:]
         now = time.monotonic()
-        if a == NODE and bad["node"]:
+        if a == NODE and bad["node"] or a == FAR and p[9] == 6:  # FAR answers ping, its TCP is filtered
             continue
         if not bad["on"]:
             os.write(dst, p)
@@ -104,14 +91,6 @@ def relay(src, dst, peer):
             slow.append((now + 0.09, p))
         elif a == JITTER:
             slow.append((now + random.choice((0.0, 0.08)), p))
-        elif a == THIN:  # 8 Mbit/s with at most 300 ms of queue
-            free[0] = max(free[0], now) + len(p) * 8 / 8e6
-            if free[0] - now < 0.3:
-                with ready:
-                    queue.append((free[0], p))
-                    ready.notify()
-            else:
-                free[0] -= len(p) * 8 / 8e6
         else:
             os.write(dst, p)
 
@@ -128,13 +107,10 @@ class Web(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def do_GET(self):
-        n = 30_000_000 if self.path == "/big" else 3
         self.send_response(200)
-        self.send_header("Content-Length", str(n))
+        self.send_header("Content-Length", "3")
         self.end_headers()
-        while n > 0:
-            self.wfile.write(b"ok\n" * min(n // 3, 5000))
-            n -= 15000 if n > 15000 else n
+        self.wfile.write(b"ok\n")
 
     def handle(self):
         try:
@@ -191,7 +167,6 @@ def far_side():
         raise OSError(ctypes.get_errno(), "setns")
     for ip in (CLEAN, FLAP, SLOW):
         web(ip, 80)
-    web(THIN, 443, "trusted")
     web(SERVICES, 443, "stranger")
     for f in (resetter, resolver):
         threading.Thread(target=f, daemon=True).start()
@@ -212,9 +187,9 @@ def api(method, path, body=None):
         sys.exit(f"FAIL  {method} {path}: {e.code} {e.read()[:300]}")
 
 
-def monitor(name, protocol, host, port=None, agent=None, timeout=2000, **options):
+def monitor(name, protocol, host, port=None, agent=None, timeout=2000):
     return api("POST", "targets", dict(name=name, group="custom", protocol=protocol, host=host, port=port, path=None, expect=None, families="v4",
-                                       interval_s=10, timeout_ms=timeout, approved=True, agent_id=agent, options=options))["id"]
+                                       interval_s=10, timeout_ms=timeout, approved=True, agent_id=agent))["id"]
 
 
 def incidents(state):
@@ -241,14 +216,30 @@ def until(name, seconds, f):
     check(name, got is True, got)
 
 
-def diagnose(kind, **params):
-    d = api("POST", "diagnostics", dict(kind=kind, params=params, approved=True))["id"]
-    for _ in range(60):
-        x = next(x for x in api("GET", "diagnostics")["diagnostics"] if x["id"] == d)
+def diagnose(monitor):
+    d = api("POST", "diagnose", dict(kind="monitor", subject=str(monitor)))["id"]
+    for _ in range(95):
+        x = api("GET", f"diagnose/{d}")
         if x["state"] not in ("queued", "running"):
             return x.get("report") or {"error": x}
         time.sleep(1)
     return {"error": "no result"}
+
+
+def usual(targets):
+    """A usual latency and jitter needs days of results: store those of an
+    earlier good time."""
+    now = int(time.time() * 1000)
+    db = sqlite3.connect(f"{W}/m/ivm.db", timeout=20)
+    with db:
+        for t in targets:
+            db.execute("UPDATE targets SET created_ms = ? WHERE id = ?", (now - 86_400_000, t))
+            for i in range(60):
+                at = now - 8 * 3_600_000 + i * 60_000
+                db.execute("INSERT OR IGNORE INTO check_results(target_id, family, slot_start_ms, ts_ms, outcome, stage, rtt_avg_ms, latency_ms, jitter_ms, sent, received)"
+                           " VALUES (?, 'v4', ?, ?, 'ok', 'response', ?, ?, 0.3, 10, 10)", (t, at, at, 1 + i % 3 / 10, 1 + i % 3 / 10))
+        db.execute("DELETE FROM baselines")
+    db.close()
 
 
 procs = []
@@ -265,15 +256,13 @@ try:
     ns = ("nsenter", "-t", str(keeper.pid), "-n")
     sh(*ns, "ip", "link", "set", "lo", "up")
     sh(*ns, "ip", "link", "set", "far", "up")
-    for ip in (CLEAN, LOSS, SLOW, JITTER, FLAP, DEAD, THIN, SERVICES, NODE, FAR):
+    for ip in (CLEAN, LOSS, SLOW, JITTER, FLAP, DEAD, SERVICES, NODE, FAR):
         sh(*ns, "ip", "addr", "add", f"{ip}/32", "dev", "far")
     sh(*ns, "ip", "route", "add", f"{MOTHER}/32", "dev", "far", "src", NODE)
     for x in ((), ns):
         sh(*x, "sh", "-c", "echo '0 2147483647' > /proc/sys/net/ipv4/ping_group_range")
     for a in ((here, there, "far"), (there, here, "near")):
         threading.Thread(target=relay, args=a, daemon=True).start()
-    cert("lab-root", None)
-    cert("trusted", THIN, ca="lab-root")
     cert("stranger", SERVICES)
     t = threading.Thread(target=far_side)
     t.start()
@@ -285,7 +274,7 @@ try:
        "--panel-path", BASE[1:], "--yes")
     sh("script", "-qec", f"{BIN} --config {W}/m.toml auth reset --custom", "/dev/null", input=f"{PIN}\n{PIN}\n")
     ca = f"{W}/m/tls/lab-ca.pem"
-    env = dict(os.environ, NO_PROXY="*", no_proxy="*", SSL_CERT_FILE=f"{W}/lab-root.pem")
+    env = dict(os.environ, NO_PROXY="*", no_proxy="*")
     logs = {k: open(f"{W}/{k}.log", "w") for k in "mn"}
     procs.append(subprocess.Popen([BIN, *m, "run"], stderr=logs["m"], env=env))
     web_client = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar),
@@ -305,31 +294,27 @@ try:
     agent = lambda: api("GET", "agents")["agents"][0]
     until("the node is online", 40, lambda: agent()["state"] == "online" or agent()["state"])
 
-    # Its default monitors measure public services, which do not exist in here.
-    for x in api("GET", "targets")["targets"]:
-        api("DELETE", f"targets/{x['target']['id']}")
-
     T = {
         "clean": monitor("clean", "http", CLEAN, 80), "clean ping": monitor("clean ping", "icmp", CLEAN),
         "loss": monitor("loss", "icmp", LOSS), "flap": monitor("flap", "tcp", FLAP, 80), "dead": monitor("dead", "icmp", DEAD),
-        "slow": monitor("slow", "tcp", SLOW, 80, warn_ms=100), "jitter": monitor("jitter", "icmp", JITTER, warn_jitter_ms=20),
+        "slow": monitor("slow", "tcp", SLOW, 80), "jitter": monitor("jitter", "icmp", JITTER),
         "reset": monitor("reset", "http", SERVICES, 8005), "dns": monitor("dns", "dns", f"lab.example@{SERVICES}"),
         "node": monitor("node", "http", CLEAN, 80, agent=agent()["id"]),
     }
     until("all monitors are healthy on a good link", 90, lambda: all(state(t)[0] == "healthy" for t in T.values()) or {k: state(t) for k, t in T.items()})
     T["tls"] = monitor("tls", "tls", SERVICES, 443)
-    r = diagnose("route", host=FAR, rounds=3)
-    check("the route shows the router in the middle", any(ROUTER_A in x for row in r.get("rows", []) for x in row), r)
+    usual((T["slow"], T["jitter"]))
+    far = monitor("far", "tcp", FAR, 80)
+    cause = lambda r: r.get("explanation", {}).get("cause")
+    r = diagnose(far)
+    check("a filtered port is told apart from a server that is off", cause(r) == "port_filtered", r)
+    check("the route shows the router in the middle", any(ROUTER_A in x for s in r.get("steps", []) for row in s["rows"] for x in row), r)
 
     bad.update(on=True, node=True, router=ROUTER_B)
     began = time.time()
-    r = diagnose("route", host=FAR, rounds=3)
-    check("a changed route is reported with both routers", any(ROUTER_A in x and ROUTER_B in x for x in r.get("notes", [])), r)
-    r = diagnose("load", host=THIN, download=f"https://{THIN}/big", max_mb=30)
-    down = next((x[1] for x in r.get("rows", []) if x[0] == "Download"), "0")
-    speed = float(down.split()[0])
-    check("a load test measures the 8 Mbit/s of the link", 5.5 <= speed <= 8.2, r)
-    check("and the waiting time that builds up under load", r.get("verdict") in ("warning", "bad"), r)
+    r = diagnose(far)
+    check("a changed route is reported", ROUTER_B in json.dumps(r) and any("hops differ" in e for e in r["explanation"]["evidence"]), r)
+    api("DELETE", f"targets/{far}")
 
     seen = {"lost packets": ("loss", "packet_loss"), "a slow path": ("slow", "latency"), "uneven delay": ("jitter", "jitter"),
             "a link that comes and goes": ("flap", "check_unstable"), "an outage": ("dead", "check_failure"),
@@ -344,6 +329,9 @@ try:
     for name, why in (("dead", "no_replies"), ("reset", "reset"), ("dns", "servfail"), ("tls", "cert_untrusted")):
         got = newest(T[name]).get("reason")
         check(f"the reason given for {name} is {why}", got == why, got)
+    for name, why in (("dead", "no_packets"), ("reset", "connection_cut"), ("loss", "loss_single")):
+        r = diagnose(T[name])
+        check(f"diagnosis of {name}", cause(r) == why, r)
     until("the disconnected node: one incident", 260, lambda: any(i["rule"] == "agent_offline" for i in incidents("open")) or "none")
     check("its monitor is not called healthy or failed", state(T["node"])[0] == "source_offline", state(T["node"]))
     check("undisturbed destinations stay healthy", all(state(T[x])[0] == "healthy" for x in ("clean", "clean ping")), (state(T["clean"]), state(T["clean ping"])))

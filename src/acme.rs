@@ -295,6 +295,9 @@ struct StoredAccount {
 /// one connection per request.
 struct CaClient(std::sync::Arc<rustls::RootCertStore>);
 
+const CA_CONNECT: Duration = Duration::from_secs(20);
+const CA_ANSWER: Duration = Duration::from_secs(60);
+
 type CaAnswer = Result<instant_acme::BytesResponse, instant_acme::Error>;
 
 impl instant_acme::HttpClient for CaClient {
@@ -322,24 +325,30 @@ async fn ca_request(
     }
     let authority = uri.authority().ok_or("the address of the CA has no host")?;
     let host = authority.host().trim_matches(['[', ']']).to_string();
-    let tcp = tokio::net::TcpStream::connect((host.as_str(), authority.port_u16().unwrap_or(443)));
     let tls = rustls::ClientConfig::builder_with_provider(tls::provider())
         .with_safe_default_protocol_versions()?
         .with_root_certificates(roots)
         .with_no_client_auth();
-    let tls = tokio_rustls::TlsConnector::from(std::sync::Arc::new(tls))
-        .connect(
-            rustls::pki_types::ServerName::try_from(host.clone())?,
-            tcp.await?,
-        )
-        .await?;
+    let tls = tokio_rustls::TlsConnector::from(std::sync::Arc::new(tls));
+    let name = rustls::pki_types::ServerName::try_from(host.clone())?;
+    let connect = async {
+        let to = (host.as_str(), authority.port_u16().unwrap_or(443));
+        tls.connect(name, tokio::net::TcpStream::connect(to).await?)
+            .await
+    };
+    let stream = tokio::time::timeout(CA_CONNECT, connect)
+        .await
+        .map_err(|_| "(Connect) timed out")?
+        .map_err(|e| format!("(Connect) {e}"))?;
     let (mut send, conn) =
-        hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(tls)).await?;
+        hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream)).await?;
     tokio::spawn(conn);
     let value = http::HeaderValue::from_str(authority.as_str())?;
     req.headers_mut().insert(http::header::HOST, value);
     *req.uri_mut() = uri.path_and_query().map_or("/", |p| p.as_str()).parse()?;
-    Ok(send.send_request(req).await?)
+    Ok(tokio::time::timeout(CA_ANSWER, send.send_request(req))
+        .await
+        .map_err(|_| "the CA did not answer in time")??)
 }
 
 async fn account(acme: &AcmeConfig, cfg: &Config, key: &MasterKey) -> Result<Account, AcmeError> {
@@ -628,6 +637,43 @@ mod tests {
     }
 
     use super::*;
+
+    #[tokio::test]
+    async fn an_unreachable_or_untrusted_ca_is_explained() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = l.local_addr().unwrap();
+        for open in [true, false] {
+            let accept = async {
+                if open {
+                    drop(l.accept().await);
+                }
+                std::future::pending::<()>().await
+            };
+            let url = if open {
+                format!("https://{at}/dir")
+            } else {
+                "https://127.0.0.1:1/dir".to_string()
+            };
+            let ask = Account::builder_with_http(Box::new(CaClient(
+                rustls::RootCertStore::empty().into(),
+            )))
+            .create(
+                &NewAccount {
+                    contact: &[],
+                    terms_of_service_agreed: true,
+                    only_return_existing: false,
+                },
+                url,
+                None,
+            );
+            let e = tokio::select! { r = ask => r.err().unwrap(), () = accept => unreachable!() };
+            let text = AcmeError::from(e).to_string();
+            assert!(
+                text.contains("could not connect to the ACME directory"),
+                "{text}"
+            );
+        }
+    }
 
     #[test]
     fn renewal_timing() {

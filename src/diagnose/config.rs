@@ -473,6 +473,66 @@ pub async fn run(db: Arc<Mutex<Db>>, key: Arc<MasterKey>, id: String) -> Report 
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn a_report_never_contains_a_secret() {
+        // A listener that ends every connection: name, path, TLS and the
+        // WebSocket path are all measured and fail.
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move { while l.accept().await.is_ok() {} });
+        const ID: &str = "5b1e7c1a-0000-4000-8000-00c0ffee0001";
+        let mut env = Env::system(None);
+        env.allow_private = vec!["127.0.0.0/8".parse().unwrap()];
+        let mut measured = 0;
+        for (link, cause) in [
+            (
+                format!(
+                    "vless://{ID}@127.0.0.1:{port}?type=ws&security=tls&sni=canary-sni.example&path=%2Fcanary-path#Office"
+                ),
+                "vpn_handshake",
+            ),
+            (
+                format!("vless://{ID}@127.0.0.1:{port}?type=ws&path=%2Fcanary-path#Office"),
+                "vpn_handshake",
+            ),
+            (
+                format!("trojan://canary-password@127.0.0.1:{port}?sni=canary-sni.example#Office"),
+                "vpn_auth",
+            ),
+            (
+                format!(
+                    "trojan://canary-password@canary-host.invalid:{port}?sni=canary-sni.example#Office"
+                ),
+                "vpn_server_name",
+            ),
+        ] {
+            let s = Subject {
+                name: "Office".into(),
+                config: crate::subs::parse::parse_uri(&link).unwrap(),
+                env: env.clone(),
+                trouble: None,
+            };
+            let mut e = Explanation::default();
+            autopsy::set(&mut e, cause, Confidence::Medium);
+            let r = TestResult {
+                outcome: Outcome::HandshakeFailed,
+                stage: 2,
+                reason: "the server closed the connection".into(),
+                timings: Default::default(),
+                cert_unverified: false,
+                engine: String::new(),
+                bound: None,
+            };
+            let rep = diagnose(&s, &r, e).await;
+            measured += rep.steps.len();
+            let text = serde_json::to_string(&rep).unwrap();
+            for secret in [ID, "canary", "127.0.0.1", &port.to_string()] {
+                assert!(!text.contains(secret), "{secret} is in {text}");
+            }
+        }
+        assert!(measured >= 3, "only {measured} steps ran");
+    }
+
     #[test]
     fn reasons_of_the_engines_lead_to_causes() {
         for (outcome, reason, code) in [

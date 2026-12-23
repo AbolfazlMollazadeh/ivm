@@ -3,7 +3,7 @@
 `/etc/ivm/config.toml` holds what the engine needs before it can open its
 database. Unknown keys are rejected; `sudo ivm diagnose` validates the file.
 Everything else (checks, panels, subscriptions, thresholds, Telegram,
-maintenance windows, sponsor) is stored in the database and edited in the
+maintenance windows) is stored in the database and edited in the
 dashboard.
 
 | Section | Key | Default | Meaning |
@@ -23,13 +23,15 @@ dashboard.
 Use `sudo ivm web setup …` or the menu rather than editing `[web]` by hand.
 
 ## In the dashboard
-* **Network › Manage checks** — targets (ICMP/TCP/DNS/HTTP/HTTPS), groups
-  and per-target intervals. Internal addresses need explicit approval.
-* **Panels** — Test & Connect, refresh interval, enable/disable, remove.
-* **Subscriptions** — feeds (URL or pasted), refresh and test intervals,
-  the test destination you control, approved internal ranges.
-* **Alerts** — acknowledgement, silence, maintenance windows.
-* **Settings** — Telegram, alert thresholds, sponsor card, system facts.
+* **Network** — monitors (ping, TCP, UDP, DNS, HTTP, HTTPS, TLS, QUIC) with
+  their source server and interval. Internal addresses need explicit approval.
+* **VPN Panels** — connect, test, refresh interval, turn off, remove.
+* **Subscriptions** — links or pasted configurations, refresh and test
+  intervals, approved internal ranges.
+* **Alerts** — acknowledge and silence.
+* **Telegram** — bot, language, daily summary, proxy.
+* **Settings** — theme, time zone, access code, alert thresholds, maintenance
+  windows, VPN test destination, backup, location data.
 
 ## Retention
 Raw samples 7 days, 5-minute rollups 30 days, hourly rollups 365 days;

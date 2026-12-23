@@ -106,11 +106,12 @@ check('messages wait while Telegram is not set up', !(stored.outbox || []).some(
 await p.screenshot({ path: `${outDir}/alerts-1280.png`, fullPage: true });
 await item.locator('a', { hasText: 'Show details' }).click();
 check('an alert leads to the affected monitor', /^#network\/\d+$/.test(await p.evaluate(() => location.hash)));
-const openN = stored.incidents.filter((x) => x.incident.state === 'open').length;
-await p.waitForFunction((n) => document.querySelector('#navAlerts')?.textContent === String(n), openN, { timeout: 35000 });
+// Other alerts of this machine may open or close meanwhile, so the page is
+// compared with the answer of the server at the same time.
+const shows = async (sel, text) => { for (let i = 0; i < 40; i++) { const n = (await (await p.request.get(base + '/api/v1/incidents')).json()).incidents.filter((x) => x.incident.state === 'open').length; const t = await p.locator(sel).first().innerText().catch(() => ''); if (n > 0 && text(n).test(t)) return true; await p.waitForTimeout(1000) } return false };
+check('navigation shows the number of open problems', await shows('#navAlerts', (n) => new RegExp(`^${n}$`)));
 await p.click('#side a[href="#home"]');
-await p.waitForFunction((n) => new RegExp('^' + n + ' active problem').test(document.querySelector('#verdict')?.innerText || ''), openN, { timeout: 20000 });
-check('navigation and Overview show the number of open problems', true);
+check('the Overview shows it too', await shows('#verdict', (n) => new RegExp(`^${n} active problem`)));
 await p.goto(base + '/#alerts/' + mine.id); await p.reload();
 await p.waitForSelector(`[data-iid="${mine.id}"][open]`);
 check('a link to an alert opens it', true);

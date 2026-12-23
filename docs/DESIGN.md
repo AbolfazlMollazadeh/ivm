@@ -9,7 +9,9 @@
   removed (`tests/browser/focus-styles.mjs`).
 * **Theme:** system, light or dark (`src/web/assets/shell.js`), shared by the
   sign-in page and the dashboard and applied before the first paint.
-* **Type:** bundled fonts only, tabular numerals for measurements.
+* **Density:** one list or one chart per card, problems first, no number twice
+  on a page. Details open on request.
+* **Type:** the fonts of the system, tabular numerals for measurements.
 * **States:** loading, empty, waiting, stale, failed and unsupported are shown
   as what they are. Gaps stay gaps; nothing unmeasured is green.
 * **Charts:** solid thin lines, faint horizontal grid, labelled axes. A line
@@ -21,5 +23,6 @@
 * **Layout:** 320 px and up without horizontal scrolling; dialogs become
   bottom sheets on phones and stay above the keyboard.
 
-Screenshots: `tests/browser/demo-data.py` fills a throwaway instance and
-`tests/browser/readme-shots.mjs` photographs it.
+`tests/preview/build.py OUT.html` packs the production dashboard with
+synthetic answers into one file that works offline; `tests/preview/test.mjs`
+uses every page of it and `tests/browser/readme-shots.mjs` photographs it.

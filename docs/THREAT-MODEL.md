@@ -35,8 +35,8 @@ Scope: single-operator monitor on one Linux host (spec E06). Updated per phase.
 | Threat | Control |
 | --- | --- |
 | A monitor or diagnosis reaches cloud metadata | Link-local and metadata addresses, also written inside an IPv6 address, are refused after every name resolution, and the checked address is the one connected to, so a changed DNS answer does not help. Redirects are reported, never followed |
-| A diagnosis floods a destination | On request only, one at a time, bounded packets and time; transfers need an address and a limit that the operator accepts |
+| A diagnosis floods a destination | On request only, one at a time, bounded packets and time; there is no throughput test |
 | A compromised node reports false results | It can only answer its own open tasks and monitors, once; text is stripped of control characters, redacted and shortened. It cannot start work or read other nodes' data |
 | A compromised Mother gives a node harmful work | The node validates every diagnosis itself, refuses the same addresses for every check, and accepts no commands |
-| Configuration credentials leak through nodes | Benchmarks do not exist for nodes; the node protocol has no field for them |
-| Too much work exhausts a server | Fixed limits for parallel checks, waiting diagnoses, reply sizes, stored results and benchmark traffic |
+| Configuration credentials leak through nodes | Configurations are tested and diagnosed on the Mother only; the node protocol has no field for them |
+| Too much work exhausts a server | Fixed limits for parallel checks, waiting diagnoses, reply sizes, and stored results |

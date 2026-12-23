@@ -1,6 +1,6 @@
 // Every page at seven widths in both themes: no sideways scrolling, no
 // control outside the screen, no script error; and nothing animates with
-// reduced motion. Works best on an instance filled by demo-data.py.
+// reduced motion.
 // Usage: node tests/browser/layout.mjs <base-url> <evidence-dir> [login-code]
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);

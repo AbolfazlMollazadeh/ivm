@@ -21,22 +21,13 @@ valid. An open port or a sent packet alone never counts for a higher layer.
 | HTTPS | 443 | The same, with a verified certificate | TLS time, certificate days |
 | TLS | 443 | Handshake with a verified certificate for the name | TLS version, ALPN, certificate |
 | QUIC | 443 | QUIC handshake with a verified certificate | Handshake time, ALPN |
-| HTTP/2 | 443 | HTTPS response over negotiated HTTP/2 | As HTTPS |
-| HTTP/3 | 443 | Response over HTTP/3 on QUIC | As HTTPS |
-| WebSocket | 443 | Upgrade, then an answer to Ping; optionally one message | Round trip |
-| DoH | 443 | DNS answer over HTTPS | As DNS and HTTPS |
-| DoT | 853 | DNS answer over TLS | As DNS and TLS |
-| DoQ | 853 | DNS answer over QUIC | As DNS and QUIC |
-| NTP | 123 | Valid server reply to our request | Clock offset, stratum |
-| SSH | 22 | SSH identification line; IVM never signs in | Server version, key exchange offer |
-| STUN | 3478 | Binding answer to our transaction | Type of address translation seen |
 
 Certificates are always verified; there is no option to skip it. Each monitor
 can use IPv4, IPv6 or both, which are measured and shown separately. Link-local
 and cloud metadata addresses are always refused. Private addresses are allowed,
 because monitoring them is a normal use.
 
-Nodes older than 1.0.7 know the first six types. Others appear as
+Nodes older than 1.0.7 do not know TLS and QUIC monitors, which appear as
 **Not supported** for them until the node is updated.
 
 ## Scheduling
@@ -72,81 +63,62 @@ statistical range, so that one lost packet raises nothing.
 the median of the last seven days without the newest two hours, once there are
 30 successful checks. Degraded means that the median and four of five of the
 newest checks (at least five) exceed the usual value by half, by five times the
-usual spread, and by 25 ms (jitter: 20 ms). Your own limits replace this.
+usual spread, and by 25 ms (jitter: 20 ms). One slow answer changes nothing.
 
 ## Incidents
 
-An incident names the source server, the destination, the layer that failed,
-the evidence, likely causes with a confidence, other explanations, what was not
-measured, and read-only commands to run. Causes are wording for evidence; IVM
-does not claim to know who or what interrupted a connection.
+An incident says what happened, where, the most likely cause, how certain that
+is, the evidence, and what to do. Technical details, such as the failing layer
+and what was not measured, are one click further.
 
-If most destinations of one server fail together, IVM opens one incident for
-that server's connection and lists the others below it. A node counts as
+- **Confirmed**: a measurement shows the cause itself.
+- **Probable**: the evidence supports this cause more than others.
+- **Suspected**: possible, with little evidence.
+
+Causes are wording for evidence. IVM does not claim to know who or what
+interrupted a connection.
+
+Failures that belong together become one incident: all destinations of one
+server, all nodes of one panel, or all configurations of one VPN server. The
+others are listed below it and send no messages of their own. A node counts as
 offline after three minutes without a heartbeat; its monitors then show
-**Server offline** and raise no incidents of their own.
+**Unknown** and raise no incidents.
 
-Limits can be set for all servers or for one server under **Alerts > Rules**.
-Opening and recovery limits differ, so an incident does not flap.
+Opening and recovery limits differ, so an incident does not flap. The limits
+for CPU, memory, disk space and latency are under **Settings > Alert
+thresholds**. IVM watches other causes in the background and shows them only
+when they matter: disk waits, used-up inodes, a full connection table, a full
+network link, processor time taken by the host, processes killed for lack of
+memory, restarts and a wrong clock.
 
-## Diagnoses
+## Diagnose
 
-Diagnoses run when you ask, on this server or on a node, one at a time, with a
-limit of 150 seconds. Each result separates measured from estimated values and
-lists what is not known.
+**Diagnose** is one button on a monitor, a node and a VPN configuration. It
+repeats what failed, finds the first failing layer, and then measures only what
+can explain that failure. It never changes anything. The same report format is
+used for incidents.
 
-| Diagnosis | Method | Limits |
+| Subject | Where it runs | What it can measure |
 | --- | --- | --- |
-| Route | Packets with growing hop limits, repeated for loss and latency per hop, compared with the last route from the same server | Silent routers are normal. The way back can differ. Loss at one hop that does not continue is not loss |
-| MTU | Packets of different sizes that may not be split | Needs a destination that answers echo requests |
-| DNS integrity | The same question to several resolvers over UDP, TCP and HTTPS; public addresses are tried with a verified certificate | Different answers are normal for large networks and are reported as such |
-| Server name | TLS with the real name, another name and none, to the same address | Shows that behavior depends on the name, not who causes it |
-| IPv4 and IPv6 | The same connection over both | Needs both families at this server |
-| Speed and bufferbloat | Transfer to an address you enter while latency is measured | Uses real traffic up to the limit you accept. Depends on that server too |
+| Monitor | On the server that measures it | The check itself, name resolution compared between resolvers, the route, packet size, TLS with another server name, the other IP version |
+| Server node | On the Mother | The node's last reports, the other nodes, and whether its last address still answers |
+| VPN configuration | On the Mother only | The test through the configuration, name, port, TLS with its server name, WebSocket path, clock, packet size, and the other configurations on the same server |
 
-## Default monitors for nodes
+- One diagnosis runs at a time for each server, for at most 90 seconds.
+- A node receives only the number of a monitor it already runs. It never
+  receives a VPN configuration.
+- Reports never contain passwords, keys, user IDs, secret paths or
+  subscription addresses.
 
-**Settings > Default monitors** holds one list for all nodes: ping, DNS, HTTPS,
-HTTP/3 and clock checks against several independent public providers. A newly
-paired node receives it automatically. Switch it off there, or change, add and
-remove entries.
+**What a diagnosis cannot tell**
 
-- Applying the list again changes nothing that is already correct.
-- A monitor you edited on one node keeps your values. This is how one node gets
-  its own settings.
-- A monitor you deleted stays deleted, unless you choose to restore it.
-- Nodes paired before 1.0.7 get nothing until you select **Apply**.
-
-## Benchmarks of VPN configurations
-
-**Subscriptions > a configuration > Quality benchmark** measures connection
-time, throughput in both directions, breaks and stalls through the real tunnel.
-
-- It runs only when you start it or switch on its schedule. The largest amount
-  of traffic is stated first and is enforced (1-200 MB per run, a limit per day
-  for all schedules). The VPN server carries that traffic twice.
-- One runs at a time, with a time limit, and it can be cancelled.
-- The test server is one you enter. It never receives the configuration, the
-  subscription address or any credential.
-- **Only this server runs it. Nodes cannot.** A node would need the credentials
-  of the configuration. Sending these to another server needs a trust model that
-  has not been decided, so there is no such option.
+- Whether a VPN server refuses a user because the account expired or because it
+  was removed, unless the subscription states its own expiry or used traffic.
+- Whether REALITY keys are wrong or the target site changed: both look the same
+  from outside. The report says so.
+- Who drops packets on the way. Silent routers are normal, and the way back can
+  differ from the way there.
 
 ## Resources
 
-Measured with `tests/perf/run.sh` on Linux amd64, release build, 12 monitors at
-10 seconds (much denser than the default of 60), dashboard on, one node:
-
-| | v1.0.6 | v1.0.7 | Limit |
-| --- | --- | --- | --- |
-| Mother, memory | 19.9 MB | 19.7 MB | 64 MB |
-| Mother, highest value after start | 36.6 MB | 36.1 MB | 64 MB |
-| Node, memory | 17.9 MB | 18.8 MB | 20 MB |
-| CPU of one core, Mother / node | 0.13 / 0.10% | 0.20 / 0.14% | 5% |
-| Program size | 21.3 MB | 20.9 MB | 40 MB |
-
-Memory of the test engine for subscription checks is extra and exists only
-while such a check runs. The new server measurements add history: on the test
-machine, which has nine disks, the database of the Mother grew by about
-61 MB a day at this density (35 MB with v1.0.6). Full detail is kept for seven
-days, five-minute values for 30 days and hourly values for a year.
+RESOURCES

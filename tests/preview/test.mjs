@@ -45,6 +45,19 @@ async function use() {
 // Pictures of an open dialog are taken apart from the use of the page: in
 // headless Chromium such a picture can leave the page behind it unclickable.
 const dialogs = async () => { if (shots) await Promise.all(['network/4', 'network/6', 'agents/3', 'subs/config/a1c0de0000000005', 'network/1'].map(async (h) => { const p = await open(1360, 900); await go(p, h); await p.click('#page [data-diag] >> nth=0'); await p.waitForSelector('[data-diag-again]', { timeout: 15000 }); await p.screenshot({ path: `${shots}/diagnose-${h.replace(/\//g, '_')}.png` }); await p.context().close() })) };
+// Names and texts from panels, feeds, nodes and destinations are data. The
+// preview allows inline scripts, so unescaped markup would really run here.
+const markup = async () => {
+  const p = await open(1360, 900);
+  await p.evaluate(() => { const f = window.fetch, bad = '<img src=x onerror="window.ran=1">', keys = /^(name|label|host|hostname|reason|remark|location|country|version|summary|problem|likely_cause|component|cause_text|title|detail|username|note|evidence|steps|alternatives|missing)$/;
+    const dirty = (v, k) => Array.isArray(v) ? v.map((x) => dirty(x, k)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([a, b]) => [a, dirty(b, a)])) : typeof v === 'string' && keys.test(k) ? bad + v : v;
+    window.fetch = async (...a) => { const r = await f(...a), t = await r.text(); let j; try { j = JSON.parse(t) } catch { return new Response(t, r) } return new Response(JSON.stringify(dirty(j, '')), { status: r.status, headers: r.headers }) } });
+  let seen = 0;
+  for (const x of PAGES) { await go(p, x); await p.waitForTimeout(200); seen += await p.evaluate(() => document.getElementById('page').textContent.includes('<img src=x')) }
+  await go(p, 'network/4'); await p.click('#page [data-diag] >> nth=0'); await p.waitForTimeout(3500);
+  check('markup in names and texts stays text', seen > 8 && await p.evaluate(() => !window.ran && !document.querySelector('img[src=x]')), `${seen} pages showed it`);
+  await p.context().close();
+};
 const live = async () => { const p = await open(1360, 900); await p.waitForFunction(() => /Public API/.test(document.querySelector('#page').innerText), null, { timeout: 75000 }); check('live: a new failure appears by itself', true); await p.context().close() };
-const r = await Promise.allSettled([tour(1360, 900, 'dark'), tour(1360, 900, 'light'), tour(390, 844, 'dark'), use(), live(), dialogs()]); for (const x of r) if (x.status === 'rejected') check('ran to its end', false, x.reason?.message);
+const r = await Promise.allSettled([tour(1360, 900, 'dark'), tour(1360, 900, 'light'), tour(390, 844, 'dark'), use(), live(), dialogs(), markup()]); for (const x of r) if (x.status === 'rejected') check('ran to its end', false, x.reason?.message);
 await b.close(); console.log(`${n - bad}/${n} passed`); process.exit(bad ? 1 : 0);

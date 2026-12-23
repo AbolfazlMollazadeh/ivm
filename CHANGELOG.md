@@ -5,19 +5,15 @@ All notable changes to IVM (Intelligent VPN Monitor). Versions follow
 
 ## [1.0.7] - Unreleased
 
-Network intelligence: IVM now explains where a connection breaks, from which server, and on what evidence.
+A calmer dashboard, and an explanation for each problem: what broke, the most likely cause, how certain that is, the evidence, and what to do.
 
 ### Added
-- 11 new monitor types: TLS, QUIC, HTTP/2, HTTP/3, WebSocket, DoH, DoT, DoQ, NTP, SSH and STUN, 17 in total.
+- **Diagnose**: one button on monitors, server nodes and VPN configurations. It finds the first layer that fails, measures only what can explain it, and reports cause, confidence, evidence and next steps. It changes nothing.
+- Incidents carry the same report. Failures with a shared cause become one incident instead of many messages.
+- Incidents for a server node that goes offline, with what it reported before, and for its CPU, memory, disk and I/O.
+- TLS and QUIC monitors.
 - A monitor learns its usual latency and jitter and reports a lasting deviation. Loss is judged over enough packets.
-- Failures are explained layer by layer, with evidence, likely causes and their confidence, other explanations and what was not measured.
-- Diagnoses on request, on any server: route (compared with the last one), MTU, DNS integrity, server name, IPv4 and IPv6, speed and bufferbloat.
-- Server measurements: pressure, disk latency, link use, TCP retransmissions, full queues, UDP errors, connection table, ports, open files and gateway, with incidents for the Mother and each node.
-- One incident for a server whose destinations fail together, and one for a node that goes offline.
-- Alert limits per rule and per server.
-- Default monitors for new nodes. Your changes to them are kept; nodes paired earlier get them only on request.
-- The Network page is grouped by the server that measures. Every group starts closed, with its status, number of monitors and incidents; what you open is remembered in your browser.
-- Optional quality benchmark for VPN configurations: off by default, with a traffic limit.
+- Background evidence: processor time taken by the host, processes killed for lack of memory, inodes, connection table, link use, disk waits, wrong clocks and restarts. It appears only when it explains a problem.
 
 ### Fixed
 - Heavy packet loss was shown as healthy, and the loss rule could not open at the default interval.
@@ -39,9 +35,17 @@ Network intelligence: IVM now explains where a connection breaks, from which ser
 - All checks of a node started at the same moment.
 - The installer left a copy of itself in `/tmp` when it restarted with sudo.
 
+- The Overview kept saying "Everything works" for some seconds after the connection to IVM was lost.
+- After a dialog was closed, buttons on the next page could ignore clicks in Chromium-based browsers.
+
 ### Changed
-- The program is optimized for size: with 12 busy monitors a node uses about 19 MB of memory.
+- The dashboard is redesigned: fewer panels, one compact list per page, problems first, details on request. Its files are 60% smaller.
+- The program is a third smaller and uses less memory; see [MONITORING.md](docs/MONITORING.md#resources).
+- Unchanged capacities and idle disks are stored once a minute instead of every ten seconds. Every measurement still counts for alerts.
 - The command line and installer are in English only.
+
+### Removed
+- Sponsor card and INMAPP banner, the preview of Telegram messages, decorative animations, flags and bundled fonts, rarely used filters and custom date ranges. Reasons and the full list: [V1.0.7-SIMPLIFICATION.md](docs/V1.0.7-SIMPLIFICATION.md). Stored data is not deleted.
 
 ### Upgrade note
 - The database changes to schema 14 at the first start. Going back to 1.0.6 needs the backup that the installer takes before the update.

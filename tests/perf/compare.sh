@@ -1,0 +1,79 @@
+#!/bin/bash
+# One measurement of a Mother and its nodes under a named load, as one line of
+# tab-separated values, to compare IVM versions under identical conditions.
+# Runs without internet access and with throwaway keys.
+#
+#   unshare -n tests/perf/compare.sh IVM-BINARY LABEL idle|normal|high|nodes|configs|failures|diagnose [SECONDS]
+set -eu
+B=$(readlink -f "$1") LABEL=$2 LOAD=$3 T=${4:-60}
+W=$(mktemp -d); PIDS=(); trap 'kill "${PIDS[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$W"' EXIT
+export NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 MALLOC_ARENA_MAX=1
+ip link set lo up; echo "0 2147483647" >/proc/sys/net/ipv4/ping_group_range 2>/dev/null || true
+PIN=01258947 O=https://127.0.0.1:20911 P=/IvmPerfLab0001
+j() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
+mkdir "$W/www"; echo ok >"$W/www/index.html"
+python3 -m http.server 8004 --bind 127.0.0.1 --directory "$W/www" >/dev/null 2>&1 & PIDS+=($!)
+"$B" --config "$W/m.toml" init --state-dir "$W/m" >/dev/null
+"$B" --config "$W/m.toml" web setup --bind 127.0.0.1 --port 20911 --public-host 127.0.0.1 --allow 127.0.0.1/32 --tls lab --panel-path "${P#/}" --yes >/dev/null 2>&1
+printf '%s\n%s\n' $PIN $PIN | script -qec "$B --config $W/m.toml auth reset --custom" /dev/null >/dev/null
+export SSL_CERT_FILE="$W/m/tls/lab-ca.pem"
+"$B" --config "$W/m.toml" run 2>"$W/m.log" & M=$!; PIDS+=("$M")
+req() { curl -s --cacert "$W/m/tls/lab-ca.pem" -b "$W/jar" -c "$W/jar" -H "Origin: $O" -H 'Content-Type: application/json' "$@"; }
+for _ in $(seq 50); do req -o /dev/null "$O$P/" && break; sleep 0.2; done
+START=$(awk '/VmHWM/{print $2/1024}' "/proc/$M/status")
+CS=$(req -X POST "$O$P/api/v1/auth/login" -d "{\"pin\":\"$PIN\"}" | j "d['csrf']")
+api() { req -X "$1" -H "X-CSRF-Token: $CS" "$O$P/api/v1/$2" ${3:+-d "$3"}; }
+NODES=1; [ "$LOAD" != nodes ] || NODES=5
+for i in $(seq $NODES); do
+  R=$(api POST agents/pair "{\"name\":\"n$i\"}"); "$B" --config "$W/n$i.toml" init --state-dir "$W/n$i" >/dev/null
+  JOIN=$(j "d['join']" <<<"$R" | sed "s#^sudo ivm#$B --config $W/n$i.toml#"); j "d['code']" <<<"$R" | bash -c "$JOIN --code-stdin" >/dev/null
+  "$B" --config "$W/n$i.toml" run 2>"$W/n$i.log" & PIDS+=($!); [ "$i" -gt 1 ] || N=$!
+done
+sleep 3
+EVERY=60; case $LOAD in high | failures | diagnose) EVERY=10 ;; esac
+add() { # source protocol host port
+  local path=null; [ "$2" != https ] || path="\"$P/\""
+  api POST targets "{\"name\":\"$2-$3-$4\",\"group\":\"custom\",\"protocol\":\"$2\",\"host\":\"$3\",\"port\":$4,\"path\":$path,\"expect\":null,\"families\":\"v4\",\"interval_s\":$EVERY,\"timeout_ms\":2000,\"approved\":true,\"agent_id\":$1}" >/dev/null
+}
+if [ "$LOAD" != idle ]; then
+  for who in null $(api GET agents | j "' '.join(str(a['id']) for a in d['agents'])"); do
+    if [ "$LOAD" = failures ]; then for p in 9 10 11 12 13 14; do add "$who" tcp 127.0.0.1 $p; done
+    else add "$who" icmp 127.0.0.1 null; add "$who" icmp 127.0.0.2 null; add "$who" tcp 127.0.0.1 8004; add "$who" http 127.0.0.1 8004; add "$who" https 127.0.0.1 20911; add "$who" tcp 127.0.0.1 20911; fi
+  done
+fi
+if [ "$LOAD" = configs ]; then
+  python3 - >"$W/feed.json" <<'PY'
+import json
+links = "\n".join(f"hysteria2://synthetic-{i}@192.0.2.{i % 250 + 1}:443?sni=vpn{i}.example.com#Config-{i}" for i in range(200))
+print(json.dumps({"url": "", "content": links, "name": "lab", "interval_s": 86400, "test_interval_s": 60, "approve": True}))
+PY
+  req -X POST -H "X-CSRF-Token: $CS" "$O$P/api/v1/subscriptions" -d @"$W/feed.json" >/dev/null
+fi
+sleep 12
+if [ "$LOAD" = diagnose ]; then
+  ID=$(api GET 'targets?range=1d' | j "d['targets'][0]['target']['id']")
+  (while :; do api POST diagnose "{\"kind\":\"monitor\",\"subject\":\"$ID\"}" >/dev/null || true; sleep 8; done) & PIDS+=($!)
+fi
+python3 - "$M" "$N" "$T" "$W" "$LABEL" "$LOAD" "$B" "$START" <<'PY'
+import os, sqlite3, statistics, sys, time
+m, n, secs = map(int, sys.argv[1:4]); w, label, load, binary, start = sys.argv[4:]
+def st(p, k): return next(int(l.split()[1]) / 1024 for l in open(f"/proc/{p}/status") if l.startswith(k + ":"))
+def pss(p): return next(int(l.split()[1]) / 1024 for l in open(f"/proc/{p}/smaps_rollup") if l.startswith("Pss:"))
+def cpu(p): f = open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split(); return (int(f[11]) + int(f[12])) / os.sysconf("SC_CLK_TCK")
+def wr(p): return next(int(l.split()[1]) for l in open(f"/proc/{p}/io") if l.startswith("write_bytes"))
+def db(d):
+    c = sqlite3.connect(f"file:{w}/{d}/ivm.db?mode=ro", uri=True); g = lambda x: c.execute("PRAGMA " + x).fetchone()[0]
+    return (g("page_count") - g("freelist_count")) * g("page_size")
+def lo(): return int(next(l for l in open("/proc/net/dev") if l.strip().startswith("lo:")).split(":")[1].split()[0])
+P = {"mother": (m, "m"), "node": (n, "n1")}; a = {k: (cpu(p), wr(p), db(d)) for k, (p, d) in P.items()}; l0, t0 = lo(), time.time(); rss = {k: [] for k in P}
+while time.time() - t0 < secs:
+    for k, (p, _) in P.items(): rss[k].append(st(p, "VmRSS"))
+    time.sleep(1)
+took = time.time() - t0; begin = int(t0 * 1000)
+c = sqlite3.connect(f"file:{w}/m/ivm.db?mode=ro", uri=True)
+# Slots without a result between the first and the last one of each monitor.
+got, missed = c.execute("SELECT SUM(n), SUM(slots - n) FROM (SELECT COUNT(*) AS n, (MAX(r.slot_start_ms) - MIN(r.slot_start_ms)) / 1000 / t.interval_s + 1 AS slots FROM check_results r JOIN targets t ON t.id = r.target_id WHERE r.ts_ms >= ? GROUP BY t.id)", (begin - 12000,)).fetchone()
+wrong = c.execute("SELECT COUNT(*) FROM check_results WHERE ts_ms >= ? AND (outcome = 'ok') <> ?", (begin, load != "failures")).fetchone()[0]
+for k, (p, d) in P.items():
+    print("\t".join(str(x) for x in [label, load, k, f"{statistics.median(rss[k]):.1f}", f"{pss(p):.1f}", f"{st(p, 'RssAnon'):.1f}", f"{max(rss[k]):.1f}", f"{st(p, 'VmHWM'):.1f}", f"{float(start):.1f}" if k == "mother" else "-", f"{100 * (cpu(p) - a[k][0]) / took:.2f}", int(st(p, "Threads") * 1024), len(os.listdir(f"/proc/{p}/fd")), f"{(wr(p) - a[k][1]) / took * 60 / 1e6:.2f}", f"{(db(d) - a[k][2]) / took * 86400 / 1e6:.0f}", f"{(lo() - l0) / took / 1000:.1f}", f"{missed or 0}/{got or 0}" if k == "mother" else "-", wrong if k == "mother" else "-", f"{os.path.getsize(binary) / 1e6:.1f}"]))
+PY

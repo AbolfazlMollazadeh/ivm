@@ -38,16 +38,14 @@ actually benefits (E02). Protocol workers (Phase 5) are the likely first split.
 | `web`     | HTTPS listener (source allowlist before TLS, connection and handshake bounds), request guard, API, bundled UI. | 2 |
 | `linux::host` | CPU, load, memory, swap, filesystems (statvfs via rustix), block I/O, interfaces, PSI with counter baselines. | 3 |
 | `history` | Series dictionary, raw samples, 5-min/hourly rollups with counts, retention, range queries, availability/coverage. | 3 |
-| `probes`  | The probe engine: 17 monitor types over shared DNS, TLS (rustls, OS trust store) and QUIC code, route tracing and transfers. Every result has an outcome, a layer and a reason. | 3, 1.0.7 |
+| `probes`  | The probe engine: 8 monitor types over shared DNS, TLS (rustls, OS trust store) and QUIC code, and route tracing. Every result has an outcome, a layer and a reason. | 3, 1.0.7 |
 | `targets`, `jobs` | Approved targets, schedule history, per-slot results; host metrics, maintenance and check dispatch. | 3 |
 | `checks`  | One scheduler for the Mother and nodes: fixed place in the interval, at most 8 in flight, less often when not measurable. | 1.0.7 |
 | `quality` | Loss with its range, baselines, degradation, monitor states. | 1.0.7 |
 | `autopsy` | Failing layer, supporting evidence, likely causes with confidence, next steps. | 1.0.7 |
-| `diagnose` | Diagnoses on request: route, MTU, DNS, server name, address families, load. Queue per source, results from nodes. | 1.0.7 |
-| `provision` | Default monitors for nodes and the ledger that protects manual changes. | 1.0.7 |
-| `incidents` | Rules, grouping under a server-wide cause, alert profile, outbox. | 4, 1.0.7 |
+| `diagnose` | One diagnosis on request for a monitor, a node or a VPN configuration: first failing layer, then only what can explain it. Queue per source, results from nodes. | 1.0.7 |
+| `incidents` | Rules, grouping under a shared cause, one probable cause with evidence, thresholds, outbox. | 4, 1.0.7 |
 | `agents`, `node` | Pairing, reports and work lists of server nodes; features are negotiated by release. | 1.0+ |
-| `bench`   | Opt-in benchmarks of configurations through the test tunnel, on the Mother only. | 1.0.7 |
 | `analysis` | Capacity (sustained/spike/insufficient) and diagnosis rules with confidence. | 3 |
 | `panels`, `subs`, `proxytest`, `telegram` | Panel adapters, subscriptions, tests through a configuration, the bot. | 4-6 |
 

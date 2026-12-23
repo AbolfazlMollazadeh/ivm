@@ -1,8 +1,7 @@
 #!/bin/bash
 # A Mother and a server node of given releases, in a network without
-# internet access: pairing, a check on the node, "test now", diagnoses with
-# cancelling, and default monitors. Features appear only where both sides
-# have them. Everything runs on loopback with throwaway keys.
+# internet access: pairing, a check on the node, "test now", and diagnoses
+# where they are measured. Features appear only where both sides have them. Everything runs on loopback with throwaway keys.
 #
 #   unshare -n tests/agents/compat.sh MOTHER-BINARY NODE-BINARY
 set -eu
@@ -53,8 +52,11 @@ latest() { api GET targets | j "[x['families'][0]['latest'] for x in d['targets'
 until_is "a check runs on the node" 75 ok latest "['outcome']"
 
 if [ "$new_m" = 1 ]; then
-  is "default monitors exist" "$(api GET targets | j "sum(x['target']['agent_id']==$A for x in d['targets'])>5")" True
-  D=$(api POST diagnostics "{\"kind\":\"route\",\"agent_id\":$A,\"params\":{\"host\":\"127.0.0.1\",\"rounds\":3},\"approved\":true}")
+  is "a new node has only the monitors that were added" "$(api GET targets | j "sum(x['target']['agent_id']==$A for x in d['targets'])")" 1
+  is "quality is reported" "$(api GET "targets/$T/quality" | j "d['state'] in ('healthy','waiting')")" True
+  ask() { api POST diagnose "{\"kind\":\"$1\",\"subject\":\"$2\"}"; }
+  view() { api GET "diagnose/$1" | j "d$2"; }
+  D=$(ask monitor "$T")
   if [ "$new_n" = 1 ]; then
     t=$(latest "['ts_ms']")
     is "test now is accepted" "$(api POST "targets/$T/run" | j "d['queued']")" True
@@ -62,21 +64,19 @@ if [ "$new_m" = 1 ]; then
     newer() { latest "['ts_ms']>$t"; }
     until_is "test now runs before its schedule" 50 True newer
     id=$(j "d['id']" <<<"$D")
-    view() { api GET diagnostics | j "[x for x in d['diagnostics'] if x['id']==$1][0]$2"; }
     until_is "a diagnosis runs on the node" 50 "done" view "$id" "['state']"
     is "its report says good" "$(view "$id" "['report']['verdict']")" good
-    # A long one is stopped, and its late result changes nothing.
-    id=$(api POST diagnostics "{\"kind\":\"route\",\"agent_id\":$A,\"params\":{\"host\":\"192.0.2.1\",\"rounds\":30},\"approved\":true}" | j "d['id']")
-    api POST "diagnostics/$id/cancel" >/dev/null
-    is "a diagnosis can be cancelled" "$(view "$id" "['state']")" cancelled
+    # The service of the monitor stops: the node finds the reason itself.
+    kill "$V"
+    id=$(ask monitor "$T" | j "d['id']")
+    until_is "a failure is diagnosed on the node" 80 "done" view "$id" "['state']"
+    is "its report names the cause" "$(view "$id" "['report']['explanation']['cause']")" port_closed
   else
     is "a diagnosis is refused for an old node" "$(j "'update IVM' in d['message']" <<<"$D")" True
   fi
-  id=$(api POST diagnostics '{"kind":"route","params":{"host":"127.0.0.1","rounds":3},"approved":true}' | j "d['id']")
-  # shellcheck disable=SC2329 # called by until_is
-  here() { api GET diagnostics | j "[x for x in d['diagnostics'] if x['id']==$id][0]['state']"; }
-  until_is "a diagnosis runs on the Mother" 30 "done" here
-  is "quality is reported" "$(api GET "targets/$T/quality" | j "d['state'] in ('healthy','waiting')")" True
+  L=$(api POST targets '{"name":"here","group":"custom","protocol":"tcp","host":"127.0.0.1","port":20911,"path":null,"expect":null,"families":"v4","interval_s":60,"timeout_ms":2000,"approved":true}' | j "d['id']")
+  id=$(ask monitor "$L" | j "d['id']")
+  until_is "a diagnosis runs on the Mother" 30 "done" view "$id" "['state']"
 fi
 is "the node is still online" "$(node state)" online
 if grep -iE 'panick|heartbeat (was )?refused' "$W/m.log" "$W/n.log"; then no "clean logs"; else ok "clean logs"; fi

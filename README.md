@@ -84,12 +84,12 @@ Manual verification and offline installation: [installation guide](docs/INSTALL.
 
 | Area | What you get |
 | --- | --- |
-| **Server** | CPU, memory, disks, traffic, TCP and kernel limits, with incidents for each server |
-| **Network** | 17 monitor types: ICMP, TCP, UDP, DNS, HTTP, HTTPS, TLS, QUIC, HTTP/2, HTTP/3, WebSocket, DoH, DoT, DoQ, NTP, SSH and STUN |
-| **Diagnosis** | Where a failure arises, with evidence and confidence; route, MTU, DNS, server name, IPv4/IPv6 and speed tests |
-| **Nodes** | Check from several servers; a new node starts with default monitors |
+| **Server** | CPU, memory, disk, traffic and services, with incidents for each server |
+| **Network** | Ping, TCP, UDP, DNS, HTTP, HTTPS, TLS and QUIC monitors from any of your servers |
+| **Diagnose** | One button: what broke, the most likely cause, the evidence and what to do |
+| **Nodes** | Check from several servers; a silent node is reported and explained |
 | **VPN panels** | Users, traffic and node health through read-only panel APIs |
-| **Subscriptions** | Real HTTPS requests through each configuration, and an optional quality benchmark |
+| **Subscriptions** | Real HTTPS requests through each configuration |
 | **Alerts** | Incidents with separate opening and recovery conditions, silencing and maintenance windows |
 | **Telegram** | Alerts, a daily summary and a read-only status menu, optionally through a proxy |
 
@@ -115,23 +115,29 @@ More in [Architecture](docs/ARCHITECTURE.md).
 
 ## Server monitoring
 
-**Server** starts by itself. Open a tile for its history, and compare a latency spike with CPU, memory, disk and traffic over the same time range.
+**Server** starts by itself. Open a tile for its history.
 
 <p align="center"><a href="assets/screenshots/server.png"><img src="assets/screenshots/server.png" alt="Server page with resources and traffic" width="100%"></a></p>
 
 ## Network monitoring
 
-Choose **Network** → **Add monitor**, then the protocol, the destination and the server to check from. Each server is one closed line with its status, number of monitors and incidents; open it to see, search, edit, pause and test its monitors. Select a monitor for its history and all measured values.
+Choose **Network** → **Add monitor**, then the protocol, the destination and the server to check from. Problems come first. Select a monitor for its history, its usual latency and an explanation of what is wrong.
 
-<p align="center"><a href="assets/screenshots/network.png"><img src="assets/screenshots/network.png" alt="Network monitors with status, latency and trends" width="100%"></a></p>
+<p align="center"><a href="assets/screenshots/network.png"><img src="assets/screenshots/network.png" alt="Network monitors with status, latency, availability and problem" width="100%"></a></p>
 
-Open a monitor for its history, its usual latency and an explanation of the last failure. What each type proves, all states and the diagnoses are described in [Network monitoring](docs/MONITORING.md).
+What each type proves, and all states, are described in [Network monitoring](docs/MONITORING.md).
 
 <p align="center"><a href="assets/screenshots/network-detail.png"><img src="assets/screenshots/network-detail.png" alt="Latency history of one monitor" width="100%"></a></p>
 
+## Diagnose
+
+**Diagnose** is on every monitor, server node and VPN configuration. It finds the first layer that fails and measures only what can explain it. The report names the problem, the most likely cause, how certain that is, the evidence, and what to do. IVM changes nothing by itself.
+
+<p align="center"><a href="assets/screenshots/diagnose.png"><img src="assets/screenshots/diagnose.png" alt="Diagnosis of a refused connection with cause, confidence, evidence and solution" width="100%"></a></p>
+
 ## Remote server nodes
 
-<p align="center"><a href="assets/screenshots/nodes.png"><img src="assets/screenshots/nodes.png" alt="Mother server, server nodes and VPN panel nodes" width="100%"></a></p>
+<p align="center"><a href="assets/screenshots/nodes.png"><img src="assets/screenshots/nodes.png" alt="Mother server and server nodes" width="100%"></a></p>
 
 1. Open **Nodes** → **Connect node** and enter a name and the node's outgoing address.
 2. Copy the command and run it as root on the other server. It installs IVM if needed and pairs the node. The code works once and expires.
@@ -149,7 +155,7 @@ sudo ivm node repair    # fix ownership of the pairing files and restart
 
 ## VPN panel monitoring
 
-Choose **VPN Panels** → **Connect Panel**, pick the type, enter its HTTPS address and the API token or account that the panel supports. **Test & Connect** checks the connection before anything is stored.
+Choose **VPN Panels** → **Connect panel**, pick the type, enter its HTTPS address and the API token or account that the panel supports. IVM checks the connection before anything is stored.
 
 <p align="center"><a href="assets/screenshots/panels.png"><img src="assets/screenshots/panels.png" alt="Connected VPN panels" width="100%"></a></p>
 
@@ -171,22 +177,20 @@ Add a subscription URL or paste configurations. A successful test means that an 
 ## Telegram bot
 
 1. Create a bot with **@BotFather** and copy its token.
-2. In **Telegram Bot**, paste the token and choose **Verify bot**.
+2. In **Telegram**, paste the token and choose **Verify bot**.
 3. Press **Start** in the bot's private chat, then confirm in the dashboard.
 
 Messages are available in English and Persian. Send `/menu` for a read-only status menu. The bot answers only the paired private chat. [Telegram guide](docs/TELEGRAM.md)
 
-<p align="center"><a href="assets/screenshots/telegram.png"><img src="assets/screenshots/telegram.png" alt="Connected Telegram bot and message preview" width="100%"></a></p>
+<p align="center"><a href="assets/screenshots/telegram.png"><img src="assets/screenshots/telegram.png" alt="Connected Telegram bot and recent messages" width="100%"></a></p>
 
 ## Telegram proxy
 
-If the server cannot reach Telegram, open **Telegram Bot** → **Connection to Telegram** → **Proxy**. SOCKS5h, SOCKS5, HTTP and HTTPS proxies are supported. The same settings are in `sudo ivm` → **Telegram Bot**.
+If the server cannot reach Telegram, open **Telegram** and choose **Proxy**. SOCKS5h, SOCKS5, HTTP and HTTPS proxies are supported. The same settings are in `sudo ivm` → **Telegram Bot**.
 
 - Only Telegram traffic uses the proxy.
 - While it is on, IVM never falls back to a direct connection.
 - The password is stored encrypted and never shown again.
-
-<p align="center"><a href="assets/screenshots/proxy.png"><img src="assets/screenshots/proxy.png" alt="Telegram proxy settings" width="100%"></a></p>
 
 ## Alerts and incidents
 
@@ -256,7 +260,7 @@ Server nodes are updated with the same command, run on the node. [Operations gui
 | Degraded service | `sudo ivm diagnose` or `sudo journalctl -u ivm -n 50` |
 | A node stays offline | `sudo ivm node status` and `sudo ivm node logs` on the node |
 | A panel address is refused | Private addresses need your approval; approve only ranges you control |
-| Telegram cannot be reached | Test a proxy in **Telegram Bot** → **Connection to Telegram** |
+| Telegram cannot be reached | Test a proxy under **Telegram** → **Proxy** |
 
 [More solutions](docs/TROUBLESHOOTING.md)
 
