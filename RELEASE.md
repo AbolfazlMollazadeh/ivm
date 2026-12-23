@@ -63,41 +63,42 @@ same commit with the same toolchain (`rustc` version in `manifest.json`) on
 the same distribution should give the same binary hash; this has been
 checked only on one host so far (see ACCEPTANCE.md).
 
-## Stable release gates (v1.0.0)
+## Stable release gates
 
-| # | Gate | Status |
-|---|------|--------|
-| 1 | Release-critical requirements implemented or approved as deferred | Implemented; live-only items (#11) are **not** approved as deferred — owner decision |
-| 2 | No open critical/high security defects | Met (SECURITY-REVIEW.md, v1.0 polish addendum) |
-| 3 | No known data-loss defects | Met (restore keeps previous files as `*.pre-restore`; upgrade from rc.1/rc.2 data checked, see ACCEPTANCE.md) |
-| 4 | No known authentication bypass | Met (tests + review; new endpoints require a session, writes require CSRF) |
-| 5 | No known false-healthy results | Met: fail-closed tests per family; Overview false-healthy cases covered by `tests/browser/overview.mjs` |
-| 6 | Mandatory regression tests pass | Met locally (cargo, 8 browser suites + perf). CI on `main` runs again: every job green except the installer job, which failed only on shellcheck findings — fixed on this branch, **CI re-run pending after merge** |
-| 7 | Install, upgrade, backup, restore, rollback evidence | Local/container evidence and CI "development package and installer verification" green; one-line installer CI job pending (see #6); real systemd hosts not exercised here |
-| 8 | Artifacts built and verified per architecture | amd64 built and published as rc.1/rc.2; arm64 cross-build + QEMU run green in CI |
-| 9 | Documentation matches implementation | Updated for v1.0 polish (this revision) |
-| 10 | Compatibility claims backed by evidence | Controlled evidence only (synthetic panels, feeds, loopback Bot API); **no live verification** |
-| 11 | Real external integrations verified or deferral approved | **Open**: needs authorized live panels, feeds, Telegram bot, public ACME, Safari/WebKit and real phones |
-| 12 | Required CI green or alternative accepted | **Open** until the installer job passes on `main` |
-| 13 | Signing and integrity | Met for pre-releases: owner key pinned (fingerprint `324064…abc8da`), rc.2 `SHA256SUMS.sig` verified against it |
-| 14 | Final source revision = tested revision | To be checked at tag time |
+Every stable release needs all of these. The evidence of each version is in
+[ACCEPTANCE.md](ACCEPTANCE.md); the state of the version being prepared is in
+[docs/V1.0.7-CHECKLIST.md](docs/V1.0.7-CHECKLIST.md).
 
-## Procedure (after owner approval)
+| # | Gate |
+|---|------|
+| 1 | No known unresolved defect in what is shipped, and no known false-healthy result |
+| 2 | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo test --features test-hooks`, `cargo deny check`, shellcheck, Rust 1.89 |
+| 3 | Every CI job green on the exact commit that is released |
+| 4 | Install, upgrade from the previous release, backup, restore and rollback |
+| 5 | amd64 and arm64 packages built, checked and signed with the pinned key |
+| 6 | Documentation matches the implementation |
+| 7 | Items that need live systems are verified, or named as not verified and accepted by the owner |
+
+Not verified by the project so far, for any release: production VPN panels and
+feeds, Safari on real devices, and arm64 on real hardware. The Let's Encrypt
+flow is tested against the Pebble test CA.
+
+## Manual procedure (when publish-release.sh cannot be used)
 
 1. Owner, on a machine they control: `packaging/release-key.sh /secure/ivm-release.key`
    (once). Share only the **public** key or its fingerprint.
-2. Pin it: `packaging/pin-release-key.sh ivm-release.pub`, commit, merge #12.
-3. Make the repository public (owner, repository settings).
-4. Build unsigned artifacts from the merged `main` commit
+2. Pin it: `packaging/pin-release-key.sh ivm-release.pub`, commit, merge (done
+   for the current key).
+3. Build unsigned artifacts from the merged `main` commit
    (`packaging/build-release.sh --target amd64`; arm64 when a toolchain is
    available) and attach them to a **draft** release for the tag.
-5. Owner signs offline: `packaging/sign-release.sh UNSIGNED_DIR ivm-release.key OUT`
+4. Owner signs offline: `packaging/sign-release.sh UNSIGNED_DIR ivm-release.key OUT`
    (verifies every package hash, signs each package's SHA256SUMS, repacks,
    writes and signs the top-level SHA256SUMS), then uploads OUT to the draft:
    `gh release upload <tag> OUT/* --clobber`.
    Alternative: store the key as the `IVM_RELEASE_KEY` Actions secret and
    push the tag; `release.yml` builds, signs, verifies and drafts.
-6. Verify the draft assets anonymously after publishing: download,
+5. Verify the draft assets anonymously after publishing: download,
    `openssl pkeyutl -verify`, `sha256sum -c`, then run the public one-line
    command on a clean Ubuntu 22.04/24.04 and Debian 12 host.
-7. Publish (a pre-release while stable gates are open).
+6. Publish (a pre-release while stable gates are open).

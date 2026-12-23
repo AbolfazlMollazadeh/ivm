@@ -203,7 +203,7 @@ commands were tested against a local fake Bot API only. Evidence:
 
 ## Release-candidate audit (2026-12-19, `phase-8/completion`, 1.0.0-rc.1)
 
-Machine-readable form: [`acceptance.json`](acceptance.json). Status words:
+Machine-readable form of this rc.1 audit (a historical snapshot): [`acceptance.json`](acceptance.json). Status words:
 IMPLEMENTED, LOCALLY VERIFIED (tests in this sandbox), INTEGRATION VERIFIED
 (against independent software, e.g. `shoes`, Pebble, kernel peers in CI),
 LIVE VERIFIED (real external systems), PARTIALLY IMPLEMENTED, BLOCKED,

@@ -1,3 +1,4 @@
+<!-- Kept for old links and packages; the guide is README_FA.md. -->
 <div dir="rtl">
 
 # راهنمای فارسی IVM

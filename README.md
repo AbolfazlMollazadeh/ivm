@@ -4,10 +4,13 @@
 
 <h1 align="center">IVM — Intelligent VPN Monitor</h1>
 
+<p align="center"><b>Don’t just monitor. Understand what broke.</b></p>
+
 <p align="center">Self-hosted monitoring for Linux servers, network paths, VPN panels and subscription configurations.<br>One dashboard, honest history, and alerts in Telegram.</p>
 
 <p align="center">
   <a href="https://github.com/AbolfazlMollazadeh/ivm/releases/latest"><img src="https://img.shields.io/github/v/release/AbolfazlMollazadeh/ivm?label=release&color=D4AF37" alt="Latest release"></a>
+  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases"><img src="https://img.shields.io/github/downloads/AbolfazlMollazadeh/ivm/total?label=Downloads&color=D4AF37" alt="Downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/AbolfazlMollazadeh/ivm?color=D4AF37" alt="License"></a>
   <a href="#supported-systems"><img src="https://img.shields.io/badge/platform-Linux%20amd64-555" alt="Platform: Linux amd64"></a>
   <a href="https://t.me/INMLABS"><img src="https://img.shields.io/badge/Telegram-INM%20LABS-1689ce?logo=telegram&amp;logoColor=white" alt="INM LABS on Telegram"></a>

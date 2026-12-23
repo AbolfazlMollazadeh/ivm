@@ -1,4 +1,5 @@
-//! English and Persian strings for the root SSH menu and recovery prompts.
+//! Strings of the root SSH menu and recovery prompts. The command line runs
+//! in English only; the second language is kept for Telegram, not offered here.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Lang {

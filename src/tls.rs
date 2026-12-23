@@ -409,7 +409,7 @@ fn reusable_ca(
     dir: &Path,
     params: &rcgen::CertificateParams,
     now: time::OffsetDateTime,
-) -> Option<(rcgen::Certificate, rcgen::KeyPair, String)> {
+) -> Option<(rcgen::KeyPair, String)> {
     use x509_parser::prelude::*;
     let pem = std::fs::read_to_string(dir.join("lab-ca.pem")).ok()?;
     let key_pem = zeroize::Zeroizing::new(std::fs::read_to_string(dir.join("lab-ca.key")).ok()?);
@@ -423,7 +423,7 @@ fn reusable_ca(
         && old.subject().as_raw() == new.subject().as_raw()
         && old.public_key().raw == new.public_key().raw;
     let left = old.validity().not_after.timestamp() - now.unix_timestamp();
-    (same && left > LAB_LEAF_DAYS * 86_400).then_some((signer, key, pem))
+    (same && left > LAB_LEAF_DAYS * 86_400).then_some((key, pem))
 }
 
 /// Issue a server certificate (90 days) for `host` from the restricted lab CA
@@ -473,13 +473,12 @@ pub fn generate_lab(
     });
     let reused = reusable_ca(dir, &ca, now);
     let new_ca = reused.is_none();
-    let (ca_cert, ca_key, ca_pem) = match reused {
+    let (ca_key, ca_pem) = match reused {
         Some(x) => x,
         None => {
             let k = KeyPair::generate().map_err(g)?;
-            let c = ca.self_signed(&k).map_err(g)?;
-            let pem = c.pem();
-            (c, k, pem)
+            let pem = ca.self_signed(&k).map_err(g)?.pem();
+            (k, pem)
         }
     };
 
@@ -492,7 +491,9 @@ pub fn generate_lab(
     sp.key_usages = vec![KeyUsagePurpose::DigitalSignature];
     sp.not_before = now - time::Duration::days(1);
     sp.not_after = now + time::Duration::days(LAB_LEAF_DAYS);
-    let leaf = sp.signed_by(&key, &ca_cert, &ca_key).map_err(g)?;
+    let leaf = sp
+        .signed_by(&key, &rcgen::Issuer::from_params(&ca, &ca_key))
+        .map_err(g)?;
 
     let files = LabFiles {
         ca_cert: dir.join("lab-ca.pem"),

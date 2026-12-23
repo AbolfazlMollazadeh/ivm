@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/AbolfazlMollazadeh/ivm/releases/latest"><img src="https://img.shields.io/github/v/release/AbolfazlMollazadeh/ivm?label=release&color=D4AF37" alt="آخرین نسخه"></a>
+  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases"><img src="https://img.shields.io/github/downloads/AbolfazlMollazadeh/ivm/total?label=Downloads&color=D4AF37" alt="Downloads (release files)"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/AbolfazlMollazadeh/ivm?color=D4AF37" alt="مجوز"></a>
   <a href="#supported-systems"><img src="https://img.shields.io/badge/platform-Linux%20amd64-555" alt="سکو: Linux amd64"></a>
   <a href="https://t.me/INMLABS"><img src="https://img.shields.io/badge/Telegram-INM%20LABS-1689ce?logo=telegram&amp;logoColor=white" alt="کانال تلگرام INM LABS"></a>
