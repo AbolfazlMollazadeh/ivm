@@ -480,7 +480,7 @@ pub fn summarize(ms: &[crate::linux::host::Metric], uptime_s: Option<u64>) -> Me
         rx_bps: net("host.net.rx_bps"),
         tx_bps: net("host.net.tx_bps"),
         uptime_s,
-        extra: Default::default(),
+        extra: crate::linux::host::stack::extra(ms),
     }
 }
 
@@ -572,7 +572,8 @@ pub fn spawn(
 
 async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: CancellationToken) {
     let proc = std::path::Path::new("/proc");
-    let mut collector = crate::linux::host::HostCollector::new(proc, std::path::Path::new("/sys"));
+    let mut collector = crate::linux::host::HostCollector::new(proc, std::path::Path::new("/sys"))
+        .stack_period(Duration::ZERO);
     let boot = crate::linux::uptime::collect(proc)
         .ok()
         .and_then(|u| u.boot_id);

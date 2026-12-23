@@ -20,6 +20,8 @@
 //! reading is a baseline. A smaller counter, a changed boot id or a changed
 //! device identity starts a new baseline instead of producing a rate.
 
+pub mod stack;
+
 use super::read_small;
 use crate::domain::{MissingReason, Unit};
 use std::collections::{BTreeMap, HashMap};
@@ -416,6 +418,7 @@ pub struct HostCollector {
     cpu: Option<Prev<(CpuTimes, BTreeMap<u32, CpuTimes>)>>,
     net: HashMap<String, Prev<NetDev>>,
     disk: HashMap<String, Prev<DiskStat>>,
+    stack: stack::Stack,
 }
 
 impl HostCollector {
@@ -426,7 +429,9 @@ impl HostCollector {
             cpu: None,
             net: HashMap::new(),
             disk: HashMap::new(),
+            stack: stack::Stack::default(),
         }
+        .stack_period(std::time::Duration::from_secs(60))
     }
 
     /// Collect one sample at monotonic time `now` with kernel `boot_id`.
@@ -439,6 +444,7 @@ impl HostCollector {
         self.disks(now, boot_id, &mut out);
         self.network(now, boot_id, &mut out);
         self.pressure(&mut out);
+        self.stack(now, boot_id, &mut out);
         out
     }
 

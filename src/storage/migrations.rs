@@ -565,6 +565,25 @@ CREATE TABLE diagnostics (
     finished_ms INTEGER
 ) STRICT;
 CREATE INDEX diagnostics_time ON diagnostics(created_ms);
+
+-- Usual latency and jitter of a monitor, recomputed every half hour.
+CREATE TABLE baselines (
+    target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+    family TEXT NOT NULL,
+    computed_ms INTEGER NOT NULL,
+    checks INTEGER NOT NULL,
+    ms REAL NOT NULL,
+    ms_spread REAL NOT NULL,
+    jitter_ms REAL,
+    jitter_spread REAL,
+    PRIMARY KEY (target_id, family)
+) STRICT, WITHOUT ROWID;
+
+-- An incident explained by a wider one, and the explanation itself (JSON).
+ALTER TABLE incidents ADD COLUMN parent_id INTEGER;
+ALTER TABLE incidents ADD COLUMN explanation TEXT;
+-- The node that measured it, by display name; NULL is this server.
+ALTER TABLE incidents ADD COLUMN source TEXT;
 "#,
     },
 ];

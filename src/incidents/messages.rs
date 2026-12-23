@@ -70,7 +70,188 @@ pub fn duration(s: i64, lang: Lang) -> String {
     }
 }
 
+/// Wording of the resource and quality rules: rule, short name (English,
+/// Persian), advice (English, Persian).
+const MORE: &[(&str, &str, &str, &str, &str)] = &[
+    (
+        "agent_offline",
+        "Server node offline",
+        "نود سرور آفلاین است",
+        "Check the node server and its connection to this server.",
+        "سرور نود و اتصال آن به این سرور را بررسی کنید.",
+    ),
+    (
+        "source_network",
+        "Most destinations unreachable",
+        "بیشتر مقصدها در دسترس نیستند",
+        "Check the source server's own connection first.",
+        "ابتدا اتصال خود سرور مبدأ را بررسی کنید.",
+    ),
+    (
+        "check_unstable",
+        "Destination answers only sometimes",
+        "مقصد فقط گاهی پاسخ می‌دهد",
+        "Compare the failure times with other monitors.",
+        "زمان خطاها را با مانیتورهای دیگر مقایسه کنید.",
+    ),
+    (
+        "latency",
+        "Latency above usual",
+        "تأخیر بیشتر از حد معمول",
+        "Compare with other destinations and the server's load.",
+        "با مقصدهای دیگر و بار سرور مقایسه کنید.",
+    ),
+    (
+        "jitter",
+        "Jitter above usual",
+        "نوسان تأخیر بیشتر از حد معمول",
+        "Compare with other destinations and the server's load.",
+        "با مقصدهای دیگر و بار سرور مقایسه کنید.",
+    ),
+    (
+        "target_certificate",
+        "Certificate expires soon",
+        "گواهی مقصد به‌زودی منقضی می‌شود",
+        "Renew the certificate on the destination.",
+        "گواهی را روی سرور مقصد تمدید کنید.",
+    ),
+    (
+        "host_steal",
+        "CPU taken by the hypervisor",
+        "پردازنده در اختیار میزبان مجازی است",
+        "Ask the provider about the load of the physical host.",
+        "از ارائه‌دهنده درباره بار سرور فیزیکی بپرسید.",
+    ),
+    (
+        "host_inodes",
+        "Inodes almost used up",
+        "اینودهای دیسک رو به اتمام است",
+        "Find the directory with very many small files.",
+        "پوشه‌ای را که فایل‌های کوچک زیادی دارد پیدا کنید.",
+    ),
+    (
+        "host_disk_latency",
+        "Slow disk",
+        "دیسک کند است",
+        "Check which processes load the disk and the kernel log.",
+        "پردازه‌های پرمصرف دیسک و لاگ کرنل را بررسی کنید.",
+    ),
+    (
+        "host_bandwidth",
+        "Network link near its limit",
+        "ظرفیت لینک شبکه رو به اتمام است",
+        "Check which service causes the traffic.",
+        "بررسی کنید کدام سرویس این ترافیک را ایجاد می‌کند.",
+    ),
+    (
+        "host_net_errors",
+        "Network interface errors",
+        "خطای کارت شبکه",
+        "Look at the interface counters or ask the provider.",
+        "شمارنده‌های کارت شبکه را ببینید یا از ارائه‌دهنده بپرسید.",
+    ),
+    (
+        "host_net_drops",
+        "Interface drops packets",
+        "کارت شبکه بسته‌ها را دور می‌اندازد",
+        "Compare with CPU load and packet rate.",
+        "با بار پردازنده و نرخ بسته‌ها مقایسه کنید.",
+    ),
+    (
+        "host_retrans",
+        "Many TCP retransmissions",
+        "ارسال دوباره TCP زیاد است",
+        "Compare with packet loss of this server's monitors.",
+        "با افت بسته در مانیتورهای همین سرور مقایسه کنید.",
+    ),
+    (
+        "host_listen_drops",
+        "Incoming connections dropped",
+        "اتصال‌های ورودی رد می‌شوند",
+        "Find the service whose accept queue is full.",
+        "سرویسی را که صف پذیرش آن پر است پیدا کنید.",
+    ),
+    (
+        "host_udp_errors",
+        "UDP packets lost in the server",
+        "بسته‌های UDP در خود سرور گم می‌شوند",
+        "Check the load of UDP services.",
+        "بار سرویس‌های UDP را بررسی کنید.",
+    ),
+    (
+        "host_conntrack",
+        "Connection table almost full",
+        "جدول اتصال‌ها رو به پر شدن است",
+        "Check what opens so many connections.",
+        "بررسی کنید چه چیزی این همه اتصال باز می‌کند.",
+    ),
+    (
+        "host_ports",
+        "Local ports almost used up",
+        "پورت‌های محلی رو به اتمام است",
+        "Check which service opens most connections.",
+        "بررسی کنید کدام سرویس بیشترین اتصال را باز می‌کند.",
+    ),
+    (
+        "host_tcp_memory",
+        "TCP memory almost used up",
+        "حافظه TCP رو به اتمام است",
+        "Check the number of connections.",
+        "تعداد اتصال‌ها را بررسی کنید.",
+    ),
+    (
+        "host_files",
+        "Open files near the limit",
+        "تعداد فایل‌های باز نزدیک سقف است",
+        "Find the process with the most open files.",
+        "پردازه‌ای را که بیشترین فایل باز را دارد پیدا کنید.",
+    ),
+    (
+        "host_gateway",
+        "Default gateway does not answer",
+        "دروازه شبکه پاسخ نمی‌دهد",
+        "Check the interface, then ask the provider.",
+        "کارت شبکه را بررسی کنید و سپس از ارائه‌دهنده بپرسید.",
+    ),
+    (
+        "host_link",
+        "Network interface is down",
+        "کارت شبکه قطع است",
+        "Check the interface and the provider's console.",
+        "کارت شبکه و کنسول ارائه‌دهنده را بررسی کنید.",
+    ),
+    (
+        "host_oom",
+        "Process killed for lack of memory",
+        "پردازه‌ای به‌دلیل کمبود حافظه بسته شد",
+        "Check the kernel log and that all services run.",
+        "لاگ کرنل و روشن بودن سرویس‌ها را بررسی کنید.",
+    ),
+    (
+        "host_reboot",
+        "Server restarted",
+        "سرور دوباره راه‌اندازی شد",
+        "Check why it restarted and that all services run.",
+        "علت راه‌اندازی دوباره و روشن بودن سرویس‌ها را بررسی کنید.",
+    ),
+];
+
+fn more(
+    rule: &str,
+) -> Option<&'static (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+)> {
+    MORE.iter().find(|m| m.0 == rule)
+}
+
 fn rule_name(rule: &str, lang: Lang) -> &'static str {
+    if let Some(m) = more(rule) {
+        return if lang == Lang::Fa { m.2 } else { m.1 };
+    }
     match (rule, lang) {
         ("host_cpu", Lang::En) => "CPU pressure",
         ("host_cpu", Lang::Fa) => "فشار پردازنده",
@@ -113,12 +294,62 @@ pub fn sanitize(s: &str) -> String {
         .collect()
 }
 
+/// One line of an explanation: redacted, printable and short. Underscores
+/// and stars stay, since messages are sent as escaped HTML.
+fn clean(s: &str, max: usize) -> String {
+    crate::redact::redact(s)
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(max)
+        .collect()
+}
+
+/// Which server measured it: a node by its name, or this server.
+fn source_line(p: &Payload, lang: Lang) -> String {
+    let fa = lang == Lang::Fa;
+    match &p.source {
+        Some(n) => format!("🖥 {}: {}", if fa { "نود" } else { "Node" }, sanitize(n)),
+        None => format!(
+            "🖥 {}: {}",
+            if fa { "سرور" } else { "Server" },
+            sanitize(&p.observer)
+        ),
+    }
+}
+
+/// Rules of the panel and of IVM itself have no measuring server to name.
+fn has_source(rule: &str) -> bool {
+    !matches!(
+        rule,
+        "panel_read"
+            | "node_down"
+            | "nodes_multi"
+            | "node_traffic"
+            | "subscription_refresh"
+            | "config_failure"
+            | "certificate"
+            | "notification_queue"
+    )
+}
+
 /// Headline of an alert: what happened, in plain words.
 fn headline(rule: &str, kind: &str, lang: Lang) -> String {
     let fa = lang == Lang::Fa;
     let t = |en: &str, f: &str| if fa { f.to_string() } else { en.to_string() };
+    if kind == "ended" {
+        return format!(
+            "⚪ {}: {}",
+            t("Monitoring ended", "پایش پایان یافت"),
+            rule_name(rule, lang)
+        );
+    }
     if kind == "recover" {
         return match rule {
+            "agent_offline" => t(
+                "🟢 Server node is back online",
+                "🟢 نود سرور دوباره آنلاین شد",
+            ),
+            "source_network" => t("🟢 Connection restored", "🟢 اتصال دوباره برقرار شد"),
             "node_down" => t("🟢 Node is back online", "🟢 نود دوباره متصل شد"),
             "node_traffic" => t(
                 "🟢 Node traffic is back to normal",
@@ -165,6 +396,11 @@ fn headline(rule: &str, kind: &str, lang: Lang) -> String {
             "🔐 Certificate renewal due",
             "🔐 زمان تمدید گواهی رسیده است",
         ),
+        "agent_offline" => t("🔴 Server node is offline", "🔴 نود سرور آفلاین است"),
+        "source_network" => t(
+            "🚨 Most destinations are unreachable",
+            "🚨 بیشتر مقصدها در دسترس نیستند",
+        ),
         "notification_queue" => t("📭 Notifications are stuck", "📭 صف اعلان‌ها متوقف شده است"),
         _ => format!("⚠️ {}", rule_name(rule, lang)),
     }
@@ -173,6 +409,9 @@ fn headline(rule: &str, kind: &str, lang: Lang) -> String {
 /// What the operator can do next.
 fn advice(rule: &str, lang: Lang) -> Option<&'static str> {
     let fa = lang == Lang::Fa;
+    if let Some(m) = more(rule) {
+        return Some(if fa { m.4 } else { m.3 });
+    }
     Some(match rule {
         "host_disk" if fa => "فایل‌های حجیم و لاگ‌های سرور را بررسی کنید.",
         "host_disk" => "Check large files and server logs.",
@@ -239,10 +478,27 @@ fn value_line(rule: &str, e: &Evidence, lang: Lang) -> Option<String> {
         "host_memory" => ("🧠", "Memory available", "حافظه آزاد"),
         "host_io" => ("💽", "Disk busy", "مشغولی دیسک"),
         "packet_loss" => ("📉", "Packet loss", "گم شدن بسته"),
-        _ => ("📊", "Value", "مقدار"),
+        "latency" => ("⏳", "Latency", "تأخیر"),
+        "jitter" => ("〰️", "Jitter", "نوسان تأخیر"),
+        "target_certificate" => {
+            return Some(if fa {
+                format!("🔐 روزهای باقی‌مانده: {x}")
+            } else {
+                format!("🔐 Days left: {x}")
+            });
+        }
+        _ => ("📊", "Measured", "مقدار"),
     };
-    let unit = e.unit.split_whitespace().next().unwrap_or("");
-    Some(format!("{icon} {}: {x}{unit}", if fa { f } else { en }))
+    let unit = match rule {
+        "latency" | "jitter" => " ms".into(),
+        _ if more(rule).is_some() => format!(" {}", e.unit),
+        _ => e.unit.split_whitespace().next().unwrap_or("").to_string(),
+    };
+    Some(format!(
+        "{icon} {}: {x}{}",
+        if fa { f } else { en },
+        unit.replace(" %", "% ").trim_end()
+    ))
 }
 
 fn tech_lines(p: &Payload, lang: Lang) -> Vec<String> {
@@ -268,14 +524,79 @@ fn tech_lines(p: &Payload, lang: Lang) -> Vec<String> {
             });
         }
     }
+    let level = p.explanation.as_ref().and_then(|e| e.confidence);
+    if let Some(e) = &p.explanation {
+        use crate::autopsy::cause_text;
+        let bullets = |v: &mut Vec<String>, title: &str, list: &[String], n: usize| {
+            if !list.is_empty() {
+                v.push(format!("{title}:"));
+                v.extend(list.iter().take(n).map(|x| format!("• {}", clean(x, 200))));
+            }
+        };
+        let cause = match cause_text(&e.cause, fa) {
+            Some(c) => c.to_string(),
+            None => clean(&e.likely_cause, 200),
+        };
+        if !cause.is_empty() {
+            v.push(format!(
+                "{}: {cause}",
+                if fa {
+                    "علت احتمالی"
+                } else {
+                    "Likely cause"
+                }
+            ));
+        }
+        bullets(
+            &mut v,
+            if fa { "شواهد" } else { "Evidence" },
+            &e.evidence,
+            4,
+        );
+        bullets(
+            &mut v,
+            if fa {
+                "احتمال‌های دیگر"
+            } else {
+                "Other explanations"
+            },
+            &e.alternatives,
+            2,
+        );
+        bullets(
+            &mut v,
+            if fa {
+                "گام‌های بعدی"
+            } else {
+                "Next steps"
+            },
+            &e.steps,
+            3,
+        );
+        // Commands that name a destination stay in the panel.
+        if more(&p.rule).is_some_and(|_| p.rule.starts_with("host_") || p.rule == "agent_offline") {
+            bullets(
+                &mut v,
+                if fa { "فرمان‌ها" } else { "Commands" },
+                &e.commands,
+                2,
+            );
+        }
+    }
+    use crate::autopsy::Confidence;
     v.push(format!(
         "{} {} · {}",
         p.incident.clone().unwrap_or_default(),
         sanitize(&p.observer),
-        if fa {
-            "علت هنوز تأیید نشده"
-        } else {
-            "cause unconfirmed"
+        match (level, fa) {
+            (Some(Confidence::High), false) => "high confidence",
+            (Some(Confidence::Medium), false) => "medium confidence",
+            (Some(Confidence::Low), false) => "low confidence",
+            (Some(Confidence::High), true) => "اطمینان بالا",
+            (Some(Confidence::Medium), true) => "اطمینان متوسط",
+            (Some(Confidence::Low), true) => "اطمینان کم",
+            (None, true) => "علت هنوز تأیید نشده",
+            (None, false) => "cause unconfirmed",
         }
     ));
     v
@@ -372,7 +693,12 @@ fn render_parts(p: &Payload, st: &Style, combined: bool) -> (String, Option<Stri
         "open" => {
             lines.push(headline(&p.rule, "open", lang));
             lines.push(String::new());
-            lines.extend(subject_lines(&p.resource, lang));
+            if has_source(&p.rule) {
+                lines.push(source_line(p, lang));
+            }
+            if p.rule != "agent_offline" {
+                lines.extend(subject_lines(&p.resource, lang));
+            }
             if let Some(e) = &p.evidence {
                 if let Some(v) = value_line(&p.rule, e, lang) {
                     lines.push(v);
@@ -414,7 +740,12 @@ fn render_parts(p: &Payload, st: &Style, combined: bool) -> (String, Option<Stri
                 .unwrap_or_default();
             lines.push(headline(&p.rule, "recover", lang));
             lines.push(String::new());
-            lines.extend(subject_lines(&p.resource, lang));
+            if has_source(&p.rule) {
+                lines.push(source_line(p, lang));
+            }
+            if p.rule != "agent_offline" {
+                lines.extend(subject_lines(&p.resource, lang));
+            }
             if !dur.is_empty() {
                 lines.push(format!(
                     "⏱ {}: {dur}",
@@ -434,6 +765,27 @@ fn render_parts(p: &Payload, st: &Style, combined: bool) -> (String, Option<Stri
                 },
                 time_at(p.at_ms, st.tz_min)
             ));
+            tech = Some(format!("{code} · {}", sanitize(&p.observer)));
+        }
+        "ended" => {
+            lines.push(headline(&p.rule, "ended", lang));
+            lines.push(String::new());
+            if has_source(&p.rule) {
+                lines.push(source_line(p, lang));
+            }
+            lines.extend(subject_lines(&p.resource, lang));
+            lines.push(if fa {
+                "ℹ️ دیگر چیزی این مورد را اندازه نمی‌گیرد؛ این به معنی رفع مشکل نیست.".into()
+            } else {
+                format!(
+                    "ℹ️ Closed because {}. This is not a recovery.",
+                    sanitize(
+                        p.evidence
+                            .as_ref()
+                            .map_or("it is no longer measured", |e| &e.detail)
+                    )
+                )
+            });
             tech = Some(format!("{code} · {}", sanitize(&p.observer)));
         }
         "milestone" => {
@@ -539,6 +891,7 @@ pub(crate) fn backlog(items: &[Payload], lang: Lang, max_utf16: usize) -> (Strin
     for p in items {
         let raw = p.resource.strip_prefix("Node ").unwrap_or(&p.resource);
         let mut parts: Vec<String> = raw.splitn(2, " · ").map(|s| clip(&sanitize(s))).collect();
+        parts.extend(p.source.as_deref().map(|s| clip(&sanitize(s))));
         parts.extend(p.incident.as_deref().map(sanitize));
         parts.retain(|s| !s.trim().is_empty());
         let row = format!("• {}", parts.join(" · "));

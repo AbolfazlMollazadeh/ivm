@@ -177,6 +177,7 @@ pub fn incidents_job(cfg: &Config, db: Arc<Mutex<Db>>) -> JobFn {
     let observer = cfg.observer.label.clone();
     let interval = i64::try_from(cfg.collection.host_interval_secs).unwrap_or(10);
     let cfg = cfg.clone();
+    let started = std::time::Instant::now();
     Arc::new(move |_ctx: JobCtx| {
         let db = db.clone();
         let observer = observer.clone();
@@ -197,15 +198,15 @@ pub fn incidents_job(cfg: &Config, db: Arc<Mutex<Db>>) -> JobFn {
                         .ok()
                         .flatten()
                         .unwrap_or_default();
-                let signals = crate::incidents::rules::evaluate(
-                    g.connection(),
-                    cfg.observer.id.as_str(),
-                    now.0,
-                    interval,
-                    &profile,
+                let env = crate::incidents::rules::Env {
+                    observer: cfg.observer.id.as_str(),
+                    now: now.0,
+                    interval_s: interval,
                     cert,
-                )
-                .map_err(|e| JobError(e.to_string()))?;
+                    running_s: i64::try_from(started.elapsed().as_secs()).unwrap_or(0),
+                };
+                let signals = crate::incidents::rules::evaluate(g.connection(), &env, &profile)
+                    .map_err(|e| JobError(e.to_string()))?;
                 let a = crate::incidents::apply(g.connection_mut(), &observer, &signals, now)
                     .map_err(|e| JobError(e.to_string()))?;
                 for id in &a.opened {

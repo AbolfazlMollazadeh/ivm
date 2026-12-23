@@ -29,7 +29,7 @@ pub enum Cmp {
 }
 
 impl Cmp {
-    fn hit(self, v: f64) -> bool {
+    pub(crate) fn hit(self, v: f64) -> bool {
         match self {
             Cmp::AtLeast(t) => v >= t,
             Cmp::AtMost(t) => v <= t,

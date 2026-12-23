@@ -3,6 +3,16 @@ use super::rules::{Profile, evaluate, run_verdict};
 use super::*;
 use crate::storage::{Db, OpenMode};
 
+fn env(now: i64) -> super::rules::Env<'static> {
+    super::rules::Env {
+        observer: "obs",
+        now,
+        interval_s: 10,
+        cert: None,
+        running_s: 100_000,
+    }
+}
+
 fn db() -> (tempfile::TempDir, Db) {
     let d = tempfile::tempdir().unwrap();
     let db = Db::open(&d.path().join("ivm.db"), OpenMode::ReadWriteMigrate).unwrap();
@@ -34,7 +44,7 @@ fn cpu(c: &Connection, from: i64, to: i64, v: Option<f64>) {
 }
 
 fn step(db: &mut Db, now: i64) -> Applied {
-    let sig = evaluate(db.connection(), "obs", now, 10, &Profile::default(), None).unwrap();
+    let sig = evaluate(db.connection(), &env(now), &Profile::default()).unwrap();
     let cpu: Vec<_> = sig.into_iter().filter(|s| s.rule == "host_cpu").collect();
     apply(db.connection_mut(), "Observer A", &cpu, UnixMillis(now)).unwrap()
 }
@@ -110,6 +120,9 @@ fn outbox_order_silence_overflow_and_expiry() {
         resource: "CPU".into(),
         severity: "warning",
         verdict: v,
+        source: None,
+        parent: None,
+        explanation: None,
     };
     let a = apply(
         db.connection_mut(),
@@ -147,6 +160,8 @@ fn outbox_order_silence_overflow_and_expiry() {
         evidence: None,
         number: None,
         text: None,
+        source: None,
+        explanation: None,
     };
     assert!(enqueue(db.connection(), "dup", None, &p, 0).unwrap());
     assert!(!enqueue(db.connection(), "dup", None, &p, 0).unwrap());
@@ -236,6 +251,9 @@ fn milestones_need_coverage_and_fresh_data() {
             resource: "CPU".into(),
             severity: "warning",
             verdict: Verdict::Bad(e),
+            source: None,
+            parent: None,
+            explanation: None,
         }],
         UnixMillis(t0 + 3_700_000),
     )
@@ -274,6 +292,8 @@ fn messages_facts_languages_and_humor_rules() {
         evidence: Some(e),
         number: None,
         text: None,
+        source: None,
+        explanation: None,
     };
     let en = render(
         &p,
@@ -400,7 +420,7 @@ fn target_failures_open_and_stale_results_do_not_recover() {
         put(db.connection(), t0 + i * 10_000, "failed");
     }
     let run = |db: &mut Db, now: i64| {
-        let sig: Vec<_> = evaluate(db.connection(), "obs", now, 10, &Profile::default(), None)
+        let sig: Vec<_> = evaluate(db.connection(), &env(now), &Profile::default())
             .unwrap()
             .into_iter()
             .filter(|s| s.rule == "check_failure")
@@ -436,6 +456,9 @@ fn maintenance_quiets_new_incidents_and_digest_runs_once_a_day() {
         resource: "CPU".into(),
         severity: "warning",
         verdict: v,
+        source: None,
+        parent: None,
+        explanation: None,
     };
     apply(
         db.connection_mut(),
@@ -499,4 +522,429 @@ fn maintenance_quiets_new_incidents_and_digest_runs_once_a_day() {
         txt.starts_with("📈 Daily summary") && txt.contains("Open now"),
         "{txt}"
     );
+}
+
+// --------------------------------------------------------- 1.0.7 rules
+
+const MIN: i64 = 60_000;
+const T1: i64 = 1_700_000_000_000;
+
+fn node(db: &Db, id: i64, name: &str, seen: i64) {
+    db.connection()
+        .execute(
+            "INSERT INTO agents(id, name, token_hash, version, created_ms, last_seen_ms) VALUES (?1, ?2, ?3, '1.0.7', 1, ?4)",
+            params![id, name, vec![id as u8], seen],
+        )
+        .unwrap();
+}
+
+fn monitor(db: &mut Db, name: &str, host: &str, agent: Option<i64>) -> i64 {
+    let t: crate::targets::NewTarget = serde_json::from_value(serde_json::json!({
+        "name": name, "group": "custom", "protocol": "icmp", "host": host, "families": "v4",
+        "interval_s": 60, "timeout_ms": 5000, "approved": true, "agent_id": agent
+    }))
+    .unwrap();
+    crate::targets::add(db.connection_mut(), &t, UnixMillis(0)).unwrap()
+}
+
+fn result(db: &Db, id: i64, at: i64, got: i64, ms: f64) {
+    let ok = got > 0;
+    db.connection()
+        .execute(
+            "INSERT OR REPLACE INTO check_results(target_id, family, slot_start_ms, ts_ms, outcome, stage, reason, rtt_avg_ms, jitter_ms, sent, received)
+             VALUES (?1, 'v4', ?2, ?2, ?3, 'icmp', ?4, ?5, 1.0, 10, ?6)",
+            params![id, at, if ok { "ok" } else { "failed" }, (!ok).then_some("no_replies"), ok.then_some(ms), got],
+        )
+        .unwrap();
+}
+
+fn round(db: &mut Db, now: i64, p: &Profile) -> Applied {
+    let sig = evaluate(db.connection(), &env(now), p).unwrap();
+    apply(db.connection_mut(), "Mother", &sig, UnixMillis(now)).unwrap()
+}
+
+fn open_rules(db: &Db) -> Vec<(String, Option<String>)> {
+    let mut v: Vec<_> = list(db.connection(), true, 50)
+        .unwrap()
+        .into_iter()
+        .map(|i| (i.rule, i.source))
+        .collect();
+    v.sort();
+    v
+}
+
+fn queue(db: &Db) -> Vec<(String, String, String)> {
+    let mut v = outbox(db.connection(), 50).unwrap();
+    v.reverse();
+    v.into_iter()
+        .map(|o| {
+            let p: Payload = serde_json::from_str(&o.payload).unwrap();
+            (o.kind, p.rule, o.state)
+        })
+        .collect()
+}
+
+#[test]
+fn alerts_name_the_source_and_deleted_monitors_end_theirs() {
+    let (_d, mut db) = db();
+    node(&db, 1, "Edge A", T1);
+    node(&db, 2, "Edge B", T1);
+    let a = monitor(&mut db, "Resolver", "192.0.2.1", Some(1));
+    let b = monitor(&mut db, "Resolver", "192.0.2.1", Some(2));
+    for i in 0..3 {
+        for id in [a, b] {
+            result(&db, id, T1 + i * MIN, 0, 0.0);
+        }
+    }
+    let now = T1 + 2 * MIN + 5000;
+    db.connection()
+        .execute("UPDATE agents SET last_seen_ms = ?1", [now])
+        .unwrap();
+    let p = Profile::default();
+    assert_eq!(round(&mut db, now, &p).opened.len(), 2);
+    let texts: Vec<String> = outbox(db.connection(), 10)
+        .unwrap()
+        .iter()
+        .map(|o| {
+            render(
+                &serde_json::from_str(&o.payload).unwrap(),
+                &Style::default(),
+                false,
+            )
+        })
+        .collect();
+    assert_ne!(texts[0], texts[1]);
+    assert!(
+        texts.iter().any(|t| t.contains("Node: Edge A")),
+        "{texts:?}"
+    );
+    assert!(
+        texts.iter().all(|t| t.contains("Likely cause:")),
+        "{texts:?}"
+    );
+    assert!(
+        texts.iter().all(|t| !t.contains("192.0.2.1")),
+        "no addresses in messages"
+    );
+
+    // Deleting one monitor ends its incident, and only its own.
+    db.connection()
+        .execute(
+            "UPDATE outbox SET state = 'delivered', delivered_ms = 1",
+            [],
+        )
+        .unwrap();
+    db.connection()
+        .execute("DELETE FROM targets WHERE id = ?1", [a])
+        .unwrap();
+    let r = round(&mut db, now + 1000, &p);
+    assert_eq!((r.ended.len(), r.resolved.len()), (1, 0));
+    assert_eq!(
+        open_rules(&db),
+        [("check_failure".to_string(), Some("Edge B".to_string()))]
+    );
+    let last = &outbox(db.connection(), 1).unwrap()[0];
+    let text = render(
+        &serde_json::from_str(&last.payload).unwrap(),
+        &Style::default(),
+        false,
+    );
+    assert!(
+        text.contains("the monitor was deleted") && text.contains("not a recovery"),
+        "{text}"
+    );
+    // So do pausing, and switching the alert off.
+    db.connection()
+        .execute("UPDATE targets SET enabled = 0", [])
+        .unwrap();
+    assert_eq!(round(&mut db, now + 2000, &p).ended.len(), 1);
+    db.connection()
+        .execute("UPDATE targets SET enabled = 1", [])
+        .unwrap();
+    assert_eq!(round(&mut db, now + 3000, &p).opened.len(), 1);
+    let mut off = p.clone();
+    off.rules.insert(
+        "check_failure@2".into(),
+        super::rules::Override {
+            enabled: Some(false),
+            ..Default::default()
+        },
+    );
+    off.validate().unwrap();
+    assert_eq!(round(&mut db, now + 4000, &off).ended.len(), 1);
+    assert!(open_rules(&db).is_empty());
+}
+
+#[test]
+fn an_offline_node_alerts_once_and_does_not_fail_its_destinations() {
+    let (_d, mut db) = db();
+    node(&db, 1, "Edge A", T1);
+    let id = monitor(&mut db, "X", "192.0.2.1", Some(1));
+    for i in 0..5 {
+        result(&db, id, T1 - i * MIN, 10, 20.0);
+    }
+    let p = Profile::default();
+    round(&mut db, T1 + 100_000, &p);
+    assert!(open_rules(&db).is_empty());
+    let r = round(&mut db, T1 + 200_000, &p);
+    assert_eq!(r.opened.len(), 1);
+    round(&mut db, T1 + 3_600_000, &p);
+    assert_eq!(
+        open_rules(&db),
+        [("agent_offline".to_string(), Some("Edge A".to_string()))]
+    );
+    // The Mother was down itself: nothing is known about the node yet.
+    let (_d2, mut other) = self::db();
+    node(&other, 1, "Edge A", T1);
+    let e = super::rules::Env {
+        running_s: 20,
+        ..env(T1 + 3_600_000)
+    };
+    let sig = evaluate(other.connection(), &e, &p).unwrap();
+    assert!(
+        apply(other.connection_mut(), "M", &sig, UnixMillis(T1))
+            .unwrap()
+            .opened
+            .is_empty()
+    );
+    // It reports again.
+    db.connection()
+        .execute("UPDATE agents SET last_seen_ms = ?1", [T1 + 3_650_000])
+        .unwrap();
+    assert_eq!(round(&mut db, T1 + 3_660_000, &p).resolved.len(), 1);
+    let o = outbox(db.connection(), 1).unwrap();
+    let text = render(
+        &serde_json::from_str(&o[0].payload).unwrap(),
+        &Style::default(),
+        false,
+    );
+    assert!(
+        text.contains("back online") && text.contains("Edge A"),
+        "{text}"
+    );
+}
+
+#[test]
+fn node_resources_alert_with_their_own_limits() {
+    let (_d, mut db) = db();
+    let now = T1 + 40 * MIN;
+    node(&db, 1, "Edge A", now);
+    node(&db, 2, "Edge B", now);
+    for i in 0..80 {
+        let at = T1 + i * 30_000;
+        for (a, cpu) in [(1, 97.0), (2, 97.0)] {
+            db.connection()
+                .execute(
+                    "INSERT INTO agent_samples(agent_id, ts_ms, cpu_pct, mem_pct, disk_pct, uptime_s, extra) VALUES (?1, ?2, ?3, 95.0, 50.0, 100000, ?4)",
+                    params![a, at, cpu, if a == 1 { "{\"conntrack_pct\":92.0,\"oom_kills\":0,\"gateway_ok\":1}" } else { "{}" }],
+                )
+                .unwrap();
+        }
+    }
+    let mut p = Profile::default();
+    p.rules.insert(
+        "host_cpu@2".into(),
+        super::rules::Override {
+            open: Some(99.0),
+            ..Default::default()
+        },
+    );
+    p.validate().unwrap();
+    round(&mut db, now, &p);
+    let s = |r: &str, n: &str| (r.to_string(), Some(n.to_string()));
+    assert_eq!(
+        open_rules(&db),
+        [
+            s("host_conntrack", "Edge A"),
+            s("host_cpu", "Edge A"),
+            s("host_memory", "Edge A"),
+            s("host_memory", "Edge B"),
+        ],
+        "missing values open nothing"
+    );
+    // A process killed, then a restart.
+    db.connection().execute("INSERT INTO agent_samples(agent_id, ts_ms, uptime_s, extra) VALUES (1, ?1, 60, '{\"oom_kills\":1}')", [now + 1000]).unwrap();
+    round(&mut db, now + 2000, &p);
+    let r = open_rules(&db);
+    assert!(
+        r.contains(&s("host_oom", "Edge A")) && r.contains(&s("host_reboot", "Edge A")),
+        "{r:?}"
+    );
+    for bad in [
+        ("nonsense", Some(1.0)),
+        ("latency", Some(1.0)),
+        ("host_cpu@x", Some(95.0)),
+        ("host_cpu", Some(10.0)),
+    ] {
+        let mut p = Profile::default();
+        p.rules.insert(
+            bad.0.into(),
+            super::rules::Override {
+                open: bad.1,
+                ..Default::default()
+            },
+        );
+        assert!(p.validate().is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn heavy_loss_and_slower_answers_open_at_the_default_interval() {
+    let (_d, mut db) = db();
+    let lossy = monitor(&mut db, "Lossy", "192.0.2.1", None);
+    let slow = monitor(&mut db, "Slow", "192.0.2.2", None);
+    let fine = monitor(&mut db, "Fine", "192.0.2.3", None);
+    for i in 0..200 {
+        let at = T1 + i * MIN;
+        let bad = i >= 180;
+        result(&db, lossy, at, if bad { 6 } else { 10 }, 20.0);
+        result(&db, slow, at, 10, if bad { 180.0 } else { 40.0 });
+        result(&db, fine, at, 10, 40.0 + (i % 7) as f64);
+    }
+    let p = Profile::default();
+    round(&mut db, T1 + 199 * MIN + 5000, &p);
+    let open = list(db.connection(), true, 10).unwrap();
+    let mut names: Vec<_> = open
+        .iter()
+        .map(|i| (i.rule.as_str(), i.resource.as_str()))
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [("latency", "Slow (IPv4)"), ("packet_loss", "Lossy (IPv4)")]
+    );
+    let e = open.iter().find(|i| i.rule == "latency").unwrap();
+    assert_eq!(e.open_evidence.value, Some(180.0));
+    assert!(e.open_evidence.detail.contains("usually 40 ms"));
+    assert!(!e.explanation.as_ref().unwrap().steps.is_empty());
+    for i in 200..215 {
+        let at = T1 + i * MIN;
+        result(&db, lossy, at, 10, 20.0);
+        result(&db, slow, at, 10, 41.0);
+        result(&db, fine, at, 10, 41.0);
+    }
+    assert_eq!(round(&mut db, T1 + 214 * MIN + 5000, &p).resolved.len(), 2);
+}
+
+#[test]
+fn a_shared_cause_is_told_once_and_a_remaining_problem_is_told_after_it() {
+    let (_d, mut db) = db();
+    let ids: Vec<i64> = (1..=4)
+        .map(|i| monitor(&mut db, &format!("D{i}"), &format!("192.0.2.{i}"), None))
+        .collect();
+    let set = |db: &Db, from: i64, to: i64, got: &[i64]| {
+        for i in from..to {
+            for (id, g) in ids.iter().zip(got) {
+                result(db, *id, T1 + i * MIN, *g, 20.0);
+            }
+        }
+    };
+    set(&db, 0, 3, &[0, 0, 0, 0]);
+    let p = Profile::default();
+    round(&mut db, T1 + 2 * MIN + 5000, &p);
+    assert_eq!(
+        list(db.connection(), true, 10).unwrap().len(),
+        5,
+        "all are listed"
+    );
+    let sent = |db: &Db| {
+        queue(db)
+            .into_iter()
+            .filter(|q| q.2 == "pending")
+            .map(|q| (q.0, q.1))
+            .collect::<Vec<_>>()
+    };
+    let s = |k: &str, r: &str| (k.to_string(), r.to_string());
+    assert_eq!(sent(&db), [s("open", "source_network")]);
+    // The connection returns, one destination stays down.
+    set(&db, 3, 6, &[10, 10, 10, 0]);
+    round(&mut db, T1 + 5 * MIN + 5000, &p);
+    round(&mut db, T1 + 5 * MIN + 35_000, &p);
+    assert_eq!(
+        sent(&db),
+        [
+            s("open", "source_network"),
+            s("recover", "source_network"),
+            s("open", "check_failure")
+        ]
+    );
+    assert_eq!(open_rules(&db).len(), 1);
+}
+
+#[test]
+fn a_flapping_monitor_does_not_flood() {
+    let (_d, mut db) = db();
+    let sig = |v| {
+        vec![Signal {
+            key: "k".into(),
+            rule: "check_failure",
+            resource: "R".into(),
+            severity: "critical",
+            verdict: v,
+            source: None,
+            parent: None,
+            explanation: None,
+        }]
+    };
+    let e = || ev("");
+    for i in 0..5 {
+        let t = T1 + i * 4 * MIN;
+        apply(
+            db.connection_mut(),
+            "o",
+            &sig(Verdict::Bad(e())),
+            UnixMillis(t),
+        )
+        .unwrap();
+        apply(
+            db.connection_mut(),
+            "o",
+            &sig(Verdict::Good(e())),
+            UnixMillis(t + MIN),
+        )
+        .unwrap();
+    }
+    let q = queue(&db);
+    assert_eq!(q.iter().filter(|q| q.2 == "pending").count(), 6, "{q:?}");
+    assert_eq!(
+        list(db.connection(), false, 10).unwrap().len(),
+        5,
+        "all are recorded"
+    );
+}
+
+#[test]
+fn new_rules_have_wording_in_both_languages() {
+    for id in super::resources::RULES
+        .iter()
+        .map(|r| r.id)
+        .chain(super::resources::SWITCHES.iter().map(|s| s.0))
+    {
+        for (lang, other) in [(Lang::En, "Issue"), (Lang::Fa, "مشکل")] {
+            let p = Payload {
+                kind: "open".into(),
+                incident: Some("INC-1".into()),
+                rule: id.into(),
+                resource: "CPU".into(),
+                severity: "warning".into(),
+                observer: "Mother".into(),
+                at_ms: T1,
+                opened_ms: Some(T1),
+                evidence: Some(ev("")),
+                number: None,
+                text: None,
+                source: Some("Edge A".into()),
+                explanation: None,
+            };
+            let t = render(
+                &p,
+                &Style {
+                    lang,
+                    ..Default::default()
+                },
+                false,
+            );
+            assert!(!t.lines().next().unwrap().ends_with(other), "{id}: {t}");
+        }
+    }
 }

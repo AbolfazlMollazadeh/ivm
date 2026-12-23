@@ -338,6 +338,8 @@ pub async fn telegram_test(State(st): State<AppState>, headers: HeaderMap) -> Re
         evidence: None,
         number: None,
         text: None,
+        source: None,
+        explanation: None,
     };
     match st
         .with_db(move |db| {

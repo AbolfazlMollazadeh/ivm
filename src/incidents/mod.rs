@@ -7,11 +7,13 @@
 //! written in the same transaction; at most one incident per key is open.
 
 pub mod messages;
+pub mod resources;
 pub mod rules;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
+use crate::autopsy::Explanation;
 use crate::domain::UnixMillis;
 
 /// Version of the rule policy recorded with each incident.
@@ -35,6 +37,9 @@ pub struct Evidence {
 pub enum Verdict {
     Bad(Evidence),
     Good(Evidence),
+    /// Nothing measures this any more, for the given reason. The incident
+    /// ends without claiming a recovery.
+    Ended(String),
     Unknown,
 }
 
@@ -47,6 +52,11 @@ pub struct Signal {
     pub resource: String,
     pub severity: &'static str,
     pub verdict: Verdict,
+    /// Display name of the node that measured it; `None` for this server.
+    pub source: Option<String>,
+    /// Key of a wider incident that explains this one.
+    pub parent: Option<String>,
+    pub explanation: Option<Explanation>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -64,6 +74,10 @@ pub struct Incident {
     pub recover_evidence: Option<Evidence>,
     pub ack_ms: Option<i64>,
     pub silence_until_ms: Option<i64>,
+    /// The node that measured it; `None` for this server.
+    pub source: Option<String>,
+    pub parent_id: Option<i64>,
+    pub explanation: Option<Explanation>,
 }
 
 impl Incident {
@@ -100,10 +114,15 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Incident> {
         recover_evidence: r.get::<_, Option<String>>(10)?.map(|s| ev(&s)),
         ack_ms: r.get(11)?,
         silence_until_ms: r.get(12)?,
+        source: r.get(13)?,
+        parent_id: r.get(14)?,
+        explanation: r
+            .get::<_, Option<String>>(15)?
+            .and_then(|s| serde_json::from_str(&s).ok()),
     })
 }
 
-const COLS: &str = "id, key, rule, resource, severity, state, opened_ms, resolved_ms, open_evidence, last_evidence, recover_evidence, ack_ms, silence_until_ms";
+const COLS: &str = "id, key, rule, resource, severity, state, opened_ms, resolved_ms, open_evidence, last_evidence, recover_evidence, ack_ms, silence_until_ms, source, parent_id, explanation";
 
 pub fn list(c: &Connection, open_only: bool, limit: u32) -> rusqlite::Result<Vec<Incident>> {
     let sql = format!(
@@ -138,6 +157,11 @@ pub struct Payload {
     /// Milestone duration (seconds) or other kind-specific number.
     pub number: Option<i64>,
     pub text: Option<String>,
+    /// The server that measured it, by display name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explanation: Option<Explanation>,
 }
 
 /// Enqueue a notification. The caller decides the transaction.
@@ -185,9 +209,58 @@ pub fn enqueue(
 pub struct Applied {
     pub opened: Vec<i64>,
     pub resolved: Vec<i64>,
+    /// Closed because nothing measures them any more.
+    pub ended: Vec<i64>,
 }
 
-/// Apply signals: open, update evidence, or resolve. Each change and its
+/// Openings of one key within an hour after which its messages wait.
+const FLAPS: i64 = 3;
+const FLAP_WAIT_MS: i64 = 900_000;
+
+struct Open {
+    id: i64,
+    opened_ms: i64,
+    silence: Option<i64>,
+    parent: Option<i64>,
+    rule: String,
+    severity: String,
+}
+
+fn open_of(c: &Connection, key: &str) -> rusqlite::Result<Option<Open>> {
+    c.prepare_cached(
+        "SELECT id, opened_ms, silence_until_ms, parent_id, rule, severity FROM incidents WHERE key = ?1 AND state = 'open'",
+    )?
+    .query_row([key], |r| {
+        Ok(Open {
+            id: r.get(0)?,
+            opened_ms: r.get(1)?,
+            silence: r.get(2)?,
+            parent: r.get(3)?,
+            rule: r.get(4)?,
+            severity: r.get(5)?,
+        })
+    })
+    .optional()
+}
+
+/// Set aside a queued message; the incident list still shows everything.
+fn set_aside(c: &Connection, incident: i64, why: &str) -> rusqlite::Result<usize> {
+    c.execute(
+        "UPDATE outbox SET state = 'grouped', last_error = ?2 WHERE incident_id = ?1 AND state = 'pending'",
+        params![incident, why],
+    )
+}
+
+/// Whether the operator was told about the incident.
+fn told(c: &Connection, incident: i64) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM outbox WHERE incident_id = ?1 AND kind = 'open' AND (state IN ('pending', 'delivered') OR (state = 'grouped' AND delivered_ms IS NOT NULL)))",
+        [incident],
+        |r| r.get(0),
+    )
+}
+
+/// Apply signals: open, update evidence, resolve or end. Each change and its
 /// notification commit together.
 pub fn apply(
     c: &mut Connection,
@@ -198,68 +271,137 @@ pub fn apply(
     let mut out = Applied::default();
     let tx = c.transaction()?;
     let maint = in_maintenance(&tx, now.0)?;
-    for s in signals {
-        let open: Option<(i64, i64, Option<i64>)> = tx
-            .query_row(
-                "SELECT id, opened_ms, silence_until_ms FROM incidents WHERE key = ?1 AND state = 'open'",
-                [&s.key],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?;
+    // Wide incidents first, so the single ones can refer to them.
+    let order = signals
+        .iter()
+        .filter(|s| s.parent.is_none())
+        .chain(signals.iter().filter(|s| s.parent.is_some()));
+    for s in order {
+        let open = open_of(&tx, &s.key)?;
+        let parent = match &s.parent {
+            Some(k) => open_of(&tx, k)?.map(|p| p.id),
+            None => None,
+        };
+        let payload = |kind: &str, id: i64, opened: i64, e: Option<&Evidence>| Payload {
+            kind: kind.into(),
+            incident: Some(format!("INC-{id}")),
+            rule: s.rule.into(),
+            resource: s.resource.clone(),
+            severity: s.severity.into(),
+            observer: observer.into(),
+            at_ms: now.0,
+            opened_ms: Some(opened),
+            evidence: e.cloned(),
+            number: None,
+            text: None,
+            source: s.source.clone(),
+            explanation: s.explanation.clone(),
+        };
+        let why = s
+            .explanation
+            .as_ref()
+            .and_then(|e| serde_json::to_string(e).ok());
         match (&s.verdict, open) {
             (Verdict::Bad(_), None) if maint => {}
             (Verdict::Bad(e), None) => {
+                let recent: i64 = tx.query_row(
+                    "SELECT COUNT(*) FROM incidents WHERE key = ?1 AND opened_ms > ?2",
+                    params![s.key, now.0 - 3_600_000],
+                    |r| r.get(0),
+                )?;
                 let j = serde_json::to_string(e).unwrap_or_default();
                 tx.execute(
-                    "INSERT INTO incidents(key, rule, resource, severity, state, opened_ms, open_evidence, last_evidence, policy_version)
-                     VALUES (?1, ?2, ?3, ?4, 'open', ?5, ?6, ?6, ?7)",
-                    params![s.key, s.rule, s.resource, s.severity, now.0, j, POLICY_VERSION],
+                    "INSERT INTO incidents(key, rule, resource, severity, state, opened_ms, open_evidence, last_evidence, policy_version, source, parent_id, explanation)
+                     VALUES (?1, ?2, ?3, ?4, 'open', ?5, ?6, ?6, ?7, ?8, ?9, ?10)",
+                    params![s.key, s.rule, s.resource, s.severity, now.0, j, POLICY_VERSION, s.source, parent, why],
                 )?;
                 let id = tx.last_insert_rowid();
-                let p = Payload {
-                    kind: "open".into(),
-                    incident: Some(format!("INC-{id}")),
-                    rule: s.rule.into(),
-                    resource: s.resource.clone(),
-                    severity: s.severity.into(),
-                    observer: observer.into(),
-                    at_ms: now.0,
-                    opened_ms: Some(now.0),
-                    evidence: Some(e.clone()),
-                    number: None,
-                    text: None,
-                };
-                enqueue(&tx, &format!("inc-{id}-open"), Some(id), &p, now.0)?;
+                // One that keeps coming and going waits a while; if it ends
+                // before that, nothing is sent.
+                let next = now.0 + if recent >= FLAPS { FLAP_WAIT_MS } else { 0 };
+                enqueue(
+                    &tx,
+                    &format!("inc-{id}-open"),
+                    Some(id),
+                    &payload("open", id, now.0, Some(e)),
+                    next,
+                )?;
+                if let Some(p) = parent {
+                    set_aside(&tx, id, &format!("part of INC-{p}"))?;
+                }
                 out.opened.push(id);
             }
-            (Verdict::Bad(e), Some((id, _, _))) => {
+            (Verdict::Bad(e), Some(o)) => {
                 tx.execute(
-                    "UPDATE incidents SET last_evidence = ?2 WHERE id = ?1",
-                    params![id, serde_json::to_string(e).unwrap_or_default()],
+                    "UPDATE incidents SET last_evidence = ?2, explanation = COALESCE(?3, explanation) WHERE id = ?1",
+                    params![o.id, serde_json::to_string(e).unwrap_or_default(), why],
                 )?;
+                // The wide incident ended and this one did not: it is a
+                // problem of its own and is reported now.
+                if let Some(p) = o.parent {
+                    let over: bool = tx.query_row(
+                        "SELECT NOT EXISTS(SELECT 1 FROM incidents WHERE id = ?1 AND state = 'open')",
+                        [p],
+                        |r| r.get(0),
+                    )?;
+                    if over {
+                        tx.execute(
+                            "UPDATE incidents SET parent_id = NULL WHERE id = ?1",
+                            [o.id],
+                        )?;
+                        enqueue(
+                            &tx,
+                            &format!("inc-{}-alone", o.id),
+                            Some(o.id),
+                            &payload("open", o.id, o.opened_ms, Some(e)),
+                            now.0,
+                        )?;
+                    }
+                }
             }
-            (Verdict::Good(e), Some((id, opened, silence))) => {
+            (Verdict::Good(e), Some(o)) => {
                 tx.execute(
                     "UPDATE incidents SET state = 'resolved', resolved_ms = ?2, recover_evidence = ?3 WHERE id = ?1",
-                    params![id, now.0, serde_json::to_string(e).unwrap_or_default()],
+                    params![o.id, now.0, serde_json::to_string(e).unwrap_or_default()],
                 )?;
-                let p = Payload {
-                    kind: "recover".into(),
-                    incident: Some(format!("INC-{id}")),
-                    rule: s.rule.into(),
-                    resource: s.resource.clone(),
-                    severity: s.severity.into(),
-                    observer: observer.into(),
-                    at_ms: now.0,
-                    opened_ms: Some(opened),
-                    evidence: Some(e.clone()),
-                    number: None,
-                    text: None,
+                let waiting: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM outbox WHERE incident_id = ?1 AND kind = 'open' AND state = 'pending' AND attempts = 0 AND next_ms > ?2)",
+                    params![o.id, now.0],
+                    |r| r.get(0),
+                )?;
+                if waiting && o.silence.is_none() {
+                    set_aside(&tx, o.id, "recovered before it was sent")?;
+                }
+                if told(&tx, o.id)? {
+                    // A silenced incident's recovery waits with its opening.
+                    let next = o.silence.filter(|t| *t > now.0).unwrap_or(now.0);
+                    enqueue(
+                        &tx,
+                        &format!("inc-{}-recover", o.id),
+                        Some(o.id),
+                        &payload("recover", o.id, o.opened_ms, Some(e)),
+                        next,
+                    )?;
+                }
+                out.resolved.push(o.id);
+            }
+            (Verdict::Ended(why), Some(o)) => {
+                let e = Evidence {
+                    detail: why.clone(),
+                    ..ev("")
                 };
-                // A silenced incident's recovery waits with its opening.
-                let next = silence.filter(|t| *t > now.0).unwrap_or(now.0);
-                enqueue(&tx, &format!("inc-{id}-recover"), Some(id), &p, next)?;
-                out.resolved.push(id);
+                tx.execute(
+                    "UPDATE incidents SET state = 'resolved', resolved_ms = ?2, recover_evidence = ?3 WHERE id = ?1",
+                    params![o.id, now.0, serde_json::to_string(&e).unwrap_or_default()],
+                )?;
+                let unsent = set_aside(&tx, o.id, why)?;
+                if unsent == 0 && told(&tx, o.id)? {
+                    let mut p = payload("ended", o.id, o.opened_ms, Some(&e));
+                    p.rule = o.rule;
+                    p.severity = o.severity;
+                    enqueue(&tx, &format!("inc-{}-ended", o.id), Some(o.id), &p, now.0)?;
+                }
+                out.ended.push(o.id);
             }
             _ => {}
         }
@@ -494,6 +636,8 @@ pub fn milestones(
         }),
         number: Some(m),
         text: None,
+        source: None,
+        explanation: None,
     };
     enqueue(
         c,
@@ -630,6 +774,8 @@ pub fn digest(
         evidence: None,
         number: None,
         text: Some(text),
+        source: None,
+        explanation: None,
     };
     enqueue(c, &format!("digest-{day}"), None, &p, now.0)
 }

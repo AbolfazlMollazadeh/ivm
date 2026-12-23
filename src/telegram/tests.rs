@@ -286,6 +286,9 @@ async fn bot_commands_delivery_and_failures() {
         resource: "CPU".into(),
         severity: "warning",
         verdict: v,
+        source: None,
+        parent: None,
+        explanation: None,
     };
     crate::incidents::apply(
         lock(&b.db).connection_mut(),
@@ -343,6 +346,8 @@ async fn bot_commands_delivery_and_failures() {
         evidence: None,
         number: None,
         text: None,
+        source: None,
+        explanation: None,
     };
     crate::incidents::enqueue(lock(&b.db).connection(), "amb", None, &p, 0).unwrap();
     st.lock().unwrap().mode = "hang".into();
@@ -722,6 +727,8 @@ async fn alerts_wait_for_the_proxy_and_never_go_direct() {
             evidence: None,
             number: None,
             text: None,
+            source: None,
+            explanation: None,
         };
         crate::incidents::enqueue(lock(&b.db).connection(), &format!("p{n}"), None, &p, now)
             .unwrap();
@@ -1200,6 +1207,8 @@ fn event(id: i64, kind: &str, rule: &str, resource: &str) -> crate::incidents::P
         evidence: None,
         number: None,
         text: None,
+        source: None,
+        explanation: None,
     }
 }
 
