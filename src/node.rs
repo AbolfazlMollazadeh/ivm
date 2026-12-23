@@ -586,6 +586,8 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
     let mut tasks: std::collections::HashMap<i64, CancellationToken> = Default::default();
     let (done_tx, mut done_rx) = tokio::sync::mpsc::unbounded_channel();
     let mut done: Vec<crate::diagnose::TaskResult> = Vec::new();
+    // "Test now": checks whose next result is reported at once.
+    let mut awaited: Vec<i64> = Vec::new();
     let buffer: Arc<Mutex<VecDeque<AgentResult>>> = Arc::default();
     let mut next_hb = Instant::now() + Duration::from_secs(1);
     let mut backoff = Duration::from_secs(5);
@@ -629,6 +631,14 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
                 next_hb = Instant::now();
             }
         }
+        if failing == Some(false) && !awaited.is_empty() {
+            let b = lock(&buffer);
+            let before = awaited.len();
+            awaited.retain(|id| !b.iter().any(|r| r.target_id == *id));
+            if awaited.len() < before {
+                next_hb = Instant::now();
+            }
+        }
         if Instant::now() < next_hb {
             continue;
         }
@@ -655,6 +665,7 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
             Ok(reply) => {
                 extended = reply.features.iter().any(|f| f == crate::agents::EXTENDED);
                 checks = reply.checks;
+                awaited.retain(|id| checks.iter().any(|c| c.id == *id));
                 next_hb = Instant::now()
                     + Duration::from_secs(u64::from(reply.interval_s.clamp(10, 300)));
                 for id in &hb.done {
@@ -663,8 +674,9 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
                 }
                 for id in reply.run_now.iter().take(50) {
                     runner.forget(*id);
-                    // Long enough for the checks to end.
-                    next_hb = next_hb.min(Instant::now() + Duration::from_secs(12));
+                    if !awaited.contains(id) {
+                        awaited.push(*id);
+                    }
                 }
                 tasks.retain(|id, stop| {
                     let wanted = reply.tasks.iter().any(|t| t.id == *id);
