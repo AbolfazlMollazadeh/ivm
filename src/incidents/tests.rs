@@ -307,9 +307,8 @@ fn messages_facts_languages_and_humor_rules() {
     assert!(
         en.starts_with("🔥 CPU under sustained load")
             && en.contains("CPU usage: 96.5%")
-            && en.contains("Coverage 100%")
             && en.contains("INC-42")
-            && en.contains("Suggestion")
+            && en.contains("Action: Check which processes")
     );
     assert!(
         !en.chars().any(|c| ('\u{0600}'..='\u{06ff}').contains(&c)),
@@ -619,7 +618,9 @@ fn alerts_name_the_source_and_deleted_monitors_end_theirs() {
         "{texts:?}"
     );
     assert!(
-        texts.iter().all(|t| t.contains("Likely cause:")),
+        texts
+            .iter()
+            .all(|t| t.contains("Probable cause:") && t.contains("Action:")),
         "{texts:?}"
     );
     assert!(

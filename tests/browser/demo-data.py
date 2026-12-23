@@ -32,9 +32,9 @@ MON = [  # name, group, protocol, host, port, path, expect, interval, node, base
     ("Backup storage", "custom", "tcp", "storage.example.org", 22, None, None, 300, 2, 58, "flaky"),
     ("Istanbul upstream", "domestic", "icmp", "203.0.113.1", None, None, None, 60, 3, 22, "ok"),
     ("Old landing page", "custom", "http", "old.example.org", 80, "/", None, 300, 1, 120, "paused"),
-    ("Website over HTTP/3", "international", "http3", "www.example.com", 443, "/", "200", 60, 1, 61, "ok"),
-    ("Private resolver", "custom", "dot", "dns.example.net", 853, None, None, 60, 1, 28, "ok"),
-    ("Tunnel relay", "custom", "stun", "relay.example.net", 3478, None, None, 60, 1, 17, "ok"),
+    ("Website certificate", "international", "tls", "www.example.com", 443, None, None, 60, 1, 61, "ok"),
+    ("Game relay", "custom", "udp", "relay.example.net", 27015, None, None, 60, 1, 28, "ok"),
+    ("Web over QUIC", "custom", "quic", "www.example.org", 443, None, None, 60, 1, 17, "ok"),
 ]
 for i, (name, host, addr, state, *_r) in enumerate(NODES, 1):
     db.execute("INSERT INTO agents(id,name,token_hash,hostname,version,last_addr,created_ms,last_seen_ms) VALUES(?,?,?,?,?,?,?,?)",

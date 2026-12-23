@@ -192,7 +192,7 @@ fn more(
     MORE.iter().find(|m| m.0 == rule)
 }
 
-fn rule_name(rule: &str, lang: Lang) -> &'static str {
+pub fn rule_name(rule: &str, lang: Lang) -> &'static str {
     if let Some(m) = more(rule) {
         return if lang == Lang::Fa { m.2 } else { m.1 };
     }
@@ -354,7 +354,7 @@ fn headline(rule: &str, kind: &str, lang: Lang) -> String {
 }
 
 /// What the operator can do next.
-fn advice(rule: &str, lang: Lang) -> Option<&'static str> {
+pub fn advice(rule: &str, lang: Lang) -> Option<&'static str> {
     let fa = lang == Lang::Fa;
     if let Some(m) = more(rule) {
         return Some(if fa { m.4 } else { m.3 });
@@ -448,104 +448,41 @@ fn value_line(rule: &str, e: &Evidence, lang: Lang) -> Option<String> {
     ))
 }
 
-fn tech_lines(p: &Payload, lang: Lang) -> Vec<String> {
-    let mut v = Vec::new();
+/// The probable cause and what to do about it. The evidence behind them
+/// stays in the panel, so that a message can be read at a glance.
+fn because(p: &Payload, lang: Lang) -> Vec<String> {
     let fa = lang == Lang::Fa;
-    if let Some(e) = &p.evidence {
-        if !e.detail.is_empty() {
-            v.push(sanitize(&e.detail));
-        }
-        if !e.threshold.is_empty() {
-            v.push(format!(
-                "{} {} {}",
-                if fa { "آستانه" } else { "Threshold" },
-                e.threshold,
-                e.unit
-            ));
-        }
-        if let Some(c) = e.coverage_pct {
-            v.push(if fa {
-                format!("پوشش {c}٪، {} مشاهده", e.observations)
-            } else {
-                format!("Coverage {c}%, {} observations", e.observations)
-            });
-        }
+    let mut v = Vec::new();
+    let e = p.explanation.as_ref();
+    let cause = e.map_or(String::new(), |e| {
+        crate::autopsy::cause_text(&e.cause, fa)
+            .map_or_else(|| clean(&e.likely_cause, 160), str::to_string)
+    });
+    if !cause.is_empty() {
+        let certain = e.and_then(|e| e.confidence) == Some(crate::autopsy::Confidence::High);
+        v.push(match (fa, certain) {
+            (false, true) => format!("🔎 Cause: {cause}"),
+            (false, false) => format!("🔎 Probable cause: {cause}"),
+            (true, true) => format!("🔎 علت: {cause}"),
+            (true, false) => format!("🔎 علت احتمالی: {cause}"),
+        });
     }
-    let level = p.explanation.as_ref().and_then(|e| e.confidence);
-    if let Some(e) = &p.explanation {
-        use crate::autopsy::cause_text;
-        let bullets = |v: &mut Vec<String>, title: &str, list: &[String], n: usize| {
-            if !list.is_empty() {
-                v.push(format!("{title}:"));
-                v.extend(list.iter().take(n).map(|x| format!("• {}", clean(x, 200))));
-            }
-        };
-        let cause = match cause_text(&e.cause, fa) {
-            Some(c) => c.to_string(),
-            None => clean(&e.likely_cause, 200),
-        };
-        if !cause.is_empty() {
-            v.push(format!(
-                "{}: {cause}",
-                if fa {
-                    "علت احتمالی"
-                } else {
-                    "Likely cause"
-                }
-            ));
-        }
-        bullets(
-            &mut v,
-            if fa { "شواهد" } else { "Evidence" },
-            &e.evidence,
-            4,
-        );
-        bullets(
-            &mut v,
-            if fa {
-                "احتمال‌های دیگر"
-            } else {
-                "Other explanations"
-            },
-            &e.alternatives,
-            2,
-        );
-        bullets(
-            &mut v,
-            if fa {
-                "گام‌های بعدی"
-            } else {
-                "Next steps"
-            },
-            &e.steps,
-            3,
-        );
-        // Commands that name a destination stay in the panel.
-        if more(&p.rule).is_some_and(|_| p.rule.starts_with("host_") || p.rule == "agent_offline") {
-            bullets(
-                &mut v,
-                if fa { "فرمان‌ها" } else { "Commands" },
-                &e.commands,
-                2,
-            );
-        }
+    // The explanation is written in English only.
+    let step = e
+        .and_then(|e| e.steps.first())
+        .filter(|_| !fa)
+        .map(|s| clean(s, 200));
+    let action = step
+        .or_else(|| advice(&p.rule, lang).map(str::to_string))
+        .or_else(|| {
+            p.evidence
+                .as_ref()
+                .filter(|e| !e.next_check.is_empty())
+                .map(|e| sanitize(&e.next_check))
+        });
+    if let Some(a) = action {
+        v.push(format!("🛠 {}: {a}", if fa { "اقدام" } else { "Action" }));
     }
-    use crate::autopsy::Confidence;
-    v.push(format!(
-        "{} {} · {}",
-        p.incident.clone().unwrap_or_default(),
-        sanitize(&p.observer),
-        match (level, fa) {
-            (Some(Confidence::High), false) => "high confidence",
-            (Some(Confidence::Medium), false) => "medium confidence",
-            (Some(Confidence::Low), false) => "low confidence",
-            (Some(Confidence::High), true) => "اطمینان بالا",
-            (Some(Confidence::Medium), true) => "اطمینان متوسط",
-            (Some(Confidence::Low), true) => "اطمینان کم",
-            (None, true) => "علت هنوز تأیید نشده",
-            (None, false) => "cause unconfirmed",
-        }
-    ));
     v
 }
 
@@ -652,33 +589,18 @@ fn render_parts(p: &Payload, st: &Style, combined: bool) -> (String, Option<Stri
                 } else if !e.detail.is_empty() && !p.rule.starts_with("host_") {
                     lines.push(format!("ℹ️ {}", sanitize(&e.detail)));
                 }
-                if e.window_s > 0 {
-                    lines.push(format!(
-                        "⏱ {}: {}",
-                        if fa { "مدت هشدار" } else { "Lasting" },
-                        duration(e.window_s, lang)
-                    ));
-                }
             }
             lines.push(format!(
                 "🕐 {}: {}",
                 if fa { "شروع مشکل" } else { "Started" },
                 time_at(p.opened_ms.unwrap_or(p.at_ms), st.tz_min)
             ));
-            let tip = advice(&p.rule, lang).map(str::to_string).or_else(|| {
-                p.evidence
-                    .as_ref()
-                    .filter(|e| !e.next_check.is_empty())
-                    .map(|e| sanitize(&e.next_check))
-            });
-            if let Some(a) = tip {
+            let why = because(p, lang);
+            if !why.is_empty() {
                 lines.push(String::new());
-                lines.push(format!(
-                    "{}: {a}",
-                    if fa { "پیشنهاد" } else { "Suggestion" }
-                ));
+                lines.extend(why);
             }
-            tech = Some(tech_lines(p, lang).join("\n"));
+            tech = Some(format!("{code} · {}", sanitize(&p.observer)));
         }
         "recover" => {
             let dur = p

@@ -63,6 +63,9 @@ pub struct Metrics {
 /// Feature a Mother announces in its reply when it accepts the 1.0.7 fields.
 /// Older releases refuse unknown fields, so a node must not send them first.
 pub const EXTENDED: &str = "extended";
+/// Round trip from the node to the Mother in ms, measured by the TCP connect
+/// of its reports. One of [`Metrics::extra`].
+pub const RTT: &str = "mother_rtt_ms";
 
 /// One check outcome reported by an agent.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -803,6 +806,8 @@ pub struct Sample {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AgentView {
+    /// Round trip to the Mother in ms, measured by the node.
+    pub latency_ms: Option<f64>,
     pub id: i64,
     pub name: String,
     pub hostname: Option<String>,
@@ -817,6 +822,8 @@ pub struct AgentView {
     pub state: &'static str,
     pub latest: Option<Sample>,
     pub checks: i64,
+    /// Open incidents that were measured by this node.
+    pub problems: i64,
 }
 
 fn sample_row(r: &rusqlite::Row<'_>, o: usize) -> rusqlite::Result<Sample> {
@@ -845,7 +852,8 @@ pub fn list(conn: &Connection, now: UnixMillis) -> Result<Vec<AgentView>, AgentE
     let mut st = conn.prepare(
         "SELECT a.id, a.name, a.hostname, a.version, a.last_addr, a.created_ms, a.last_seen_ms,
                 (SELECT COUNT(*) FROM targets t WHERE t.agent_id = a.id),
-                s.ts_ms, s.cpu_pct, s.mem_pct, s.disk_pct, s.swap_pct, s.load1, s.rx_bps, s.tx_bps, s.uptime_s
+                s.ts_ms, s.cpu_pct, s.mem_pct, s.disk_pct, s.swap_pct, s.load1, s.rx_bps, s.tx_bps, s.uptime_s, s.extra,
+                (SELECT COUNT(*) FROM incidents i WHERE i.state = 'open' AND i.parent_id IS NULL AND i.source = a.name)
          FROM agents a
          LEFT JOIN agent_samples s ON s.agent_id = a.id
               AND s.ts_ms = (SELECT MAX(ts_ms) FROM agent_samples WHERE agent_id = a.id)
@@ -858,7 +866,11 @@ pub fn list(conn: &Connection, now: UnixMillis) -> Result<Vec<AgentView>, AgentE
             Some(_) => Some(sample_row(r, 8)?),
             None => None,
         };
+        let extra: Option<String> = r.get(17)?;
         Ok(AgentView {
+            latency_ms: extra
+                .and_then(|x| serde_json::from_str::<serde_json::Value>(&x).ok())
+                .and_then(|x| x[RTT].as_f64()),
             id: r.get(0)?,
             name: r.get(1)?,
             hostname: r.get(2)?,
@@ -874,6 +886,7 @@ pub fn list(conn: &Connection, now: UnixMillis) -> Result<Vec<AgentView>, AgentE
             state: state(last_seen, now),
             latest,
             checks: r.get(7)?,
+            problems: r.get(18)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)

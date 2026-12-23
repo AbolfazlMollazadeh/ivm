@@ -712,6 +712,9 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
             for r in &mut results {
                 r.facts.clear();
             }
+        } else if let Some(ms) = mother.take_rtt_ms() {
+            // Measured by the report before this one.
+            metrics.extra.insert(crate::agents::RTT.into(), ms);
         }
         let hb = Heartbeat {
             hostname: hostname(),

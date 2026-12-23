@@ -57,9 +57,20 @@ pub async fn server(State(st): State<AppState>, headers: HeaderMap) -> Response 
     }
     let iv = interval_s(&st);
     let cfg = st.cfg().clone();
+    let cert = st.cert().map(|c| c.summary().not_after_ms);
     let r = st
         .with_db(move |db| -> rusqlite::Result<serde_json::Value> {
             let now = UnixMillis::now();
+            let c = db.connection();
+            // One word per service; the page behind each has the details.
+            let telegram = match (
+                crate::settings::get::<serde_json::Value>(c, crate::telegram::SETTING)?,
+                crate::settings::get::<crate::telegram::Status>(c, crate::telegram::SETTING_STATUS)?,
+            ) {
+                (None, _) => "off".to_string(),
+                (_, Some(s)) if matches!(s.state.as_str(), "ok" | "conflict" | "error") => s.state,
+                _ => "waiting".into(),
+            };
             let latest = history::latest(db.connection(), SERVER_KINDS)?;
             let recs = analysis::capacity(db.connection(), now, iv)?;
             let newest = latest.iter().map(|l| l.ts_ms).max();
@@ -71,6 +82,11 @@ pub async fn server(State(st): State<AppState>, headers: HeaderMap) -> Response 
                 "freshness": freshness,
                 "latest": latest,
                 "capacity": recs,
+                "services": {
+                    "certificate_days": cert.map(|t| (t - now.0).div_euclid(86_400_000)),
+                    "engine": crate::subs::engine_path().is_some(),
+                    "telegram": telegram,
+                },
             }))
         })
         .await;

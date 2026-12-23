@@ -1,4 +1,4 @@
-/* IVM dashboard. Plain browser JavaScript, no external code, no CDN.
+/* IVM sign-in page. Plain browser JavaScript, no external code, no CDN.
  * The PIN is never compared here: the server decides. Nothing secret is
  * stored in localStorage (only language and theme preferences). */
 'use strict';
@@ -20,21 +20,7 @@
       'login.unprovisioned': 'No login is set. Run sudo ivm auth reset over SSH.',
       'login.busy': 'IVM is busy verifying another attempt. Try again shortly.',
       'login.tooLong': 'The login code has exactly {n} digits.',
-      'nav.overview': 'Overview', 'nav.server': 'Server & Network', 'nav.panels': 'VPN Panels', 'nav.subs': 'Subscriptions',
-      'nav.alerts': 'Alerts & Telegram', 'nav.settings': 'Settings', 'nav.logout': 'Sign out',
       'theme.system': 'Theme: system', 'theme.dark': 'Theme: dark', 'theme.light': 'Theme: light',
-      'ov.title': 'Overview', 'ov.uptime': 'Host uptime', 'ov.freshness': 'Freshness', 'ov.lastAttempt': 'Last attempt',
-      'ov.lastSuccess': 'Last success', 'ov.source': 'Source', 'ov.scope': 'Scope', 'ov.observer': 'Observation point',
-      'ov.every': 'every {n} s', 'ov.ago': '{n} s ago', 'ov.never': 'never', 'ov.unavailable': 'Unavailable ({r})',
-      'ov.db': 'Database', 'ov.schema': 'schema v{n}', 'ov.loading': 'Loading…', 'ov.error': 'Status is unavailable right now. Retrying.',
-      'ov.next': 'Next', 'ov.nextText': 'Resource, network, panel and subscription monitoring arrive in later phases. Only real measurements are shown here.',
-      'state.fresh': 'fresh', 'state.stale': 'stale', 'state.missing': 'missing', 'state.clock_skew': 'clock skew', 'state.ok': 'ok', 'state.degraded': 'degraded',
-      'soon': 'This page is not available yet. It will show real data once its monitoring is implemented ({phase}).',
-      'set.title': 'Settings', 'set.language': 'Language', 'set.theme': 'Theme', 'set.system': 'System', 'set.dark': 'Dark', 'set.light': 'Light',
-      'set.tls': 'Certificate', 'set.access': 'Access', 'set.recovery': 'Forgot the PIN or locked out? Over SSH, run',
-      'set.session': 'Session ends', 'set.version': 'Version', 'set.origin': 'Address', 'set.sources': 'Allowed sources',
-      'set.expires': 'Expires', 'set.san': 'Names', 'set.mode': 'Mode', 'set.mode.lab': 'restricted lab CA', 'set.mode.import': 'imported',
-      'units.d': 'd', 'units.h': 'h', 'units.m': 'm', 'units.s': 's',
     },
   };
   const lang = 'en'; // the web panel is English-only (LTR)
@@ -274,26 +260,8 @@
     };
   }
 
-  // ------------------------------------------------------------ app
-  let csrf = null;
-  let pollTimer = null;
-  let currentPage = 'overview';
-  const PHASE_OF = { panels: 'Phase 4', subs: 'Phase 5', alerts: 'Phase 6' };
-  // Pages and Overview sections contributed by other bundled scripts.
-  const pages = {};
-  const overviewExtras = [];
-  window.IVM = {
-    t, num, esc: (s) => esc(s), api: (p, o) => api(p, o), fmtTime: (i) => fmtTime(i), $, $$,
-    lang: () => lang, csrf: () => csrf, onUnauthorized: () => { csrf = null; showLogin(); },
-    addStrings(dict) { for (const l of Object.keys(dict)) Object.assign(T[l], dict[l]); },
-    registerPage(name, fn) { pages[name] = fn; },
-    registerOverview(fn) { overviewExtras.push(fn); },
-    current: () => currentPage,
-  };
-
+  // ------------------------------------------------------------ page
   function showLogin() {
-    stopPolling();
-    $('#app-view').hidden = true;
     $('#login-view').hidden = false;
     $('#login-view').classList.remove('leaving');
     if (!login) login = createLogin();
@@ -301,131 +269,7 @@
     applyLang();
   }
   window.addEventListener('pageshow', () => { const v = $('#login-view'); if (v) v.classList.remove('leaving'); });
-  function showApp(token) {
-    if (token) csrf = token;
-    $('#login-view').hidden = true;
-    $('#app-view').hidden = false;
-    const page = (location.hash || '#overview').slice(1);
-    navigate(Object.prototype.hasOwnProperty.call(PHASE_OF, page) || pages[page] || page === 'settings' || page === 'overview' ? page : 'overview');
-  }
-  function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
-  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
-  function fmtDuration(sec) {
-    sec = Math.max(0, Math.floor(sec));
-    const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
-    const sep = lang === 'fa' ? ' ' : '';
-    return [[d, 'd'], [h, 'h'], [m, 'm'], [s, 's']].map(([v, u]) => `${num(v)}${sep}${t('units.' + u)}`).join(' ');
-  }
-  function fmtTime(iso) {
-    if (!iso) return t('ov.never');
-    try {
-      // dateStyle/timeStyle cannot be combined with timeZoneName, so list fields.
-      return new Intl.DateTimeFormat('en-GB', {
-        year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'short',
-      }).format(new Date(iso));
-    } catch { return iso; }
-  }
-
-  async function handle401(r) {
-    if (r.status === 401) { csrf = null; showLogin(); return true; }
-    return false;
-  }
-
-  async function renderOverview() {
-    const page = $('#page');
-    if (!page.dataset.loaded) page.innerHTML = `<h1>${esc(t('ov.title'))}</h1><p class="empty">${esc(t('ov.loading'))}</p>`;
-    const r = await api('api/v1/status');
-    if (currentPage !== 'overview') return;
-    if (await handle401(r)) return;
-    if (r.status !== 200 || !r.data) { page.innerHTML = `<h1>${esc(t('ov.title'))}</h1><p class="status bad">${esc(t('ov.error'))}</p>`; return; }
-    const s = r.data.status, u = s.uptime;
-    const value = u.value != null ? fmtDuration(u.value) : t('ov.unavailable', { r: u.missing_reason || '-' });
-    page.dataset.loaded = '1';
-    page.innerHTML = `
-      <h1>${esc(t('ov.title'))} <span class="badge ${esc(s.state)}">${esc(t('state.' + s.state))}</span></h1>
-      <div class="grid">
-        <section class="panel" aria-labelledby="up-h">
-          <h2 id="up-h">${esc(t('ov.uptime'))}</h2>
-          <div class="metric">${esc(value)}</div>
-          <dl class="kv">
-            <dt>${esc(t('ov.freshness'))}</dt><dd><span class="badge ${esc(u.freshness)}">${esc(t('state.' + u.freshness))}</span></dd>
-            <dt>${esc(t('ov.lastAttempt'))}</dt><dd>${esc(fmtTime(u.last_attempt_at))}${u.age_seconds != null ? ' · ' + esc(t('ov.ago', { n: num(Math.round(u.age_seconds)) })) : ''}</dd>
-            <dt>${esc(t('ov.lastSuccess'))}</dt><dd>${esc(fmtTime(u.last_success_at))}</dd>
-            <dt>${esc(t('ov.source'))}</dt><dd><span class="ltr">${esc(u.source)}</span> · ${esc(t('ov.every', { n: num(s.expected_interval_seconds) }))}</dd>
-          </dl>
-        </section>
-        <section class="panel">
-          <h2>${esc(t('ov.observer'))}</h2>
-          <div class="metric">${esc(s.observer_label)}</div>
-          <dl class="kv">
-            <dt>ID</dt><dd class="ltr">${esc(s.observer_id)}</dd>
-            <dt>${esc(t('ov.scope'))}</dt><dd>${esc(s.scope)}</dd>
-            <dt>${esc(t('ov.db'))}</dt><dd>${esc(t('ov.schema', { n: num(s.schema_version) }))} · ${s.database_ok ? 'ok' : 'integrity failed'}</dd>
-          </dl>
-        </section>
-      </div>
-      <div id="ov-extra"></div>`;
-    for (const fn of overviewExtras) { try { await fn($('#ov-extra')); } catch (e) { /* section shows its own error state */ } }
-  }
-
-  async function renderSettings() {
-    const page = $('#page');
-    const r = await api('api/v1/settings');
-    if (currentPage !== 'settings') return;
-    if (await handle401(r)) return;
-    const d = r.data || {};
-    const c = (d.web && d.web.certificate) || null;
-    const btn = (attr, val, label, pressed) => `<button type="button" data-${attr}="${val}" aria-pressed="${pressed}">${esc(label)}</button>`;
-    page.innerHTML = `
-      <h1>${esc(t('set.title'))}</h1>
-      <div class="grid">
-        <section class="panel"><h2>${esc(t('set.theme'))}</h2>
-          <div class="select-row">${['system', 'dark', 'light'].map((m) => btn('set-theme', m, t('set.' + m), IVMTheme.pref() === m)).join('')}</div>
-        </section>
-        <section class="panel"><h2>${esc(t('set.access'))}</h2>
-          <dl class="kv">
-            <dt>${esc(t('set.origin'))}</dt><dd class="ltr">${esc(d.web && d.web.origin)}</dd>
-            <dt>${esc(t('set.sources'))}</dt><dd class="ltr">${esc(d.web && d.web.allowed_sources && d.web.allowed_sources.join(', '))}</dd>
-            <dt>${esc(t('set.session'))}</dt><dd>${esc(fmtTime(d.session && d.session.idle_expires_at))}</dd>
-          </dl>
-          <p>${esc(t('set.recovery'))} <code>sudo ivm auth reset</code></p>
-        </section>
-        <section class="panel"><h2>${esc(t('set.tls'))}</h2>
-          ${c ? `<dl class="kv">
-            <dt>${esc(t('set.mode'))}</dt><dd>${esc(t('set.mode.' + (d.web.tls_mode || 'import')))}</dd>
-            <dt>${esc(t('set.san'))}</dt><dd class="ltr">${esc(c.subject_alt_names.join(', '))}</dd>
-            <dt>${esc(t('set.expires'))}</dt><dd>${esc(fmtTime(c.not_after))}</dd>
-          </dl>` : '<p class="empty">-</p>'}
-        </section>
-        <section class="panel"><h2>${esc(t('set.version'))}</h2><div class="metric">${esc(d.version || '-')}</div></section>
-      </div>`;
-    $$('[data-set-theme]', page).forEach((b) => b.addEventListener('click', () => { IVMTheme.set(b.dataset.setTheme, b); renderSettings(); }));
-  }
-
-  function renderSoon(page) {
-    $('#page').innerHTML = `<h1>${esc(t('nav.' + page))}</h1><section class="panel"><p class="empty">${esc(t('soon', { phase: PHASE_OF[page] }))}</p></section>`;
-  }
-
-  function navigate(page) {
-    currentPage = page;
-    stopPolling();
-    $$('#nav a').forEach((a) => { if (a.dataset.page === page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-    const p = $('#page');
-    delete p.dataset.loaded;
-    if (page === 'overview') { renderOverview(); pollTimer = setInterval(() => { if (document.visibilityState === 'visible') renderOverview(); }, 10000); }
-    else if (page === 'settings') renderSettings();
-    else if (pages[page]) { pages[page](); pollTimer = setInterval(() => { if (document.visibilityState === 'visible') pages[page](true); }, 15000); }
-    else renderSoon(page);
-    p.focus({ preventScroll: true });
-  }
-
   function wire() {
-    $$('#nav a').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); history.replaceState(null, '', '#' + a.dataset.page); navigate(a.dataset.page); }));
-    $('#logout').addEventListener('click', async () => {
-      await api('api/v1/auth/logout', { method: 'POST', body: {}, csrf });
-      csrf = null;
-      location.replace('login');
-    });
     $('[data-action="theme"]').addEventListener('click', (e) => {
       IVMTheme.set({ system: 'dark', dark: 'light', light: 'system' }[IVMTheme.pref()], e.currentTarget);
     });
@@ -436,9 +280,9 @@
     wire();
     const r = await api('api/v1/session');
     if (r.status === 200 && r.data && !r.data.authenticated) configureCredential(r.data.credential);
-    if (r.status === 200 && r.data && r.data.authenticated) { if (/\/login$/.test(location.pathname)) { location.replace('./'); return; } showApp(r.data.csrf); } else { showLogin(); }
+    if (r.status === 200 && r.data && r.data.authenticated) { location.replace('./'); return; }
+    showLogin();
     applyLang();
   }
-  // Deferred scripts (monitor.js) register first; boot after all have run.
-  if (document.readyState === 'complete') boot(); else document.addEventListener('DOMContentLoaded', boot);
+  boot();
 })();

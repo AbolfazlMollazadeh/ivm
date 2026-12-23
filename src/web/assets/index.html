@@ -11,7 +11,6 @@
 <link rel="stylesheet" href="assets/app.css">
 <script src="assets/shell.js"></script>
 <script src="assets/app.js" defer></script>
-<script src="assets/monitor.js" defer></script>
 </head>
 <body>
 <noscript><p class="noscript">IVM needs JavaScript enabled in this browser.</p></noscript>
@@ -42,20 +41,5 @@
   </footer>
 </main>
 
-<div id="app-view" class="app-view" hidden>
-  <header class="topbar">
-    <a class="wordmark small" href="./" aria-label="IVM dashboard">IVM</a>
-    <nav aria-label="Primary" id="nav">
-      <a href="#overview" data-page="overview" data-i18n="nav.overview">Overview</a>
-      <a href="#server" data-page="server" data-i18n="nav.server">Server &amp; Network</a>
-      <a href="#panels" data-page="panels" data-i18n="nav.panels">VPN Panels</a>
-      <a href="#subs" data-page="subs" data-i18n="nav.subs">Subscriptions</a>
-      <a href="#alerts" data-page="alerts" data-i18n="nav.alerts">Alerts &amp; Telegram</a>
-      <a href="#settings" data-page="settings" data-i18n="nav.settings">Settings</a>
-    </nav>
-    <button type="button" class="link-btn" id="logout" data-i18n="nav.logout">Sign out</button>
-  </header>
-  <main id="page" class="page" tabindex="-1"></main>
-</div>
 </body>
 </html>

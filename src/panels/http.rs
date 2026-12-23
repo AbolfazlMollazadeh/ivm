@@ -173,6 +173,9 @@ pub struct Client {
     /// Whole-request timeout; panels use `REQUEST_TIMEOUT`.
     pub timeout: Duration,
     pub log: Vec<OpRecord>,
+    /// How long the last TCP connect took, in microseconds: one round trip
+    /// to the server. 0 = not measured.
+    connect_us: std::sync::atomic::AtomicU32,
 }
 
 impl Client {
@@ -226,7 +229,16 @@ impl Client {
             body_limit: BODY_LIMIT,
             timeout: REQUEST_TIMEOUT,
             log: Vec::new(),
+            connect_us: Default::default(),
         }
+    }
+
+    /// Round-trip time of the last TCP connect, taken once.
+    pub fn take_rtt_ms(&self) -> Option<f64> {
+        let us = self
+            .connect_us
+            .swap(0, std::sync::atomic::Ordering::Relaxed);
+        (us > 0).then(|| f64::from(us) / 1000.0)
     }
 
     /// Whether `method path` is on this client's allowlist.
@@ -290,8 +302,12 @@ impl Client {
         let mut last = PanelError::Transport("connect: no address".into());
         let mut tcp = None;
         for addr in addrs.iter().take(4) {
+            let t0 = std::time::Instant::now();
             match tokio::time::timeout(per, tokio::net::TcpStream::connect(*addr)).await {
                 Ok(Ok(t)) => {
+                    let us = u32::try_from(t0.elapsed().as_micros()).unwrap_or(u32::MAX);
+                    self.connect_us
+                        .store(us.max(1), std::sync::atomic::Ordering::Relaxed);
                     tcp = Some(t);
                     break;
                 }

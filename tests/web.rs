@@ -551,8 +551,8 @@ fn panel_path_serves_everything_under_the_secret_path_only() {
     for a in [
         "assets/app.js",
         "assets/app.css",
-        "assets/monitor.js",
-        "en.woff",
+        "assets/shell.js",
+        "settings.js",
         "style.css",
         "app.js",
     ] {
@@ -653,11 +653,19 @@ fn dashboard_assets_and_overview_contract() {
     for (path, mime) in [
         ("/style.css", "text/css"),
         ("/app.js", "text/javascript"),
-        ("/live.js", "text/javascript"),
+        ("/ui.js", "text/javascript"),
+        ("/fx.js", "text/javascript"),
         ("/session.js", "text/javascript"),
-        ("/en.woff", "font/woff"),
-        ("/en-bold.woff", "font/woff"),
-        ("/probe.txt", "text/plain"),
+        ("/pop.js", "text/javascript"),
+        ("/diagnose.js", "text/javascript"),
+        ("/overview.js", "text/javascript"),
+        ("/network.js", "text/javascript"),
+        ("/nodes.js", "text/javascript"),
+        ("/panels.js", "text/javascript"),
+        ("/subs.js", "text/javascript"),
+        ("/alerts.js", "text/javascript"),
+        ("/telegram.js", "text/javascript"),
+        ("/settings.js", "text/javascript"),
     ] {
         let r = w.req("GET", path, &[], None);
         assert_eq!(r.status, 200, "{path}");
@@ -667,34 +675,16 @@ fn dashboard_assets_and_overview_contract() {
         );
     }
     // The contract is private.
-    assert_eq!(
-        w.req("GET", "/api/v1/overview?range=300", &[], None).status,
-        401
-    );
+    assert_eq!(w.req("GET", "/api/v1/overview", &[], None).status, 401);
     let cookie = w.login(PIN).cookie();
     let dash = w.req("GET", "/", &[("Cookie", &cookie)], None);
     assert_eq!(dash.status, 200);
-    assert!(dash.body.contains("live.js") && dash.body.contains("session.js"));
+    assert!(dash.body.contains("diagnose.js") && dash.body.contains("session.js"));
     assert!(!dash.body.contains("preview.js"));
-    assert_eq!(
-        w.req(
-            "GET",
-            "/api/v1/overview?range=7",
-            &[("Cookie", &cookie)],
-            None
-        )
-        .status,
-        400
-    );
     // Wait for the first host-metrics samples (1 s interval in tests).
     let t0 = Instant::now();
     let v = loop {
-        let r = w.req(
-            "GET",
-            "/api/v1/overview?range=60",
-            &[("Cookie", &cookie)],
-            None,
-        );
+        let r = w.req("GET", "/api/v1/overview", &[("Cookie", &cookie)], None);
         if r.status == 200 {
             break r.json();
         }
@@ -702,7 +692,6 @@ fn dashboard_assets_and_overview_contract() {
         assert!(t0.elapsed() < Duration::from_secs(10));
         std::thread::sleep(Duration::from_millis(300));
     };
-    assert_eq!(v["range"], 60);
     assert_eq!(v["interval"], 1);
     let at = v["at"].as_i64().unwrap();
     let now = std::time::SystemTime::now()
@@ -710,20 +699,19 @@ fn dashboard_assets_and_overview_contract() {
         .unwrap()
         .as_millis() as i64;
     assert!(at <= now && now - at < 10_000);
-    assert_eq!(v["cpu"].as_array().unwrap().len(), 30);
+    assert!(v["ram"].as_f64().unwrap() > 0.0);
     assert!(v["uptime"].as_f64().unwrap() > 0.0);
-    // Not observable yet: null / empty / unknown, never zero or ok.
+    // Not observable yet: null or nothing counted, never zero or ok.
     assert!(
-        v["online"].is_null(),
+        v["online_users"].is_null(),
         "no panel: online is unknown, not zero"
     );
     assert_eq!(v["alerts"], 0, "incidents are evaluated: a known zero");
-    assert_eq!(v["telegram"], "unknown");
-    assert!(
-        v["panels"].as_array().unwrap().is_empty() && v["feeds"].as_array().unwrap().is_empty()
-    );
-    // No ICMP target configured: no latency or loss values are invented.
-    assert!(v["ping"].as_array().unwrap().is_empty());
+    let none = serde_json::json!({ "total": 0, "ok": 0, "bad": 0 });
+    for k in ["nodes", "panels", "vpn_nodes", "configs", "monitors"] {
+        assert_eq!(v[k], none, "{k}");
+    }
+    assert!(v["incidents"].as_array().unwrap().is_empty());
     w.stop();
 }
 
@@ -822,10 +810,6 @@ fn larger_bodies_only_where_needed() {
             .status,
         413
     );
-    // The sponsor logo limit is enforced by validation, not by a 413.
-    let logo = "A".repeat(90_000);
-    let s = serde_json::json!({"enabled": false, "logo": logo}).to_string();
-    assert_eq!(w.req("POST", "/api/v1/sponsor", &h, Some(&s)).status, 400);
     w.stop();
 }
 

@@ -74,53 +74,6 @@ fn slot_state(ok: usize, bad: usize) -> &'static str {
     }
 }
 
-/// Latency above which a working configuration is shown as slow.
-pub const SLOW_MS: f64 = 1500.0;
-
-/// Compact data for a configuration card: 24 hourly strip slots, a latency
-/// trend, 24 h uptime and average latency.
-pub fn card(c: &Connection, config: &str, now: i64) -> rusqlite::Result<serde_json::Value> {
-    const H: i64 = 3_600_000;
-    let from = now - 24 * H;
-    let t = tests(c, config, from, now + 1)?;
-    let mut strip = Vec::with_capacity(24);
-    let mut spark = Vec::with_capacity(24);
-    for k in 0..24 {
-        let (a, b) = (from + k * H, from + (k + 1) * H);
-        let s: Vec<&Test> = t.iter().filter(|x| x.ts >= a && x.ts < b).collect();
-        let ok = s.iter().filter(|x| x.ok()).count();
-        let bad = s.iter().filter(|x| x.known() && !x.ok()).count();
-        let lat: Vec<f64> = s
-            .iter()
-            .filter(|x| x.ok())
-            .filter_map(|x| x.latency)
-            .collect();
-        let avg = (!lat.is_empty()).then(|| lat.iter().sum::<f64>() / lat.len() as f64);
-        // Working but slow (the board's "Slow" threshold) reads as degraded.
-        let st = slot_state(ok, bad);
-        strip.push(if st == "up" && avg.is_some_and(|v| v > SLOW_MS) {
-            "degraded"
-        } else {
-            st
-        });
-        spark.push(avg);
-    }
-    let known: Vec<&Test> = t.iter().filter(|x| x.known()).collect();
-    let ok = known.iter().filter(|x| x.ok()).count();
-    let lat: Vec<f64> = t
-        .iter()
-        .filter(|x| x.ok())
-        .filter_map(|x| x.latency)
-        .collect();
-    Ok(serde_json::json!({
-        "strip": strip,
-        "spark": spark,
-        "known_24h": known.len(),
-        "uptime_24h": (!known.is_empty()).then(|| ok as f64 / known.len() as f64 * 100.0),
-        "avg_ms_24h": (!lat.is_empty()).then(|| lat.iter().sum::<f64>() / lat.len() as f64),
-    }))
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct Outage {
     pub start_ms: i64,
@@ -258,22 +211,6 @@ pub fn config_history(
             "last_recovery_ms": os.iter().rev().find_map(|o| o.end_ms),
         },
     }))
-}
-
-/// Availability over many days, only when there is enough data to mean
-/// something (at least 3 days and 50 known outcomes).
-pub fn availability_30d(c: &Connection, now: i64) -> rusqlite::Result<Option<f64>> {
-    let (known, ok, first): (i64, i64, Option<i64>) = c.query_row(
-        "SELECT COUNT(*), COALESCE(SUM(outcome = 'verified'), 0), MIN(t.ts_ms) FROM config_tests t
-         JOIN sub_configs s ON s.id = t.config_id
-         WHERE s.removed_ms IS NULL AND t.ts_ms >= ?1 AND t.outcome NOT IN ('inconclusive', 'waiting', 'unsupported')",
-        [now - 30 * 86_400_000],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )?;
-    Ok(
-        (known >= 50 && first.is_some_and(|f| now - f >= 3 * 86_400_000))
-            .then(|| ok as f64 / known as f64 * 100.0),
-    )
 }
 
 type FetchRow = (i64, bool, Option<i64>, Option<i64>, Option<String>);

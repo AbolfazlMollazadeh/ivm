@@ -122,6 +122,49 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Incident> {
     })
 }
 
+/// Short English name of what a rule detects.
+pub fn title(rule: &str) -> &'static str {
+    messages::rule_name(rule, messages::Lang::En)
+}
+
+/// What an incident is about, read from its key: the kind and id the
+/// dashboard links to and Diagnose accepts (monitor, config, node), or the
+/// page that shows it (panel, feed, subs, server).
+pub fn subject(key: &str) -> (&'static str, Option<String>) {
+    let parts: Vec<&str> = key.split(':').collect();
+    let (kind, last) = (parts[0], parts.last().copied().unwrap_or(""));
+    if let Some(id) = last.strip_prefix("agent-") {
+        return ("node", Some(id.into()));
+    }
+    match (kind, parts.as_slice()) {
+        // The observer is the second part; a monitor ends with its family.
+        (_, [.., id, "v4" | "v6"]) => ("monitor", Some((*id).into())),
+        ("panel" | "nodes", [_, _, id]) => ("panel", Some((*id).into())),
+        ("node" | "nodetraffic", [_, _, panel, ..]) => ("panel", Some((*panel).into())),
+        ("feed", [_, _, id]) => ("feed", Some((*id).into())),
+        ("configs" | "cserver", _) => ("subs", None),
+        ("queue", _) => ("telegram", None),
+        (_, [_, _, id]) if id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            ("config", Some((*id).into()))
+        }
+        _ => ("server", None),
+    }
+}
+
+/// An incident as the dashboard shows it: what happened, why, what to do.
+pub fn view(i: &Incident) -> serde_json::Value {
+    let e = i.explanation.as_ref();
+    let action = e
+        .and_then(|e| e.steps.first().cloned())
+        .or_else(|| messages::advice(&i.rule, messages::Lang::En).map(Into::into));
+    let (kind, id) = subject(&i.key);
+    serde_json::json!({
+        "subject": { "kind": kind, "id": id },
+        "incident": i, "code": i.code(), "title": title(&i.rule), "action": action,
+        "cause": e.and_then(|e| crate::autopsy::cause_text(&e.cause, false)),
+    })
+}
+
 const COLS: &str = "id, key, rule, resource, severity, state, opened_ms, resolved_ms, open_evidence, last_evidence, recover_evidence, ack_ms, silence_until_ms, source, parent_id, explanation";
 
 pub fn list(c: &Connection, open_only: bool, limit: u32) -> rusqlite::Result<Vec<Incident>> {

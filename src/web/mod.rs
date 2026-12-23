@@ -16,7 +16,6 @@ mod monitor;
 mod panel;
 mod panels_api;
 pub mod plain;
-mod sponsor_api;
 mod subs_api;
 
 pub use api::{AppState, router};

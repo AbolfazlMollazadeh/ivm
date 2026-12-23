@@ -1,7 +1,7 @@
 "use strict";
-// IVM design system: the presentation helpers of the approved IVM-UI.html,
-// fed with real data. No inline style attributes (CSP): sizes and positions
-// that depend on data are applied with CSSOM in UI.hydrate().
+// Shared by every page: icons, small components, the compact table, charts,
+// times and the API client. No inline style attributes (CSP): sizes and
+// positions that depend on data are applied with CSSOM in UI.hydrate().
 window.UI=(()=>{
 const iconPaths={
 more:'M12 5.5v.01M12 12v.01M12 18.5v.01',search:'M4 11a7 7 0 1 0 14 0 7 7 0 1 0-14 0M16 16l5 5',
@@ -19,13 +19,9 @@ exit:'M10 3H4v18h6M10 12h12l-5-5m5 5-5 5',menu:'M3 6h18M3 12h18M3 18h18',next:'M
 check:'M5 12l5 5 9-10',copy:'M8 8h12v12H8zM4 16V4h12',trash:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',edit:'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',info:'M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0M12 11v6m0-10v.2',key:'M14 10a5 5 0 1 0-4 4l1 1h2v2h2v2h3v-3l-4-4z',shield:'M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z',download:'M12 3v12m-5-5 5 5 5-5M4 20h16'};
 const ic=k=>k?'<svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="'+(iconPaths[k]||iconPaths.info)+'"/></svg>':'';
 const logo='<svg class="logo" viewBox="0 0 33 27" aria-hidden="true"><path fill="#f3a819" d="M0 26l5-12h6L6 26z"/><path fill="#ffc33c" d="M9 26l8-18h6l-8 18z"/><path fill="#ffe185" d="M18 26L28 1h5L24 26z"/></svg>';
-const brand='<a class="brand" href="#home" data-act="home" aria-label="IVM home">'+logo+'IVM</a>';
+const brand='<a class="brand" href="#home" aria-label="IVM home">'+logo+'IVM</a>';
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 
-// Flags: the prototype's drawings, extended with simple stripe flags.
-const H=(...c)=>({h:c}),V=(...c)=>({v:c});
-const STRIPES={de:H('#30333a','#f04450','#ffd443'),nl:H('#ea455b','#fff','#2665cf'),ru:H('#fff','#2a59c9','#e5394a'),at:H('#e5394a','#fff','#e5394a'),ir:H('#2b9a52','#fff','#e5394a'),hu:H('#e5394a','#fff','#2b9a52'),bg:H('#fff','#2b9a52','#e5394a'),lt:H('#f2c12e','#2b9a52','#e5394a'),ee:H('#2f6fd1','#30333a','#fff'),ua:H('#2f6fd1','#ffd443'),pl:H('#fff','#e5394a'),id:H('#e5394a','#fff'),am:H('#e5394a','#2f6fd1','#f2a62e'),lv:H('#9e3039','#fff','#9e3039'),lu:H('#e5394a','#fff','#3fa3e0'),
- fr:V('#2054c4','#fff','#f34253'),it:V('#2b9a52','#fff','#e5394a'),ie:V('#2b9a52','#fff','#f28c2e'),be:V('#30333a','#ffd443','#e5394a'),ro:V('#2f4fb0','#ffd443','#e5394a'),es:H('#c8303a','#ffc436','#ffc436','#c8303a'),ae:V('#e5394a'),in:H('#f2933a','#fff','#2b9a52'),kz:H('#3fb3d9'),sg:H('#e5394a','#fff'),ca:V('#e5394a','#fff','#e5394a'),ch:H('#e5394a'),jp:H('#fff'),gb:H('#2a3f8f'),no:H('#e5394a'),dk:H('#e5394a'),hk:H('#e5394a'),cn:H('#e5394a'),tr:H('#ec263c'),se:H('#0769a6'),fi:H('#fff'),us:H('#fff'),pt:V('#2b9a52','#e5394a','#e5394a'),cz:H('#fff','#e5394a'),ge:H('#fff'),az:H('#3fb3d9','#e5394a','#2b9a52'),gr:H('#2f6fd1','#fff','#2f6fd1','#fff','#2f6fd1'),il:H('#fff','#2f6fd1','#fff'),sa:H('#2b8a4a'),qa:V('#fff','#8a1538','#8a1538'),kr:H('#fff'),au:H('#2a3f8f'),br:H('#2b9a52')};
 const NAMES={germany:'de',deutschland:'de',frankfurt:'de',berlin:'de',netherlands:'nl',holland:'nl',amsterdam:'nl',finland:'fi',helsinki:'fi',turkey:'tr',turkiye:'tr',istanbul:'tr',france:'fr',paris:'fr',sweden:'se',stockholm:'se','united states':'us',usa:'us','new york':'us',america:'us','united kingdom':'gb',england:'gb',london:'gb',uk:'gb',iran:'ir',tehran:'ir',russia:'ru',moscow:'ru',canada:'ca',japan:'jp',tokyo:'jp',singapore:'sg',poland:'pl',warsaw:'pl',austria:'at',vienna:'at',switzerland:'ch',zurich:'ch',italy:'it',milan:'it',spain:'es',madrid:'es',ukraine:'ua',kazakhstan:'kz',armenia:'am',georgia:'ge',lithuania:'lt',latvia:'lv',estonia:'ee',czech:'cz',prague:'cz',romania:'ro',hungary:'hu',bulgaria:'bg',norway:'no',denmark:'dk',belgium:'be',ireland:'ie',dublin:'ie',portugal:'pt',india:'in','hong kong':'hk',korea:'kr',seoul:'kr',australia:'au',brazil:'br',emirates:'ae',uae:'ae',dubai:'ae',israel:'il',saudi:'sa',qatar:'qa',azerbaijan:'az',greece:'gr',luxembourg:'lu',indonesia:'id',china:'cn'};
 // Country code from a name: a flag emoji first, then a country or city word.
 function cc(name){
@@ -36,28 +32,8 @@ function cc(name){
 }
 // The visible name without a leading flag emoji.
 const plain=name=>String(name||'').replace(/^(?:[\u{1F1E6}-\u{1F1FF}]{2}\s*)+/u,'').trim()||String(name||'');
-function flag(k){
-  if(!k)return '<svg class="flag noflag" viewBox="0 0 18 12" aria-hidden="true"><rect width="18" height="12" rx="2" fill="var(--lift)"/></svg>';
-  const f=STRIPES[k];let s='';
-  if(f?.h)s=f.h.map((c,i)=>'<rect y="'+(i*12/f.h.length)+'" width="18" height="'+(12/f.h.length+.05)+'" fill="'+c+'"/>').join('');
-  else if(f?.v)s=f.v.map((c,i)=>'<rect x="'+(i*18/f.v.length)+'" width="'+(18/f.v.length+.05)+'" height="12" fill="'+c+'"/>').join('');
-  if(k==='fr')s='<path fill="#fff" d="M0 0h18v12H0z"/><path fill="#2054c4" d="M0 0h6v12H0z"/><path fill="#f34253" d="M12 0h6v12h-6z"/>';
-  if(k==='se'||k==='fi')s='<rect width="18" height="12" fill="'+(k==='fi'?'white':'#0769a6')+'"/><path stroke="'+(k==='fi'?'#215aa3':'#ffce37')+'" stroke-width="2.6" d="M6 0v12M0 6h18"/>';
-  if(k==='no'||k==='dk')s='<rect width="18" height="12" fill="#e5394a"/><path stroke="#fff" stroke-width="'+(k==='no'?3.2:2.4)+'" d="M6 0v12M0 6h18"/>'+(k==='no'?'<path stroke="#2a3f8f" stroke-width="1.6" d="M6 0v12M0 6h18"/>':'');
-  if(k==='tr')s='<rect width="18" height="12" fill="#ec263c"/><circle cx="7" cy="6" r="4" fill="white"/><circle cx="8" cy="6" r="3.2" fill="#ec263c"/><path fill="white" d="M12 4l.5 1.4H14l-1.2 1 .5 1.6-1.3-1-1.4 1 .5-1.6-1.2-1h1.6z"/>';
-  if(k==='us')s='<rect width="18" height="12" fill="white"/><path stroke="#d53951" d="M0 .5h18M0 2.3h18M0 4.1h18M0 5.9h18M0 7.7h18M0 9.5h18M0 11.4h18"/><rect width="8" height="6.5" fill="#324883"/><path stroke="white" stroke-dasharray="1 1" d="M1 1.4h6M1 3.2h6M1 5h6"/>';
-  if(k==='gb'||k==='au')s='<rect width="18" height="12" fill="#2a3f8f"/><path stroke="#fff" stroke-width="2.4" d="M0 0l18 12M18 0L0 12"/><path stroke="#e5394a" stroke-width=".9" d="M0 0l18 12M18 0L0 12"/><path stroke="#fff" stroke-width="3.6" d="M9 0v12M0 6h18"/><path stroke="#e5394a" stroke-width="2" d="M9 0v12M0 6h18"/>';
-  if(k==='ch')s='<rect width="18" height="12" fill="#e5394a"/><path stroke="#fff" stroke-width="2" d="M9 3v6M6 6h6"/>';
-  if(k==='jp'||k==='kr')s='<rect width="18" height="12" fill="#fff"/><circle cx="9" cy="6" r="3.4" fill="'+(k==='jp'?'#e5394a':'#2f6fd1')+'"/>'+(k==='kr'?'<path fill="#e5394a" d="M5.6 6a3.4 3.4 0 0 1 6.8 0z"/>':'');
-  if(k==='ca')s='<rect width="18" height="12" fill="#fff"/><rect width="4.5" height="12" fill="#e5394a"/><rect x="13.5" width="4.5" height="12" fill="#e5394a"/><path fill="#e5394a" d="M9 2.6l1 2 1.4-.4-.6 2 1.2.5L9 9.2 6 6.7l1.2-.5-.6-2 1.4.4z"/>';
-  if(k==='ae')s='<rect width="18" height="4" fill="#2b9a52"/><rect y="4" width="18" height="4" fill="#fff"/><rect y="8" width="18" height="4" fill="#30333a"/><rect width="5" height="12" fill="#e5394a"/>';
-  if(k==='cn'||k==='hk'||k==='sa'||k==='br'||k==='kz')s+='<circle cx="'+(k==='cn'?4:9)+'" cy="'+(k==='cn'?4:6)+'" r="'+(k==='cn'?1.9:2.6)+'" fill="'+(k==='br'?'#ffd443':k==='kz'?'#ffd443':'#fff')+'"/>';
-  if(k==='ge')s+='<path stroke="#e5394a" stroke-width="2.2" d="M9 0v12M0 6h18"/>';
-  if(k==='il')s+='<path fill="none" stroke="#2f6fd1" stroke-width=".7" d="M9 3.4l2.2 3.9H6.8zM9 8.6L6.8 4.7h4.4z"/>';
-  if(k==='cz')s+='<path fill="#2a59c9" d="M0 0l8 6-8 6z"/>';
-  if(!s)return '<svg class="flag noflag" viewBox="0 0 18 12" aria-label="'+esc(k.toUpperCase())+'"><rect width="18" height="12" rx="2" fill="var(--lift)"/><text x="9" y="8.4" font-size="5.6" text-anchor="middle" fill="var(--dim)" font-weight="700">'+esc(k.toUpperCase())+'</text></svg>';
-  return '<svg class="flag" viewBox="0 0 18 12" preserveAspectRatio="none" aria-hidden="true">'+s+'</svg>';
-}
+// The country as a small code; the drawing of a flag says nothing more.
+const flag=k=>k?'<span class="cc">'+esc(k.toUpperCase())+'</span>':'';
 const flagOf=name=>flag(cc(name));
 
 // Small components (prototype markup).
@@ -66,20 +42,61 @@ const btn=(a,t,i='',cl='')=>'<button type="button" class="btn '+cl+'"'+attrs(a)+
 const sq=(a,i,t)=>'<button type="button" class="btn square" title="'+t+'" aria-label="'+t+'"'+attrs(a)+'>'+ic(i)+'</button>';
 const chip=(t,c='mint',bg='')=>'<span class="chip '+c+' '+bg+'"><i class="point"></i>'+t+'</span>';
 const title=(x,y='')=>'<div class="between"><h2>'+x+'</h2>'+y+'</div>';
-const go=(t,h)=>'<a class="mini" href="#'+h+'">'+t+' ↗</a>';
-const stat=(v,u='',id='')=>'<div class="stat"><span'+(id?' id="'+id+'"':'')+'>'+v+'</span> <em>'+u+'</em></div>';
 const tabs=(a,v,attr)=>'<div class="tabs" role="group">'+a.map(x=>{const val=typeof x==='string'?x:x[0],lab=typeof x==='string'?x:x[1];return '<button type="button" '+attr(val)+' aria-pressed="'+(v===val)+'" class="'+(v===val?'active':'')+'">'+lab+'</button>'}).join('')+'</div>';
 function row(h,icon,t,sub,v='',extra='',lead=''){return '<a class="row" href="#'+h+'">'+lead+(icon?'<span class="mark">'+ic(icon)+'</span>':'')+'<span class="grow"><b class="clip">'+t+'</b>'+(sub?'<small class="clip">'+sub+'</small>':'')+'</span>'+extra+v+ic('next')+'</a>'}
-function brow(a,icon,t,sub,v='',extra='',lead=''){return '<button type="button" class="row"'+attrs(a)+'>'+lead+(icon?'<span class="mark">'+ic(icon)+'</span>':'')+'<span class="grow"><b class="clip">'+t+'</b>'+(sub?'<small class="clip">'+sub+'</small>':'')+'</span>'+extra+v+ic('next')+'</button>'}
 const stack=html=>'<div class="stack">'+html+'</div>',box=(html,cl='')=>'<section class="card pad '+cl+'">'+html+'</section>',rows=html=>'<div class="rows">'+html+'</div>';
 const stats=a=>rows(a.map(([x,v])=>'<div class="row between statsRow"><span class="muted">'+x+'</span><b>'+v+'</b></div>').join(''));
 const setting=(a,t,v)=>'<button type="button" class="row"'+attrs(a)+'><b class="grow">'+t+'</b><small>'+v+'</small>'+ic('next')+'</button>';
 const toggle=(a,t,v,on)=>'<button type="button" class="row" role="switch" aria-checked="'+!!on+'"'+attrs(a)+'><span class="grow"><b>'+t+'</b>'+(v?'<small>'+v+'</small>':'')+'</span><i class="switch '+(on?'on':'')+'"></i></button>';
 const back=(h,t)=>'<a class="flex mini backlink" href="#'+h+'">'+ic('back')+t+'</a>';
-const notice=(h,t,sub,right,cl='')=>'<a class="notice '+cl+'" href="'+h+'"><span class="mark">'+ic('warn')+'</span><div class="grow"><b>'+t+'</b><small>'+sub+'</small></div>'+right+'</a>';
-// Uptime segments: 'ok'|'slow'|'down'|'none' per slot.
-const bars=a=>'<div class="bars" aria-hidden="true">'+a.map(x=>'<i class="b-'+(x||'none')+'"></i>').join('')+'</div>';
-const donut=(parts,center)=>'<span class="donut" data-donut="'+parts.join(',')+'"><b>'+center+'</b></span>';
+const note=(t,c='nwarn')=>'<div class="notice '+c+'"><span class="mark">'+ic(c==='nok'?'check':c==='nunk'?'info':'warn')+'</span><div class="grow">'+t+'</div></div>';
+const empty=(icon,t,sub,more='')=>'<div class="empty">'+ic(icon)+'<b>'+t+'</b>'+(sub?'<p>'+sub+'</p>':'')+more+'</div>';
+const menu=(a,label)=>sq(a+' aria-haspopup="menu" aria-expanded="false"','more','Actions for '+esc(label));
+
+// The one list every page uses. cols: [title, class]; rows: {id, href, name,
+// sub, cells, menu, attrs}. Below 760 px a row becomes two lines, and an
+// empty cell ("—") takes no space there.
+function table(kind,label,cols,rows){
+  return '<div class="card tbl t-'+kind+'" role="table" aria-label="'+label+'"><div class="tr th" role="row">'+cols.map(c=>'<span role="columnheader">'+c[0]+'</span>').join('')+'<span></span></div><div class="tb" role="rowgroup" data-keyed>'
+    +rows.map(r=>'<div class="tr" role="row" data-v="'+esc(r.id)+'" '+(r.attrs||'')+'><span role="cell" class="c-name">'+(r.href?'<a href="'+r.href+'">':'<span>')+'<b class="clip">'+(r.lead||'')+r.name+'</b>'+(r.sub?'<small class="clip">'+r.sub+'</small>':'')+(r.href?'</a>':'</span>')+'</span>'
+      +r.cells.map((c,i)=>'<span role="cell" class="c-'+cols[i+1][1]+(c==='—'?' none':'')+'">'+c+'</span>').join('')+'<span role="cell" class="c-menu">'+(r.menu||'')+'</span></div>').join('')+'</div></div>'}
+// Progress of something that takes a few steps: each step is marked only
+// when the server has confirmed it.
+function flow(host,t){
+  host.innerHTML='<div class="flow" role="status"><b>'+t+'</b><ol class="steps"></ol><div class="lines"></div></div>';
+  const el=host.firstElementChild,ol=el.querySelector('ol'),end=(state,t,lines=[])=>{el.dataset.state=state;el.firstElementChild.innerHTML=t;el.lastElementChild.innerHTML=lines.filter(Boolean).map(x=>'<p>'+x+'</p>').join('');for(const li of ol.querySelectorAll('.run'))li.className=state;return f};
+  const f={el,step(t,ok){let li=[...ol.children].find(x=>x.dataset.t===t);if(!li){li=document.createElement('li');li.dataset.t=t;li.textContent=t;ol.append(li)}li.className=ok===true?'ok':ok===false?'bad':'run';return f},ok:(t,l)=>end('ok',t,l),fail:(t,l)=>end('bad',t,l)};return f}
+const problem=(t,title='')=>t?'<span class="prob clip" title="'+esc(title||t)+'">'+esc(t)+'</span>':'—';
+
+// ---- API ---------------------------------------------------------------------
+let csrf='';
+async function api(method,path,body){
+  const h={Accept:'application/json'},f=(p,o)=>fetch(p,{credentials:'same-origin',cache:'no-store',...o});
+  const out=()=>{csrf='';document.dispatchEvent(new CustomEvent('ivm-session-expired'));throw new Error('signed out')};
+  if(method!=='GET'){
+    if(!csrf){const r=await f('api/v1/session',{headers:h});if(r.status===401)out();csrf=(await r.json()).csrf||''}
+    h['X-CSRF-Token']=csrf;h['Content-Type']='application/json'}
+  const r=await f(path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body)});
+  if(r.status===401&&!path.startsWith('api/v1/auth/'))out();
+  if(r.status===403)csrf='';
+  let j={};try{j=await r.json()}catch{}
+  return {status:r.status,ok:r.ok,body:j};
+}
+// The body of a GET, or an error: a page never shows a failed read as data.
+async function get(path){const r=await api('GET',path);if(!r.ok)throw Object.assign(new Error(r.body.error||'HTTP '+r.status),{status:r.status});return r.body}
+
+// ---- times and numbers ---------------------------------------------------------
+const TZ='ivm-tz';
+const tz=()=>{let v='';try{v=localStorage.getItem(TZ)||''}catch{}if(!v)try{v=Intl.DateTimeFormat().resolvedOptions().timeZone}catch{}return v||'UTC'};
+const setTz=v=>{try{v?localStorage.setItem(TZ,v):localStorage.removeItem(TZ)}catch{}};
+const span=ms=>{const s=Math.max(0,Math.round(ms/1000));if(s<60)return s+' s';const m=Math.round(s/60);if(m<60)return m+' min';const h=Math.floor(m/60);return h<48?h+' h'+(m%60&&h<10?' '+m%60+' min':''):Math.round(h/24)+' d'};
+const ago=ms=>ms==null?'never':Date.now()-ms<5000?'just now':span(Date.now()-ms)+' ago';
+const ms=v=>v==null||!Number.isFinite(v)?'—':v<1?'<1 ms':(v<10?+v.toFixed(1):Math.round(v))+' ms';
+const pct=(v,k)=>v==null||!Number.isFinite(v)?'—':(k!=null?v.toFixed(k):v===100||v===0?v:v>=99.95||v<.05?v.toFixed(2):v.toFixed(v>=99?2:v<10?1:0))+'%';
+const mbps=bps=>{if(!Number.isFinite(bps))return '—';const v=bps*8/1e6;return (v>=10?Math.round(v):v>=.1||v===0?+v.toFixed(1):v.toFixed(2))+' Mbps'};
+const bytes=n=>{if(!Number.isFinite(n))return '—';const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return n.toFixed(i>1?1:0)+' '+u[i]};
+const count=n=>Number.isFinite(n)?n.toLocaleString('en-US'):'—';
+const uptime=v=>{if(!Number.isFinite(v))return '—';const d=Math.floor(v/86400),h=Math.floor(v/3600)%24,m=Math.floor(v/60)%60;return d?d+' d '+h+' h':h?h+' h '+m+' min':m+' min'};
 
 // Charts. A gap (null) ends the line; missing observations are never
 // connected or filled in.
@@ -106,23 +123,19 @@ function graph(arrays,colors,big=false,draw=true,opt={}){
   return '<svg class="'+(big?'':'spark')+'" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" aria-hidden="true">'+s+'</svg>';
 }
 function niceTop(max){if(!(max>0))return 1;const step=max>100?20:max>10?5:max>1?1:max>.1?.1:.01;return Math.ceil(max*1.12/step)*step||step}
-// Small trend lines are redrawn with every reading, so they never animate.
-// They start at the first reading, so a new server's trend is not squeezed
-// against the right edge; later gaps stay gaps.
-const spark=(a,c='var(--chart)')=>{const f=a.findIndex(v=>v!=null&&Number.isFinite(v));return graph([f>0?a.slice(f):a],[c],false,false)};
 const plots={};
 // Labels for the top and middle grid lines, on the same scale as graph().
 function yAxis(sets,unit,opt){const v=sets.flat().filter(Number.isFinite);if(!v.length)return '';const hi=opt.hi??niceTop(Math.max(...v)),lo=opt.lo??0;
   const f=x=>opt.fmt?opt.fmt(x):String(+x.toFixed(Math.abs(x)>=20?0:Math.abs(x)>=1?1:2));return '<div class="yax" aria-hidden="true"><span>'+esc(f(hi))+' '+esc(unit)+'</span><span>'+esc(f((hi+lo)/2))+'</span></div>'}
-const zone=()=>window.Timeline?.zoneName?.()||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
-function time(n=Date.now(),date=false,sec=false){try{return new Intl.DateTimeFormat('en-GB',{timeZone:window.Timeline?.tz?.()||undefined,hour:'2-digit',minute:'2-digit',...(sec?{second:'2-digit'}:{}),...(date?{day:'2-digit',month:'short'}:{})}).format(n)}catch{return new Date(n).toLocaleTimeString()}}
+const zone=()=>tz();
+function time(n=Date.now(),date=false,sec=false){try{return new Intl.DateTimeFormat('en-GB',{timeZone:tz(),hour:'2-digit',minute:'2-digit',...(sec?{second:'2-digit'}:{}),...(date?{day:'2-digit',month:'short'}:{})}).format(n)}catch{return new Date(n).toLocaleTimeString()}}
 // Big inspectable chart. times[i] is the timestamp of sets[*][i]; marks are
 // {from,to} incident windows shown as red bands.
 function plot(key,sets,times,unit,opt={}){
   // Detail views can have hours of empty history before a new node's
   // first report. Keep internal gaps, trailing downtime and incident bands.
   let note='';
-  if(['mon','agent','res'].includes(key)&&!opt.marks?.length){
+  if(!opt.marks?.length){
     const first=times.findIndex((_,i)=>sets.some(a=>Number.isFinite(a[i])));
     if(first>times.length*.12){
       const offset=Math.min(first,Math.max(0,times.length-8));
@@ -140,7 +153,7 @@ function plot(key,sets,times,unit,opt={}){
   const has=i=>sets.some(a=>Number.isFinite(a[i]));let first=-1,last=-1;for(let i=0;i<times.length;i++)if(has(i)){if(first<0)first=i;last=i}
   let gaps='';const step=times.length>1?(times[1]-times[0]):0;
   for(let i=first+1;first>=0&&i<last;i++){if(has(i))continue;let j=i;while(j<last&&!has(j))j++;const a=times[i-1],b=times[j];if(!(opt.marks||[]).some(m=>m.from<=times[i]&&(m.to??end)>=times[j-1]))gaps+='<div class="gapband" data-l="'+Math.max(0,(a-start)/span)+'" data-w="'+Math.max(.004,(b-a)/span)+'" title="No data '+esc(time(times[i],false))+' – '+esc(time(times[j-1]+step,false))+'"></div>';i=j}
-  return note+'<div class="plotwrap"><div class="plot" tabindex="0" role="img" aria-label="'+esc(opt.label||'Chart')+'. Inspect with left and right arrows" data-plot="'+key+'">'+graph(sets,colors,true,opt.draw!==false,opt)+yAxis(sets,unit,opt)+gaps+marks+'<div class="overlay"></div></div></div><div class="scale">'+[0,1,2,3,4].map(i=>{let t=start+span*i/4;return '<span>'+(span>=36*36e5?new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:window.Timeline?.tz?.()||undefined}).format(t):time(t,span>=23*36e5&&(i===0||i===4),span<300000))+'</span>'}).join('')+'</div>';
+  return note+'<div class="plotwrap"><div class="plot" tabindex="0" role="img" aria-label="'+esc(opt.label||'Chart')+'. Inspect with left and right arrows" data-plot="'+key+'">'+graph(sets,colors,true,opt.draw!==false,opt)+yAxis(sets,unit,opt)+gaps+marks+'<div class="overlay"></div></div></div><div class="scale">'+[0,1,2,3,4].map(i=>{let t=start+span*i/4;return '<span>'+(span>=36*36e5?new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:tz()}).format(t):time(t,span>=23*36e5&&(i===0||i===4),span<300000))+'</span>'}).join('')+'</div>';
 }
 function inspect(el,p){
   const P=plots[el.dataset.plot];if(!P)return;p=Math.max(0,Math.min(p,1));const {sets,times,unit,fmt,labels}=P,n=sets[0].length;if(!n)return;
@@ -153,26 +166,19 @@ function inspect(el,p){
 // Stored history → evenly spaced buckets; a missing bucket is null (a gap),
 // never interpolated. fields: property names or functions of a point.
 function dense(d,fields){const sets=fields.map(()=>[]),times=[];if(!d||!d.step_ms)return {times,sets};const m=new Map((d.points||[]).map(p=>[p.t,p]));
-  for(let t=Math.floor(d.from_ms/d.step_ms)*d.step_ms;t<=d.to_ms;t+=d.step_ms){times.push(t);const p=m.get(t);fields.forEach((f,i)=>{const v=p?(typeof f==='function'?f(p):p[f]):null;sets[i].push(Number.isFinite(v)?v:null)})}return {times,sets}}
+  const phase=(d.points?.[0]?.t??0)%d.step_ms; // some histories start their buckets at the range, not at the clock
+  for(let t=Math.floor((d.from_ms-phase)/d.step_ms)*d.step_ms+phase;t<=d.to_ms;t+=d.step_ms){times.push(t);const p=m.get(t);fields.forEach((f,i)=>{const v=p?(typeof f==='function'?f(p):p[f]):null;sets[i].push(Number.isFinite(v)?v:null)})}return {times,sets}}
 // Contiguous buckets matching bad(p) → incident bands for plot().
 function bands(d,bad,label){const out=[];let cur=null;for(const p of (d?.points||[])){if(bad(p)){if(cur&&p.t-cur.to<=d.step_ms)cur.to=p.t+d.step_ms;else{cur={from:p.t,to:p.t+d.step_ms,label};out.push(cur)}}}return out}
 const RANGES=['6H','12H','24H','7D','30D'];
-// Detail chart card (prototype layout): heading or metric tabs, ranges, window, legend, plot.
-function histBox(left,range,attr,legend,inner,from,to){return box('<div class="between wrap">'+left+tabs(RANGES,range,attr)+'</div><div class="small histspan">'+(from?time(from,true)+' – '+time(to,true):'')+'</div>'+legend+'<div class="histplot">'+inner+'</div><div class="small hint">Drag to inspect · '+esc(zone())+'</div>')}
-const duo=(a,b,u,ids=['',''])=>'<div class="legend"><div><small><span class="accent">↙</span> Download</small>'+stat(a??'—',u,ids[0])+'</div><div><small><span class="tblue">↗</span> Upload</small>'+stat(b??'—',u,ids[1])+'</div></div>';
-
 // Apply data-driven geometry with CSSOM (no inline style attributes).
 function hydrate(root=document){
-  for(const d of root.querySelectorAll('[data-donut]')){const p=d.dataset.donut.split(',').map(Number),t=p.reduce((a,b)=>a+b,0)||1;let acc=0;const cs=['var(--green)','var(--orange)','var(--red)','var(--dim)'];
-    d.style.background='conic-gradient('+p.map((x,i)=>{const a=acc;acc+=x;return cs[i]+' '+(100*a/t)+'% '+(100*acc/t)+'%'}).join(',')+')';d.removeAttribute('data-donut')}
   for(const m of root.querySelectorAll('.pmark[data-l],.gapband[data-l]')){m.style.left=100*m.dataset.l+'%';m.style.width=100*m.dataset.w+'%';m.removeAttribute('data-l')}
-  for(const m of root.querySelectorAll('[data-meter]')){m.style.width=Math.max(0,Math.min(100,+m.dataset.meter))+'%';m.removeAttribute('data-meter')}
-  root.querySelectorAll('.tile').forEach((t,i)=>{if(!t.dataset.d){t.dataset.d=1;t.style.animationDelay=Math.min(i,16)*25+'ms'}});
 }
 document.addEventListener('keydown',e=>{let el=e.target.closest?.('.plot');if(el&&['ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();inspect(el,+(el.dataset.pos||.5)+(e.key==='ArrowRight'?.02:-.02))}if(el&&e.key==='Escape')el.querySelector('.overlay').innerHTML=''});
 document.addEventListener('pointerdown',e=>{const el=e.target.closest('.plot');if(el){inspect(el,(e.clientX-el.getBoundingClientRect().left)/el.clientWidth)}else document.querySelectorAll('.plot .overlay').forEach(x=>x.innerHTML='')});
 document.addEventListener('pointermove',e=>{const el=e.target.closest('.plot');if(el&&(e.buttons||e.pointerType==='mouse'))inspect(el,(e.clientX-el.getBoundingClientRect().left)/el.clientWidth)});
 document.addEventListener('pointerout',e=>{if(e.pointerType==='mouse'){const el=e.target.closest('.plot');if(el&&!el.contains(e.relatedTarget)){const o=el.querySelector('.overlay');if(o)o.innerHTML=''}}});
 const inspecting=()=>!!document.querySelector('.plot .guide');
-return {ic,logo,brand,esc,cc,plain,flag,flagOf,btn,sq,chip,title,go,stat,tabs,row,brow,stack,box,rows,stats,setting,toggle,back,notice,bars,donut,graph,spark,plot,inspect,duo,dense,bands,RANGES,histBox,hydrate,time,zone,inspecting,niceTop};
+return {ic,logo,brand,esc,cc,plain,flag,flagOf,btn,sq,chip,title,tabs,row,stack,box,rows,stats,setting,toggle,back,note,empty,menu,table,flow,problem,graph,plot,inspect,dense,bands,RANGES,hydrate,time,zone,tz,setTz,span,ago,ms,pct,mbps,bytes,count,uptime,api,get,inspecting};
 })();

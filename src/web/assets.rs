@@ -7,7 +7,6 @@ const INDEX: &str = include_str!("assets/index.html");
 const JS: &str = include_str!("assets/app.js");
 const SHELL_JS: &str = include_str!("assets/shell.js");
 const CSS: &str = include_str!("assets/app.css");
-const MONITOR_JS: &str = include_str!("assets/monitor.js");
 
 pub async fn index() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], INDEX)
@@ -24,13 +23,6 @@ pub async fn shell_js() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         SHELL_JS,
-    )
-}
-
-pub async fn monitor_js() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        MONITOR_JS,
     )
 }
 

@@ -618,6 +618,23 @@ pub struct Health {
     pub cert_unverified: bool,
 }
 
+/// What the last test says about a configuration now: "working", "failed" or
+/// "unconfirmed" (not testable, no clear answer, or too old to count).
+pub fn config_state(
+    outcome: Option<&str>,
+    at_ms: Option<i64>,
+    test_interval_s: u32,
+    now: i64,
+) -> &'static str {
+    let max_age = (i64::from(test_interval_s) * 3000).max(15 * 60_000);
+    match (outcome, at_ms) {
+        (None | Some("waiting" | "inconclusive" | "unsupported" | "unknown"), _) => "unconfirmed",
+        (_, Some(t)) if now - t > max_age => "unconfirmed",
+        (Some("verified"), _) => "working",
+        _ => "failed",
+    }
+}
+
 pub fn health(c: &Connection, config: &str, now: i64, window_ms: i64) -> rusqlite::Result<Health> {
     let rows: Vec<(i64, String, i64, String, Option<f64>, i64)> = {
         let mut st = c.prepare(
