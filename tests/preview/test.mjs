@@ -63,7 +63,7 @@ const words = async () => {
       while (w.nextNode()) { const e = w.currentNode.parentElement; if (!e.checkVisibility() || e.closest('.c-name small, code, .tool b, .tform [type=submit], .t-runs, .t-avail .c-name') || e.parentElement.querySelector('.hint') || e.querySelector('.hint')) continue; out.push(w.currentNode.textContent) } return out })) if (re.test(x)) found.push(h + ': ' + x) }
   check('no unexplained technical word in the default view', !found.length, [...new Set(found)].join(' | '));
   await go(p, 'server'); const q = p.locator('#page .hint:visible').first(); await q.click();
-  check('"?" explains a word and Escape closes it', (await text(p, '.tip')).length > 40); await p.keyboard.press('Escape'); await p.waitForTimeout(100); check('the explanation is gone', !(await p.locator('.tip').count()));
+  await p.evaluate(() => document.dispatchEvent(new Event('scroll'))); check('"?" explains a word and Escape closes it', (await text(p, '.tip')).length > 40); await p.keyboard.press('Escape'); await p.waitForTimeout(100); check('the explanation is gone', !(await p.locator('.tip').count()));
   await p.context().close();
 };
 // Names and texts from panels, feeds, nodes and destinations are data. The
@@ -81,6 +81,9 @@ const markup = async () => {
 };
 // Charts: what is asked for, what is drawn, and when nothing happens.
 const charts = async () => {
+  const f = await open(390, 844), cut = [];
+  for (const h of ['home', 'network', 'network/diagnostics', 'network/diagnostics/compare', 'network/diagnostics/tls', 'subs', 'panels', 'agents/1', 'settings']) { await go(f, h); cut.push(...await f.evaluate((h) => [...document.querySelectorAll('#page .btn')].filter((e) => e.offsetParent && e.scrollWidth > e.clientWidth + 1).map((e) => h + ': ' + e.innerText), h)) }
+  check('the text of every button fits on a phone', !cut.length, cut.join('; ')); await f.context().close();
   const p = await open(1280, 900);
   await p.evaluate(() => { const f = window.fetch; window.asked = []; window.slow = 0; window.fetch = async (u, o) => { asked.push(String(u)); const r = f(u, o); if (window.slow && /charts/.test(u)) { const w = window.slow; window.slow = 0; await new Promise((x) => setTimeout(x, w)) } return r } });
   const last = () => p.evaluate(() => asked.filter((x) => /charts/.test(x)).at(-1) || ''), pressed = () => p.locator('[data-range][aria-pressed=true]').innerText();
@@ -92,6 +95,7 @@ const charts = async () => {
   await p.evaluate(() => { window.slow = 1500 }); await p.click('[data-range="6H"]'); await p.waitForTimeout(100); await p.click('[data-range="7D"]'); await p.waitForTimeout(2200);
   check('a late answer never replaces the chosen range', await pressed() === '7D' && new Set((await p.locator('#ovNet .scale span').allInnerTexts())).size >= 4 && !/\d\d:\d\d/.test(await p.locator('#ovNet .scale span').nth(1).innerText()));
   await go(p, 'server'); check('the range is the same on every page', await pressed() === '7D'); await go(p, 'home'); await p.click('[data-range="24H"]');
+  const hi = await p.evaluate(async () => { const m = (await (await fetch('api/v1/charts?range=24h&parts=monitor&monitor=1')).json()).monitor; return m && m.max >= Math.max(...m.ms_max.filter((x) => x != null)) }); check('the highest value is the peak of the chart', hi);
   await p.selectOption('#ovMon', '6'); await p.waitForTimeout(500);
   check('another monitor: asked for, named with its source', /monitor=6/.test(await last()) && /Storage gateway.*Helsinki relay/s.test(await text(p, '#ovNet')) && /Jitter/.test(await text(p, '#ovNet')), await text(p, '#ovNet'));
   await p.selectOption('#ovMon', '4'); await p.waitForTimeout(500); check('an outage is marked', await p.locator('#ovNet .pmark').count() === 1);

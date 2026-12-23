@@ -43,7 +43,7 @@ main{margin-left:var(--nav);padding:18px clamp(18px,2.4vw,36px) 32px;max-width:1
 .btn{justify-content:center;gap:7px;min-height:38px;padding:0 13px;border:1px solid var(--line);border-radius:9px;background:var(--card);font-size:13px;font-weight:570;white-space:nowrap;transition:background .15s,border-color .15s}
 .btn .ic{width:16px;height:16px}.btn:hover{background:var(--lift)}.btn:disabled{opacity:.55;cursor:default}
 .btn.primary{color:var(--onfill);background:var(--fill);border-color:var(--fill)}.btn.primary:hover{background:var(--fill2)}
-.btn.danger{color:var(--red)}.btn.square{width:38px;padding:0}.btn.wide{width:100%}
+.between>.btn{flex:none}.btn.danger{color:var(--red)}.btn.square{width:38px;padding:0}.btn.wide{width:100%}
 .mini{color:var(--gold);font-size:12px;font-weight:570}.mini:hover{text-decoration:underline}
 .chip{width:max-content;gap:6px;font-size:12px;font-weight:570;white-space:nowrap}
 .point,.pulse{display:inline-block;flex:none;width:7px;height:7px;border-radius:50%;background:currentColor}
@@ -98,7 +98,7 @@ a.row,button.row{cursor:pointer}a.row:hover b,button.row:hover b{color:var(--gol
 .plot .area,.plot .peak{stroke:none;fill:var(--s0);fill-opacity:.09}.plot .peak{fill-opacity:.24}.plot .p1{fill:var(--s1)}
 .plot .gapband{stroke:none;fill:var(--dim);fill-opacity:.13}.plot .pmark{stroke:none;fill:var(--red);fill-opacity:.2}
 .yax{position:absolute;inset:0;pointer-events:none;font-size:10px;color:var(--dim)}.yax span{position:absolute;right:calc(100% + 8px);top:-5px;white-space:nowrap}.yax span+span{top:calc(50% - 6px)}.yax span+span+span{top:calc(100% - 8px)}.plot:not(.small),.plot:not(.small)+.scale{margin-left:58px}
-.scale{display:flex;justify-content:space-between;margin-top:6px;font-size:11px;color:var(--dim)}.pane>.scale{margin-top:-5px}.plotNote{margin-top:6px}
+.scale{display:flex;justify-content:space-between;margin-top:6px;font-size:11px;color:var(--dim)}.pane>.scale{margin-top:-5px}.between+.plot:not(.small){margin-top:14px}.plotNote{margin-top:6px}
 .guide{position:absolute;inset:0 auto 0 0;border-left:1px solid var(--dim);pointer-events:none}
 .bubble{position:absolute;z-index:2;top:4px;padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:var(--lift);font-size:12px;pointer-events:none;box-shadow:0 6px 20px #0004}.bubble div{color:var(--ink)}.bubble .key{width:8px;height:8px;margin-right:6px}.bubble div small{padding-left:14px}
 .mnone{padding:44px 10px;text-align:center;font-size:13px}
@@ -121,7 +121,7 @@ footer{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:22px;font-size:12px;c
 
 /* network tools */
 .toolbox{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.1fr);gap:14px;align-items:start}.toolset{display:grid;gap:6px}.tool{display:block;padding:9px 13px;border:1px solid transparent;border-radius:10px}.tool:hover{background:var(--lift)}.tool.active{border-color:var(--gold);background:var(--card)}.tool.active b{color:var(--gold)}
-.run{display:flex;gap:10px;align-items:center}.run .btn{margin-left:auto}progress{width:100%;height:6px;accent-color:var(--fill)}.lnk{font-weight:600}.lnk:hover{color:var(--gold)}#mode small{font-weight:500}
+.run{display:flex;gap:10px;align-items:center}.run .btn{margin-left:auto;flex:none}progress{width:100%;height:6px;accent-color:var(--fill)}.lnk{font-weight:600}.lnk:hover{color:var(--gold)}#mode small{font-weight:500}
 .avail{display:block;width:100%;height:6px;border-radius:3px}.avail .on{fill:var(--green)}.avail .off{fill:var(--red)}
 .t-avail{--cols:minmax(180px,2fr) minmax(110px,1fr) 100px 150px 120px 0}.t-runs{--cols:minmax(200px,2.4fr) 130px 130px 130px 0}
 

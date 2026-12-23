@@ -98,16 +98,17 @@ const where=i=>i.rule?.startsWith('agent_')&&i.source?i.source:i.resource+(i.sou
 const hint=k=>'<button type="button" class="hint" data-word="'+k+'" aria-label="What is this? '+esc(WORDS[k][0])+'"></button>';
 const known=k=>!!WORDS[k];
 const words=text=>{const l=Object.values(WORDS).filter(w=>w[2]?.test(text));return l.length?'<h3>Words used here</h3><dl class="words">'+l.map(w=>'<dt>'+esc(w[0])+'</dt><dd>'+esc(w[1])+'</dd>').join('')+'</dl>':''};
-let tip=null,tipOf='';
+let tip=null,tipOf='',tipAt=null;
 function untip(){tip?.remove();tip=null;tipOf=''}
 document.addEventListener('click',e=>{const b=e.target.closest?.('[data-word]'),k=b?.dataset.word,again=tipOf===k;
   if(tip&&!tip.contains(e.target))untip();if(!b)return;e.preventDefault();e.stopPropagation();if(again)return;
   const w=WORDS[k];tipOf=k;tip=document.createElement('div');tip.className='tip';tip.setAttribute('role','status');
   tip.innerHTML='<b>'+esc(w[0])+'</b>'+(Array.isArray(w[1])?w[1].map(x=>{const i=x.indexOf(':');return '<p><b>'+esc(x.slice(0,i))+'</b>'+esc(x.slice(i))+'</p>'}).join(''):'<p>'+esc(w[1])+'</p>');
-  (b.closest('dialog')||document.body).append(tip);const r=b.getBoundingClientRect(),W=document.documentElement.clientWidth,h=tip.offsetHeight;
+  (b.closest('dialog')||document.body).append(tip);const r=b.getBoundingClientRect();tipAt=[b,r.top];const W=document.documentElement.clientWidth,h=tip.offsetHeight;
   tip.style.left=Math.max(10,Math.min(W-tip.offsetWidth-10,r.left-20))+'px';tip.style.top=(r.bottom+h+12>innerHeight&&r.top>h+12?r.top-h-6:Math.min(r.bottom+6,Math.max(8,innerHeight-h-8)))+'px'},true);
 document.addEventListener('keydown',e=>{if(tip&&e.key==='Escape'){e.preventDefault();e.stopPropagation();untip()}},true);
-addEventListener('scroll',()=>untip(),true);addEventListener('hashchange',untip);
+// The last event of a scroll that ended before the click must not close it.
+addEventListener('scroll',()=>{if(tip&&Math.abs(tipAt[0].getBoundingClientRect().top-tipAt[1])>4)untip()},true);addEventListener('hashchange',untip);
 // Progress of something that takes a few steps: each step is marked only
 // when the server has confirmed it.
 function flow(host,t){
