@@ -74,25 +74,39 @@ pub fn duration(s: i64, lang: Lang) -> String {
 /// Persian), advice (English, Persian).
 const MORE: &[(&str, &str, &str, &str, &str)] = &[
     (
+        "outage_risk",
+        "Outage possible",
+        "احتمال قطعی",
+        "No outage is confirmed. Compare the failure times with other monitors.",
+        "قطعی هنوز تأیید نشده است. زمان خطاها را با مانیتورهای دیگر مقایسه کنید.",
+    ),
+    (
+        "agent_degraded",
+        "Server node unstable",
+        "نود سرور ناپایدار است",
+        "Check the IVM service, the clock and the connection of the node.",
+        "سرویس IVM، ساعت و اتصال نود را بررسی کنید.",
+    ),
+    (
+        "gateway",
+        "Gateway unreachable",
+        "گیت‌وی در دسترس نیست",
+        "Check the server's network interface and its provider.",
+        "رابط شبکه سرور و ارائه‌دهنده آن را بررسی کنید.",
+    ),
+    (
+        "host_traffic",
+        "Unusual traffic",
+        "ترافیک غیرعادی",
+        "Check which service causes the traffic.",
+        "بررسی کنید کدام سرویس این ترافیک را ایجاد می‌کند.",
+    ),
+    (
         "agent_offline",
         "Server node offline",
         "نود سرور آفلاین است",
         "Check the node server and its connection to this server.",
         "سرور نود و اتصال آن به این سرور را بررسی کنید.",
-    ),
-    (
-        "agent_restart",
-        "Node service restarted unexpectedly",
-        "سرویس نود ناگهان دوباره اجرا شد",
-        "Check the service log of the node.",
-        "لاگ سرویس نود را بررسی کنید.",
-    ),
-    (
-        "agent_clock",
-        "Clock of a node is wrong",
-        "ساعت نود نادرست است",
-        "Switch on time synchronization on the node.",
-        "هماهنگ‌سازی ساعت را روی نود روشن کنید.",
     ),
     (
         "config_server",
@@ -102,25 +116,11 @@ const MORE: &[(&str, &str, &str, &str, &str)] = &[
         "سرور VPN را بررسی کنید.",
     ),
     (
-        "config_degraded",
-        "Configuration slow or unstable",
-        "کانفیگ کند یا ناپایدار است",
-        "Compare with the other configurations.",
-        "با کانفیگ‌های دیگر مقایسه کنید.",
-    ),
-    (
         "source_network",
         "Most destinations unreachable",
         "بیشتر مقصدها در دسترس نیستند",
         "Check the source server's own connection first.",
         "ابتدا اتصال خود سرور مبدأ را بررسی کنید.",
-    ),
-    (
-        "check_unstable",
-        "Destination answers only sometimes",
-        "مقصد فقط گاهی پاسخ می‌دهد",
-        "Compare the failure times with other monitors.",
-        "زمان خطاها را با مانیتورهای دیگر مقایسه کنید.",
     ),
     (
         "latency",
@@ -137,46 +137,11 @@ const MORE: &[(&str, &str, &str, &str, &str)] = &[
         "با مقصدهای دیگر و بار سرور مقایسه کنید.",
     ),
     (
-        "target_certificate",
-        "Certificate expires soon",
-        "گواهی مقصد به‌زودی منقضی می‌شود",
-        "Renew the certificate on the destination.",
-        "گواهی را روی سرور مقصد تمدید کنید.",
-    ),
-    (
-        "host_inodes",
-        "Too many files on the disk",
-        "اینودهای دیسک رو به اتمام است",
-        "Find the directory with very many small files.",
-        "پوشه‌ای را که فایل‌های کوچک زیادی دارد پیدا کنید.",
-    ),
-    (
         "host_bandwidth",
         "Network link near its limit",
         "ظرفیت لینک شبکه رو به اتمام است",
         "Check which service causes the traffic.",
         "بررسی کنید کدام سرویس این ترافیک را ایجاد می‌کند.",
-    ),
-    (
-        "host_conntrack",
-        "Connection table almost full",
-        "جدول اتصال‌ها رو به پر شدن است",
-        "Check what opens so many connections.",
-        "بررسی کنید چه چیزی این همه اتصال باز می‌کند.",
-    ),
-    (
-        "host_oom",
-        "Process killed for lack of memory",
-        "پردازه‌ای به‌دلیل کمبود حافظه بسته شد",
-        "Check the kernel log and that all services run.",
-        "لاگ کرنل و روشن بودن سرویس‌ها را بررسی کنید.",
-    ),
-    (
-        "host_reboot",
-        "Server restarted",
-        "سرور دوباره راه‌اندازی شد",
-        "Check why it restarted and that all services run.",
-        "علت راه‌اندازی دوباره و روشن بودن سرویس‌ها را بررسی کنید.",
     ),
 ];
 
@@ -272,7 +237,6 @@ fn has_source(rule: &str) -> bool {
             | "subscription_refresh"
             | "config_failure"
             | "config_server"
-            | "config_degraded"
             | "certificate"
             | "notification_queue"
     )
@@ -294,6 +258,14 @@ fn headline(rule: &str, kind: &str, lang: Lang) -> String {
             "agent_offline" => t(
                 "🟢 Server node is back online",
                 "🟢 نود سرور دوباره آنلاین شد",
+            ),
+            "gateway" => t(
+                "🟢 Gateway is reachable again",
+                "🟢 گیت‌وی دوباره در دسترس است",
+            ),
+            "outage_risk" => t(
+                "🟢 Destination answers steadily again",
+                "🟢 مقصد دوباره پیوسته پاسخ می‌دهد",
             ),
             "source_network" => t("🟢 Connection restored", "🟢 اتصال دوباره برقرار شد"),
             "node_down" => t("🟢 Node is back online", "🟢 نود دوباره متصل شد"),
@@ -343,6 +315,11 @@ fn headline(rule: &str, kind: &str, lang: Lang) -> String {
             "🔐 زمان تمدید گواهی رسیده است",
         ),
         "config_server" => t("🚨 VPN server not working", "🚨 سرور VPN کار نمی‌کند"),
+        "gateway" => t("🔴 Gateway unreachable", "🔴 گیت‌وی در دسترس نیست"),
+        "outage_risk" => t(
+            "🟠 Possible outage: the destination answers only sometimes",
+            "🟠 احتمال قطعی: مقصد فقط گاهی پاسخ می‌دهد",
+        ),
         "agent_offline" => t("🔴 Server node is offline", "🔴 نود سرور آفلاین است"),
         "source_network" => t(
             "🚨 Most destinations are unreachable",
@@ -427,13 +404,7 @@ fn value_line(rule: &str, e: &Evidence, lang: Lang) -> Option<String> {
         "packet_loss" => ("📉", "Packet loss", "گم شدن بسته"),
         "latency" => ("⏳", "Latency", "تأخیر"),
         "jitter" => ("〰️", "Jitter", "نوسان تأخیر"),
-        "target_certificate" => {
-            return Some(if fa {
-                format!("🔐 روزهای باقی‌مانده: {x}")
-            } else {
-                format!("🔐 Days left: {x}")
-            });
-        }
+        "host_traffic" => ("📈", "Traffic", "ترافیک"),
         _ => ("📊", "Measured", "مقدار"),
     };
     let unit = match rule {

@@ -10,7 +10,6 @@ fn spec(protocol: Protocol, host: &str, port: Option<u16>) -> TargetSpec {
         path: None,
         expect: None,
         timeout: Duration::from_secs(3),
-        options: Options::default(),
     }
 }
 

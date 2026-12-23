@@ -134,8 +134,8 @@ pub struct Subscription {
 }
 
 impl Subscription {
-    pub fn plan(&self) -> crate::diagnose::config::Plan {
-        crate::diagnose::config::Plan {
+    pub fn plan(&self) -> crate::autopsy::vpn::Plan {
+        crate::autopsy::vpn::Plan {
             used: self.used_bytes,
             total: self.total_bytes,
             expire_ms: self.expire_ms,

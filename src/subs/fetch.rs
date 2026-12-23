@@ -8,7 +8,7 @@ use std::time::Duration;
 use http_body_util::{BodyExt, Empty, Limited};
 use hyper::body::Bytes;
 
-use crate::diagnose::config::Plan;
+use crate::autopsy::vpn::Plan;
 use crate::proxytest::Env;
 
 pub const TIMEOUT: Duration = Duration::from_secs(20);

@@ -7,6 +7,9 @@
 #
 # tools: 106 monitors while single tools run, from the Mother and the node in turn
 set -eu
+# No standard monitors: tests never contact public servers. Releases before
+# 1.0.7 have none and do not know the setting.
+quiet() { grep -q ^default_monitors "$2" && return; case "$("$1" --version)" in *" 1.0."[0-6]) ;; *) sed -i '/^\[collection\]/a default_monitors = false' "$2" ;; esac; }
 B=$(readlink -f "$1") LABEL=$2 LOAD=$3 T=${4:-60}
 W=$(mktemp -d); PIDS=(); trap 'kill "${PIDS[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$W"' EXIT
 export NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 MALLOC_ARENA_MAX=1
@@ -15,7 +18,7 @@ PIN=01258947 O=https://127.0.0.1:20911 P=/IvmPerfLab0001
 j() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 mkdir "$W/www"; echo ok >"$W/www/index.html"
 python3 -m http.server 8004 --bind 0.0.0.0 --directory "$W/www" >/dev/null 2>&1 & PIDS+=($!)
-"$B" --config "$W/m.toml" init --state-dir "$W/m" >/dev/null
+"$B" --config "$W/m.toml" init --state-dir "$W/m" >/dev/null; quiet "$B" "$W/m.toml"
 "$B" --config "$W/m.toml" web setup --bind 127.0.0.1 --port 20911 --public-host 127.0.0.1 --allow 127.0.0.1/32 --tls lab --panel-path "${P#/}" --yes >/dev/null 2>&1
 printf '%s\n%s\n' $PIN $PIN | script -qec "$B --config $W/m.toml auth reset --custom" /dev/null >/dev/null
 export SSL_CERT_FILE="$W/m/tls/lab-ca.pem"
@@ -27,7 +30,7 @@ CS=$(req -X POST "$O$P/api/v1/auth/login" -d "{\"pin\":\"$PIN\"}" | j "d['csrf']
 api() { req -X "$1" -H "X-CSRF-Token: $CS" "$O$P/api/v1/$2" ${3:+-d "$3"}; }
 NODES=1; [ "$LOAD" != nodes ] || NODES=5
 for i in $(seq $NODES); do
-  R=$(api POST agents/pair "{\"name\":\"n$i\"}"); "$B" --config "$W/n$i.toml" init --state-dir "$W/n$i" >/dev/null
+  R=$(api POST agents/pair "{\"name\":\"n$i\"}"); "$B" --config "$W/n$i.toml" init --state-dir "$W/n$i" >/dev/null; quiet "$B" "$W/n$i.toml"
   JOIN=$(j "d['join']" <<<"$R" | sed "s#^sudo ivm#$B --config $W/n$i.toml#"); j "d['code']" <<<"$R" | bash -c "$JOIN --code-stdin" >/dev/null
   "$B" --config "$W/n$i.toml" run 2>"$W/n$i.log" & PIDS+=($!); [ "$i" -gt 1 ] || N=$!
 done

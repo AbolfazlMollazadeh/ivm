@@ -45,6 +45,8 @@ window.IVMTheme={pref:()=>pref,mode,
   set(v,from){if(!PREFS.includes(v))return;pref=v;try{localStorage.setItem(KEY,v)}catch{}change(from)},
   toggle(from){this.set(mode()==='dark'?'light':'dark',from)}};
 
+// A skipped page transition (tab hidden, slow page) is not an error.
+for(const n of ['pageswap','pagereveal'])addEventListener(n,e=>{const vt=e.viewTransition;if(vt){for(const k of ['ready','finished','updateCallbackDone'])vt[k].catch(()=>{})}});
 
 const vv=window.visualViewport;let queued=0;
 function measure(){

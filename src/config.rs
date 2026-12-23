@@ -264,6 +264,19 @@ impl Default for PathsConfig {
 pub struct CollectionConfig {
     pub host_interval_secs: u64,
     pub host_deadline_ms: u64,
+    /// Add the standard monitors to this server and to new nodes, once.
+    /// Written only when switched off, so that older releases read the file.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub default_monitors: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "signature of serde")]
+fn is_true(v: &bool) -> bool {
+    *v
 }
 
 impl Default for CollectionConfig {
@@ -271,6 +284,7 @@ impl Default for CollectionConfig {
         Self {
             host_interval_secs: 10,
             host_deadline_ms: 2_000,
+            default_monitors: true,
         }
     }
 }

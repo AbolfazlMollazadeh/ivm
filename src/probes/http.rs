@@ -155,7 +155,7 @@ fn marker(spec: &TargetSpec) -> &str {
 
 pub(super) async fn check(spec: &TargetSpec, cx: &mut Ctx) -> Result<Done, Fail> {
     let tls = spec.protocol != Protocol::Http;
-    let (name, port) = (secure::server_name(spec), spec.port()?);
+    let (name, port) = (spec.host.trim_end_matches('.'), spec.port()?);
     let path = spec.path.as_deref().filter(|p| p.starts_with('/'));
     let req = http::Request::builder()
         .uri(path.unwrap_or("/"))

@@ -5,6 +5,9 @@
 #
 #   unshare -n tests/agents/compat.sh MOTHER-BINARY NODE-BINARY
 set -eu
+# No standard monitors: tests never contact public servers. Releases before
+# 1.0.7 have none and do not know the setting.
+quiet() { grep -q ^default_monitors "$2" && return; case "$("$1" --version)" in *" 1.0."[0-6]) ;; *) sed -i '/^\[collection\]/a default_monitors = false' "$2" ;; esac; }
 MB=$1 NB=$2
 [ "$(ip -o link | wc -l)" -le 1 ] || ! ip route show default | grep -q . || { echo "run this under: unshare -n" >&2; exit 2; }
 W=$(mktemp -d); M='' N='' V=''
@@ -21,7 +24,7 @@ j() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)" 2>/dev/nul
 has() { "$1" --version | python3 -c 'import sys,re; v=tuple(map(int,re.search(r"(\d+)\.(\d+)\.(\d+)",sys.stdin.read()).groups())); print(int(v>=(1,0,7)))'; }
 
 python3 -m http.server 8004 --bind 127.0.0.1 --directory "$W" >/dev/null 2>&1 & V=$!
-"$MB" --config "$W/m.toml" init --state-dir "$W/m" >/dev/null
+"$MB" --config "$W/m.toml" init --state-dir "$W/m" >/dev/null; quiet "$MB" "$W/m.toml"
 "$MB" --config "$W/m.toml" web setup --bind 127.0.0.1 --port 20911 --public-host 127.0.0.1 \
   --allow 127.0.0.1/32 --tls lab --panel-path "${B#/}" --yes >/dev/null 2>&1
 printf '%s\n%s\n' $PIN $PIN | script -qec "$MB --config $W/m.toml auth reset --custom" /dev/null >/dev/null
@@ -38,7 +41,7 @@ until_is() { # name, seconds, expected, command...
 }
 
 P=$(api POST agents/pair '{"name":"compat"}')
-"$NB" --config "$W/n.toml" init --state-dir "$W/n" >/dev/null
+"$NB" --config "$W/n.toml" init --state-dir "$W/n" >/dev/null; quiet "$NB" "$W/n.toml"
 JOIN=$(j "d['join']" <<<"$P" | sed "s#^sudo ivm#$NB --config $W/n.toml#")
 j "d['code']" <<<"$P" | bash -c "$JOIN --code-stdin" >/dev/null || no "pairing"
 "$NB" --config "$W/n.toml" run 2>"$W/n.log" & N=$!

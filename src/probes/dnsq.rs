@@ -1,7 +1,6 @@
-//! DNS monitors (UDP, and TCP when an answer does not fit) and the resolver
-//! comparison of a diagnosis. Only the answer to the question asked counts.
+//! DNS monitors (UDP, and TCP when an answer does not fit). Only the answer to the question asked counts.
 
-use super::{Ctx, Done, Fail, Family, TargetSpec, dns, ms, secure};
+use super::{Ctx, Done, Fail, Family, TargetSpec, dns, ms};
 use std::net::{IpAddr, SocketAddr};
 use std::time::Instant;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -12,17 +11,12 @@ struct Question {
 }
 
 impl Question {
-    fn of(name: &str, spec: &TargetSpec, family: Family) -> Self {
-        let qtype = spec
-            .options
-            .record
-            .as_deref()
-            .and_then(dns::type_code)
-            .unwrap_or(if family == Family::V4 {
-                dns::TYPE_A
-            } else {
-                dns::TYPE_AAAA
-            });
+    fn of(name: &str, family: Family) -> Self {
+        let qtype = if family == Family::V4 {
+            dns::TYPE_A
+        } else {
+            dns::TYPE_AAAA
+        };
         Self {
             name: name.into(),
             qtype,
@@ -111,7 +105,7 @@ fn malformed() -> Fail {
     Fail::new("query", "malformed_response")
 }
 
-/// One length-prefixed message (TCP, TLS and QUIC framing).
+/// One length-prefixed message.
 async fn framed<S: AsyncRead + AsyncWrite + Unpin>(
     cx: &Ctx,
     s: &mut S,
@@ -168,7 +162,7 @@ pub(super) async fn plain(spec: &TargetSpec, cx: &mut Ctx) -> Result<Done, Fail>
         return Err(Fail::unknown("query", "forbidden_destination"));
     }
     let server = SocketAddr::new(resolver, spec.port()?);
-    let q = Question::of(name, spec, cx.family);
+    let q = Question::of(name, cx.family);
     let id = u16::from_be_bytes(
         crate::secrets::random_bytes::<2>().map_err(|_| Fail::unknown("query", "rng"))?,
     );
@@ -249,80 +243,4 @@ async fn ask(
     })?;
     let r = dns::parse_response(&b).map_err(|_| malformed())?;
     q.judge(spec, &r, ms(t0.elapsed()), via)
-}
-
-/// How a resolver is asked in a comparison.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Via {
-    Udp,
-    /// DNS over TLS, verified for this name.
-    Tls(&'static str),
-}
-
-/// One question to one resolver, for comparisons: the answer or the reason
-/// there is none.
-pub async fn lookup(
-    name: &str,
-    family: Family,
-    server: IpAddr,
-    via: Via,
-    timeout: std::time::Duration,
-) -> Result<(dns::Response, f64), &'static str> {
-    let start = Instant::now();
-    let mut cx = Ctx {
-        family: if server.is_ipv4() {
-            Family::V4
-        } else {
-            Family::V6
-        },
-        start,
-        deadline: start + timeout,
-        facts: Vec::new(),
-        samples: None,
-        roots: None,
-    };
-    let q = Question {
-        name: name.into(),
-        qtype: if family == Family::V4 {
-            dns::TYPE_A
-        } else {
-            dns::TYPE_AAAA
-        },
-    };
-    let id =
-        u16::from_be_bytes(crate::secrets::random_bytes::<2>().map_err(|_| "no random numbers")?);
-    let query = q.encode(id).map_err(|f| f.reason)?;
-    let run = async {
-        match via {
-            Via::Tls(host) => {
-                let (tcp, _) = cx.connect(&server.to_string(), 853).await?;
-                let (mut s, _) = secure::tls_connect(&mut cx, tcp, host, &["dot"]).await?;
-                framed(&cx, &mut s, &query).await
-            }
-            Via::Udp => {
-                let sock = super::icmp::datagram(SocketAddr::new(server, 53), None)
-                    .map_err(|e| Fail::new("query", super::icmp::unreachable_reason(&e)))?;
-                let mut b = vec![0u8; 4096];
-                for _ in 0..3 {
-                    let _ = sock.send(&query).await;
-                    if let Ok(Ok(n)) = tokio::time::timeout(timeout / 3, sock.recv(&mut b)).await
-                        && b[..n].starts_with(&query[..2])
-                    {
-                        b.truncate(n);
-                        return Ok(b);
-                    }
-                }
-                Err(Fail::new("query", "no_response"))
-            }
-        }
-    };
-    let b = tokio::time::timeout(timeout, run)
-        .await
-        .map_err(|_| "no_response")?
-        .map_err(|f| f.reason)?;
-    let r = dns::parse_response(&b).map_err(|_| "malformed_response")?;
-    if !r.answers(name, q.qtype) {
-        return Err("wrong_answer");
-    }
-    Ok((r, ms(start.elapsed())))
 }

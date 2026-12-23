@@ -264,7 +264,7 @@ fn upgrade_from_1_0_6_keeps_nodes_monitors_and_results() {
     let b = t.iter().find(|t| t.id == 2).unwrap();
     assert_eq!((b.agent_id, b.interval_s, b.enabled), (Some(7), 30, true));
     assert_eq!(b.expect.as_deref(), Some("2xx|ok"));
-    assert!(b.options.is_empty());
+    assert!(b.retired.is_none());
     assert!(!t.iter().find(|t| t.id == 1).unwrap().enabled);
     let r = crate::targets::latest_results(c, 1).unwrap();
     assert_eq!(
@@ -294,4 +294,50 @@ fn upgrade_from_1_0_6_keeps_nodes_monitors_and_results() {
     .unwrap();
     assert_eq!(count("SELECT MAX(id) FROM agents"), 8);
     assert_eq!(count("SELECT MAX(id) FROM targets"), 3);
+}
+
+/// Monitor types of preview builds are paused with their history, never
+/// converted or deleted.
+#[test]
+fn retired_monitor_types_are_paused_and_kept() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("ivm.db");
+    drop(Db::open(&path, OpenMode::ReadWriteMigrate).unwrap());
+    {
+        // As a preview build with schema 14 left it.
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch(
+            "DROP TABLE routes; DROP TABLE route_watches; DELETE FROM schema_migrations WHERE version = 15;
+             INSERT INTO targets(id, name, grp, protocol, host, port, options, families, interval_s, timeout_ms, enabled, approved_at_ms, created_ms) VALUES
+               (1, 'a', 'custom', 'quic', '192.0.2.1', 443, '{\"alpn\":\"h3\"}', 'v4', 60, 2000, 1, 1, 1),
+               (2, 'b', 'custom', 'dns', 'example.com', NULL, '{\"record\":\"MX\"}', 'v4', 60, 2000, 1, 1, 1),
+               (3, 'c', 'custom', 'icmp', '192.0.2.3', NULL, '{}', 'v4', 60, 2000, 1, 1, 1);
+             INSERT INTO target_schedule(target_id, interval_s, enabled, effective_from_ms) SELECT id, 60, 1, 1 FROM targets;
+             INSERT INTO check_results(target_id, family, slot_start_ms, ts_ms, outcome, stage) VALUES (1,'v4',60000,60001,'ok','quic');",
+        )
+        .unwrap();
+    }
+    let db = Db::open(&path, OpenMode::ReadWriteMigrate).unwrap();
+    let c = db.connection();
+    let t = crate::targets::list(c).unwrap();
+    let on: Vec<(i64, bool, Option<&str>)> = t
+        .iter()
+        .map(|t| (t.id, t.enabled, t.retired.as_deref()))
+        .collect();
+    assert_eq!(
+        on,
+        [
+            (1, false, Some("QUIC")),
+            (2, false, Some("DNS")),
+            (3, true, None)
+        ]
+    );
+    let n: i64 = c
+        .query_row("SELECT COUNT(*) FROM check_results", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 1, "the history stays");
+    let stored: String = c
+        .query_row("SELECT options FROM targets WHERE id = 1", [], |r| r.get(0))
+        .unwrap();
+    assert!(stored.contains("h3"), "the settings stay");
 }

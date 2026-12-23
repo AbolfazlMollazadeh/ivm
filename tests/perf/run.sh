@@ -9,6 +9,9 @@
 # every monitor must have had results all the time. IVM_PERF_LOG=FILE records
 # one line a minute. The release gate is 259200 seconds (72 hours).
 set -eu
+# No standard monitors: tests never contact public servers. Releases before
+# 1.0.7 have none and do not know the setting.
+quiet() { grep -q ^default_monitors "$2" && return; case "$("$1" --version)" in *" 1.0."[0-6]) ;; *) sed -i '/^\[collection\]/a default_monitors = false' "$2" ;; esac; }
 B=$(readlink -f "$1") T=${2:-60}
 W=$(mktemp -d); M='' N='' V=''
 trap 'kill $N $M $V 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$W"' EXIT
@@ -19,7 +22,7 @@ PIN=01258947 O=https://127.0.0.1:20911 P=/IvmPerfLab0001
 j() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 mkdir "$W/www"; echo ok >"$W/www/index.html"
 python3 -m http.server 8004 --bind 127.0.0.1 --directory "$W/www" >/dev/null 2>&1 & V=$!
-"$B" --config "$W/m.toml" init --state-dir "$W/m" >/dev/null
+"$B" --config "$W/m.toml" init --state-dir "$W/m" >/dev/null; quiet "$B" "$W/m.toml"
 "$B" --config "$W/m.toml" web setup --bind 127.0.0.1 --port 20911 --public-host 127.0.0.1 \
   --allow 127.0.0.1/32 --tls lab --panel-path "${P#/}" --yes >/dev/null 2>&1
 printf '%s\n%s\n' $PIN $PIN | script -qec "$B --config $W/m.toml auth reset --custom" /dev/null >/dev/null
@@ -33,7 +36,7 @@ for _ in $(seq 50); do req -o /dev/null "$O$P/" && break; sleep 0.2; done
 CS=$(req -X POST "$O$P/api/v1/auth/login" -d "{\"pin\":\"$PIN\"}" | j "d['csrf']")
 api() { req -X "$1" -H "X-CSRF-Token: $CS" "$O$P/api/v1/$2" ${3:+-d "$3"}; }
 R=$(api POST agents/pair '{"name":"perf"}')
-"$B" --config "$W/n.toml" init --state-dir "$W/n" >/dev/null
+"$B" --config "$W/n.toml" init --state-dir "$W/n" >/dev/null; quiet "$B" "$W/n.toml"
 JOIN=$(j "d['join']" <<<"$R" | sed "s#^sudo ivm#$B --config $W/n.toml#")
 j "d['code']" <<<"$R" | bash -c "$JOIN --code-stdin" >/dev/null
 "$B" --config "$W/n.toml" run 2>"$W/n.log" & N=$!

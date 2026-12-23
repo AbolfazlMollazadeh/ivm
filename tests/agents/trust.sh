@@ -7,6 +7,9 @@
 #
 # Usage (as root): tests/agents/trust.sh <pebble-binary> <pebble-source-dir> <evidence-dir>
 set -uo pipefail
+# No standard monitors: tests never contact public servers. Releases before
+# 1.0.7 have none and do not know the setting.
+quiet() { grep -q ^default_monitors "$2" && return; case "$("$1" --version)" in *" 1.0."[0-6]) ;; *) sed -i '/^\[collection\]/a default_monitors = false' "$2" ;; esac; }
 if [ -z "${IVM_TRUST_NS:-}" ]; then
   # A private hosts file: the test domain exists for these processes only.
   export IVM_TRUST_NS=1; exec unshare -m "$0" "$@"
@@ -28,7 +31,7 @@ served() { echo | openssl s_client -connect "127.0.0.1:$1" 2>/dev/null | openssl
 
 # mother NAME HOST PORT: configured on its own CA and running
 mother() {
-  "$BIN" --config "$W/$1.toml" init --state-dir "$W/$1" >/dev/null
+  "$BIN" --config "$W/$1.toml" init --state-dir "$W/$1" >/dev/null; quiet "$BIN" "$W/$1.toml"
   "$BIN" --config "$W/$1.toml" web setup --bind 127.0.0.1 --port "$3" --public-host "$2" --allow 127.0.0.1/32 --allow 192.0.2.0/24 \
     --tls lab --panel-path IvmTrustTest01 --yes >"$EV/$1-setup.txt" 2>&1
   printf '%s\n%s\n' $CODE $CODE | script -qec "$BIN --config $W/$1.toml auth reset --custom" /dev/null >/dev/null
@@ -48,7 +51,7 @@ api() {
 pair() { api "$1" "$2" "$3" POST /api/v1/agents/pair -d "{\"name\":\"$4\"}"; }
 # join NODE PAIR-JSON OUT: run the command of the Mother's answer as it is
 join() {
-  [ -f "$W/$1.toml" ] || "$BIN" --config "$W/$1.toml" init --state-dir "$W/$1" >/dev/null
+  [ -f "$W/$1.toml" ] || "$BIN" --config "$W/$1.toml" init --state-dir "$W/$1" >/dev/null; quiet "$BIN" "$W/$1.toml"
   local cmd; cmd=$(json 'd["join"]' <<<"$2" | sed "s#^sudo ivm#$BIN --config $W/$1.toml#")
   json 'd["code"]' <<<"$2" | SSL_CERT_FILE="$W/pebble-root.pem" bash -c "$cmd --code-stdin" >"$EV/$3.txt" 2>&1
 }

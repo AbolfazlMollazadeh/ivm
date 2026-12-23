@@ -32,6 +32,9 @@ pub fn host_metrics_job(cfg: &Config, db: Arc<Mutex<Db>>) -> JobFn {
         let db = db.clone();
         let proc_root = proc_root.clone();
         Box::pin(async move {
+            // On its own: a silent gateway takes a few seconds.
+            let root = proc_root.clone();
+            tokio::spawn(async move { crate::linux::gateway::refresh(&root).await });
             let r = tokio::task::spawn_blocking(move || {
                 let boot = uptime::collect(&proc_root).ok().and_then(|s| s.boot_id);
                 let ts = UnixMillis::now();
@@ -143,6 +146,30 @@ impl TargetRunner {
     }
 
     async fn dispatch(self: Arc<Self>) -> Result<(), JobError> {
+        let db = self.db.clone();
+        let route = tokio::task::spawn_blocking(move || {
+            let g = lock(&db);
+            let c = g.connection();
+            let due = crate::nettools::routes::due(c, UnixMillis::now())?;
+            Ok::<_, rusqlite::Error>(match due {
+                // A node takes it with its next report.
+                Some((id, None, t)) => Some((id, t, crate::nettools::known_hosts(c, None)?)),
+                _ => None,
+            })
+        })
+        .await
+        .map_err(|e| JobError(e.to_string()))?
+        .map_err(|e| JobError(e.to_string()))?;
+        if let Some((id, tool, known)) = route {
+            let db = self.db.clone();
+            tokio::spawn(async move {
+                let r = crate::nettools::run(id, tool, known).await;
+                let _ = tokio::task::spawn_blocking(move || {
+                    crate::nettools::finish(lock(&db).connection(), None, r, UnixMillis::now())
+                })
+                .await;
+            });
+        }
         let db = self.db.clone();
         let list = tokio::task::spawn_blocking(move || targets::list(lock(&db).connection()))
             .await

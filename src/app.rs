@@ -290,6 +290,18 @@ impl Engine {
         );
         crate::geoip::update::load_installed(&self.cfg.paths.state_dir);
         crate::jobs::load_geoip_settings(&self.db);
+        // A server that only reports to a Mother measures what that one asks.
+        if self.cfg.collection.default_monitors && self.cfg.web.enabled {
+            let mut g = self
+                .db
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match crate::targets::defaults::seed(g.connection_mut(), None, UnixMillis::now()) {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(monitors = n, "standard monitors added"),
+                Err(e) => tracing::warn!(error = %e, "standard monitors not added"),
+            }
+        }
         let scheduler = self.build_scheduler(shutdown.clone());
         // The optional web listener. A failure here is reported and leaves
         // the engine running (I02): monitoring never depends on the panel.

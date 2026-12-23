@@ -16,7 +16,6 @@ use crate::config::Config;
 use crate::domain::UnixMillis;
 use crate::panels::PanelError;
 use crate::panels::http::{Allowed, Body, Client, Origin};
-use crate::probes::Family;
 use crate::redact::SecretString;
 use crate::secrets::{MasterKey, SecretStore};
 use crate::storage::Db;
@@ -487,8 +486,6 @@ pub fn summarize(ms: &[crate::linux::host::Metric], uptime_s: Option<u64>) -> Me
 
 // ------------------------------------------------------------------ runner
 
-type Task = std::pin::Pin<Box<dyn Future<Output = crate::diagnose::TaskResult> + Send>>;
-
 enum HbError {
     Revoked,
     Other(String),
@@ -637,11 +634,11 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
     let mut checks: Vec<Assignment> = Vec::new();
     let runner = crate::checks::Runner::new(shutdown.clone());
     let mut extended = false;
-    // Diagnoses by id: running ones can be stopped, finished ones wait here
+    // Tests by id: running ones can be stopped, finished ones wait here
     // until the Mother has them.
     let mut tasks: std::collections::HashMap<i64, CancellationToken> = Default::default();
     let (done_tx, mut done_rx) = tokio::sync::mpsc::unbounded_channel();
-    let mut done: Vec<crate::diagnose::TaskResult> = Vec::new();
+    let mut done: Vec<crate::nettools::TaskResult> = Vec::new();
     // "Test now": checks whose next result is reported at once.
     let mut awaited: Vec<i64> = Vec::new();
     let buffer: Arc<Mutex<VecDeque<AgentResult>>> = Arc::default();
@@ -703,6 +700,7 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
         if Instant::now() < next_hb {
             continue;
         }
+        tokio::spawn(crate::linux::gateway::refresh(proc));
         let uptime = crate::linux::uptime::collect(proc)
             .ok()
             .map(|u| u.uptime_secs.max(0.0) as u64);
@@ -768,50 +766,28 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
                     wanted
                 });
                 for t in reply.tasks.into_iter().take(10) {
-                    let start = |work: Task| {
-                        let stop = shutdown.child_token();
-                        let (tx, token) = (done_tx.clone(), stop.clone());
-                        tokio::spawn(async move {
-                            tokio::select! {
-                                () = token.cancelled() => {}
-                                r = work => { let _ = tx.send(r); }
-                            }
-                        });
-                        stop
-                    };
                     if tasks.contains_key(&t.id) {
                         continue;
                     }
-                    if let Some(tool) = t.tool {
-                        // The node judges the destination by its own monitors
-                        // and keeps its own limit.
-                        let known = checks.iter().map(|c| c.host.clone()).collect();
-                        let work: Task = if crate::diagnose::tools::admit(b"mother") {
-                            Box::pin(crate::diagnose::tool(t.id, tool, known))
-                        } else {
-                            Box::pin(std::future::ready(crate::diagnose::TaskResult {
-                                id: t.id,
-                                report: Err("too many tests on this node in one minute".into()),
-                            }))
-                        };
-                        tasks.insert(t.id, start(work));
+                    // The node judges the destination by its own monitors and
+                    // keeps its own limit.
+                    let known = checks.iter().map(|c| c.host.clone()).collect();
+                    let stop = shutdown.child_token();
+                    tasks.insert(t.id, stop.clone());
+                    let tx = done_tx.clone();
+                    if !crate::nettools::admit(b"mother") {
+                        let _ = tx.send(crate::nettools::TaskResult {
+                            id: t.id,
+                            report: Err("too many tests on this node in one minute".into()),
+                        });
                         continue;
                     }
-                    // Only what this node measures anyway.
-                    let own = checks.iter().find(|c| c.id == t.target);
-                    let Some(a) = own.cloned() else { continue };
-                    let work: Task = Box::pin(async move {
-                        let f = if t.family == "v6" {
-                            Family::V6
-                        } else {
-                            Family::V4
-                        };
-                        let both = a.families.list().len() > 1;
-                        let spec = a.spec();
-                        let work = crate::diagnose::monitor(&spec, f, both, t.trouble.as_deref());
-                        crate::diagnose::limited(t.id, work).await
+                    tokio::spawn(async move {
+                        tokio::select! {
+                            () = stop.cancelled() => {}
+                            r = crate::nettools::run(t.id, t.tool, known) => { let _ = tx.send(r); }
+                        }
                     });
-                    tasks.insert(t.id, start(work));
                 }
                 backoff = Duration::from_secs(5);
                 st.last_ok_ms = Some(UnixMillis::now().0);

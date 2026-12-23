@@ -1,8 +1,10 @@
 //! Operator-approved targets: storage, validation, scheduling and results.
 
+pub mod defaults;
+
 use crate::domain::UnixMillis;
 use crate::history::{Coverage, Segment, coverage};
-use crate::probes::{CheckOutcome, CheckResult, Family, Options, Protocol, TargetSpec};
+use crate::probes::{CheckOutcome, CheckResult, Family, Protocol, TargetSpec};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -83,8 +85,6 @@ pub struct NewTarget {
     /// Run the check from this paired agent instead of the Mother server.
     #[serde(default)]
     pub agent_id: Option<i64>,
-    #[serde(default)]
-    pub options: Options,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -103,7 +103,9 @@ pub struct Target {
     pub enabled: bool,
     /// `None`: checked by the Mother server; otherwise by this agent.
     pub agent_id: Option<i64>,
-    pub options: Options,
+    /// The type this monitor had, when this release does not run it any more.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retired: Option<String>,
 }
 
 impl Target {
@@ -129,7 +131,6 @@ impl Target {
             path: self.path.clone(),
             expect: self.expect.clone(),
             timeout: Duration::from_millis(u64::from(self.timeout_ms)),
-            options: self.options.clone(),
         }
     }
 }
@@ -216,7 +217,6 @@ impl NewTarget {
                 }
             }
         }
-        self.options.validate().map_err(Invalid)?;
         if self.expect.as_ref().is_some_and(|e| e.len() > 200) {
             return Err(Invalid("expected value is too long"));
         }
@@ -234,17 +234,13 @@ impl NewTarget {
     }
 }
 
-fn options_json(o: &Options) -> String {
-    serde_json::to_string(o).unwrap_or_else(|_| "{}".into())
-}
-
 /// The same check twice only doubles the traffic; reject it. Also refuses a
 /// server node that is not paired. `except` is the monitor being edited.
 fn acceptable(tx: &Connection, t: &NewTarget, except: Option<i64>) -> Result<(), TargetError> {
     let dup: Option<i64> = tx
         .query_row(
             "SELECT id FROM targets WHERE protocol = ?1 AND lower(host) = lower(?2) AND port IS ?3
-               AND path IS ?4 AND IFNULL(expect, '') = IFNULL(?5, '') AND families = ?6 AND agent_id IS ?7 AND id IS NOT ?8 AND options = ?9 LIMIT 1",
+               AND path IS ?4 AND IFNULL(expect, '') = IFNULL(?5, '') AND families = ?6 AND agent_id IS ?7 AND id IS NOT ?8 LIMIT 1",
             params![
                 t.protocol.as_str(),
                 t.host.trim(),
@@ -253,8 +249,7 @@ fn acceptable(tx: &Connection, t: &NewTarget, except: Option<i64>) -> Result<(),
                 t.expect,
                 t.families.as_str(),
                 t.agent_id,
-                except,
-                options_json(&t.options)
+                except
             ],
             |r| r.get(0),
         )
@@ -278,8 +273,8 @@ pub fn add(conn: &mut Connection, t: &NewTarget, now: UnixMillis) -> Result<i64,
     let tx = conn.transaction()?;
     acceptable(&tx, t, None)?;
     tx.execute(
-        "INSERT INTO targets(name, grp, protocol, host, port, path, expect, families, interval_s, timeout_ms, enabled, approved_at_ms, created_ms, agent_id, options)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, ?11, ?12, ?13)",
+        "INSERT INTO targets(name, grp, protocol, host, port, path, expect, families, interval_s, timeout_ms, enabled, approved_at_ms, created_ms, agent_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, ?11, ?12)",
         params![
             t.name.trim(),
             t.group.as_str(),
@@ -292,8 +287,7 @@ pub fn add(conn: &mut Connection, t: &NewTarget, now: UnixMillis) -> Result<i64,
             t.interval_s,
             t.timeout_ms,
             now.0,
-            t.agent_id,
-            options_json(&t.options)
+            t.agent_id
         ],
     )?;
     let id = tx.last_insert_rowid();
@@ -347,7 +341,9 @@ impl Target {
         let port = self.port.map_or(String::new(), |p| format!(":{p}"));
         format!(
             "{} {}{port}{}",
-            self.protocol.as_str().to_uppercase(),
+            self.retired
+                .clone()
+                .unwrap_or_else(|| self.protocol.as_str().to_uppercase()),
             self.host,
             self.path.as_deref().unwrap_or("")
         )
@@ -371,7 +367,6 @@ impl Target {
                 true,
             ),
             ("source", self.agent_id != t.agent_id, true),
-            ("request", self.options != t.options, true),
             // Results are stored per address family: these stay comparable.
             ("address family", self.families != t.families, false),
             ("name", self.name != t.name.trim(), false),
@@ -427,7 +422,7 @@ pub fn update(
     }
     tx.execute(
         "UPDATE targets SET name = ?2, grp = ?3, protocol = ?4, host = ?5, port = ?6, path = ?7, expect = ?8,
-            families = ?9, interval_s = ?10, timeout_ms = ?11, agent_id = ?12, approved_at_ms = ?13, options = ?14 WHERE id = ?1",
+            families = ?9, interval_s = ?10, timeout_ms = ?11, agent_id = ?12, approved_at_ms = ?13, options = '{}' WHERE id = ?1",
         params![
             id,
             t.name.trim(),
@@ -441,8 +436,7 @@ pub fn update(
             t.interval_s,
             t.timeout_ms,
             t.agent_id,
-            now.0,
-            options_json(&t.options)
+            now.0
         ],
     )?;
     if old.interval_s != t.interval_s {
@@ -472,6 +466,8 @@ pub fn update(
     Ok(Edited::Saved)
 }
 
+pub const RETIRED: &str = "this monitor type is not available any more; edit the monitor to choose another type, or delete it";
+
 pub fn set_enabled(
     conn: &mut Connection,
     id: i64,
@@ -479,21 +475,19 @@ pub fn set_enabled(
     now: UnixMillis,
 ) -> Result<bool, TargetError> {
     let tx = conn.transaction()?;
-    let interval: Option<i64> = tx
-        .query_row("SELECT interval_s FROM targets WHERE id = ?1", [id], |r| {
-            r.get(0)
-        })
-        .optional()?;
-    let Some(interval) = interval else {
+    let Some(t) = list(&tx)?.into_iter().find(|t| t.id == id) else {
         return Ok(false);
     };
+    if enabled && t.retired.is_some() {
+        return Err(TargetError::Invalid(RETIRED));
+    }
     tx.execute(
         "UPDATE targets SET enabled = ?2 WHERE id = ?1",
         params![id, enabled],
     )?;
     tx.execute(
         "INSERT OR REPLACE INTO target_schedule(target_id, interval_s, enabled, effective_from_ms) VALUES (?1, ?2, ?3, ?4)",
-        params![id, interval, enabled, now.0],
+        params![id, t.interval_s, enabled, now.0],
     )?;
     tx.commit()?;
     Ok(true)
@@ -510,11 +504,18 @@ pub fn list(conn: &Connection) -> Result<Vec<Target>, TargetError> {
         "SELECT id, name, grp, protocol, host, port, path, expect, families, interval_s, timeout_ms, enabled, agent_id, options FROM targets ORDER BY grp, name",
     )?;
     let rows = st.query_map([], |r| {
+        let kind: String = r.get(3)?;
+        let protocol = Protocol::parse(&kind)
+            // Settings that only a preview build of 1.0.7 could store.
+            .filter(|_| r.get::<_, String>(13).is_ok_and(|o| o == "{}"))
+            .unwrap_or(Protocol::Retired);
+        let retired = protocol == Protocol::Retired;
         Ok(Target {
             id: r.get(0)?,
             name: r.get(1)?,
             group: Group::parse(&r.get::<_, String>(2)?),
-            protocol: Protocol::parse(&r.get::<_, String>(3)?).unwrap_or(Protocol::Tcp),
+            protocol,
+            retired: retired.then(|| kind.to_uppercase()),
             host: r.get(4)?,
             port: r.get(5)?,
             path: r.get(6)?,
@@ -522,9 +523,8 @@ pub fn list(conn: &Connection) -> Result<Vec<Target>, TargetError> {
             families: Families::parse(&r.get::<_, String>(8)?),
             interval_s: r.get(9)?,
             timeout_ms: r.get(10)?,
-            enabled: r.get::<_, i64>(11)? == 1,
+            enabled: r.get::<_, i64>(11)? == 1 && !retired,
             agent_id: r.get(12)?,
-            options: serde_json::from_str(&r.get::<_, String>(13)?).unwrap_or_default(),
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -848,7 +848,6 @@ mod tests {
             timeout_ms: 2000,
             approved: true,
             agent_id: None,
-            options: Default::default(),
         }
     }
 

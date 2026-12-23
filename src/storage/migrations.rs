@@ -604,4 +604,48 @@ ALTER TABLE incidents ADD COLUMN explanation TEXT;
 ALTER TABLE incidents ADD COLUMN source TEXT;
 "#,
     },
+    Migration {
+        version: 15,
+        name: "six_monitor_types",
+        sql: r#"
+-- 1.0.7 runs six monitor types: ICMP, TCP, UDP, DNS, HTTP and HTTPS. Preview
+-- builds could store others (TLS, QUIC) and extra settings. Such a monitor
+-- is paused, never converted or deleted: its settings and history stay, and
+-- the operator edits it into a supported type or deletes it.
+INSERT INTO target_schedule(target_id, interval_s, enabled, effective_from_ms)
+    SELECT id, interval_s, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER) FROM targets
+    WHERE enabled = 1 AND (protocol NOT IN ('icmp', 'tcp', 'udp', 'dns', 'http', 'https') OR options <> '{}');
+UPDATE targets SET enabled = 0
+    WHERE protocol NOT IN ('icmp', 'tcp', 'udp', 'dns', 'http', 'https') OR options <> '{}';
+-- Results of the removed diagnosis pages; network tests are repeated on demand.
+DELETE FROM diagnostics;
+
+-- Routes the operator follows, and the paths seen on each.
+CREATE TABLE route_watches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_id INTEGER REFERENCES agents(id) ON DELETE CASCADE,
+    target TEXT NOT NULL,
+    family TEXT CHECK (family IN ('v4', 'v6')),
+    created_ms INTEGER NOT NULL,
+    due_ms INTEGER NOT NULL,
+    last_ms INTEGER,
+    last_error TEXT,
+    -- A different path that waits for its confirmation (JSON).
+    pending TEXT
+) STRICT;
+CREATE TABLE routes (
+    id INTEGER PRIMARY KEY,
+    watch_id INTEGER NOT NULL REFERENCES route_watches(id) ON DELETE CASCADE,
+    dest TEXT NOT NULL,
+    first_ms INTEGER NOT NULL,
+    last_ms INTEGER NOT NULL,
+    seen INTEGER NOT NULL,
+    reached INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    change TEXT,
+    hops TEXT NOT NULL
+) STRICT;
+CREATE INDEX routes_watch ON routes(watch_id, last_ms);
+"#,
+    },
 ];

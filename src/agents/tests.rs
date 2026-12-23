@@ -34,7 +34,6 @@ fn target(db: &mut Db, agent: Option<i64>, host: &str) -> i64 {
         timeout_ms: 2000,
         approved: true,
         agent_id: agent,
-        options: Default::default(),
     };
     targets::add(db.connection_mut(), &t, UnixMillis(0)).unwrap()
 }
@@ -199,7 +198,6 @@ fn agent_checks_are_not_duplicates_of_mother_checks_and_need_a_paired_node() {
         timeout_ms: 2000,
         approved: true,
         agent_id: Some(999),
-        options: Default::default(),
     };
     assert!(targets::add(db.connection_mut(), &t, now).is_err());
 }
@@ -334,7 +332,6 @@ fn gaps_and_edited_checks() {
         timeout_ms: 2000,
         approved: true,
         agent_id: Some(a.id),
-        options: Default::default(),
     };
     let edit = UnixMillis(t0 + 650_000);
     targets::update(db.connection_mut(), mine, &new, true, edit).unwrap();
@@ -380,7 +377,7 @@ fn a_node_tells_about_stops_crashes_and_its_clock() {
             results: vec![],
         };
         heartbeat(db.connection_mut(), 1, &hb, "198.51.100.4", UnixMillis(at)).unwrap();
-        crate::diagnose::node::life(db.connection(), 1).unwrap()
+        crate::autopsy::node::life(db.connection(), 1).unwrap()
     };
     let l = say(
         1_000_000,

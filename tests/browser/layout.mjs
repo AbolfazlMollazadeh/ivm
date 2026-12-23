@@ -1,12 +1,12 @@
 // Every page at seven widths in both themes: no sideways scrolling, no
 // control outside the screen, no script error; and nothing animates with
-// reduced motion.
+// reduced motion. Works best on an instance filled by demo-data.py.
 // Usage: node tests/browser/layout.mjs <base-url> <evidence-dir> [login-code]
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const [base, , code = '01258947'] = process.argv.slice(2);
-const ROUTES = ['home', 'server', 'agents', 'network', 'network/1', 'agents/1', 'panels', 'panels/panel/1', 'panels/panel/1/nodes', 'panels/panel/1/history', 'panels/panel/1/node/3', 'subs', 'subs/feed/1', 'alerts', 'bot', 'settings'];
+const ROUTES = ['home', 'server', 'server/cpu', 'agents', 'network', 'network/monitor/1', 'panels', 'panels/panel/1', 'panels/panel/1/node/3', 'subs', 'alerts', 'bot', 'settings'];
 let bad = 0, n = 0;
 const check = (name, ok, detail = '') => { n++; if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + detail : ''}`); };
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -24,7 +24,7 @@ async function worker() {
       const x = await p.evaluate(() => {
         const W = document.documentElement.clientWidth, out = [];
         if (document.documentElement.scrollWidth > W + 1) out.push('page ' + document.documentElement.scrollWidth);
-        for (const e of document.querySelectorAll('#view button, #view a, #view input, #view select, #bar button')) {
+        for (const e of document.querySelectorAll('#view button, #view a, #view input, #view select, .top button')) {
           const b = e.getBoundingClientRect(); if (!b.width || !b.height || e.closest('.sr, [inert]')) continue;
           let clip = false; for (let q = e.parentElement; q; q = q.parentElement) if (/auto|scroll/.test(getComputedStyle(q).overflowX)) { clip = true; break; }
           if (!clip && (b.right > W + 1 || b.left < -1)) out.push((e.textContent.trim() || e.name || e.className).slice(0, 24));

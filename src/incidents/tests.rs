@@ -404,7 +404,6 @@ fn target_failures_open_and_stale_results_do_not_recover() {
         timeout_ms: 2000,
         approved: true,
         agent_id: None,
-        options: Default::default(),
     };
     let id = crate::targets::add(db.connection_mut(), &t, UnixMillis(0)).unwrap();
     let put = |c: &Connection, slot: i64, outcome: &str| {
@@ -723,7 +722,7 @@ fn node_resources_alert_like_those_of_this_server() {
             db.connection()
                 .execute(
                     "INSERT INTO agent_samples(agent_id, ts_ms, cpu_pct, mem_pct, disk_pct, uptime_s, extra) VALUES (?1, ?2, ?3, 95.0, 50.0, 100000, ?4)",
-                    params![a, at, cpu, if a == 1 { "{\"conntrack_pct\":92.0,\"oom_kills\":0}" } else { "{}" }],
+                    params![a, at, cpu, if a == 1 { "{\"net_util_pct\":96.0,\"net_speed_mbps\":1000}" } else { "{}" }],
                 )
                 .unwrap();
         }
@@ -734,21 +733,21 @@ fn node_resources_alert_like_those_of_this_server() {
     assert_eq!(
         open_rules(&db),
         [
-            s("host_conntrack", "Edge A"),
+            s("host_bandwidth", "Edge A"),
             s("host_cpu", "Edge A"),
             s("host_memory", "Edge A"),
             s("host_memory", "Edge B"),
         ],
         "missing values open nothing"
     );
-    // A process killed, then a restart.
-    db.connection().execute("INSERT INTO agent_samples(agent_id, ts_ms, uptime_s, extra) VALUES (1, ?1, 60, '{\"oom_kills\":1}')", [now + 1000]).unwrap();
-    round(&mut db, now + 2000, &p);
-    let r = open_rules(&db);
-    assert!(
-        r.contains(&s("host_oom", "Edge A")) && r.contains(&s("host_reboot", "Edge A")),
-        "{r:?}"
-    );
+    // The operator knows better how fast the link is: the alert about the
+    // reported speed ends, and nothing is measured as traffic yet.
+    crate::capacity::enter(db.connection(), Some(1), Some(1000.0)).unwrap();
+    for i in 80..95 {
+        db.connection().execute("INSERT INTO agent_samples(agent_id, ts_ms, rx_bps, tx_bps) VALUES (1, ?1, 5e6, 1e6)", [T1 + i * 30_000]).unwrap();
+    }
+    round(&mut db, T1 + 95 * 30_000, &p);
+    assert!(!open_rules(&db).contains(&s("host_bandwidth", "Edge A")));
 }
 
 #[test]
@@ -971,17 +970,15 @@ fn a_flapping_monitor_does_not_flood() {
 fn new_rules_have_wording_in_both_languages() {
     for id in super::resources::RULES.iter().map(|r| r.id).chain([
         "agent_offline",
-        "agent_restart",
-        "agent_clock",
+        "agent_degraded",
+        "outage_risk",
+        "gateway",
+        "host_traffic",
         "source_network",
         "check_failure",
-        "check_unstable",
         "packet_loss",
         "latency",
         "jitter",
-        "target_certificate",
-        "host_oom",
-        "host_reboot",
         "panel_read",
         "node_down",
         "nodes_multi",
@@ -989,7 +986,6 @@ fn new_rules_have_wording_in_both_languages() {
         "subscription_refresh",
         "config_failure",
         "config_server",
-        "config_degraded",
         "certificate",
         "notification_queue",
     ]) {
@@ -1178,37 +1174,6 @@ fn failures_on_all_servers_blame_this_server() {
 }
 
 #[test]
-fn a_configuration_is_slow_only_when_it_stays_slow() {
-    let (_d, mut db) = db();
-    feed(db.connection(), &[("a", "A")]);
-    let p = Profile::default();
-    let mut at = T1;
-    let mut test = |db: &mut Db, ms: f64| {
-        at += 5 * MIN;
-        vpn(db.connection(), "a", at, "verified", "", Some(ms));
-        round(db, at + 1000, &p)
-    };
-    for i in 0..50 {
-        test(&mut db, 200.0 + f64::from(i % 9));
-    }
-    for ms in [2500.0, 205.0, 210.0, 3000.0, 204.0] {
-        test(&mut db, ms);
-    }
-    assert!(open_rules(&db).is_empty(), "spikes are not an incident");
-    for _ in 0..5 {
-        test(&mut db, 900.0);
-    }
-    let open = list(db.connection(), true, 10).unwrap();
-    assert_eq!(open.len(), 1);
-    assert_eq!(open[0].rule, "config_degraded");
-    assert_eq!(open[0].explanation.as_ref().unwrap().cause, "vpn_slow");
-    for _ in 0..5 {
-        test(&mut db, 205.0);
-    }
-    assert!(open_rules(&db).is_empty());
-}
-
-#[test]
 fn restarts_and_a_wrong_clock_of_a_node_are_told() {
     let (_d, mut db) = db();
     node(&db, 1, "Edge A", T1);
@@ -1232,12 +1197,11 @@ fn restarts_and_a_wrong_clock_of_a_node_are_told() {
     round(&mut db, T1 + 1000, &p);
     let mut r: Vec<_> = open_rules(&db).into_iter().map(|r| r.0).collect();
     r.sort();
-    assert_eq!(r, ["agent_clock", "agent_restart"]);
+    assert_eq!(r, ["agent_degraded"], "one incident for one node");
     let open = list(db.connection(), true, 10).unwrap();
-    assert!(
-        open.iter()
-            .any(|i| i.last_evidence.detail.contains("300 s behind"))
-    );
+    let e = &open[0].explanation.as_ref().unwrap().evidence;
+    assert!(e.iter().any(|e| e.contains("300 s behind")), "{e:?}");
+    assert!(e.iter().any(|e| e.contains("normal stop")), "{e:?}");
     life(
         &db,
         &format!(r#"{{"clock_off_ms":100,"crashed_ms":{T1}}}"#),
@@ -1245,6 +1209,132 @@ fn restarts_and_a_wrong_clock_of_a_node_are_told() {
     );
     round(&mut db, T1 + 16 * MIN, &p);
     assert!(open_rules(&db).is_empty());
+}
+
+#[test]
+fn missing_reports_degrade_a_node_before_it_is_offline() {
+    let (_d, mut db) = db();
+    let p = Profile::default();
+    let mut at = T1;
+    // Every second report of the last minutes is missing.
+    for _ in 0..12 {
+        at += 60_000;
+        db.connection()
+            .execute(
+                "INSERT INTO agents(id, name, token_hash, created_ms, last_seen_ms) VALUES (1, 'Edge A', x'01', 1, ?1)
+                 ON CONFLICT(id) DO UPDATE SET last_seen_ms = ?1",
+                [at],
+            )
+            .unwrap();
+        db.connection()
+            .execute(
+                "INSERT INTO agent_samples(agent_id, ts_ms) VALUES (1, ?1)",
+                [at],
+            )
+            .unwrap();
+    }
+    round(&mut db, at + 1000, &p);
+    assert_eq!(open_rules(&db)[0].0, "agent_degraded");
+    for _ in 0..32 {
+        at += 30_000;
+        db.connection()
+            .execute(
+                "INSERT INTO agent_samples(agent_id, ts_ms) VALUES (1, ?1)",
+                [at],
+            )
+            .unwrap();
+    }
+    db.connection()
+        .execute("UPDATE agents SET last_seen_ms = ?1", [at])
+        .unwrap();
+    round(&mut db, at + 1000, &p);
+    assert!(open_rules(&db).is_empty());
+}
+
+#[test]
+fn a_possible_outage_is_not_a_confirmed_one() {
+    let (_d, mut db) = db();
+    let id = monitor(&mut db, "Shaky", "192.0.2.1", None);
+    let p = Profile::default();
+    let mut at = T1;
+    let mut check = |db: &mut Db, ok: bool| {
+        at += MIN;
+        result(db, id, at, if ok { 10 } else { 0 }, 20.0);
+        round(db, at + 1000, &p);
+        open_rules(db).into_iter().map(|r| r.0).collect::<Vec<_>>()
+    };
+    for _ in 0..8 {
+        assert!(check(&mut db, true).is_empty());
+    }
+    // Two failures say nothing yet.
+    check(&mut db, false);
+    assert!(check(&mut db, false).is_empty());
+    check(&mut db, true);
+    assert_eq!(check(&mut db, false), ["outage_risk"]);
+    let w = super::warnings(db.connection()).unwrap();
+    assert_eq!(w.get(&id), Some(&"risk"));
+    let i = &list(db.connection(), true, 10).unwrap()[0];
+    assert_eq!(i.severity, "warning");
+    assert_eq!(queue(&db)[0].0, "open");
+    // Confirmed: the possible outage ends without a message of its own.
+    check(&mut db, false);
+    assert_eq!(check(&mut db, false), ["check_failure"]);
+    assert!(super::warnings(db.connection()).unwrap().is_empty());
+    let kinds: Vec<_> = queue(&db).into_iter().map(|q| q.1).collect();
+    assert_eq!(
+        kinds.iter().filter(|k| *k == "ended").count(),
+        0,
+        "{kinds:?}"
+    );
+    // And it recovers.
+    for _ in 0..3 {
+        check(&mut db, true);
+    }
+    assert!(!open_rules(&db).iter().any(|r| r.0 == "check_failure"));
+}
+
+#[test]
+fn a_dead_gateway_explains_the_outage_behind_it() {
+    let (_d, mut db) = db();
+    let p = Profile::default();
+    node(&db, 1, "Edge A", T1 + 20 * MIN);
+    let gw = |db: &Db, at: i64, state: i64| {
+        db.connection()
+            .execute(
+                "INSERT OR REPLACE INTO agent_samples(agent_id, ts_ms, extra) VALUES (1, ?1, json_object('gw_state', ?2))",
+                params![at, state],
+            )
+            .unwrap();
+    };
+    // Ignoring ping is no failure.
+    for i in 0..8 {
+        gw(&db, T1 + i * 30_000, 2);
+    }
+    round(&mut db, T1 + 7 * 30_000, &p);
+    assert!(open_rules(&db).is_empty());
+    let ids: Vec<i64> = (1..=4)
+        .map(|n| monitor(&mut db, "M", &format!("192.0.2.{n}"), Some(1)))
+        .collect();
+    for i in 8..18 {
+        gw(&db, T1 + i * 30_000, 3);
+        for id in &ids {
+            if i % 2 == 0 {
+                result(&db, *id, T1 + i * 30_000, 0, 1.0);
+            }
+        }
+    }
+    round(&mut db, T1 + 17 * 30_000, &p);
+    let sent: Vec<_> = queue(&db)
+        .into_iter()
+        .filter(|q| q.2 == "pending")
+        .collect();
+    assert_eq!(sent.len(), 1, "one message for one cause: {sent:?}");
+    let l = list(db.connection(), true, 20).unwrap();
+    assert!(l.iter().any(|i| i.rule == "gateway"));
+    assert!(
+        l.iter()
+            .any(|i| i.rule == "source_network" && i.parent_id.is_some())
+    );
 }
 
 /// The dashboard links an alert to what it is about, from its key alone.

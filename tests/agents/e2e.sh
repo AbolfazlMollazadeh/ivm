@@ -4,6 +4,9 @@
 # the node sends heartbeats and runs a TCP check the Mother assigned to it.
 # Usage (as root): tests/agents/e2e.sh [evidence-dir]
 set -uo pipefail
+# No standard monitors: tests never contact public servers. Releases before
+# 1.0.7 have none and do not know the setting.
+quiet() { grep -q ^default_monitors "$2" && return; case "$("$1" --version)" in *" 1.0."[0-6]) ;; *) sed -i '/^\[collection\]/a default_monitors = false' "$2" ;; esac; }
 BIN=${IVM_BIN:-$PWD/target/debug/ivm}
 EV=${1:-$(mktemp -d)}; mkdir -p "$EV"
 W=$(mktemp -d); PORT=17782; CODE=01258947
@@ -14,7 +17,7 @@ trap cleanup EXIT
 pass=0; fail=0
 check() { if [ "$2" = 0 ]; then echo "PASS $1"; pass=$((pass+1)); else echo "FAIL $1${3:+ — $3}"; fail=$((fail+1)); fi; }
 
-"$BIN" --config "$W/m.toml" init --state-dir "$W/m" >/dev/null
+"$BIN" --config "$W/m.toml" init --state-dir "$W/m" >/dev/null; quiet "$BIN" "$W/m.toml"
 "$BIN" --config "$W/m.toml" web setup --bind 127.0.0.1 --port $PORT --public-host 127.0.0.1 --allow 127.0.0.1/32 \
   --tls lab --panel-path IvmAgentTest01 --yes >/dev/null
 printf '%s\n%s\n' $CODE $CODE | script -qec "$BIN --config $W/m.toml auth reset --custom" /dev/null >/dev/null
@@ -34,7 +37,7 @@ WANT=$(openssl x509 -in "$CA" -outform DER | sha256sum | cut -d' ' -f1)
 [ "$FP" = "$WANT" ] && echo "$JOIN" | grep -q -- "--server '$M'"; check "join command names the server and pins the Mother CA" $?
 [ "$(api GET /api/v1/agents | python3 -c 'import sys,json;print(len(json.load(sys.stdin)["agents"]))')" = 0 ]; check "a pairing alone adds no node" $?
 
-"$BIN" --config "$W/n.toml" init --state-dir "$W/n" >/dev/null
+"$BIN" --config "$W/n.toml" init --state-dir "$W/n" >/dev/null; quiet "$BIN" "$W/n.toml"
 # As installed: root pairs, an unprivileged account runs the service.
 SVC=nobody; chmod 711 "$W"; cp "$BIN" "$W/ivm"; chmod 755 "$W/ivm"; chmod 644 "$W/n.toml"; chown -R $SVC "$W/n"
 svc() { setpriv --reuid "$SVC" --regid "$(id -g $SVC)" --clear-groups -- "$W/ivm" --config "$W/n.toml" "$@"; }
@@ -47,7 +50,7 @@ echo "$PCODE" | "$BIN" --config "$W/n.toml" node join --server "$M" --ca-sha256 
 [ $? = 0 ] && grep -q 'Paired as "Edge 01"' "$EV/04-join.txt"; check "the node pairs with the one-time code" $?
 [ "$(stat -c %a "$W/n/node.json")" = 600 ] && ! grep -q "token" "$W/n/node.json"; check "node settings are private and hold no token (sealed in the node database)" $?
 [ "$(stat -c %U "$W/n/node.json" "$W"/n/ivm.db* | sort -u)" = $SVC ]; check "after pairing as root every node file belongs to the service account" $? "$(ls -l "$W/n")"
-"$BIN" --config "$W/n2.toml" init --state-dir "$W/n2" >/dev/null
+"$BIN" --config "$W/n2.toml" init --state-dir "$W/n2" >/dev/null; quiet "$BIN" "$W/n2.toml"
 echo "$PCODE" | "$BIN" --config "$W/n2.toml" node join --server "$M" --ca-sha256 "$FP" --code-stdin >"$EV/05-reuse.txt" 2>&1
 [ $? -ne 0 ]; check "the code cannot be used twice" $?
 

@@ -1,172 +1,660 @@
 "use strict";
-// VPN Panels: the connected panels, one page per panel and one per panel
-// node. Credentials are sent once over the signed-in session; the API never
-// returns them. Every number comes from the panel's own read-only API.
+// VPN Panels: list, one page per panel, one page per node, Connect Panel and
+// the supported-panels list. Credentials are sent once over the
+// authenticated session; the API never returns them. Every number shown
+// comes from the panel's own read-only API or from IVM's stored samples.
 (()=>{
-const U=window.UI,A=window.IVMApp,by=id=>document.getElementById(id),esc=U.esc,n=U.count;
-const STATE={ok:['Connected','mint'],stale:['Stale','warn'],failed:['Not connected','bad'],pending:['Waiting','muted'],disabled:['Paused','muted']};
-const NODE={online:['Online','mint'],offline:['Offline','bad'],error:['Error','bad'],connecting:['Connecting','warn'],limited:['Limited','warn'],disabled:['Paused','muted'],unknown:['Unknown','muted']};
-let data=null,nodes=null,hist=null,nh=null,metric='lat',sel=U.pref('panel',''),nm='down_avg',syncing='';
-const get=id=>data?.panels.find(p=>p.panel.id===+id);
-const down=s=>['offline','error'].includes(s);
-function problem(x){const c=x.snapshot?.nodes;
-  if(x.state==='failed'||x.state==='stale')return x.last_error?.message||'The panel does not answer';
-  if(x.last_error?.kind==='persistence')return x.last_error.message;
-  if(x.state==='ok'&&c&&c.connected<c.total)return (c.total-c.connected)+' node'+(c.total-c.connected>1?'s':'')+' offline';return ''}
-const about=x=>x?.last_ok_ms?'Last answer '+U.ago(x.last_ok_ms)+(x.last_error&&x.state!=='ok'?' · '+esc(x.last_error.message||'the panel does not answer'):''):'No answer yet';
-const pick=()=>sel&&get(sel)?sel:data?.panels.length===1?String(data.panels[0].panel.id):'';
-function trafficPane(){const p=pick(),e=U.stored({parts:'traffic',panel:p}),h=e.v?.traffic,O=window.IVMOverview,x=get(p),u=x?.snapshot?.users,all=data.panels.map(q=>({id:q.panel.id,name:q.panel.name}));
-  return U.pane('VPN traffic','<small>'+(x?about(x):'Added up over the connected panels')+' · counted by the panel, not the traffic of this server</small>'+U.older(e)+(h?O.traffic(h,'pn-traffic',p):U.pending(e))
-    +(x&&h?.online?.some(Number.isFinite)?'<h3>Users online</h3>'+U.chart('pn-users',h,[{n:'Users online',v:h.online}],{ticks:5,label:'Users online'})+(u?U.facts([['Online now',n(u.online)],['Active',u.active!=null?n(u.active):null],['Users in total',u.total!=null?n(u.total):null]]):''):''),'<div class="flex wrap">'+(all.length>1?O.panelPick({panels:all},p,'pnPick'):'')+U.ranges()+'</div>','id="pnTraffic"')}
-function listHtml(st){
-  if(!data)return st.failed?A.lost('The VPN panels'):'';const add=U.btn('data-pn="add"','Connect panel','add','primary');
-  if(!data.panels.length)return U.box(U.empty('panels','No VPN panel connected','IVM shows the nodes and users of your panel and tells you when a node goes down. It only reads and never changes the panel.',add));
-  return trafficPane()+'<div class="between"><p class="small">'+data.panels.filter(x=>x.state==='ok').length+' of '+data.panels.length+' connected</p>'+add+'</div>'
-    +U.table('panels','VPN panels',[['Panel','name'],['Status','status','states'],['Nodes online','num'],['Users online','users'],['Last read','seen'],['Problem','problem']],data.panels.map(x=>{const [t,c]=STATE[x.state]||STATE.pending,s=x.snapshot,p=x.panel;
-      return {id:p.id,href:'#panels/panel/'+p.id,name:esc(p.name),sub:esc(x.kind_label),cells:[U.chip(t,c),s?.nodes?n(s.nodes.connected)+' / '+n(s.nodes.total):'—',s?.users?.online!=null?n(s.users.online):'—',x.last_ok_ms?U.ago(x.last_ok_ms):'—',U.problem(problem(x))],menu:U.menu('data-pn="menu" data-id="'+p.id+'"',p.name)}}))}
+const by=id=>document.getElementById(id),U=window.UI;
+const T=window.Timeline;
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=n=>n==null?'—':Number(n).toLocaleString('en-US');
+const bytes=n=>{if(n==null)return '—';const u=['B','KB','MB','GB','TB','PB'];let i=0,v=Number(n);while(v>=1024&&i<u.length-1){v/=1024;i++}return v.toFixed(i?1:0)+' '+u[i]};
+const pct=v=>v==null||!isFinite(v)?'—':v.toFixed(v>=99.95?0:1)+'%';
+const dur=s=>T.dur(s*1000);
+const ago=ms=>T.ago(ms);
+const hm=ms=>T.hm(ms);
+const STATE={ok:['isok','Connected'],stale:['','Stale'],failed:['isbad','Not connected'],pending:['unknown','Waiting'],disabled:['unknown','Paused']};
+const NODE={online:['isok','Online'],offline:['isbad','Offline'],error:['isbad','Error'],connecting:['iswarn','Connecting'],limited:['iswarn','Limited'],disabled:['unknown','Paused'],unknown:['unknown','Unknown']};
+const CC={isok:'mint',iswarn:'warn',isbad:'bad'};
+const pill=([c,l],bg='')=>U.chip(l,CC[c]||'muted',bg);
+const trends=new Map();// panel id → {at, online[]} from stored reads
+const RANGES=[[3600,'1h'],[21600,'6h'],[86400,'24h'],[604800,'7d'],[2592000,'30d']];
+const NRANGES=[['6h',6*36e5,'6H'],['12h',12*36e5,'12H'],['24h',864e5,'24H'],['7d',7*864e5,'7D'],['30d',30*864e5,'30D']];
+let csrf='',data=null,detail=null,view='list',tab='overview',range=86400,busy=false,timer=0,loadGen=0,detailErr='';
+let nodes=null,nodesFor=0,filter='all';
+let hist=null,histKey='',nq={r:'24h',end:null,m:'tp',ev:null},openEv=new Set(),reveal=true;
 
-// ---- one panel -------------------------------------------------------------------------
-function panelHtml(id,tab,st){
-  const back=U.back('panels','VPN Panels'),x=get(id);if(!data)return st.failed?back+A.lost('This panel'):'';
-  if(!x)return back+U.box(U.empty('warn','This panel is not connected',''));
-  const [t,c]=STATE[x.state]||STATE.pending,p=x.panel,s=x.snapshot,T=[['overview','Overview'],['nodes','Nodes'],['history','History'],['settings','Settings']];
-  const body={overview,nodes:nodesTab,history:historyTab,settings}[tab](x,s,id);
-  return back+'<div class="between wrap head"><div class="grow"><h2>'+esc(p.name)+'</h2><small>'+esc(x.kind_label)+(s?.version?' '+esc(s.version):'')+' · read '+U.ago(x.last_ok_ms)+'</small></div>'+U.chip(t,c)+'</div>'
-    +'<nav class="tabs" aria-label="Panel">'+T.map(([k,l])=>'<a href="#panels/panel/'+id+(k==='overview'?'':'/'+k)+'" class="'+(k===tab?'active':'')+'"'+(k===tab?' aria-current="page"':'')+'>'+l+'</a>').join('')+'</nav>'+body}
-const num=(k,v)=>'<div><small>'+k+'</small><b>'+v+'</b></div>',up=s=>s?.nodes?n(s.nodes.connected)+' / '+n(s.nodes.total):'—';
-function overview(x,s,id){
-  const u=s?.users||{},h=s?.remote_host,e=x.last_error&&x.state!=='ok'?x.last_error:null,pb=problem(x);
-  const more=[...[['Users in total',u.total],['Disabled',u.disabled],['Expired',u.expired],['Data limit reached',u.limited],['On hold',u.on_hold]].filter(r=>r[1]!=null).map(([k,v])=>[k,n(v)]),...(s?.traffic?[['Uploaded',U.bytes(s.traffic.up_bytes)],['Downloaded',U.bytes(s.traffic.down_bytes)]]:[]),
-    ...(h?[h.cpu_pct!=null&&['Panel server CPU',U.pct(h.cpu_pct)],h.mem_pct!=null&&['Panel server memory',U.pct(h.mem_pct)],h.disk_total&&['Panel server disk',U.pct(h.disk_used/h.disk_total*100)],h.uptime_s!=null&&['Panel server uptime',U.uptime(h.uptime_s)]].filter(Boolean):[]),...(s?.core_running!=null?[['VPN core',(s.core_version?esc(s.core_version)+' · ':'')+(s.core_running?'running':'stopped')]]:[])];
-  const q=U.stored({parts:'traffic',panel:id}),tr=q.v?.traffic,O=window.IVMOverview;
-  return (e?U.note('<b>'+esc(e.message||'The panel does not answer')+'</b><small>'+esc(e.action||'')+'</small>'):pb?'<a class="notice nwarn" href="#panels/panel/'+x.panel.id+'/nodes"><span class="mark">'+U.ic('warn')+'</span><div class="grow"><b>'+esc(pb)+'</b><small>Show the nodes</small></div></a>':s?.core_running===false?U.note('<b>The VPN core is stopped</b><small>The panel answers, but reports that its core is not running.</small>'):'')
-    +U.box(s?'<div class="metrics">'+num('Users online',n(u.online))+num('Active users',n(u.active))+num('Nodes online',up(s))+num('Panel available, 24 h'+U.hint('availability'),x.availability_24h!=null?U.pct(x.availability_24h):'—')+'</div>'+(s.online_window?'<p class="small">Online means '+esc(s.online_window)+'.</p>':''):'<p class="small">Waiting for the first answer of the panel.</p>')
-    +U.pane('Traffic',U.older(q)+(tr?O.traffic(tr,'pn-one',id):U.pending(q)),U.ranges(),'id="pnTraffic"')+(tr?.online?.some(Number.isFinite)?U.pane('Users online',U.chart('pn-on',tr,[{n:'Users online',v:tr.online}],{label:'Users online'})):'')
-    +(more.length?'<details class="card pad more" data-k="pdetails"><summary>Details</summary>'+U.stats(more)+'</details>':'')}
-const nodeProblem=v=>{const e=v.latest_event;return down(v.state)?v.message||(e?.kind==='offline'&&!e.end_ms?'Offline since '+U.time(e.start_ms,true):'Offline'):v.open_event==='traffic_drop'&&e?'Traffic '+Math.round(e.change_pct??0)+'% against usual':''};
-function nodesTab(x,s,id){
-  if(nodes?.id!==id)return '<div class="card skel"></div>';const N=nodes.x;if(!N)return A.lost('The nodes');
-  if(!N.nodes.length)return U.box(U.empty('agents',s?.nodes?'This panel reports how many nodes it has, but not which':'This panel does not report its nodes',''));
-  const rank=v=>down(v.state)?0:v.open_event?1:v.state!=='online'?2:3;
-  return (N.panel_ok===false?U.note('The panel is not answering. These states are from '+U.time(N.observed_ms,true)+' and may be out of date.'):'')
-    +U.table('pnodes','Nodes of the panel',[['Node','name'],['Status','status'],['Traffic','num'],['Online, 24 h','avail'],['Problem','problem']],[...N.nodes].sort((a,b)=>rank(a)-rank(b)||String(a.name).localeCompare(b.name,'en',{numeric:true})).map(v=>{const [t,c]=NODE[v.state]||NODE.unknown;
-      return {id:v.id,href:'#panels/panel/'+id+'/node/'+encodeURIComponent(v.id),lead:U.flag(v.location?.country?.toLowerCase()||U.cc(v.name)),name:esc(U.plain(v.name)),sub:esc(v.address||''),cells:[U.chip(t,c),v.down_bps!=null&&!down(v.state)?U.mbps(v.down_bps):'—',v.samples_24h>=12?U.pct(v.availability_24h):'—',U.problem(nodeProblem(v))]}}))}
-const METRIC={lat:['Response time',['lat'],'ms'],host:['Panel server',['cpu','mem'],'%']};
-function historyTab(x,s,id){
-  const h=hist?.id===id&&hist.r===U.range()?hist.x:undefined,[t,keys,unit]=METRIC[metric];let body='<div class="skel plotskel"></div>',ev='';
-  if(h===null)body='<p class="mnone">History could not be loaded. This page retries by itself.</p>';
-  if(h){const S=h.series||[],sets=keys.map(k=>S.map(p=>p[k]??null));const C=sets.map((v,i)=>({n:keys.length>1?['CPU','Memory'][i]:t,v}));body=sets.some(a=>a.some(Number.isFinite))?(keys.length>1?U.legend(C):'')+U.chart('panel',{t:S.map(p=>p.t)},C,{unit,label:t,tall:true}):'<p class="mnone">'+(S.length<2?'Collecting the first samples.':'This panel does not report this.')+'</p>';
-    let prev=null;const L=[];for(const p of S){if(prev!==null&&p.ok!==prev)L.push(p);prev=p.ok}
-    ev=U.box('<h2>Connection to the panel</h2>'+(L.length?'<ol class="tline">'+L.slice(-8).reverse().map(p=>'<li><i class="point '+(p.ok?'mint':'bad')+'"></i><div class="grow"><b>'+(p.ok?'Answering again':'Stopped answering')+'</b>'+(p.err?'<small>'+esc(String(p.err).replace(/_/g,' '))+'</small>':'')+'</div><time>'+U.time(p.t,true)+'</time></li>').join('')+'</ol>':'<p class="small">No interruption in this range.</p>'))}
-  return U.box('<div class="between wrap">'+U.tabs(Object.entries(METRIC).map(([k,v])=>[k,v[0]]),metric,v=>'data-pmetric="'+v+'"')+U.ranges()+'</div><div class="histplot">'+body+'</div>')+ev}
-function settings(x,s,id){const p=x.panel;
-  return U.box(U.stats([['Type',esc(x.kind_label)],['Address',esc(p.address)],['Sign-in',p.auth==='token'?'API token':'User name and password'],['Read every',U.span(p.interval_s*1000)],...(p.private_ca?[['Certificate','Private CA']]:[])])
-    +'<div class="flex wrap">'+(p.enabled?U.btn('data-pn="sync" data-id="'+id+'"','Read now','refresh'):'')+U.btn('data-pn="'+(p.enabled?'disable':'enable')+'" data-id="'+id+'"',p.enabled?'Pause':'Resume',p.enabled?'pause':'play')+U.btn('data-pn="remove" data-id="'+id+'"','Remove','trash','danger')+'</div><p class="small" id="psync" role="status">'+esc(syncing)+'</p>')}
+async function token(){
+  if(csrf)return csrf;
+  const r=await fetch('api/v1/session',{credentials:'same-origin',cache:'no-store'});
+  if(r.status===401){document.dispatchEvent(new CustomEvent('ivm-session-expired'));throw new Error('signed out')}
+  csrf=(await r.json()).csrf||'';return csrf;
+}
+async function api(method,path,body){
+  const h={'Accept':'application/json'};
+  if(method!=='GET'){h['X-CSRF-Token']=await token();h['Content-Type']='application/json'}
+  const r=await fetch(path,{method,headers:h,credentials:'same-origin',cache:'no-store',body:body?JSON.stringify(body):undefined});
+  if(r.status===401){document.dispatchEvent(new CustomEvent('ivm-session-expired'));throw new Error('signed out')}
+  let j={};try{j=await r.json()}catch{}
+  return {status:r.status,body:j};
+}
+const root=()=>by('panelsView');
 
-// ---- one panel node ---------------------------------------------------------------------
-const rate=v=>U.mbps(v);
-function events(h){return (h.events||[]).slice(-10).reverse().map(e=>{const open=e.end_ms==null,dur=open?'':U.span(e.end_ms-e.start_ms);
-  const [c,t,s]=e.kind==='offline'?['bad',open?'Offline':'Offline for '+dur,e.last_ok_ms?'Last seen online '+U.time(e.last_ok_ms,true):'']:e.kind==='traffic_drop'?['warn','Traffic dropped'+(open?'':' for '+dur),'From a usual '+rate(e.baseline?.bps)+' to '+rate(e.value_bps)+'. Low traffic alone does not prove a fault.']:['muted','The panel did not answer'+(open?'':' for '+dur),'The state of the node was unknown.'];
-  return '<li><i class="point '+(open?c:'muted')+'"></i><div class="grow"><b>'+t+'</b><small>'+esc(s)+'</small></div><time>'+U.time(e.start_ms,true)+'</time></li>'}).join('')}
-function nodeHtml(id,nid,st){
-  const back=U.back('panels/panel/'+id+'/nodes',esc(get(id)?.panel.name||'Panel')+' nodes'),h=nh?.key===id+'|'+nid+U.range()?nh.x:undefined,v=(nodes?.id===id?nodes.x?.nodes:null)?.find(x=>x.id===nid)||h?.node;
-  if(!v)return h===null?back+U.box(U.empty('warn','This node is not reported by the panel','')):st.failed?back+A.lost('This node'):'';
-  const [t,c]=NODE[v.state]||NODE.unknown,pb=nodeProblem(v),M=[['down_avg','Traffic'],['cpu','CPU'],['mem_pct','Memory']].filter(([k])=>k==='down_avg'||h?.buckets?.some(b=>b[k]!=null)),x=h?.stats||{},Lo=v.location;
-  let plot='<div class="skel plotskel"></div>';
-  if(h){const F=nm==='down_avg'?[b=>b.down_avg==null?null:b.down_avg*8/1e6,b=>b.up_avg==null?null:b.up_avg*8/1e6]:[nm],D=U.dense({from_ms:h.from,to_ms:h.to,step_ms:h.bucket_ms,points:h.buckets},F),L=D.c.map((v,i)=>({n:nm!=='down_avg'?M.find(m=>m[0]===nm)[1]:i?'Upload':'Download',v})),marks=(h.events||[]).filter(e=>e.kind==='offline').map(e=>({from:e.start_ms,to:e.end_ms??h.to,label:'Offline'}));
-    plot=(L.length>1?U.legend(L):'')+U.chart('pnode',D.g,L,{unit:nm==='down_avg'?'Mbps':'%',tall:true,marks,label:v.name,none:'Not reported in this range.'})}
-  return back+'<div class="between wrap head"><div class="grow"><h2>'+U.flag(Lo?.country?.toLowerCase()||U.cc(v.name))+esc(U.plain(v.name))+'</h2><small>'+esc(v.address||'')+'</small></div>'+U.chip(t,c)+'</div>'
-    +(pb?U.note('<b>'+esc(pb)+'</b><small>'+(down(v.state)?'The panel reports it. Check the node service and its server.':'Compare with the other nodes. If all dropped together, the cause is likely outside this node.')+'</small>'):'')
-    +U.box('<div class="between wrap">'+U.tabs(M,nm,k=>'data-pnm="'+k+'"')+U.ranges()+'</div><div class="metrics">'+num('Download now',rate(x.down_now))+num('Upload now',rate(x.up_now))+num('Online',x.samples>=12?U.pct(x.availability_pct):'—')+num('Last online',x.last_online_ms?U.ago(x.last_online_ms):'—')+'</div><div class="histplot">'+plot+'</div>')
-    +(h?U.box('<h2>Events</h2>'+(events(h)?'<ol class="tline">'+events(h)+'</ol>':'<p class="small">None in this range.</p>')):'')
-    +'<details class="card pad more" data-k="node"><summary>Details</summary>'+U.stats([['Location',Lo?.country?esc(Lo.country)+' ('+({manual:'set by you',panel:'from the panel',geoip:'from its IP address'}[Lo.source]||'unknown')+')':'Unknown'],...(v.core_version?[['VPN core',esc(v.core_version)]]:[]),...(v.node_version?[['Node version',esc(v.node_version)]]:[]),...(v.uptime_s!=null?[['Uptime',U.uptime(v.uptime_s)]]:[])])+U.btn('data-pn="geo" data-id="'+id+'" data-v="'+esc(nid)+'"','Set location','edit')+'<p class="small">States and traffic come from the panel. IVM does not contact the node itself.</p></details>'}
-function geo(id,nid){const L=(nodes?.x?.nodes||[]).find(x=>x.id===nid)?.location||{};
-  A.show('Node location','<form id="geoForm" novalidate><label class="fl"><span class="lab">Country code <em>empty for automatic</em></span><input name="cc" maxlength="2" autocapitalize="characters" autocomplete="off" placeholder="DE" value="'+esc(L.manual||'')+'"></label><label class="fl"><span class="lab">Node address <em>if the panel does not report one</em></span><input name="addr" maxlength="255" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="203.0.113.10" value="'+esc(L.operator_address||'')+'"><small>Used only to look up the country. IVM never connects to it.</small></label><p class="ferr" id="geoErr" role="alert"></p><button class="btn primary wide" type="submit">Save</button></form>');
-  const f=by('geoForm');f.onsubmit=async e=>{e.preventDefault();const r=await U.api('PUT','api/v1/panels/'+id+'/nodes/'+encodeURIComponent(nid)+'/location',{country:f.cc.value.trim().toUpperCase()||null,address:f.addr.value.trim()||null}).catch(()=>null);
-    if(r?.ok){by('sheet').close();A.toast('Location saved');A.run()}else by('geoErr').textContent=r?.status===400?'Enter a two-letter country code and an IP address or public host name.':'Not saved. Try again.'}}
+// ------------------------------------------------------------- routing
+// #panels · #panels/connect · #panels/compat · #panels/panel/3[/nodes]
+// #panels/panel/3/node/<id>?r=24h&end=<ms>&m=tp&ev=<kind:start>
+function hashFor(v){
+  if(v==='list')return '#panels';
+  if(v==='connect'||v==='compat')return '#panels/'+v;
+  if(v.startsWith('panel:'))return '#panels/panel/'+v.split(':')[1]+(tab!=='overview'?'/'+tab:'');
+  if(v.startsWith('node:')){const [,p,...n]=v.split(':');const q=new URLSearchParams();
+    if(nq.r!=='24h')q.set('r',nq.r);if(nq.end)q.set('end',nq.end);if(nq.m!=='tp')q.set('m',nq.m);if(nq.ev)q.set('ev',nq.ev);
+    const qs=q.toString();return `#panels/panel/${p}/node/${encodeURIComponent(n.join(':'))}${qs?'?'+qs:''}`}
+  return '#panels';
+}
+function fromHash(){
+  const h=location.hash,[path,qs]=h.split('?');
+  let m=path.match(/^#panels\/panel\/(\d+)\/node\/([^/?]+)$/);
+  if(m){const q=new URLSearchParams(qs||'');
+    nq={r:NRANGES.some(x=>x[0]===q.get('r'))?q.get('r'):'24h',end:+q.get('end')||null,m:['tp','cpu','mem'].includes(q.get('m'))?q.get('m'):'tp',ev:q.get('ev')||null};
+    let id;try{id=decodeURIComponent(m[2])}catch{id=m[2]}return 'node:'+m[1]+':'+id}
+  m=path.match(/^#panels\/panel\/(\d+)(?:\/(overview|nodes|traffic|users|history|settings))?$/);
+  if(m){tab=m[2]||'overview';return 'panel:'+m[1]}
+  m=path.match(/^#panels\/(connect|compat)$/);
+  return m?m[1]:'list';
+}
+function go(v,t){
+  if(window.IVMNav)IVMNav.save();
+  const same=v===view;view=v;
+  if(v.startsWith('panel:')){tab=t||'overview';if(!same)detail=null}
+  if(v.startsWith('node:')){nq={r:nq.r||'24h',end:null,m:'tp',ev:null};hist=null;histKey='';openEv=new Set();reveal=true}
+  const h=hashFor(v);const dir=Math.sign(IVMFx.depth(h)-IVMFx.depth(location.hash));if(location.hash!==h)history.pushState(null,'',h);
+  by('nodePage')?.remove();
+  draw();if(!same)IVMFx.enter(root(),dir);load();window.scrollTo(0,0);
+}
+function replaceHash(){const h=hashFor(view);if(location.hash!==h)history.replaceState(history.state,'',h)}
 
-// ---- page ----------------------------------------------------------------------------------
-const TABS=['nodes','history','settings'],tabOf=t=>TABS.includes(t)?t:'overview';
-async function load([k,id,t,nid]){
-  const j=p=>U.get(p).catch(()=>null),jobs=[U.get('api/v1/panels').then(async r=>{data=r;if(!k&&r.panels.length)await U.history({parts:'traffic',panel:pick()})})];
-  if(k==='panel'&&!t)jobs.push(U.history({parts:'traffic',panel:id}));
-  if(k==='panel'&&(t==='nodes'||t==='node'))jobs.push(j('api/v1/panels/'+id+'/nodes').then(x=>{nodes={id,x}}));
-  if(k==='panel'&&t==='history')jobs.push(j('api/v1/panels/'+id+'/history?range='+U.hours()*3600).then(x=>{hist={id,x,r:U.range()}}));
-  if(t==='node'){const to=Date.now();jobs.push(j('api/v1/panels/'+id+'/nodes/'+encodeURIComponent(nid)+'/history?from='+(to-U.hours()*36e5)+'&to='+to).then(x=>{nh={key:id+'|'+nid+U.range(),x}}))}
-  await Promise.all(jobs)}
-A.page('panels',{every:15000,ready:()=>!!data,load,enter(p,fresh){if(fresh)syncing='';nh=null;hist=null},html:([k,id,t,nid],s)=>k==='panel'?(t==='node'?nodeHtml(id,nid,s):panelHtml(id,tabOf(t),s)):listHtml(s)});
+// ------------------------------------------------------------- list view
+function nodeCounts(x){const n=x.snapshot?.nodes;return n?{on:n.connected,all:n.total}:null}
+// Totals come only from panels whose newest read succeeded and is fresh:
+// stale, failed and paused snapshots are shown on their cards, not summed.
+function fresh(x){return x.state==='ok'&&!!x.snapshot}
+function banner(){
+  const ps=data.panels,good=ps.filter(fresh),ok=good.length,active=ps.filter(x=>x.state!=='disabled').length;
+  const sum=f=>{const v=good.map(f).filter(x=>x!=null);return v.length?v.reduce((a,b)=>a+b,0):null};
+  const on=sum(x=>x.snapshot.nodes?.connected),all=sum(x=>x.snapshot.nodes?.total),users=sum(x=>x.snapshot.users?.online);
+  const bad=ok<active,nodeBad=all!=null&&on<all,paused=ps.length-active;
+  const cls=bad?'isbad':nodeBad?'iswarn':'isok';
+  const head=!active?'All panels paused':bad?`${active-ok} of ${active} panels not connected`:nodeBad?`${fmt(on)} of ${fmt(all)} nodes online`:active===1?'Panel connected':`All ${active} panels connected`;
+  const cover=bad&&ok?`totals from ${ok} of ${active} panels`:'';
+  const right=[all!=null&&!nodeBad?`${fmt(on)} of ${fmt(all)} nodes online`:'',users!=null?`${fmt(users)} users online`:'',cover,paused?`${paused} paused`:''].filter(Boolean).join(' · ');
+  return `<div id="psum" class="notice ${cls==='isok'?'nok':cls==='iswarn'?'nwarn':''}" role="status"><span class="mark">${U.ic(cls==='isok'?'check':'warn')}</span><span class="grow"><b>${head}</b>${right?`<small>${right}</small>`:''}</span></div>`;
+}
+function card(x){
+  const p=x.panel,s=x.snapshot,u=s?.users||{},last=x.recent?.at(-1),nc=nodeCounts(x);
+  const nodeBad=nc&&nc.on<nc.all&&x.state==='ok';
+  const st=nodeBad?['iswarn',`${nc.all-nc.on} node${nc.all-nc.on>1?'s':''} offline`]:(STATE[x.state]||STATE.pending),tr=trends.get(p.id)?.online;
+  return `<a class="card pad stack pcard" href="#panels/panel/${p.id}" data-pact="open" data-id="${p.id}">${U.title(esc(p.name),pill(st,'bg'))}
+    <small>${esc(x.kind_label)} · API ${last?.latency_ms!=null?Math.round(last.latency_ms)+' ms':'—'} · synced ${ago(x.last_ok_ms)}</small>
+    ${s?`<div class="panelNums"><div><small>Online</small>${U.stat(fmt(u.online))}</div><div><small>Active</small>${U.stat(fmt(u.active))}</div><div><small>Nodes up</small>${U.stat(nc?fmt(nc.on)+' / '+fmt(nc.all):'—')}</div></div>`:'<p>Collecting history</p>'}
+    ${tr&&tr.filter(v=>v!=null).length>1?U.spark(tr):''}
+    ${x.last_error&&(x.state!=='ok'||x.last_error.kind==='persistence')?`<p class="small bad">${esc(x.last_error.message||x.last_error.kind)}</p>`:''}
+    <div class="between mini">View panel ${U.ic('next')}</div></a>`;
+}
+// Online-users trend per panel from stored reads, refetched whenever the
+// panel's newest read changes (not on a fixed timer that hides new samples).
+async function loadTrends(){if(!data)return;let changed=false;
+  for(const x of data.panels){const c=trends.get(x.panel.id),last=x.recent?.at(-1)?.ts_ms??0;if(c&&c.last===last)continue;
+    try{const r=await api('GET',`api/v1/panels/${x.panel.id}/history?range=86400`);
+      if(r.status===200)trends.set(x.panel.id,{last,online:(r.body.series||[]).map(p=>p.online??null)});
+      else trends.set(x.panel.id,{last:-1,online:c?.online,err:true});changed=true}
+    catch{trends.set(x.panel.id,{last:-1,online:c?.online,err:true});changed=true}}
+  if(changed&&view==='list')draw()}
+function listView(){
+  if(!data)return '<section class="card pad full"><div class="skel tlskel"></div></section>';
+  const nOk=data.panels.filter(fresh).length,n=data.panels.length;
+  const head=`<div class="between"><span class="muted">${nOk===n?`${n} connected`:`${nOk} of ${n} connected`}</span>${U.btn('data-pact="go" data-v="connect"','Connect Panel','add','primary')}</div>`;
+  if(!data.panels.length)return U.stack(head+U.box(U.title('No panel connected')+`<p class="small">IVM reads users, nodes and traffic with a read-only account and never changes the panel.</p><div class="flex wrap">${U.btn('data-pact="go" data-v="connect"','Connect Panel','add','primary')}${U.btn('data-pact="go" data-v="compat"','Supported panels','info')}</div>`));
+  return U.stack(head+banner()+`<div class="rack pcards">${data.panels.map(card).join('')}</div><div>${U.btn('data-pact="go" data-v="compat"',`Supported panels (${data.catalog_total})`,'info')}</div>`);
+}
 
-// ---- connecting -------------------------------------------------------------------------------
+// ----------------------------------------------------------- panel view
+function series(key){return (detail?.series||[]).map(p=>p[key]??null)}
+function labels(){return (detail?.series||[]).map(p=>hm(p.t))}
+// Throughput is computed by the server from every stored read before the
+// series is thinned, so resets, gaps and peaks are not lost here.
+function rates(key){return (detail?.series||[]).map(p=>p[key+'_mbps']??null)}
+function chartBox(id,title,legend=''){return `<section class="card pad full">${U.title(title,legend)}<div class="histplot" id="${id}"></div></section>`}
+function kv(rows){return U.stats(rows.filter(r=>r).map(([k,v,t])=>[k,v+(t?`<small>${esc(t)}</small>`:'')]))}
+function overviewTab(x,s){
+  const u=s?.users||{},h=s?.remote_host,last=detail.series.at(-1);
+  const users=[['Online',u.online],['Active',u.active],['Total',u.total],['Disabled',u.disabled],['Expired',u.expired],['Data limit reached',u.limited],['On hold',u.on_hold]].filter(r=>r[1]!=null);
+  const res=[];
+  if(h){if(h.cpu_pct!=null)res.push(['CPU',pct(h.cpu_pct)]);
+    if(h.mem_pct!=null)res.push(['Memory',pct(h.mem_pct)+(h.mem_total?` · ${bytes(h.mem_used)} / ${bytes(h.mem_total)}`:'')]);
+    if(h.disk_total)res.push(['Disk',pct(h.disk_used/h.disk_total*100)+` · ${bytes(h.disk_used)} / ${bytes(h.disk_total)}`]);
+    if(h.uptime_s!=null)res.push(['Uptime',dur(h.uptime_s)])}
+  return `<section class="card pad half"><h2>Connection</h2>${kv([['Status',pill(STATE[x.state]||STATE.pending)],['API response',last?.lat!=null?Math.round(last.lat)+' ms':'—'],['Last sync',ago(x.last_ok_ms)],['24 h availability',detail.reads>=12?pct(detail.availability_24h):`collecting · ${fmt(detail.reads)} reads`],s?.version&&['Panel version',esc(s.version)],(s?.core_version||s?.core_running!=null)&&['Core',esc(s.core_version||'')+(s.core_running==null?'':s.core_running?' · running':' · stopped')]])}${x.last_error&&(x.state!=='ok'||x.last_error.kind==='persistence')?`<p class="note ivm-warn"><b>${esc(x.last_error.message||'')}</b><br>${esc(x.last_error.action||'')}</p>`:''}</section>
+  <section class="card pad half"><h2>Users</h2>${users.length?kv(users.map(([k,v])=>[k,fmt(v)])):'<p class="note">No user counts reported.</p>'}${s?.online_window?`<p class="note">Online means ${esc(s.online_window)}.</p>`:''}</section>
+  <section class="card pad half"><h2>Traffic volume</h2>${s?.traffic?kv([['Upload',bytes(s.traffic.up_bytes)],['Download',bytes(s.traffic.down_bytes)],['Total',bytes(s.traffic.up_bytes+s.traffic.down_bytes)]])+`<p class="note">${esc(s.traffic.scope)}. Panel-wide totals, not per node.</p>`:'<p class="note">This panel does not report traffic totals.</p>'}</section>
+  <section class="card pad half"><h2>Panel host</h2>${res.length?kv(res)+`<p class="note">The panel's server, not this IVM server.</p>`:'<p class="note">This panel does not report its own host resources.</p>'}</section>
+  ${s?.unavailable?.length?`<section class="card pad full"><details class="ivm-more"><summary>Not reported by this panel (${s.unavailable.length})</summary><ul>${s.unavailable.map(v=>`<li>${esc(v)}</li>`).join('')}</ul></details></section>`:''}`;
+}
+// A node needs attention when the panel says it is down, its traffic is in
+// an open drop, or its state is unclear.
+function severity(n){if(['offline','error'].includes(n.state))return 0;if(n.open_event==='traffic_drop')return 1;if(n.state!=='online')return 2;return 3}
+function nodeLine(n){
+  const e=n.latest_event;
+  if(['offline','error'].includes(n.state))return e?.kind==='offline'&&!e.end_ms?`<span class="red">Offline since ${T.when(e.start_ms)}</span>${e.last_ok_ms?` · last seen ${T.when(e.last_ok_ms)}`:''}`:`<span class="red">${esc(n.message||'Offline')}</span>`;
+  if(n.open_event==='traffic_drop'&&e)return `<span class="warn">Traffic ${e.change_pct!=null?Math.round(e.change_pct)+'%':'down'} since ${T.when(e.start_ms)}</span>`;
+  if(e&&e.end_ms&&Date.now()-e.end_ms<6*36e5)return `Recovered ${T.when(e.end_ms)}`;
+  if(n.samples_24h<12)return `Collecting · ${fmt(n.samples_24h)} samples`;
+  return `${T.pct(n.availability_24h)} online · 24h`;
+}
+// Location: operator override, the panel's own country, or offline GeoIP of
+// the node's literal IP. Never the panel's address.
+const LOCSRC={manual:'Manual',panel:'Panel',geoip:'GeoIP',unknown:'Unknown IP'};
+const ISO='AD AE AF AG AL AM AO AR AT AU AZ BA BB BD BE BF BG BH BI BJ BN BO BR BS BT BW BY BZ CA CD CF CG CH CI CL CM CN CO CR CU CV CY CZ DE DJ DK DM DO DZ EC EE EG ER ES ET FI FJ FM FR GA GB GD GE GH GM GN GQ GR GT GW GY HK HN HR HT HU ID IE IL IN IQ IR IS IT JM JO JP KE KG KH KI KM KN KP KR KW KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MG MH MK ML MM MN MO MR MT MU MV MW MX MY MZ NA NE NG NI NL NO NP NR NZ OM PA PE PG PH PK PL PS PT PW PY QA RO RS RU RW SA SB SC SD SE SG SI SK SL SM SN SO SR SS ST SV SY SZ TD TG TH TJ TL TM TN TO TR TT TV TW TZ UA UG US UY UZ VA VC VE VN VU WS YE ZA ZM ZW'.split(' ');
+let regionNames=null;try{regionNames=new Intl.DisplayNames(['en'],{type:'region'})}catch{}
+const cname=c=>{try{return regionNames?.of(c)||c}catch{return c}};
+const nodeFlag=n=>n.location?.country?U.flag(n.location.country.toLowerCase()):U.flagOf(n.name);
+function nodeRow(n,pid){
+  const nm=T.stripFlag(n.name)||n.name,[c,l]=NODE[n.state]||NODE.unknown,slow=n.state==='online'&&n.open_event==='traffic_drop';
+  const tr=(n.trend||[]).map(v=>v==null?null:Number(v)),col=c==='isbad'?'var(--red)':slow?'var(--orange)':'var(--chart)';
+  return U.brow(`data-pact="nodepage" data-id="${pid}" data-v="${esc(n.id)}" aria-label="${esc(nm)}, ${esc(l)}"`,'',esc(nm),nodeLine(n)+(n.down_bps!=null&&c!=='isbad'?' · '+T.mbps(n.down_bps)+' ↓':'')+(n.location?' · '+LOCSRC[n.location.source]:''),U.chip(slow?'Slow':l,slow?'warn':CC[c]||'muted'),tr.some(v=>v!=null)?U.spark(tr,col):'',nodeFlag(n)).replace('class="row"','class="row nrow"');
+}
+function nodesTab(pid,s){
+  if(!nodes||nodesFor!==pid)return '<section class="card pad full"><p class="note">Loading nodes…</p></section>';
+  const list=nodes.nodes.slice().sort((a,b)=>severity(a)-severity(b)||String(a.name).localeCompare(b.name,'en',{numeric:true}));
+  if(!list.length)return `<section class="card pad full"><p class="note">${s?.nodes?'This panel reports node counts but not individual nodes.':'This panel does not report its nodes, or the account cannot read them.'}</p></section>`;
+  const on=list.filter(n=>n.state==='online').length,probs=list.filter(n=>severity(n)<3);
+  const shown=filter==='problems'?probs:list;
+  const stale=nodes.panel_ok===false;
+  return `<section class="card pad full nlist">
+    ${U.title('Nodes',`<div class="tabs" role="group" aria-label="Filter nodes"><button type="button" data-pact="nfilter" data-v="all" class="${filter==='all'?'active':''}" aria-pressed="${filter==='all'}">All ${list.length}</button><button type="button" data-pact="nfilter" data-v="problems" class="${filter==='problems'?'active':''}" aria-pressed="${filter==='problems'}" ${probs.length?'':'disabled'}>Problems ${probs.length}</button></div>`)}<small class="${on<list.length?'warn':''}">${on} of ${list.length} online</small>
+    ${stale?`<p class="note ivm-warn">The panel is not answering. Node states below are from ${T.when(nodes.observed_ms)} and may be out of date; no node alerts are raised meanwhile.</p>`:''}
+    <div class="rows nrows">${shown.map(n=>nodeRow(n,pid)).join('')||'<p class="note">No node needs attention.</p>'}</div>
+    <p class="note">State comes from the panel. Throughput is the panel's per-node rate.</p></section>`;
+}
+// "Show on Overview" makes this panel the Overview's source (stored in this
+// browser, same setting as the Overview's source picker).
+const pinned=id=>{try{return localStorage.getItem('ivm-ov-scope')===String(id)}catch{return false}};
+let syncMsg='';
+function settingsTab(x){
+  const p=x.panel;
+  return `<section class="card pad full"><h2>Connection settings</h2>${kv([['Type',esc(x.kind_label)],['Address',esc(p.address)],['Sign-in',p.auth==='token'?'API token':'User name and password'],['Refresh',`every ${Math.round(p.interval_s/60)} min`],p.private_ca&&['Certificate','private CA']])}
+  <div class="controls">${p.enabled?`<button class="secondary" data-pact="sync" data-id="${p.id}">Sync now</button>`:''}<button class="secondary" data-pact="pin" data-id="${p.id}" aria-pressed="${pinned(p.id)}">${pinned(p.id)?'Shown on Overview':'Show on Overview'}</button></div>
+  <p class="small" id="psync" role="status">${esc(syncMsg)}</p>
+  <div class="controls"><button class="secondary" data-pact="${p.enabled?'disable':'enable'}" data-id="${p.id}">${p.enabled?'Pause reads':'Resume reads'}</button><button class="secondary danger" data-pact="remove" data-id="${p.id}">Remove connection</button></div>
+  <p class="note">Removing the connection deletes it from IVM only. The panel is not changed.</p></section>`;
+}
+function detailView(){
+  const id=+view.split(':')[1],x=data?.panels.find(p=>p.panel.id===id);
+  if(!x)return `<div class="pagehead"><a class="flex mini backlink" href="#panels" data-pact="go" data-v="list">${U.ic('back')}VPN Panels</a></div><section class="card pad full"><p class="note">${data?'This panel is not connected.':'Loading…'}</p></section>`;
+  const s=detail?.latest||x.snapshot,nc=nodeCounts(x);
+  const tabs=[['overview','Overview'],['nodes','Nodes'],['traffic','Traffic'],['users','Users'],['history','History'],['settings','Settings']];
+  let body='<section class="card pad full"><div class="skel tlskel"></div></section>';
+  if(tab==='nodes')body=nodesTab(id,s);
+  else if(tab==='settings')body=settingsTab(x);
+  else if(!detail&&detailErr)body=`<section class="card pad full"><p class="note ivm-warn">${esc(detailErr)}</p><button type="button" class="secondary" data-pact="retry">Retry</button></section>`;
+  else if(detail){
+    if(tab==='overview')body=overviewTab(x,s);
+    if(tab==='traffic')body=s?.traffic?chartBox('c-traffic','Panel throughput','<span class="dim">Mbps, all nodes</span>')+'<p class="note">Computed from the change in the panel’s cumulative counters between reads; a counter reset is skipped. This is the whole panel, not one node.</p>':'<section class="card pad full"><p class="note">This panel does not report traffic counters.</p></section>';
+    if(tab==='users')body=chartBox('c-online','Online users')+chartBox('c-active','Active users');
+    if(tab==='history')body=chartBox('c-lat','API response time','<span class="dim">ms</span>')+chartBox('c-res','Panel host CPU and memory','<span class="dim">%</span>')+eventsBox(x);
+  }
+  const nodeBad=nc&&nc.on<nc.all&&x.state==='ok';
+  return `<div class="stack"><a class="flex mini backlink" href="#panels" data-pact="go" data-v="list">${U.ic('back')}VPN Panels</a>${U.title(esc(x.panel.name),pill(STATE[x.state]||STATE.pending,'bg'))}<small>${esc(x.kind_label)}${s?.version?' '+esc(s.version):''} · synced ${ago(x.last_ok_ms)}</small>
+  ${nodeBad&&tab!=='nodes'?`<button type="button" class="notice nwarn" data-pact="tab" data-v="nodes"><span class="mark">${U.ic('warn')}</span><span class="grow"><b>${fmt(nc.on)} of ${fmt(nc.all)} nodes online</b></span><span class="chip warn">View nodes ${U.ic('next')}</span></button>`:''}
+  <div class="tabline"><div class="tabs" role="tablist">${tabs.map(([k,l])=>`<button type="button" role="tab" aria-selected="${tab===k}" class="${tab===k?'active':''}" data-pact="tab" data-v="${k}">${l}</button>`).join('')}</div></div>
+  ${['traffic','users','history'].includes(tab)?`<div class="switcher"><span class="small dim">Range</span><div class="tabs" role="group">${RANGES.map(([v,l])=>`<button type="button" data-pact="range" data-v="${v}" class="${range===v?'active':''}" aria-pressed="${range===v}">${l.toUpperCase()}</button>`).join('')}</div></div>`:''}
+  ${detail&&detailErr?`<p class="small ivm-warn">${esc(detailErr)} Showing the previous result.</p>`:''}
+  ${detail&&['traffic','users','history'].includes(tab)?`<p class="small dim newdata">${firstReading(x)}</p>`:''}
+  <div class="two pagegrid">${body}</div></div>`;
+}
+// Connection events in the range: each change between answering and not
+// answering, from stored reads (newest first).
+function eventsBox(x){
+  const ser=detail?.series||[],ev=[];let prev=null;
+  for(const p of ser){if(prev!==null&&p.ok!==prev)ev.push({t:p.t,ok:p.ok,err:p.err});prev=p.ok}
+  const last=x.recent?.at(-1);
+  const rows=ev.slice(-8).reverse().map(e=>`<div class="row"><span class="grow"><b>${e.ok?'Answering again':'Stopped answering'}</b><small>${esc(T.when(e.t))}${e.err?' · '+esc(String(e.err).replace(/_/g,' ')):''}</small></span>${U.chip(e.ok?'Recovered':'Failed',e.ok?'mint':'bad')}</div>`).join('');
+  return `<section class="card pad full">${U.title('Events')}${kv([['Latest sync',x.last_ok_ms?ago(x.last_ok_ms):'never'],['Session',last?(last.ok?'Connected':'Not connected'):'—'],['Reads in range',fmt(detail.reads)]])}${rows?`<div class="rows">${rows}</div>`:'<p class="note">No connection changes in this range.</p>'}</section>`;
+}
+// Honest sample status: the first reading cannot produce a rate yet.
+function firstReading(x){
+  const last=x.recent?.at(-1)?.ts_ms,due=last&&x.panel.enabled?last+x.panel.interval_s*1000:null;
+  const nx=due?` · next reading due ${due<=Date.now()?'now':hm(due)}`:'';
+  if((detail.reads||0)<2)return `First reading saved. Waiting for the next sample to calculate throughput${nx}.`;
+  const gaps=(detail.series||[]).filter(p=>p.gap).length;
+  return `Updated ${ago(last)}${gaps?` · striped interval · ${gaps} sample${gaps>1?'s':''} missing`:''}${nx}`;
+}
+function charts(){
+  if(!detail)return;const T0=(detail.series||[]).map(p=>p.t);
+  const put=(id,sets,unit,labels,colors)=>{const c=by(id);if(!c||U.inspecting())return;
+    c.innerHTML=sets.some(a=>a.some(Number.isFinite))?U.plot(id,sets,T0,unit,{labels,colors,draw:false,label:id}):'<p class="empty small">No data in this range yet.</p>';U.hydrate(c)};
+  put('c-online',[series('online')],'users');put('c-active',[series('active')],'users');
+  put('c-lat',[series('lat')],'ms');put('c-res',[series('cpu'),series('mem')],'%',['CPU','Memory']);
+  put('c-traffic',[rates('down'),rates('up')],'Mbps');
+}
+// ------------------------------------------------------------- node page
+const nodeIds=()=>{const [,p,...n]=view.split(':');return [+p,n.join(':')]};
+function windowOf(){const r=NRANGES.find(x=>x[0]===nq.r)||NRANGES[2];const to=nq.end||Date.now();return {span:r[1],from:to-r[1],to,live:!nq.end}}
+// Merge overlapping events into incidents; each keeps its own steps.
+function incidents(evs){
+  const list=evs.slice().sort((a,b)=>a.start_ms-b.start_ms),out=[];
+  for(const e of list){const end=e.end_ms??Infinity,g=out.at(-1);
+    if(g&&e.start_ms<=g.end+10*60000){g.events.push(e);g.end=Math.max(g.end,end)}else out.push({events:[e],start:e.start_ms,end})}
+  for(const g of out){g.open=g.end===Infinity;g.key=T.key(g.events[0]);g.keys=g.events.map(T.key);
+    g.steps=g.events.flatMap(e=>e.steps.map(s=>({...s,ev:e}))).sort((a,b)=>a.ts-b.ts);
+    g.kinds=new Set(g.events.map(e=>e.kind))}
+  return out.reverse();
+}
+function stepText(s){
+  const e=s.ev;
+  switch(s.what){
+    case 'drop':return `Download fell from a usual ${T.mbps(e.baseline?.bps)} to ${T.mbps(e.value_bps)}, down ${Math.abs(Math.round(e.change_pct??0))}%`;
+    case 'last_ok':return 'Last successful observation before the outage';
+    case 'offline':return 'First observed offline';
+    case 'online':return 'First observed online again';
+    case 'restored':return `Download returned to ${T.mbps(s.bps??e.recovered_bps)}`;
+    case 'panel_lost':return 'Panel API stopped answering; node state unknown';
+    case 'panel_back':return 'Panel API answering again';
+  }
+  return esc(s.what);
+}
+function incTitle(g){
+  const off=g.events.find(e=>e.kind==='offline'),drop=g.events.find(e=>e.kind==='traffic_drop');
+  if(off)return off.end_ms==null?'Offline':`Offline for ${T.dur(off.observed_ms)}`;
+  if(drop)return `Traffic drop ${Math.round(drop.change_pct??0)}%`;
+  return 'Panel API unreachable';
+}
+function incKind(g){return g.kinds.has('offline')?'bad':g.kinds.has('traffic_drop')?'warn':'unknown'}
+function headline(h){
+  const evs=(h.events||[]).filter(e=>e.kind!=='panel_unreachable');
+  const st=h.stats||{};
+  if(!st.samples)return ['unknown','No observations in this range'];
+  if(st.samples<12&&!evs.length)return ['unknown',`Collecting data · ${fmt(st.samples)} samples so far`];
+  const openOff=evs.find(e=>e.kind==='offline'&&e.end_ms==null),openDrop=evs.find(e=>e.kind==='traffic_drop'&&e.end_ms==null);
+  if(openOff)return ['bad',`Offline since ${T.when(openOff.start_ms)}${openOff.last_ok_ms?` · last seen online ${T.when(openOff.last_ok_ms)}`:''}`];
+  if(openDrop)return ['warn',`Download at ${T.mbps(openDrop.value_bps)}, usually ${T.mbps(openDrop.baseline?.bps)} (${Math.round(openDrop.change_pct)}%) since ${T.when(openDrop.start_ms)}`];
+  // Most recent finished incident: a disconnect outranks a drop inside it.
+  const g=incidents(evs)[0];
+  if(g){const off=g.events.find(e=>e.kind==='offline');
+    if(off)return ['ok',`Recovered at ${T.when(off.end_ms)} after ${T.dur(off.observed_ms)} observed offline`];
+    const d=g.events[0];return ['ok',`Download recovered at ${T.when(d.end_ms)} after a ${T.dur(d.end_ms-d.start_ms)} drop`]}
+  return ['ok','No incidents in this range'];
+}
+function evidence(e,prec){
+  const p=prec||60000,P=T.dur(p);
+  if(e.kind==='offline'){
+    const lo=e.observed_ms,hi=e.observed_ms!=null?e.observed_ms+p:null;
+    return `<dl class="ivm-kv">${[e.last_ok_ms!=null&&['Last successful observation',T.wday(e.last_ok_ms)+' · '+T.hms(e.last_ok_ms)],['First observed offline',T.wday(e.start_ms)+' · '+T.hms(e.start_ms)],e.end_ms!=null&&['First observed online again',T.wday(e.end_ms)+' · '+T.hms(e.end_ms)],lo!=null&&['Observed offline',`${T.dur(lo)} (at most ${T.dur(hi)})`],['Sampling',`every ${P}`]].filter(Boolean).map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+    <p class="note">The exact moment it went down lies between ${e.last_ok_ms!=null?T.hm(e.last_ok_ms):'an unknown time'} and ${T.hm(e.start_ms)}${e.end_ms!=null?`; it came back between ${T.hm(e.end_ms-p)} and ${T.hm(e.end_ms)}`:''}. IVM does not guess what happened between samples.</p>`;
+  }
+  if(e.kind==='traffic_drop'){
+    const b=e.baseline||{},th=hist?.thresholds||{};
+    return `<dl class="ivm-kv"><dt>Usual download</dt><dd>${T.mbps(b.bps)}<small>${b.basis==='time_of_day'?`median of ${fmt(b.samples)} samples at this time of day over ${b.days} days`:`median of the ${fmt(b.samples)} samples before the drop`}</small></dd>
+    <dt>During the drop</dt><dd>${T.mbps(e.value_bps)} (${Math.round(e.change_pct??0)}%)</dd>
+    ${e.end_ms!=null?`<dt>Recovered</dt><dd>${T.when(e.end_ms)} · ${T.mbps(e.recovered_bps)}</dd>`:''}
+    <dt>Rule</dt><dd>Below ${Math.round((th.drop_ratio??.5)*100)}% of usual and at least ${th.min_drop_mbps??5} Mbps lower for ${th.persist_samples??3} samples; recovered at ${Math.round((th.recover_ratio??.8)*100)}% of usual</dd></dl>
+    <p class="note">Lower traffic alone does not prove throttling or a fault: it can be low demand. The panel ${e.steps.some(s=>s.what==='offline')?'also reported the node offline':'reported the node online when the drop began'}.</p>`;
+  }
+  return `<p class="note">IVM could not read the panel between ${T.when(e.start_ms)} and ${e.end_ms!=null?T.when(e.end_ms):'now'}, so node states for that time are unknown. No node alerts are raised while the panel is unreachable.</p>`;
+}
+function nextAction(g){
+  if(g.kinds.has('offline')){const off=g.events.find(e=>e.kind==='offline');return g.open?'Check the node service and its server. The panel reports it offline.':'If it repeats, check the node server’s logs between '+T.hm(off.last_ok_ms??off.start_ms)+' and '+T.hm(off.start_ms)+'.'}
+  if(g.kinds.has('traffic_drop'))return 'Compare with other nodes on this panel. If all dropped together, the cause is likely upstream; add a direct monitor under Network to measure reachability.';
+  return 'Check that the panel is running and reachable from this server.';
+}
+function eventList(h){
+  const gs=incidents(h.events||[]);
+  if(!gs.length)return `<p class="note">${h.stats?.samples?'No incidents in this range.':'No observations in this range.'}</p>`;
+  return '<ol class="evlist">'+gs.map(g=>{const sel=nq.ev&&g.keys.includes(nq.ev);
+    return `<li class="ev-${incKind(g)}${sel?' sel':''}"><details data-ev="${esc(g.key)}" ${openEv.has(g.key)||sel?'open':''}>
+    <summary><span class="evdot" aria-hidden="true"></span><span class="grow"><b>${incTitle(g)}</b><small>${T.when(g.start)} – ${g.open?'ongoing':T.when(g.end)}${g.open?'':' · '+T.dur(g.end-g.start)}</small></span><span class="pill ${g.open?(incKind(g)==='bad'?'isbad':'iswarn'):'isok'}">${g.open?'Ongoing':'Recovered'}</span></summary>
+    <ol class="steps">${g.steps.map(s=>`<li><time>${T.hm(s.ts)}</time><span>${stepText(s)}</span></li>`).join('')}</ol>
+    ${g.events.map(e=>`<div class="evidence"><h4>${e.kind==='offline'?'Disconnect':e.kind==='traffic_drop'?'Traffic drop':'Panel outage'} · evidence</h4>${evidence(e,h.stats?.precision_ms)}</div>`).join('')}
+    <p class="next"><b>Next:</b> ${nextAction(g)}</p>
+    <div class="controls"><button class="secondary" data-pact="evfocus" data-v="${esc(g.key)}">Show on chart</button><button class="link" data-pact="evzoom" data-v="${esc(g.key)}">Zoom to ${T.hm(g.start)}</button></div>
+    </details></li>`}).join('')+'</ol>';
+}
+const METRICS={tp:'Traffic',cpu:'CPU',mem:'Memory'};
+function legend(h){
+  const st=h.stats||{},n=v=>{const t=T.mbps(v,false);return t};
+  if(nq.m==='tp')return `<div class="legend"><div><small><span class="accent">↙</span> Download</small>${U.stat(n(st.down_now),'Mbps')}<small>avg ${T.mbps(st.down_avg,false)} · peak ${T.mbps(st.down_peak,false)}${(h.buckets||[]).some(b=>b.base!=null)?' · <i class="dash"></i> usual':''}</small></div><div><small><span class="tblue">↗</span> Upload</small>${U.stat(n(st.up_now),'Mbps')}<small>avg ${T.mbps(st.up_avg,false)} · peak ${T.mbps(st.up_peak,false)}</small></div></div>`;
+  const k=nq.m==='cpu'?'cpu':'mem_pct',v=(h.buckets||[]).map(b=>b[k]).filter(x=>x!=null);
+  return `<div class="legend"><div><small>${METRICS[nq.m]}</small>${U.stat(v.length?Math.round(v.at(-1)):'—','%')}<small>avg ${v.length?pct(v.reduce((a,b)=>a+b,0)/v.length):'—'} · peak ${v.length?pct(Math.max(...v)):'—'}</small></div></div>`;
+}
+
+// A bucket where fewer samples arrived than the sampling rate promises keeps
+// its gap visible even when every sample in it was healthy.
+function gappy(b,h,prec){if(b.state!=='up'||h.bucket_ms<=prec)return false;const end=Math.min(b.t+h.bucket_ms,h.now),start=Math.max(b.t,h.stats?.first_ms??b.t);return end>start&&b.n*prec<0.9*(end-start)}
+function tip(h){
+  const prec=h.stats?.precision_ms||60000;
+  return b=>{
+    const w=h.bucket_ms,t0=b.t,t1=b.t+w,stName={up:'Online',down:'Offline',partial:'Partly offline',degraded:'Degraded',paused:'Paused',unknown:'Unknown'}[b.state]||b.state;
+    let vals='';
+    if(nq.m==='tp'){vals=`<div><span class="gold">↓ ${T.mbps(b.down_avg)}</span> <span class="cool">↑ ${T.mbps(b.up_avg)}</span></div>`;
+      if(w>prec&&b.down_min!=null)vals+=`<div class="dim">range ${T.mbps(b.down_min,false)}–${T.mbps(b.down_max)}</div>`;
+      if(b.base!=null&&b.down_avg!=null){const c=(b.down_avg-b.base)/b.base*100;vals+=`<div class="dim">usual ${T.mbps(b.base)} · ${c>=0?'+':''}${Math.round(c)}%</div>`}}
+    else{const v=nq.m==='cpu'?b.cpu:b.mem_pct;vals=`<div class="gold">${METRICS[nq.m]} ${pct(v)}</div>`}
+    const g=gappy(b,h,prec);
+    return `<div class="tt-h">${T.wday(t0)} · ${T.hm(t0)}${w>prec?'–'+T.hm(t1):''} <span class="dim">${esc(T.zone(t0))}</span></div>${vals}<div class="tt-s s-${b.state}">${stName}<span class="dim"> · ${b.n} sample${b.n>1?'s':''}${g?' · some observations missing':''}</span></div>`;
+  };
+}
+function nodeSkeleton(){
+  return `<div id="nodePage" class="nodepage stack">
+  <div class="stack" id="nHead"></div>
+  <div class="notice headline" id="nSum" role="status"></div>
+  <section class="card pad full nodemain">
+    <div class="between wrap"><div class="tabs" role="tablist" aria-label="Metric" id="nMetric"></div><div class="tabs ranges" role="group" aria-label="Time range" id="nRange"></div></div>
+    <div class="flex winnav small" id="nWin"></div>
+    <div id="nLegend"></div>
+    <div id="nChart" class="tlwrap"></div>
+    <div class="small hint">Drag to inspect · <span id="nZone"></span></div>
+    <div class="kfacts" id="nFacts"></div>
+  </section>
+  <section class="card pad full">${U.title('Event history','<small id="nEvCount"></small>')}<div id="nEvents"></div></section>
+  <section class="card pad full" id="nGeo" hidden></section>
+  <section class="card pad full only"><details class="ivm-more" id="nDetails"><summary>Node details</summary><div id="nTech"></div></details></section></div>`;
+}
+let geoOpen=false,geoMsg='';
+function geoForm(n){
+  const el=by('nGeo');if(!el)return;el.hidden=!geoOpen;if(!geoOpen)return;
+  const L=n?.location;
+  if(!L){set('nGeo',`${U.title('Node location')}<p class="note">The location appears after the panel reports this node.</p>`);return}
+  const addrLine=L.address?`Address · ${esc(L.address)} (${L.address_source==='operator'?'entered here':'from the panel'})`:'Address · not reported by the panel';
+  const ipLine=L.ip?`Node IP · ${esc(L.ip)}${L.resolved_from?' (DNS of '+esc(L.resolved_from)+')':''}`:`Node IP · unavailable${L.ip_note?' · '+esc(L.ip_note):''}`;
+  const geoLine=L.geoip?`GeoIP · ${esc(cname(L.geoip))} (offline table)`:L.panel_country?`Panel · ${esc(cname(L.panel_country))}`:`GeoIP · ${L.ip?esc(L.ip_note||'no country'):'needs a public node IP'}`;
+  const opts=ISO.map(c=>[c,cname(c)]).sort((a,b)=>a[1].localeCompare(b[1])).map(([c,t])=>`<option value="${c}" ${L.manual===c?'selected':''}>${esc(t)}</option>`).join('');
+  set('nGeo',`${U.title('Node location',L.country?U.flag(L.country.toLowerCase()):'')}
+    <div class="method small">${addrLine}<br>${ipLine}<br>${geoLine}</div>
+    <form id="geoForm" class="ivm-form"><label>Country<select name="cc"><option value="">Automatic · Node IP</option>${opts}</select></label>
+    <label>Node address<input name="addr" maxlength="255" spellcheck="false" autocapitalize="off" autocomplete="off" value="${esc(L.operator_address||'')}" placeholder="203.0.113.10 or node.example.com"><small>Used only when the panel does not report one. IVM never connects to it; a host name is looked up in DNS for its country.</small></label>
+    <div class="controls"><button type="submit" class="primary">Save</button><button type="button" class="secondary" data-pact="geoclose">Close</button></div>
+    <p class="small" role="status">${esc(geoMsg)}</p></form>
+    <p class="note">Stored on this server only. Nothing is sent to the panel or the node.</p>`);
+}
+function set(id,html){const el=by(id);if(el&&el._h!==html){el._h=html;el.innerHTML=html}}
+function fillNode(){
+  if(!by('nodePage'))return;
+  const [pid,nid]=nodeIds(),x=data?.panels.find(p=>p.panel.id===pid),h=hist,w=windowOf();
+  const name=h?.node?.name||nodes?.nodes?.find(n=>n.id===nid)?.name||nid,fl=T.flag(name),nm=T.stripFlag(name)||name;
+  const live=nodes?.nodes?.find(n=>n.id===nid),state=live?.state||h?.node?.state||'unknown';
+  const lastTs=h?.last?.ts;
+  geoForm(live||h?.node);
+  set('nHead',`<a class="flex mini backlink" href="#panels/panel/${pid}/nodes" data-pact="go" data-v="panel:${pid}" data-t="nodes">${U.ic('back')}${esc(x?.panel.name||h?.panel?.name||'Panel')} · Nodes</a>
+    ${U.title(`<span class="flex">${live?nodeFlag(live):U.flagOf(name)}<span class="clip" title="${esc(nm)}">${esc(nm)}</span></span>`,pill(NODE[state]||NODE.unknown,'bg')+U.btn('data-pact="geo"','IP location','network'))}
+    <small class="dim">${lastTs?`Last observed ${T.when(lastTs)} · ${ago(lastTs)}`:'No observation yet'}${nodes?.panel_ok===false?' · <span class="warn">panel not answering</span>':''}</small>`);
+  const [cls,text]=h?headline(h):['unknown','Loading…'];
+  set('nSum',`<span class="mark">${U.ic(cls==='ok'?'trend':cls==='unknown'?'info':'warn')}</span><span class="grow">${esc(text)}</span>`);
+  by('nSum').className='notice headline h-'+cls+' '+({ok:'nok',warn:'nwarn',unknown:'nunk'}[cls]||'');set('nZone',esc(T.zone(Date.now())));
+  const today=new Date(T.localDayStart(Date.now())+12*36e5),dv=new Date(T.localDayStart(w.to-1)+12*36e5);
+  const iso=d=>d.toISOString().slice(0,10);
+  set('nRange',NRANGES.map(([k,,l])=>`<button type="button" data-pact="nrange" data-v="${k}" aria-pressed="${nq.r===k}" class="${nq.r===k?'active':''}">${l}</button>`).join(''));
+  set('nWin',`<div class="seg win"><button data-pact="nshift" data-v="-1" aria-label="Previous window">‹</button>
+    <label class="datepick"><input type="date" id="nDate" max="${iso(today)}" value="${iso(dv)}" aria-label="Show the window on this date"><span aria-hidden="true">${esc(w.live?'Live':T.day(w.to-1)+' '+T.hm(w.to))}</span></label>
+    <button data-pact="nshift" data-v="1" aria-label="Next window" ${w.live?'disabled':''}>›</button></div>
+    ${w.live?'':'<button class="link live" data-pact="nlive">Back to live</button>'}`);
+  const hasCpu=h?.buckets?.some(b=>b.cpu!=null),hasMem=h?.buckets?.some(b=>b.mem_pct!=null);
+  set('nMetric',Object.entries(METRICS).map(([k,l])=>{const dis=h&&((k==='cpu'&&!hasCpu)||(k==='mem'&&!hasMem));return `<button type="button" role="tab" data-pact="nmetric" data-v="${k}" aria-selected="${nq.m===k}" class="${nq.m===k?'active':''}" ${dis?'disabled title="Not reported by this panel"':''}>${l}</button>`}).join(''));
+  if(!h){set('nLegend','');set('nChart','<div class="tlskel" aria-hidden="true"></div>');set('nEvents','<p class="note">Loading…</p>');return}
+  set('nLegend',legend(h));
+  const evs=(h.events||[]),selKeys=nq.ev?(incidents(evs).find(g=>g.keys.includes(nq.ev))?.keys||[nq.ev]):[];
+  const prec=h.stats?.precision_ms||6e4;
+  const cfg={from:h.from,to:h.to,now:h.now,width:h.bucket_ms,buckets:h.buckets,events:evs,selected:selKeys,reveal,strip:b=>gappy(b,h,prec)?'gap':b.state,
+    label:`${nm} ${METRICS[nq.m]} from ${T.when(h.from)} to ${T.when(h.to)}`,tip:tip(h),
+    onEvent:e=>selectEvent(T.key(e),true)};
+  if(nq.m==='tp')Object.assign(cfg,{series:[{key:'down',cls:'gold',area:true,get:b=>b.down_avg==null?null:b.down_avg*8/1e6},{key:'up',cls:'cool',get:b=>b.up_avg==null?null:b.up_avg*8/1e6}],
+    band:h.bucket_ms>(h.stats?.precision_ms||6e4)?{lo:b=>b.down_min==null?null:b.down_min*8/1e6,hi:b=>b.down_max==null?null:b.down_max*8/1e6}:null,
+    base:b=>b.base==null?null:b.base*8/1e6,fmt:v=>v>=10?Math.round(v)+'':v.toFixed(v<1?1:0),emptyText:'No throughput reported in this range'});
+  else{const k=nq.m==='cpu'?'cpu':'mem_pct';Object.assign(cfg,{series:[{key:k,cls:'gold',area:true,get:b=>b[k]}],ymax:100,fmt:v=>Math.round(v)+'%'})}
+  const ch=by('nChart');ch._h=null;T.render(ch,cfg);reveal=false;
+  const st=h.stats||{},enough=st.samples>=12;
+  set('nFacts',`<span><small>Availability</small><b>${enough?T.pct(st.availability_pct):'—'}</b>${enough?'':'<small>collecting</small>'}</span><span><small>Coverage</small><b>${T.pct(st.coverage_pct)}</b><small>${fmt(st.samples)} samples${st.precision_ms?' · every '+T.dur(st.precision_ms):''}</small></span><span><small>Offline observed</small><b>${st.offline_observed_ms?T.dur(st.offline_observed_ms):enough?'none':'—'}</b></span><span><small>Last online</small><b>${st.last_online_ms?T.when(st.last_online_ms):'—'}</b></span>`);
+  const n=incidents(evs).length;set('nEvCount',n?`${n} in this range`:'');
+  set('nEvents',eventList(h));
+  const nd=h.node||{};
+  set('nTech',kv([['Node ID',`<code>${esc(nd.id)}</code>`],['Panel state',esc(nd.state)],nd.message&&['Panel message',esc(nd.message)],nd.core_version&&['Core version',esc(nd.core_version)],nd.node_version&&['Node version',esc(nd.node_version)],nd.uptime_s!=null&&['Node uptime',dur(nd.uptime_s)],nd.mem_total&&['Memory',`${bytes(nd.mem_used)} / ${bytes(nd.mem_total)}`],['Time zone',esc(T.tz())],['Window',`${T.date(h.from)} ${T.hm(h.from)} – ${T.date(h.to)} ${T.hm(h.to)}`],['Points',`${fmt(h.buckets.length)} × ${T.dur(h.bucket_ms)}`],['Sampling',st.precision_ms?`every ${T.dur(st.precision_ms)} (median spacing)`:'—']])+'<p class="note">States come from the panel’s API; IVM does not contact the node directly and never reads node keys. Throughput is the panel’s per-node rate; volume totals stay at panel level.</p>');
+}
+function selectEvent(k,scroll){
+  nq.ev=k;replaceHash();
+  const g=incidents(hist?.events||[]).find(g=>g.keys.includes(k));
+  if(g)openEv.add(g.key);
+  fillNode();
+  if(g){T.focusTime(by('nChart'),g.start);
+    if(scroll)by('nEvents')?.querySelector(`[data-ev="${CSS.escape(g.key)}"]`)?.closest('li')?.scrollIntoView({block:'nearest',behavior:'smooth'})}
+}
+async function loadNode(){
+  const [pid,nid]=nodeIds(),w=windowOf(),k=`${pid}|${nid}|${nq.r}|${nq.end||'live'}`;
+  if(histKey!==k){hist=null;histKey=k;reveal=true}
+  if(!nodes||nodesFor!==pid)loadNodes(pid);
+  try{const r=await api('GET',`api/v1/panels/${pid}/nodes/${encodeURIComponent(nid)}/history?from=${Math.round(w.from)}&to=${Math.round(w.to)}`);
+    if(histKey!==k||!view.startsWith('node:'))return;
+    if(r.status===200){hist=r.body;fillNode()}
+    else if(r.status===404){set('nSum','<span>This node is not reported by the panel and has no stored history.</span>');set('nChart','');set('nEvents','')}
+  }catch{}
+}
+async function loadNodes(pid){
+  try{const r=await api('GET',`api/v1/panels/${pid}/nodes`);if(r.status===200){nodes=r.body;nodesFor=pid;
+    if(view==='panel:'+pid&&tab==='nodes')draw();else if(view.startsWith('node:'))fillNode()}}catch{}
+}
+
+// ---------------------------------------------------------- connect view
 const KINDS=[
-  ['pasarguard','PasarGuard',0,'The panel’s root address, without /dashboard/#/.'],['marzban','Marzban',0,'The panel’s root address, without /dashboard/.'],
-  ['marzneshin','Marzneshin',0,'The panel’s root address, without /dashboard/. Node details need a sudo admin.'],['rebecca','Rebecca',0,'The panel’s root address, without /dashboard/.'],
-  ['3x-ui','3X-UI / MHSanaei',0,'Include the web base path if you set one in the panel, without /panel/.','your-path'],['alireza-x-ui','Alireza X-UI',0,'Include the web base path if you set one in the panel, without /panel/.','your-path'],
-  ['vpn-ui','VPN-UI (3X-UI based)',0,'Include the web base path if you set one. Password sign-in only.','your-path'],['remnawave','Remnawave',0,'The panel’s root address, without /auth/login. Create the API token in Remnawave settings.'],
-  ['hiddify','Hiddify Manager',1,'Include the admin proxy path; the key is the admin UUID.','admin-proxy-path'],['s-ui','S-UI',1,'Include the web path if you set one. Create the API token in S-UI settings.','your-path'],
-  ['h-ui','H-UI',0,'Include the web context path if you set one.','context-path'],['generic','Generic API',1,'The API’s base address. IVM sends only the GET requests in your mapping.'],
+  ['pasarguard','PasarGuard',0,'The panel’s root address, without /dashboard/#/.'],
+  ['marzban','Marzban',0,'The panel’s root address, without /dashboard/.'],
+  ['marzneshin','Marzneshin',0,'The panel’s root address, without /dashboard/. Node details need a sudo admin.'],
+  ['rebecca','Rebecca',0,'The panel’s root address, without /dashboard/.'],
+  ['3x-ui','3X-UI / MHSanaei',0,'Include the web base path if you set one in the panel, without /panel/.'],
+  ['alireza-x-ui','Alireza X-UI',0,'Include the web base path if you set one in the panel, without /panel/.'],
+  ['vpn-ui','VPN-UI (3X-UI based)',0,'Include the web base path if you set one. Password sign-in only.'],
+  ['remnawave','Remnawave',0,'The panel’s root address, without /auth/login. Create the API token in Remnawave settings.'],
+  ['hiddify','Hiddify Manager',1,'Include the admin proxy path; the key is the admin UUID.'],
+  ['s-ui','S-UI',1,'Include the web path if you set one. Create the API token in S-UI settings.'],
+  ['h-ui','H-UI',0,'Include the web context path if you set one.'],
+  ['generic','Generic API',1,'The API’s base address. IVM sends only the GET requests in your mapping.'],
 ];
-// Sign-in methods come from the backend catalog; the KINDS flag is only a
-// fallback before the list has loaded.
-const authModes=k=>(data?.catalog||[]).find(x=>x.adapter===k&&Array.isArray(x.auth))?.auth||(KINDS.find(x=>x[0]===k)?.[2]?['token']:['password','token']);
-function connectForm(){
-  A.show('Connect panel','<form id="pform" autocomplete="off" novalidate><label class="fl"><span class="lab">Panel type</span><select name="kind">'+KINDS.map(([v,l])=>'<option value="'+v+'">'+l+'</option>').join('')+'</select></label>'
-    +'<label class="fl"><span class="lab">Panel address</span><input name="url" inputmode="url" spellcheck="false" autocapitalize="off" autocomplete="off" required><small data-kindhint></small></label><p class="small" data-urlnote role="status"></p>'
-    +'<div class="tabs full" role="group" aria-label="Sign in with" data-authset><button type="button" data-pauth="password">User name and password</button><button type="button" data-pauth="token">API token</button></div><input type="hidden" name="auth" value="password">'
-    +'<div class="fgrid" data-auth="password"><label class="fl"><span class="lab">User name</span><input name="username" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label class="fl"><span class="lab">Password</span><input name="password" type="password" autocomplete="new-password"></label></div><label class="fl" data-auth="token" hidden><span class="lab">API token'+U.hint('token')+'</span><input name="token" type="password" autocomplete="off" spellcheck="false"></label><label class="fl"><span class="lab">Name <em>optional</em></span><input name="name" maxlength="48"></label>'
-    +'<details class="more"><summary>Advanced</summary><label class="fl"><span class="lab">Read the panel</span><select name="interval_s"><option value="60">Every minute</option><option value="300" selected>Every 5 minutes</option><option value="900">Every 15 minutes</option></select></label><label class="fl"><span class="lab">Own certificate authority (PEM) <em>only if the panel uses one</em></span><textarea name="ca_pem" rows="3" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label><label class="fl" data-generic hidden><span class="lab">Mapping (JSON)</span><textarea name="spec" rows="6" spellcheck="false"></textarea></label><div data-ops></div></details>'
-    +'<p class="small">Use a read-only account. IVM never changes the panel, and sends the credentials only to this address.</p><div id="presult" role="status" aria-live="polite"></div><button class="btn primary wide" type="submit">Test and connect</button></form>');
-  const f=by('pform');applyKind(f);f.onsubmit=e=>{e.preventDefault();connect(f)};let t=0;
-  f.addEventListener('input',e=>{if(e.target.name==='url'){clearTimeout(t);t=setTimeout(()=>normalize(f),450)}});
-  f.elements.kind.onchange=()=>{applyKind(f);normalize(f)};
-  for(const b of f.querySelectorAll('[data-pauth]'))b.onclick=()=>setAuth(f,b.dataset.pauth)}
-// Changing the method clears the fields of the other one, so a token typed
-// for one panel type is never kept or sent for another.
-function setAuth(f,m){f.elements.auth.value=m;for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==m;for(const b of f.querySelectorAll('[data-pauth]')){const on=b.dataset.pauth===m;b.classList.toggle('active',on);b.setAttribute('aria-pressed',on)}
-  if(m==='token')f.elements.password.value=f.elements.username.value='';else f.elements.token.value=''}
+const PATH_EXAMPLES={
+  '3x-ui':'your-path','alireza-x-ui':'your-path','vpn-ui':'your-path',
+  'hiddify':'admin-proxy-path','h-ui':'context-path','s-ui':'your-path'
+};
+function connectView(){
+  return `<div class="pagehead"><a class="flex mini backlink" href="#panels" data-pact="go" data-v="list">${U.ic('back')}VPN Panels</a><h1>Connect Panel</h1></div>
+  <section class="card pad full narrow" id="pcard"><form id="pform" class="ivm-form" autocomplete="off" novalidate>
+    <label>Panel type<select name="kind">${KINDS.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></label>
+    <label>Name<input name="name" maxlength="48" required placeholder="Main"></label>
+    <label>Panel address<input name="url" inputmode="url" spellcheck="false" autocapitalize="off" autocomplete="off" required><small data-kindhint></small></label><small class="urlnote" data-urlnote role="status"></small>
+    <fieldset data-authset><legend>Sign in with</legend><div class="seg radios"><label><input type="radio" name="auth" value="password" checked><span>Password</span></label><label><input type="radio" name="auth" value="token"><span>API token</span></label></div></fieldset>
+    <div data-auth="password"><label>User name<input name="username" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label>Password<input name="password" type="password" autocomplete="new-password"></label></div>
+    <div data-auth="token" hidden><label>API token<input name="token" type="password" autocomplete="off" spellcheck="false"></label></div>
+    <details class="ivm-more"><summary>Advanced</summary>
+      <label>Refresh<select name="interval_s"><option value="60">Every minute</option><option value="300" selected>Every 5 minutes</option><option value="900">Every 15 minutes</option></select></label>
+      <label>Private CA certificate (PEM)<textarea name="ca_pem" rows="3" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+      <div data-generic hidden><label>Mapping (JSON)<textarea name="spec" rows="6" spellcheck="false"></textarea></label></div>
+    </details>
+    <p class="note">Use a read-only account. IVM never changes users, nodes or settings, and sends credentials only to this address.</p>
+    <div class="controls"><button class="primary" type="submit">Test &amp; Connect</button><button type="button" class="link" data-pact="go" data-v="compat">Supported panels</button></div>
+  </form><div id="presult" role="status" aria-live="polite"></div></section>`;
+}
+// Sign-in methods come from the backend catalog (auth_modes per adapter);
+// the KINDS flag is only a fallback before the list has loaded. Switching
+// to an adapter that does not accept a method clears that method's fields,
+// so a token typed for S-UI is never kept (or sent) for Alireza X-UI.
+function authModes(kind){
+  const c=(data?.catalog||[]).find(x=>x.adapter===kind&&Array.isArray(x.auth));
+  if(c)return c.auth;
+  const k=KINDS.find(x=>x[0]===kind);return k?.[2]?['token']:['password','token'];
+}
 function applyKind(f){
-  const k=KINDS.find(x=>x[0]===f.elements.kind.value)||KINDS[0],modes=authModes(k[0]),ops=(data?.catalog||[]).find(x=>x.adapter===k[0])?.operations;
-  f.querySelector('[data-generic]').hidden=k[0]!=='generic';if(k[0]==='generic')f.querySelector('details').open=true;f.querySelector('[data-authset]').hidden=modes.length<2;
-  setAuth(f,modes.includes(f.elements.auth.value)?f.elements.auth.value:modes[0]);
-  f.elements.url.placeholder='https://panel.example.com'+(k[4]?'/'+k[4]+'/':'');f.querySelector('[data-kindhint]').textContent=k[3];
-  f.querySelector('[data-ops]').innerHTML=ops?.length?'<span class="lab">Read-only requests IVM sends</span><ul class="plain">'+ops.map(o=>'<li><code>'+esc(o.method)+' '+esc(o.path)+'</code></li>').join('')+'</ul>':''}
+  const k=KINDS.find(x=>x[0]===f.kind.value)||KINDS[0],modes=authModes(k[0]);
+  f.querySelector('[data-generic]').hidden=k[0]!=='generic';
+  f.querySelector('[data-authset]').hidden=modes.length<2;
+  for(const r of f.querySelectorAll('input[name=auth]')){const ok=modes.includes(r.value);r.disabled=!ok;r.closest('label').hidden=!ok}
+  if(!modes.includes(f.auth.value))f.auth.value=modes[0];
+  if(!modes.includes('token'))f.token.value='';
+  if(!modes.includes('password')){f.username.value='';f.password.value=''}
+  const path=PATH_EXAMPLES[k[0]],hint=f.querySelector('[data-kindhint]');
+  f.url.placeholder='https://panel.example.com'+(path?'/'+path+'/':'');
+  hint.textContent=k[3];
+  for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==f.auth.value;
+}
+let normTimer=0;
 async function normalize(f){
-  const note=f.querySelector('[data-urlnote]'),url=f.elements.url.value.trim();note.textContent='';if(!url)return null;
-  const r=await U.api('POST','api/v1/panels/normalize',{kind:f.elements.kind.value,url}).catch(()=>null);if(!r?.ok)return null;const b=r.body;
-  note.innerHTML=b.error?'<span class="warnline">'+esc(b.error)+'</span>':b.changed?'IVM will use <b>'+esc(b.url)+'</b> ('+esc(b.notes.join('; '))+').':'';return b}
-const FAIL={bad_credentials:['Sign-in failed','Check the user name and password, or the token.'],insufficient_scope:['Not enough permissions','The account can sign in but cannot read statistics. Give it read permission.'],unsupported_version:['Unsupported panel or version','Check the panel type. Then copy the address you use to sign in to the panel, without the part after its path.'],certificate:['The panel’s certificate is not trusted','Install a valid certificate on the panel. If it uses its own certificate authority, add that under Advanced.'],timeout:['The panel did not answer in time','Check that it is running and reachable from this server.'],transport:['Panel not reachable','Check the address and port, that the panel is running, and that its firewall allows this server.'],redirect:['The address leads somewhere else','Open the panel in your browser and copy the address shown after it has loaded.'],invalid_url:['Address not valid','Enter it like https://panel.example.com:2053/your-path/.'],schema_drift:['Unexpected answer','The panel answered in an unexpected format. Check the panel type.'],refused:['Address not allowed','The address is on a network IVM does not contact.'],
-  path:['Panel not found at this address','Something answered, but not this panel. Check the panel type and the path after the domain.'],permission:['Not enough permissions','Give the account read permission.'],rate_limited:['Too many requests','The panel is limiting requests. Wait a minute and try again.']};
-const STAGES=['Connecting to the panel','Signing in','Reading statistics','Finding nodes'],AT={connect:0,auth:1,read:2,nodes:3},KAT={bad_credentials:1,insufficient_scope:2,unsupported_version:2,schema_drift:2};
+  const note=f.querySelector('[data-urlnote]'),url=f.url.value.trim();
+  if(!url){note.textContent='';return null}
+  try{const r=await api('POST','api/v1/panels/normalize',{kind:f.kind.value,url});
+    if(r.status!==200)return null;
+    note.innerHTML=r.body.error?`<span class="ivm-warn">${esc(r.body.error)}</span>`:[r.body.changed?`IVM will use <b>${esc(r.body.url)}</b> (${esc(r.body.notes.join('; '))}).`:'',r.body.suggested?`This address ${esc(r.body.suggest_note)}: <b>${esc(r.body.suggested)}</b>? You will be asked before anything is sent.`:''].filter(Boolean).join('<br>');
+    return r.body;
+  }catch{return null}
+}
+const HINT={bad_credentials:'Check the user name and password, or the token.',insufficient_scope:'The account can sign in but cannot read statistics. Give it read permission.',unsupported_version:'Check the panel type and the address: it must be the panel’s API base, not a dashboard page.',certificate:'The panel’s certificate is not trusted. Fix it, or add its private CA under Advanced.',timeout:'The panel did not answer in time. Check that it is running and reachable from this server.',transport:'IVM could not connect. Check the address, port and firewall.',redirect:'The address redirects. Enter the final address.',invalid_url:'Check the address: https://host[:port]/base-path/.',schema_drift:'The panel answered in an unexpected format. Check the panel type.',refused:'The address is on a network IVM does not contact.'};
+// Stage that failed, from the backend's error kind (stages are only marked
+// done when the response proves them: a 201 means all four happened).
+const STAGES=['Connecting to panel','Authenticating','Reading statistics','Discovering nodes'];
+const FAILED_AT={certificate:0,timeout:0,transport:0,redirect:0,invalid_url:0,refused:0,bad_credentials:1,insufficient_scope:2,unsupported_version:2,schema_drift:2};
+// What went wrong, in two or three words, before the explanation.
+const FAILURE={bad_credentials:'Invalid credentials',insufficient_scope:'Insufficient permissions',unsupported_version:'Unsupported panel or version',schema_drift:'Unexpected answer',certificate:'TLS certificate not trusted',timeout:'The panel did not answer in time',transport:'Panel not reachable',redirect:'The address redirects',invalid_url:'Address not valid',refused:'Address not allowed'};
+const FAILREASON={path:'Incorrect API path',permission:'Insufficient permissions',rate_limited:'Too many requests',timeout:'The panel did not answer in time'};
+const wait=ms=>new Promise(r=>setTimeout(r,window.IVMFx?.reduced()?0:ms));
 async function connect(f){
-  const b=f.querySelector('[type=submit]'),out=by('presult'),E=f.elements;if(b.disabled)return;b.disabled=true;out.innerHTML='';
+  if(busy)return;busy=true;const btn=f.querySelector('button[type=submit]');btn.disabled=true;
+  const out=by('presult');out.innerHTML='';
+  // The corrected address is shown before any credential is sent.
+  const nb=await normalize(f);
+  if(nb?.error){out.innerHTML=`<p class="note ivm-warn"><b>${esc(nb.error)}</b><br>${esc(HINT.invalid_url)}</p>`;busy=false;btn.disabled=false;return}
+  // Ambiguous path: never guess. Ask before any credential is sent.
+  if(nb?.suggested&&f.dataset.keep!==nb.url){
+    out.innerHTML=`<div class="notice nwarn"><span class="mark">${U.ic('warn')}</span><div class="grow"><b>Which address is the panel’s API base?</b><small>${esc(nb.url)} ${esc(nb.suggest_note)}. Nothing has been sent yet.</small><span class="controls"><button type="button" class="primary" data-pact="usebase" data-v="${esc(nb.suggested)}">Use ${esc(nb.suggested)}</button><button type="button" class="link" data-pact="keepbase" data-v="${esc(nb.url)}">Keep ${esc(nb.url)}</button></span></div></div>`;
+    busy=false;btn.disabled=false;return}
+  const b={kind:f.kind.value,name:f.name.value.trim(),url:nb?.url||f.url.value.trim(),auth:f.auth.value,interval_s:+f.interval_s.value,ca_pem:f.ca_pem.value.trim()||null,spec:f.kind.value==='generic'?f.spec.value.trim():null,approve:true};
+  if(b.auth==='password'){b.username=f.username.value.trim();b.password=f.password.value}else b.token=f.token.value.trim();
+  let host=by('plink');if(!host){host=document.createElement('div');host.id='plink';f.before(host)}
+  f.hidden=true;host.scrollIntoView({block:'center',behavior:IVMFx.reduced()?'auto':'smooth'});
+  const L=IVMFx.link(host,{kind:'panel',to:b.name||'Panel',title:'Connecting to '+(b.name||'the panel')}).step(STAGES[0]+'…');
   try{
-    // The corrected address is shown, and an ambiguous one is asked about,
-    // before any credential is sent.
-    const nb=await normalize(f);if(nb?.error){out.innerHTML=U.note('<b>'+esc(nb.error)+'</b><small>'+FAIL.invalid_url[1]+'</small>');return}
-    if(nb?.suggested&&f.dataset.keep!==nb.url){out.innerHTML=U.note('<b>Which address belongs to the panel?</b><small>'+esc(nb.url)+' '+esc(nb.suggest_note)+'. Nothing has been sent yet.</small><div class="flex wrap">'+U.btn('data-pbase="'+esc(nb.suggested)+'"','Use '+esc(nb.suggested),'','primary')+U.btn('data-pkeep="'+esc(nb.url)+'"','Keep '+esc(nb.url))+'</div>');return}
-    const d={kind:E.kind.value,name:E.name.value.trim()||(KINDS.find(x=>x[0]===E.kind.value)?.[1]||'Panel').replace(/ \(.*|\s*\/.*/,''),url:nb?.url||E.url.value.trim(),auth:E.auth.value,interval_s:+E.interval_s.value,ca_pem:E.ca_pem.value.trim()||null,spec:E.kind.value==='generic'?E.spec.value.trim():null,approve:true};
-    if(d.auth==='password'){d.username=E.username.value.trim();d.password=E.password.value}else d.token=E.token.value.trim();
-    const L=U.flow(out,'Connecting…').step(STAGES[0]),r=await U.api('POST','api/v1/panels',d).catch(()=>null);if(!f.isConnected)return A.run();
-    if(r?.status===201){f.reset();const c=r.body.nodes?.nodes_total;A.toast('Panel connected'+(c!=null?' · '+c+' node'+(c===1?'':'s')+' found':''));by('sheet').close();location.hash='#panels/panel/'+r.body.id;return A.run()}
-    const er=r?.body.error||{},o=typeof er==='object'?er:{message:r.body.message||er},at=AT[o.stage]??KAT[o.kind]??0,w=FAIL[o.reason]||FAIL[o.kind];
-    for(let i=0;i<at;i++)L.step(STAGES[i],true);L.step(STAGES[at],false).fail(r?w?.[0]||'Not connected':'IVM could not be reached',['<b>'+esc(o.message||'Nothing was saved.')+'</b>',esc(w?.[1]||o.action||'')]);
-  }finally{if(b.isConnected)b.disabled=false}}
+    const r=await api('POST','api/v1/panels',b);
+    if(r.status===201){
+      const n=r.body.nodes?.nodes_total,name=r.body.name||b.name;
+      L.step(STAGES[0]+'…',true);for(const st of STAGES.slice(1)){L.step(st+'…',null);await wait(160);L.step(st+'…',true)}
+      L.ok({title:'Connection successful',lines:[`<b>${esc(name)}</b>`,n!=null?`${fmt(n)} node${n===1?'':'s'} discovered`:'Node list not provided by this panel','Monitoring started',`<span class="controls"><button class="primary" data-pact="go" data-v="panel:${r.body.id}" data-t="nodes">View nodes</button><button class="link" data-pact="go" data-v="list">All panels</button></span>`]});
+      f.reset();data=null;refresh();return}
+    const er=r.body.error||{};
+    const msg=typeof er==='object'?er.message:r.body.message||er;
+    const at={connect:0,auth:1,read:2,nodes:3}[er.stage]??FAILED_AT[er.kind]??0;
+    for(let i=0;i<at;i++)L.step(STAGES[i]+'…',true);
+    L.step(STAGES[at]+'…',false);
+    const why={path:'The address answered, but this API path was not found (HTTP 404 or an unexpected page). Check the panel type and the web base path. Authentication has not been confirmed.',permission:HINT.insufficient_scope,rate_limited:'The panel is limiting requests (HTTP 429). Wait a minute and try again.',timeout:HINT.timeout}[er.reason];
+    L.fail({title:FAILREASON[er.reason]||FAILURE[er.kind]||'Not connected',lines:[`<b>${esc(msg||'The panel did not accept the connection.')}</b>`,esc(why||HINT[er.kind]||er.action||'Check the details and try again.')]});
+    out.innerHTML=r.body.operations?.length?`<details class="ivm-more"><summary>Requests sent (${r.body.operations.length})</summary><ul>${r.body.operations.map(o=>`<li><code>${esc(o.method)} ${esc(o.path)}</code> → ${o.status??'no answer'}</li>`).join('')}</ul></details>`:'';
+    f.hidden=false;
+  }catch(e){L.step(STAGES[0]+'…',false);L.fail({title:'Not connected',lines:[esc(e.message)]});f.hidden=false}
+  finally{busy=false;if(btn.isConnected)btn.disabled=false}
+}
 
-async function act(a,id){
-  if(a==='remove')return A.ask('Remove panel','<p>Removes the connection and its history from IVM. The panel itself is not changed.</p>','Remove',async()=>{const r=await U.api('DELETE','api/v1/panels/'+id);if(!r.ok)return 'It could not be removed. Try again.';A.toast('Panel removed');if(A.path()[0])location.hash='#panels';else A.run()});
-  if(a==='sync'){const was=get(id)?.recent?.at(-1)?.ts_ms||0;syncing='Reading the panel…';A.paint();
-    const r=await U.api('POST','api/v1/panels/'+id+'/sync').catch(()=>null);
-    if(r?.status!==202)syncing=r?.body.message||'The panel could not be read. Try again.';
-    else for(let i=0;i<20&&syncing==='Reading the panel…';i++){await new Promise(f=>setTimeout(f,1000));await A.run();const x=get(id),l=x?.recent?.at(-1);if(l?.ts_ms>was)syncing=l.ok?'Read just now.':'The panel did not answer: '+(x.last_error?.message||'')}
-    if(syncing==='Reading the panel…')syncing='Requested. The result appears in a moment.';A.toast(syncing);return A.paint()}
-  const r=await U.api('POST','api/v1/panels/'+id+'/'+a).catch(()=>null);A.toast(r?.ok?(a==='enable'?'Panel resumed':'Panel paused'):'The change could not be saved. Try again');A.run()}
-document.addEventListener('change',e=>{if(e.target.id==='pnPick'){sel=e.target.value;U.setPref('panel',sel);U.cancel();A.paint(true);A.run()}});
-document.addEventListener('click',e=>{const g=s=>e.target.closest(s);let b;
-  if((b=g('[data-pmetric]'))){metric=b.dataset.pmetric;return A.paint(true)}
-  if((b=g('[data-pnm]'))){nm=b.dataset.pnm;return A.paint(true)}
-  if((b=g('[data-pbase]'))){const f=by('pform');f.elements.url.value=b.dataset.pbase;return connect(f)}
-  if((b=g('[data-pkeep]'))){const f=by('pform');f.dataset.keep=b.dataset.pkeep;return connect(f)}
-  if(!(b=g('[data-pn]')))return;const a=b.dataset.pn,id=b.dataset.id,x=get(id);
-  if(a==='add')return connectForm();if(a==='geo')return geo(id,b.dataset.v);
-  if(a==='menu'&&x){const on=x.panel.enabled;return IVMPop.open(b,[{v:'sync',t:'Read now',icon:'refresh',off:!on},{v:on?'disable':'enable',t:on?'Pause':'Resume',icon:on?'pause':'play'},null,{v:'remove',t:'Remove',icon:'trash',danger:true}],v=>act(v,id),{label:'Actions for '+x.panel.name})}
-  act(a,id)});
+// ------------------------------------------------------------ compat view
+function compatView(){
+  return `<div class="pagehead"><a class="flex mini backlink" href="#panels" data-pact="go" data-v="list">${U.ic('back')}VPN Panels</a><h1>Supported panels</h1></div>
+  <section class="card pad full">${data?`<p class="note">Adapters are built from each panel’s published API. Live-verified: ${data.verified_live} of ${data.catalog_total}.</p><div class="ivm-cat">${data.catalog.map(c=>`<details><summary>${esc(c.name)} <span class="pill ${c.adapter?'':'unknown'}">${c.adapter?'Supported':'Not yet'}</span></summary><p class="note">${esc(c.evidence)}</p>${c.operations?'<p class="note">Read-only requests:</p><ul>'+c.operations.map(o=>`<li><code>${esc(o.method)} ${esc(o.path)}</code> — ${esc(o.semantics)}</li>`).join('')+'</ul>':''}</details>`).join('')}</div>`:'<p class="note">Loading…</p>'}</section>`;
+}
+
+// ------------------------------------------------------------------ wiring
+function draw(){
+  const el=root();if(!el)return;
+  if(view.startsWith('node:')){if(!by('nodePage'))el.innerHTML=nodeSkeleton();fillNode();window.IVMNav?.restore();return}
+  if(view==='connect'&&(by('pform')||by('pcard')))return; // never wipe a form being filled
+  const y=window.scrollY;
+  const html=view==='connect'?connectView():view==='compat'?compatView():view.startsWith('panel:')?detailView():listView();
+  if(view!=='connect'&&el.firstElementChild&&el.dataset.v===view)IVMFx.patch(el,html);else el.innerHTML=html;el.dataset.v=view;
+  if(view==='connect'){const f=by('pform');applyKind(f);window.IVMPop?.select(f.kind,'Panel type');document.dispatchEvent(new CustomEvent('ivm-examples'))}
+  charts();
+  if(Math.abs(window.scrollY-y)>2)window.scrollTo(0,y);
+  window.IVMNav?.restore();
+}
+async function load(){
+  if(view.startsWith('node:'))return loadNode();
+  if(!view.startsWith('panel:'))return;
+  const id=+view.split(':')[1];
+  if(tab==='nodes')return loadNodes(id);
+  // Only the newest request for this panel AND range may paint.
+  const gen=++loadGen,want=range;
+  try{const r=await api('GET',`api/v1/panels/${id}/history?range=${want}`);
+    if(gen!==loadGen||view!=='panel:'+id||range!==want)return;
+    if(r.status===200){detail=r.body;detailErr=''}else detailErr=`History could not be loaded (HTTP ${r.status}).`;draw()}
+  catch(e){if(gen===loadGen){detailErr='History could not be loaded: '+(e.message||'network error');draw()}}
+}
+async function refresh(){
+  clearTimeout(timer);if(!root())return;
+  if(document.hidden){timer=setTimeout(refresh,30000);return}
+  try{const r=await api('GET','api/v1/panels');if(r.status===200){data=r.body;if(view==='connect'&&by('pform'))applyKind(by('pform'));
+    if(view==='list'||view==='compat'||view.startsWith('panel:'))draw();
+    if(view==='list')loadTrends();
+    if(view.startsWith('node:')){const [pid]=nodeIds();await loadNodes(pid);if(!nq.end)await loadNode();else fillNode()}
+    else await load()}}catch{}
+  timer=setTimeout(refresh,15000);
+}
+document.addEventListener('change',e=>{
+  if(e.target.id==='nDate'&&e.target.value){const [y,m,d]=e.target.value.split('-').map(Number);
+    // Midnight of that date in the chosen time zone.
+    const start=T.localDayStart(Date.UTC(y,m-1,d,12)),w=windowOf();
+    nq.end=w.span<=864e5?start+w.span:start+864e5;if(nq.end>=Date.now()-6e4)nq.end=null;nq.ev=null;replaceHash();fillNode();loadNode();return}
+  const f=e.target.form;if(f?.id!=='pform')return;
+  if(e.target.name==='kind'){applyKind(f);normalize(f)}
+  if(e.target.name==='auth'){for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==f.auth.value;
+    if(f.auth.value==='token')f.password.value='';else f.token.value=''}});
+document.addEventListener('input',e=>{if(e.target.form?.id==='pform'&&e.target.name==='url'){clearTimeout(normTimer);normTimer=setTimeout(()=>normalize(e.target.form),450)}});
+document.addEventListener('submit',e=>{if(e.target.id==='pform'){e.preventDefault();connect(e.target)}
+  if(e.target.id==='geoForm'){e.preventDefault();saveGeo(e.target)}});
+async function saveGeo(f){
+  const [pid,nid]=nodeIds(),cc=f.cc.value||null,addr=f.addr.value.trim()||null;geoMsg='Saving…';fillNode();
+  try{const r=await api('PUT',`api/v1/panels/${pid}/nodes/${encodeURIComponent(nid)}/location`,{country:cc,address:addr});
+    geoMsg=r.status===200?(cc?`Saved · ${cname(cc)} (manual)`:'Saved · automatic from the node IP'):r.status===400?'Not saved: enter an IP address or a public host name.':`Not saved (HTTP ${r.status}).`;
+    if(r.status===200){await loadNodes(pid);await loadNode()}}
+  catch(e){geoMsg='Not saved: '+(e.message||'network error')}
+  fillNode()}
+document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset?.ev){d.open?openEv.add(d.dataset.ev):openEv.delete(d.dataset.ev)}},true);
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-pact]');if(!b||!root()?.contains(b))return;
+  const act=b.dataset.pact,v=b.dataset.v;if(b.tagName==='A')e.preventDefault();
+  if(act==='go')return go(v,b.dataset.t);
+  if(act==='usebase'||act==='keepbase'){const f=by('pform');if(!f)return;if(act==='usebase'){f.url.value=v;}f.dataset.keep=act==='keepbase'?v:'';by('presult').innerHTML='';return connect(f)}
+  if(act==='open')return go('panel:'+b.dataset.id);
+  if(act==='nodepage')return go('node:'+b.dataset.id+':'+v);
+  if(act==='tab'){tab=v;replaceHash();draw();return load()}
+  if(act==='nfilter'){filter=v;draw();return}
+  if(act==='pin'){const id=b.dataset.id;try{localStorage.setItem('ivm-ov-scope',pinned(id)?'host':String(id))}catch{}draw();return}
+  if(act==='sync'){const id=b.dataset.id;syncMsg='Reading the panel…';draw();
+    try{const r=await api('POST',`api/v1/panels/${id}/sync`);
+      if(r.status===202){const before=data?.panels.find(p=>p.panel.id===+id)?.recent?.at(-1)?.ts_ms||0;
+        for(let i=0;i<20;i++){await new Promise(ok=>setTimeout(ok,1000));const q=await api('GET','api/v1/panels');if(q.status===200){data=q.body;const x=data.panels.find(p=>p.panel.id===+id),t=x?.recent?.at(-1)?.ts_ms||0;if(t>before){syncMsg=x.recent.at(-1).ok?'Synced just now.':'The panel did not answer: '+(x.last_error?.message||'see Connection');break}}}
+        if(syncMsg==='Reading the panel…')syncMsg='Requested. The result appears with the next reading.'}
+      else syncMsg=r.body.message||`Not synced (HTTP ${r.status}).`}
+    catch(e){syncMsg='Not synced: '+(e.message||'network error')}
+    draw();load();return}
+  if(act==='geo'){geoOpen=!geoOpen;geoMsg='';fillNode();if(geoOpen)by('nGeo')?.scrollIntoView({block:'nearest'});return}
+  if(act==='geoclose'){geoOpen=false;fillNode();return}
+  if(act==='retry'){detailErr='';draw();return load()}
+  if(act==='range'){range=+v;detail=null;draw();return load()}
+  if(act==='nrange'){const w=windowOf();nq.r=v;if(nq.end){const span=NRANGES.find(x=>x[0]===v)[1];nq.end=w.from+span;if(nq.end>=Date.now()-6e4)nq.end=null}replaceHash();fillNode();return loadNode()}
+  if(act==='nshift'){const w=windowOf();let end=w.to+(+v)*w.span;if(end>=Date.now()-6e4)end=null;nq.end=end;nq.ev=null;replaceHash();fillNode();return loadNode()}
+  if(act==='nlive'){nq.end=null;nq.ev=null;replaceHash();fillNode();return loadNode()}
+  if(act==='nmetric'){nq.m=v;replaceHash();reveal=true;fillNode();return}
+  if(act==='evfocus'){selectEvent(v,false);by('nChart')?.scrollIntoView({block:'center',behavior:'smooth'});return}
+  if(act==='evzoom'){const g=incidents(hist?.events||[]).find(g=>g.keys.includes(v));if(!g)return;
+    const end=g.open?Date.now():g.end,len=end-g.start,r=NRANGES.find(x=>x[1]>=len*1.5)||NRANGES[4];
+    nq.r=r[0];let to=Math.round(g.start+len/2+r[1]/2);if(to>=Date.now()-6e4)to=null;nq.end=to;nq.ev=g.key;replaceHash();fillNode();await loadNode();
+    by('nChart')?.scrollIntoView({block:'center',behavior:'smooth'});return}
+  const id=b.dataset.id;if(!id)return;
+  if(act==='remove'){if(!confirm('Remove this panel connection from IVM? The panel itself is not changed.'))return;await api('DELETE','api/v1/panels/'+encodeURIComponent(id));await refresh();return go('list')}
+  if(act==='enable'||act==='disable'){await api('POST',`api/v1/panels/${encodeURIComponent(id)}/${act}`);refresh()}
+});
+window.addEventListener('popstate',()=>{if(root()&&location.hash.startsWith('#panels')){const v=fromHash();const dir=Math.sign(String(v).length-String(view).length);view=v;detail=null;hist=null;histKey='';by('nodePage')?.remove();by('pform')&&(root().innerHTML='');draw();IVMFx.enter(root(),dir);load()}});
+let rz=0;window.addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(()=>{charts();if(view.startsWith('node:')&&by('nChart'))fillNode()},120)});
+document.addEventListener('ivm-render',e=>{
+  if(e.detail!=='panels'){clearTimeout(timer);return}
+  view=fromHash();draw();refresh();
+});
+if(root()){view=fromHash();draw();refresh()}
 })();

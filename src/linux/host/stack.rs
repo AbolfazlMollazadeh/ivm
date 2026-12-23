@@ -1,8 +1,8 @@
 //! Slower-moving host readings, taken once a minute on the Mother and with
-//! every heartbeat on a node: inodes, link use, connection tracking and
-//! memory kills. Each one feeds an alert or explains one. All from procfs and
-//! sysfs without privileges; what a kernel, container or virtual link does
-//! not offer is missing with a reason, never reported as zero.
+//! every heartbeat on a node: use of the network link, and the gateway. All
+//! from procfs and sysfs without privileges; what a kernel, container or
+//! virtual link does not offer is missing with a reason, never reported as
+//! zero.
 
 use super::*;
 
@@ -29,14 +29,6 @@ impl HostCollector {
             return;
         }
         let mut c: Counters = HashMap::new();
-        if let Ok(t) = self.read("vmstat")
-            && let Some(n) = t
-                .lines()
-                .find_map(|l| l.strip_prefix("oom_kill "))
-                .and_then(|v| v.trim().parse().ok())
-        {
-            c.insert("oom_kill".into(), n);
-        }
         if let Ok(t) = self.read("net/dev") {
             for (n, d) in parse_net_dev(&t) {
                 if classify_interface(&self.sys_root, &n) == NetKind::Physical {
@@ -67,13 +59,6 @@ impl HostCollector {
                 .map(|d| d as f64)
                 .ok_or(MissingReason::CounterReset)
         };
-        out.push(m(
-            "host.mem.oom_kills",
-            "memory",
-            Unit::Count,
-            delta("oom_kill"),
-            "/proc/vmstat",
-        ));
         for name in c.keys().filter_map(|k| k.strip_prefix("rx ")) {
             let f = self.sys_root.join("class/net").join(name).join("speed");
             // Virtual machines often report -1 or refuse to tell.
@@ -93,56 +78,31 @@ impl HostCollector {
                 util,
                 "/sys/class/net",
             ));
+            out.push(m(
+                "host.net.speed_mbps",
+                name,
+                Unit::Count,
+                speed,
+                "/sys/class/net",
+            ));
         }
-        self.conntrack(out);
-        self.inodes(out);
+        if let Some(g) = crate::linux::gateway::latest() {
+            let mut add = |kind: &'static str, unit, v: f64| {
+                out.push(m(kind, "gateway", unit, Ok(v), "/proc/net/route"));
+            };
+            add("host.gw.state", Unit::Count, f64::from(g.state as u8));
+            if let Some(a) = g.addr {
+                add("host.gw.addr", Unit::Count, f64::from(u32::from(a)));
+            }
+            if let Some(ms) = g.ms {
+                add("host.gw.rtt_ms", Unit::Milliseconds, ms);
+            }
+        }
         self.stack.prev = Some(Prev {
             value: c,
             at: now,
             boot_id: boot.map(str::to_string),
         });
-    }
-
-    fn conntrack(&self, out: &mut Vec<Metric>) {
-        let num = |f: &str| -> Result<f64, MissingReason> {
-            let t = self.read(f).map_err(|e| io_reason(&e))?;
-            t.trim().parse().map_err(|_| MissingReason::ParseError)
-        };
-        let used = num("sys/net/netfilter/nf_conntrack_count").and_then(|n| {
-            let max = num("sys/net/netfilter/nf_conntrack_max")?;
-            Ok((100.0 * n / max.max(1.0)).min(100.0))
-        });
-        out.push(m(
-            "host.conntrack.used_pct",
-            "conntrack",
-            Unit::Percent,
-            used,
-            "/proc/sys/net/netfilter",
-        ));
-    }
-
-    fn inodes(&self, out: &mut Vec<Metric>) {
-        let Ok(t) = self.read("self/mountinfo") else {
-            return;
-        };
-        for mt in parse_mountinfo(&t) {
-            let v = match rustix::fs::statvfs(mt.mount_point.as_str()) {
-                // Some filesystems allocate inodes freely and report none.
-                Ok(s) if s.f_files > 0 => {
-                    let used = s.f_files.saturating_sub(s.f_ffree) as f64;
-                    Ok(100.0 * used / (used + s.f_favail as f64).max(1.0))
-                }
-                Ok(_) => Err(MissingReason::Unsupported),
-                Err(_) => Err(MissingReason::SourceUnavailable),
-            };
-            out.push(m(
-                "host.fs.inodes_pct",
-                mt.mount_point,
-                Unit::Percent,
-                v,
-                "statvfs",
-            ));
-        }
     }
 }
 
@@ -158,21 +118,18 @@ pub fn real_disk(name: &str) -> bool {
 pub enum Fold {
     One,
     Max,
-    /// All of them together.
-    Sum,
 }
 
 /// Names of the further node metrics, in the order of the interface.
 pub const EXTRA: &[(&str, &str, Fold)] = &[
     ("cpu_steal", "host.cpu.steal", Fold::One),
-    ("oom_kills", "host.mem.oom_kills", Fold::One),
     ("io_psi", "host.psi.io_some", Fold::One),
     ("disk_max_pct", "host.fs.used_pct", Fold::Max),
-    ("inode_pct", "host.fs.inodes_pct", Fold::Max),
     ("net_util_pct", "host.net.util_pct", Fold::Max),
-    ("conntrack_pct", "host.conntrack.used_pct", Fold::One),
-    ("disk_read_bps", "host.disk.read_bps", Fold::Sum),
-    ("disk_write_bps", "host.disk.write_bps", Fold::Sum),
+    ("net_speed_mbps", "host.net.speed_mbps", Fold::Max),
+    ("gw_state", "host.gw.state", Fold::One),
+    ("gw_addr", "host.gw.addr", Fold::One),
+    ("gw_ms", "host.gw.rtt_ms", Fold::One),
 ];
 
 impl Fold {
@@ -180,7 +137,6 @@ impl Fold {
         match self {
             Fold::One => v.next(),
             Fold::Max => v.reduce(f64::max),
-            Fold::Sum => v.reduce(|a, b| a + b),
         }
     }
 }
@@ -205,25 +161,15 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    fn tree(d: &Path, kills: u64, rx: u64) {
-        for x in [
-            "proc/net",
-            "proc/sys/net/netfilter",
-            "sys/class/net/eth0/device",
-        ] {
+    fn tree(d: &Path, rx: u64) {
+        for x in ["proc/net", "sys/class/net/eth0/device"] {
             std::fs::create_dir_all(d.join(x)).unwrap();
         }
         let w = |f: &str, s: String| std::fs::write(d.join(f), s).unwrap();
         w(
-            "proc/vmstat",
-            format!("nr_free_pages 9\noom_kill {kills}\n"),
-        );
-        w(
             "proc/net/dev",
             format!("h\nh\neth0: {rx} 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0\n"),
         );
-        w("proc/sys/net/netfilter/nf_conntrack_count", "900\n".into());
-        w("proc/sys/net/netfilter/nf_conntrack_max", "1000\n".into());
         w("sys/class/net/eth0/speed", "100\n".into());
     }
 
@@ -233,30 +179,26 @@ mod tests {
         let mut c = HostCollector::new(&d.path().join("proc"), &d.path().join("sys"));
         let t = Instant::now();
         let at = |s: u64| t + Duration::from_secs(s);
-        tree(d.path(), 4, 1000);
+        tree(d.path(), 1000);
         let x = extra(&c.collect(at(0), Some("b")));
-        assert_eq!(x["conntrack_pct"], 90.0);
+        assert_eq!(x["net_speed_mbps"], 100.0);
+        assert!(!x.contains_key("net_util_pct"), "unknown, not zero");
+        // 375 MB in 60 s are half of 100 Mbit/s.
+        tree(d.path(), 375_001_000);
         assert!(
-            !x.contains_key("oom_kills") && !x.contains_key("net_util_pct"),
-            "unknown, not zero"
-        );
-        // 375 MB in 60 s are half of 100 Mbit/s; one process was killed.
-        tree(d.path(), 5, 375_001_000);
-        assert!(
-            extra(&c.collect(at(10), Some("b"))).is_empty(),
+            !extra(&c.collect(at(10), Some("b"))).contains_key("net_util_pct"),
             "once a minute"
         );
         let x = extra(&c.collect(at(60), Some("b")));
-        assert_eq!((x["oom_kills"], x["net_util_pct"]), (1.0, 50.0));
+        assert_eq!(x["net_util_pct"], 50.0);
         // Counters start again after a reboot or a reset.
-        tree(d.path(), 0, 5);
-        let x = extra(&c.collect(at(120), Some("b")));
-        assert!(!x.contains_key("oom_kills") && !x.contains_key("net_util_pct"));
-        tree(d.path(), 9, 9000);
-        assert!(!extra(&c.collect(at(180), Some("other"))).contains_key("oom_kills"));
+        tree(d.path(), 5);
+        assert!(!extra(&c.collect(at(120), Some("b"))).contains_key("net_util_pct"));
         // A virtual link without a speed has no share in use.
+        tree(d.path(), 9000);
         std::fs::write(d.path().join("sys/class/net/eth0/speed"), "-1\n").unwrap();
-        assert!(!extra(&c.collect(at(240), Some("other"))).contains_key("net_util_pct"));
+        let x = extra(&c.collect(at(180), Some("b")));
+        assert!(!x.contains_key("net_util_pct") && !x.contains_key("net_speed_mbps"));
     }
 
     #[test]

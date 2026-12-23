@@ -119,9 +119,9 @@ pub struct Heartbeat {
     pub metrics: Metrics,
     #[serde(default)]
     pub results: Vec<AgentResult>,
-    /// Finished diagnoses; only for a Mother that announces [`EXTENDED`].
+    /// Finished tests; only for a Mother that announces [`EXTENDED`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub done: Vec<crate::diagnose::TaskResult>,
+    pub done: Vec<crate::nettools::TaskResult>,
     /// Clock, stops and interruptions; only for such a Mother, too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub life: Option<LifeSigns>,
@@ -152,8 +152,6 @@ pub struct Assignment {
     pub families: Families,
     pub interval_s: u32,
     pub timeout_ms: u32,
-    #[serde(default, skip_serializing_if = "crate::probes::Options::is_empty")]
-    pub options: crate::probes::Options,
 }
 
 impl Assignment {
@@ -165,7 +163,6 @@ impl Assignment {
             path: self.path.clone(),
             expect: self.expect.clone(),
             timeout: std::time::Duration::from_millis(u64::from(self.timeout_ms)),
-            options: self.options.clone(),
         }
     }
 }
@@ -177,9 +174,9 @@ pub struct HeartbeatReply {
     pub checks: Vec<Assignment>,
     #[serde(default)]
     pub features: Vec<String>,
-    /// Diagnoses this node should have running; others are stopped.
+    /// Network tests this node should have running; others are stopped.
     #[serde(default, deserialize_with = "known_tasks")]
-    pub tasks: Vec<crate::diagnose::Task>,
+    pub tasks: Vec<crate::nettools::Task>,
     /// Checks to run now, whatever their schedule.
     #[serde(default)]
     pub run_now: Vec<i64>,
@@ -188,7 +185,7 @@ pub struct HeartbeatReply {
 /// Tasks of a newer Mother that this release does not know are skipped.
 fn known_tasks<'de, D: serde::Deserializer<'de>>(
     d: D,
-) -> Result<Vec<crate::diagnose::Task>, D::Error> {
+) -> Result<Vec<crate::nettools::Task>, D::Error> {
     Ok(Vec::<serde_json::Value>::deserialize(d)?
         .into_iter()
         .filter_map(|v| serde_json::from_value(v).ok())
@@ -618,7 +615,7 @@ pub fn next_report_s(conn: &Connection, agent: i64, now: UnixMillis) -> Result<u
     Ok(if busy { 10 } else { HEARTBEAT_S })
 }
 
-/// `1.0.7` or newer: understands every protocol type and the options.
+/// `1.0.7` or newer: has the network tools.
 pub fn is_extended(version: &str) -> bool {
     let mut n = version
         .split(['-', '+'])
@@ -630,16 +627,8 @@ pub fn is_extended(version: &str) -> bool {
     v >= [1, 0, 7]
 }
 
-/// The checks this node should run. A node before 1.0.7 gets only those it
-/// can run as configured.
+/// The checks this node should run.
 pub fn assignments(conn: &Connection, agent: i64) -> Result<Vec<Assignment>, AgentError> {
-    let version: Option<String> = conn
-        .query_row("SELECT version FROM agents WHERE id = ?1", [agent], |r| {
-            r.get(0)
-        })
-        .optional()?
-        .flatten();
-    let all = is_extended(version.as_deref().unwrap_or_default());
     Ok(targets::list(conn)
         .map_err(|e| match e {
             targets::TargetError::Sql(e) => AgentError::Sql(e),
@@ -647,7 +636,6 @@ pub fn assignments(conn: &Connection, agent: i64) -> Result<Vec<Assignment>, Age
         })?
         .into_iter()
         .filter(|t| t.enabled && t.agent_id == Some(agent))
-        .filter(|t| all || (t.protocol.in_first_release() && t.options.is_empty()))
         .map(|t| Assignment {
             id: t.id,
             protocol: t.protocol,
@@ -658,7 +646,6 @@ pub fn assignments(conn: &Connection, agent: i64) -> Result<Vec<Assignment>, Age
             families: t.families,
             interval_s: t.interval_s,
             timeout_ms: t.timeout_ms,
-            options: if all { t.options } else { Default::default() },
         })
         .collect())
 }
@@ -734,7 +721,7 @@ pub fn heartbeat(
         )?;
     }
     if let Some(x) = &hb.life {
-        let mut l = crate::diagnose::node::life(&tx, agent)?;
+        let mut l = crate::autopsy::node::life(&tx, agent)?;
         // The report was on its way for a moment; seconds do not matter.
         l.clock_off_ms = Some((x.time_ms - now.0).clamp(-1 << 50, 1 << 50));
         l.stopped_ms = x.stopping.then_some(now.0);
@@ -751,7 +738,7 @@ pub fn heartbeat(
         )?;
     }
     for d in hb.done.iter().take(10) {
-        crate::diagnose::finish(&tx, Some(agent), d.clone(), now)?;
+        crate::nettools::finish(&tx, Some(agent), d.clone(), now)?;
     }
     let mut stored = 0;
     for r in &hb.results {

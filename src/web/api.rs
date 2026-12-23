@@ -24,6 +24,8 @@ pub const CSRF_HEADER: &str = "x-csrf-token";
 pub const MAX_BODY: usize = 8 * 1024;
 /// Pasted configuration text (512 KiB) plus JSON escaping.
 pub const MAX_SUBSCRIPTION_BODY: usize = 704 * 1024;
+/// A 64 KiB logo in base64 plus the other sponsor fields.
+pub const MAX_SPONSOR_BODY: usize = 96 * 1024;
 /// Bound on waiting for the single Argon2id hashing slot.
 pub const HASH_QUEUE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -199,22 +201,32 @@ pub fn router(state: AppState) -> Router {
             get(|| async { axum::response::Redirect::to("./#network") }),
         )
         .route("/style.css", get(super::panel::style))
+        .route("/ui.css", get(super::panel::ui_css))
         .route("/ui.js", get(super::panel::ui_js))
+        .route("/live.js", get(super::panel::live))
         .route("/app.js", get(super::panel::app))
         .route("/session.js", get(super::panel::session_js))
         .route("/panels.js", get(super::panel::panels_js))
         .route("/subs.js", get(super::panel::subs_js))
         .route("/network.js", get(super::panel::network_js))
         .route("/pop.js", get(super::panel::pop_js))
+        .route("/monitors.js", get(super::panel::monitors_js))
         .route("/nodes.js", get(super::panel::nodes_js))
+        .route("/tgproxy.js", get(super::panel::tgproxy_js))
         .route("/alerts.js", get(super::panel::alerts_js))
-        .route("/diagnose.js", get(super::panel::diagnose_js))
-        .route("/telegram.js", get(super::panel::telegram_js))
-        .route("/settings.js", get(super::panel::settings_js))
+        .route("/timeline.js", get(super::panel::timeline_js))
         .route("/overview.js", get(super::panel::overview_js))
+        .route("/motion.js", get(super::panel::motion_js))
         .route("/fx.js", get(super::panel::fx_js))
+        .route("/sponsor.js", get(super::panel::sponsor_js))
+        .route("/inmapp.jpg", get(super::panel::inmapp_logo))
+        .route("/en.woff", get(super::panel::font))
+        .route("/en-bold.woff", get(super::panel::font_bold))
+        .route("/probe.txt", get(super::panel::probe))
+        .route("/Manrope-OFL.txt", get(super::panel::license))
         .route("/assets/app.js", get(assets::js))
         .route("/assets/app.css", get(assets::css))
+        .route("/assets/monitor.js", get(assets::monitor_js))
         .route("/assets/shell.js", get(assets::shell_js))
         .route("/favicon.ico", get(assets::favicon))
         .route("/assets/icon.svg", get(assets::favicon))
@@ -259,37 +271,6 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/targets/{id}/details",
             get(super::monitor::target_details),
-        )
-        .route(
-            "/api/v1/targets/{id}/quality",
-            get(super::insight_api::target_quality),
-        )
-        .route(
-            "/api/v1/diagnose",
-            get(super::insight_api::diagnoses).post(super::insight_api::diagnose_start),
-        )
-        .route(
-            "/api/v1/diagnose/{id}",
-            get(super::insight_api::diagnose_get),
-        )
-        .route(
-            "/api/v1/diagnose/{id}/cancel",
-            post(super::insight_api::diagnose_cancel),
-        )
-        .route("/api/v1/runs", get(super::insight_api::runs))
-        .route(
-            "/api/v1/tools",
-            get(super::insight_api::tool_sources).post(super::insight_api::tool_start),
-        )
-        .route("/api/v1/charts", get(super::charts::charts))
-        .route(
-            "/api/v1/sponsor",
-            get(super::sponsor_api::get).put(super::sponsor_api::set),
-        )
-        .route("/api/v1/sponsor/logo", get(super::sponsor_api::logo))
-        .route(
-            "/api/v1/sponsor/inmapp",
-            axum::routing::put(super::sponsor_api::set_inmapp),
         )
         .route("/api/v1/diagnosis", get(super::monitor::diagnosis))
         .route(
@@ -389,6 +370,10 @@ pub fn router(state: AppState) -> Router {
             post(super::alerts_api::telegram_proxy_test),
         )
         .route(
+            "/api/v1/telegram/preview",
+            get(super::alerts_api::telegram_preview),
+        )
+        .route(
             "/api/v1/telegram/pair/confirm",
             post(super::alerts_api::telegram_pair_confirm),
         )
@@ -412,6 +397,17 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/backup",
             axum::routing::post(super::account_api::backup),
         )
+        .route(
+            "/api/v1/sponsor/inmapp",
+            axum::routing::post(super::sponsor_api::set_inmapp),
+        )
+        .route(
+            "/api/v1/sponsor",
+            get(super::sponsor_api::get)
+                .post(super::sponsor_api::set)
+                .layer(DefaultBodyLimit::max(MAX_SPONSOR_BODY)),
+        )
+        .route("/api/v1/sponsor/logo", get(super::sponsor_api::logo))
         .route(
             "/api/v1/settings/alerts",
             get(super::alerts_api::profile_get).post(super::alerts_api::profile_set),
@@ -437,6 +433,32 @@ pub fn router(state: AppState) -> Router {
             get(super::agents_api::geoip).put(super::agents_api::geoip_set),
         )
         .route("/api/v1/geoip/check", post(super::agents_api::geoip_check))
+        .route(
+            "/api/v1/tools",
+            get(super::nettools_api::sources).post(super::nettools_api::start),
+        )
+        .route("/api/v1/tools/{id}", get(super::nettools_api::result))
+        .route(
+            "/api/v1/tools/{id}/cancel",
+            post(super::nettools_api::cancel),
+        )
+        .route(
+            "/api/v1/routes",
+            get(super::nettools_api::routes).post(super::nettools_api::route_add),
+        )
+        .route(
+            "/api/v1/routes/{id}",
+            axum::routing::delete(super::nettools_api::route_delete),
+        )
+        .route(
+            "/api/v1/routes/{id}/check",
+            post(super::nettools_api::route_check),
+        )
+        .route("/api/v1/network", get(super::nettools_api::network))
+        .route(
+            "/api/v1/network/link",
+            axum::routing::put(super::nettools_api::link),
+        )
         .route("/api/v1/agents", get(super::agents_api::list))
         .route("/api/v1/agents/pair", post(super::agents_api::pair))
         .route(

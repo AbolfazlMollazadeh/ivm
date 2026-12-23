@@ -6,6 +6,9 @@
 # Requires: cargo, node with the `playwright` package resolvable through
 # NODE_PATH, Google Chrome, and `script` (util-linux).
 set -eu
+# No standard monitors: tests never contact public servers. Releases before
+# 1.0.7 have none and do not know the setting.
+quiet() { grep -q ^default_monitors "$2" && return; case "$("$1" --version)" in *" 1.0."[0-6]) ;; *) sed -i '/^\[collection\]/a default_monitors = false' "$2" ;; esac; }
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 EVIDENCE=${1:-"$ROOT/docs/evidence/phase-2"}
 cd "$ROOT"
@@ -23,7 +26,7 @@ t() {
   node "tests/browser/$f" "$@"
 }
 
-"$BIN" --config "$WORK/c.toml" init --state-dir "$WORK/state" >/dev/null
+"$BIN" --config "$WORK/c.toml" init --state-dir "$WORK/state" >/dev/null; quiet "$BIN" "$WORK/c.toml"
 "$BIN" --config "$WORK/c.toml" web setup --bind 127.0.0.1 --port "$PORT" --public-host 127.0.0.1 \
   --allow 127.0.0.1/32 --tls lab --panel-path IvmBrowserTest01 --yes >/dev/null
 printf '01258947\n01258947\n' | script -qec "$BIN --config $WORK/c.toml auth reset --custom" /dev/null >/dev/null
@@ -41,7 +44,6 @@ t focus-styles.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 t dashboard.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 t overview.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 t perf.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" 300
-t charts.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 t panels.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
 t monitoring.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" "$WORK/state/ivm.db"
 t alerts.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE"
@@ -60,7 +62,7 @@ t login.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" "$BIN" "$WORK
 # throwaway instance is started after the first one is stopped.
 kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true
 W2="$WORK/second"; mkdir -p "$W2"
-"$BIN" --config "$W2/c.toml" init --state-dir "$W2/state" >/dev/null
+"$BIN" --config "$W2/c.toml" init --state-dir "$W2/state" >/dev/null; quiet "$BIN" "$W2/c.toml"
 "$BIN" --config "$W2/c.toml" web setup --bind 127.0.0.1 --port "$PORT" --public-host 127.0.0.1 \
   --allow 127.0.0.1/32 --tls lab --panel-path IvmBrowserTest01 --yes >/dev/null
 printf '01258947\n01258947\n' | script -qec "$BIN --config $W2/c.toml auth reset --custom" /dev/null >/dev/null
@@ -75,12 +77,12 @@ HTTP_PID=$!
 trap 'kill "$PID" "$HTTP_PID" 2>/dev/null || true; rm -rf "$WORK"' EXIT
 t server.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" $((PORT + 1))
 
-# Journey of a new operator and the Telegram proxy: a test-hooks build talks to a local fake Bot API instead of
+# Telegram proxy: a test-hooks build talks to a local fake Bot API instead of
 # Telegram (IVM_HOOKS_BIN; release builds have no such switch).
 if [ -n "${IVM_HOOKS_BIN:-}" ] && [ -x "$IVM_HOOKS_BIN" ]; then
   kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true
   W3="$WORK/third"; mkdir -p "$W3"; API=$((PORT + 19))
-  "$IVM_HOOKS_BIN" --config "$W3/c.toml" init --state-dir "$W3/state" >/dev/null
+  "$IVM_HOOKS_BIN" --config "$W3/c.toml" init --state-dir "$W3/state" >/dev/null; quiet "$IVM_HOOKS_BIN" "$W3/c.toml"
   "$IVM_HOOKS_BIN" --config "$W3/c.toml" web setup --bind 127.0.0.1 --port "$PORT" --public-host 127.0.0.1 \
     --allow 127.0.0.1/32 --tls lab --panel-path IvmBrowserTest01 --yes >/dev/null
   printf '01258947\n01258947\n' | script -qec "$IVM_HOOKS_BIN --config $W3/c.toml auth reset --custom" /dev/null >/dev/null
@@ -90,8 +92,7 @@ if [ -n "${IVM_HOOKS_BIN:-}" ] && [ -x "$IVM_HOOKS_BIN" ]; then
   until (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; do
     i=$((i + 1)); [ $i -gt 100 ] && { cat "$W3/engine.log"; exit 1; }; sleep 0.1
   done
-  t journey.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" "$IVM_HOOKS_BIN" "$W3/state/tls/server.pem" "$W3/state/tls/server.key" "$API" $((PORT + 23))
   t telegram-proxy.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" "$W3/state/tls/server.pem" "$W3/state/tls/server.key" "$API"
 else
-  echo "SKIP journey.mjs and telegram-proxy.mjs: set IVM_HOOKS_BIN to a build with --features test-hooks"
+  echo "SKIP telegram-proxy.mjs: set IVM_HOOKS_BIN to a build with --features test-hooks"
 fi

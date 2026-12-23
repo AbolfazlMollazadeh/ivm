@@ -1,4 +1,4 @@
-//! Authorized target checks: eight monitor types on one probe engine.
+//! Authorized target checks: six monitor types on one probe engine.
 //!
 //! Every check returns one final outcome per address family: `ok`, `failed`
 //! (the target was measured and did not meet expectations) or `unknown`
@@ -8,7 +8,7 @@
 //! stay distinct.
 //!
 //! Shared by all types: one deadline per check, name resolution and address
-//! choice ([`Ctx`]), the trust store, TLS and QUIC set-up ([`secure`]). Each
+//! choice ([`Ctx`]), the trust store and TLS set-up ([`secure`]). Each
 //! module adds only what its protocol must prove. Measured values that are
 //! not the main latency (phases, certificate days) are `facts`.
 
@@ -36,20 +36,20 @@ pub enum Protocol {
     Dns,
     Http,
     Https,
-    Tls,
-    Quic,
+    /// A type that this release does not run (see migration 15). Kept with
+    /// its history until the operator edits or deletes it; never scheduled.
+    #[serde(skip_deserializing)]
+    Retired,
 }
 
 impl Protocol {
-    pub const ALL: [Protocol; 8] = [
+    pub const ALL: [Protocol; 6] = [
         Protocol::Icmp,
         Protocol::Tcp,
         Protocol::Udp,
         Protocol::Dns,
         Protocol::Http,
         Protocol::Https,
-        Protocol::Tls,
-        Protocol::Quic,
     ];
     pub fn as_str(self) -> &'static str {
         match self {
@@ -59,8 +59,7 @@ impl Protocol {
             Protocol::Dns => "dns",
             Protocol::Http => "http",
             Protocol::Https => "https",
-            Protocol::Tls => "tls",
-            Protocol::Quic => "quic",
+            Protocol::Retired => "retired",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -70,17 +69,11 @@ impl Protocol {
     /// (or, for ICMP, does not exist).
     pub fn default_port(self) -> Option<u16> {
         match self {
-            Protocol::Icmp | Protocol::Tcp | Protocol::Udp => None,
+            Protocol::Icmp | Protocol::Tcp | Protocol::Udp | Protocol::Retired => None,
             Protocol::Dns => Some(53),
             Protocol::Http => Some(80),
-            Protocol::Https | Protocol::Tls | Protocol::Quic => Some(443),
+            Protocol::Https => Some(443),
         }
-    }
-    /// Known to nodes before 1.0.7. An older node cannot read a check list
-    /// that names any other type.
-    pub fn in_first_release(self) -> bool {
-        use Protocol::*;
-        matches!(self, Icmp | Tcp | Udp | Dns | Http | Https)
     }
 }
 
@@ -181,57 +174,6 @@ impl CheckResult {
     }
 }
 
-/// Settings beyond destination and expectation. All are optional.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Options {
-    /// TLS and QUIC: server name when it differs from the destination.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub sni: Option<String>,
-    /// TLS and QUIC: application protocol to negotiate ("h3", "h2").
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub alpn: Option<String>,
-    /// DNS: record type; default A (IPv4) or AAAA (IPv6).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub record: Option<String>,
-}
-
-impl Options {
-    pub fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
-
-    pub fn validate(&self) -> Result<(), &'static str> {
-        let name = |n: &String| {
-            let n = n.trim_end_matches('.');
-            !n.is_empty()
-                && n.len() <= 253
-                && n.split('.').all(|l| {
-                    !l.is_empty()
-                        && l.len() <= 63
-                        && l.bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-                })
-        };
-        if !self.sni.as_ref().is_none_or(name) {
-            return Err("the TLS server name must be a DNS name");
-        }
-        if self
-            .record
-            .as_deref()
-            .is_some_and(|r| dns::type_code(r).is_none())
-        {
-            return Err("unknown DNS record type");
-        }
-        if self.alpn.as_ref().is_some_and(|a| {
-            a.is_empty() || a.len() > 32 || !a.bytes().all(|b| b.is_ascii_graphic())
-        }) {
-            return Err("the application protocol must be 1-32 visible characters");
-        }
-        Ok(())
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TargetSpec {
     pub protocol: Protocol,
@@ -243,7 +185,6 @@ pub struct TargetSpec {
     /// "|"; DNS: expected record; UDP: "dns" or an echo.
     pub expect: Option<String>,
     pub timeout: Duration,
-    pub options: Options,
 }
 
 impl TargetSpec {
@@ -534,8 +475,7 @@ async fn run(spec: &TargetSpec, cx: &mut Ctx) -> Result<Done, Fail> {
         Protocol::Udp => udp::check(spec, cx).await,
         Protocol::Dns => dnsq::plain(spec, cx).await,
         Protocol::Http | Protocol::Https => http::check(spec, cx).await,
-        Protocol::Tls => secure::tls(spec, cx).await,
-        Protocol::Quic => secure::quic(spec, cx).await,
+        Protocol::Retired => Err(Fail::unknown("check", "type_not_supported")),
     }
 }
 

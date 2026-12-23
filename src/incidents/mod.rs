@@ -40,6 +40,9 @@ pub enum Verdict {
     /// Nothing measures this any more, for the given reason. The incident
     /// ends without claiming a recovery.
     Ended(String),
+    /// Another incident says more about the same thing. This one ends
+    /// without a message.
+    Replaced(String),
     Unknown,
 }
 
@@ -128,8 +131,8 @@ pub fn title(rule: &str) -> &'static str {
 }
 
 /// What an incident is about, read from its key: the kind and id the
-/// dashboard links to and Diagnose accepts (monitor, config, node), or the
-/// page that shows it (panel, feed, subs, server).
+/// dashboard links to (monitor, config, node), or the page
+/// that shows it (panel, feed, subs, server).
 pub fn subject(key: &str) -> (&'static str, Option<String>) {
     let parts: Vec<&str> = key.split(':').collect();
     let (kind, last) = (parts[0], parts.last().copied().unwrap_or(""));
@@ -163,6 +166,29 @@ pub fn view(i: &Incident) -> serde_json::Value {
         "incident": i, "code": i.code(), "title": title(&i.rule), "action": action,
         "cause": e.and_then(|e| crate::autopsy::cause_text(&e.cause, false)),
     })
+}
+
+/// Reachable monitors with an open warning: `degraded`, or `risk` when an
+/// outage is possible. A confirmed outage has its own state.
+pub fn warnings(c: &Connection) -> rusqlite::Result<std::collections::HashMap<i64, &'static str>> {
+    let mut st = c.prepare_cached(
+        "SELECT key, rule FROM incidents WHERE state = 'open' AND rule IN ('outage_risk', 'packet_loss', 'latency', 'jitter')",
+    )?;
+    let mut out = std::collections::HashMap::new();
+    let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    for row in rows {
+        let (key, rule) = row?;
+        let ("monitor", Some(id)) = subject(&key) else {
+            continue;
+        };
+        let Ok(id) = id.parse() else { continue };
+        if rule == "outage_risk" {
+            out.insert(id, "risk");
+        } else {
+            out.entry(id).or_insert("degraded");
+        }
+    }
+    Ok(out)
 }
 
 const COLS: &str = "id, key, rule, resource, severity, state, opened_ms, resolved_ms, open_evidence, last_evidence, recover_evidence, ack_ms, silence_until_ms, source, parent_id, explanation";
@@ -428,7 +454,7 @@ pub fn apply(
                 }
                 out.resolved.push(o.id);
             }
-            (Verdict::Ended(why), Some(o)) => {
+            (Verdict::Ended(why) | Verdict::Replaced(why), Some(o)) => {
                 let e = Evidence {
                     detail: why.clone(),
                     ..ev("")
@@ -438,7 +464,7 @@ pub fn apply(
                     params![o.id, now.0, serde_json::to_string(&e).unwrap_or_default()],
                 )?;
                 let unsent = set_aside(&tx, o.id, why)?;
-                if unsent == 0 && told(&tx, o.id)? {
+                if matches!(s.verdict, Verdict::Ended(_)) && unsent == 0 && told(&tx, o.id)? {
                     let mut p = payload("ended", o.id, o.opened_ms, Some(&e));
                     p.rule = o.rule;
                     p.severity = o.severity;

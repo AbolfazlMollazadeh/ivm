@@ -4,9 +4,11 @@
 //! (same source, same destination, other address family) then support or
 //! weaken explanations. Everything stated comes from stored measurements; a
 //! cause is "likely" with a confidence, never a fact, and what was not
-//! measured is listed as missing.
+//! measured is never claimed.
 
-use crate::probes::Protocol;
+pub mod node;
+pub mod vpn;
+
 use crate::targets::{Target, TargetError};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -19,13 +21,6 @@ pub enum Confidence {
     High,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct Layer {
-    pub name: String,
-    /// ok, failed, not_reached, not_measured
-    pub state: String,
-}
-
 /// Why something is wrong, as far as the evidence goes.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -36,14 +31,8 @@ pub struct Explanation {
     pub cause: String,
     pub likely_cause: String,
     pub confidence: Option<Confidence>,
-    pub layers: Vec<Layer>,
     pub evidence: Vec<String>,
-    pub alternatives: Vec<String>,
-    /// Measurements that would settle it and do not exist.
-    pub missing: Vec<String>,
     pub steps: Vec<String>,
-    /// Read-only commands for the named source server.
-    pub commands: Vec<String>,
 }
 
 fn v(x: &[&str]) -> Vec<String> {
@@ -245,9 +234,24 @@ const CAUSES: &[(&str, &str, &str)] = &[
         "سرور VPN اتصال را می‌پذیرد اما تونل باز نمی‌شود: کاربر غیرفعال، تنظیمات قدیمی یا مشکل TLS.",
     ),
     (
-        "vpn_slow",
-        "The tunnel works but is slower than usual: a busy VPN server or congestion on the way.",
-        "تونل کار می‌کند اما کندتر از معمول است: سرور VPN شلوغ است یا مسیر ازدحام دارد.",
+        "gateway_gone",
+        "The gateway does not answer on the local network, so nothing behind it can be reached.",
+        "گیت‌وی در شبکه محلی پاسخ نمی‌دهد و هیچ مقصدی پشت آن در دسترس نیست.",
+    ),
+    (
+        "gateway_no_route",
+        "The default route is missing, so the server cannot send anything outside its own network.",
+        "مسیر پیش‌فرض وجود ندارد و سرور نمی‌تواند چیزی به بیرون از شبکه خود بفرستد.",
+    ),
+    (
+        "traffic_unusual",
+        "A large transfer, more users than usual, or unwanted traffic; the amount alone does not tell which.",
+        "انتقال حجیم، کاربران بیشتر از معمول یا ترافیک ناخواسته؛ مقدار ترافیک به‌تنهایی علت را نشان نمی‌دهد.",
+    ),
+    (
+        "node_reports_late",
+        "The connection between the node and this server is unsteady, or the node is overloaded.",
+        "اتصال نود به این سرور ناپایدار است یا نود زیر بار سنگین است.",
     ),
     (
         "vpn_auth",
@@ -419,73 +423,6 @@ pub fn set(e: &mut Explanation, code: &str, c: Confidence) {
     e.confidence = Some(c);
 }
 
-// ------------------------------------------------------------ layers
-
-const LAYERS: [&str; 5] = [
-    "Name resolution",
-    "Network path",
-    "Transport",
-    "Encryption",
-    "Application",
-];
-
-/// Layers a protocol uses, as indexes into [`LAYERS`].
-fn used(protocol: Protocol, host: &str) -> Vec<usize> {
-    use Protocol::*;
-    let name = protocol != Dns && host.parse::<std::net::IpAddr>().is_err();
-    let rest: &[usize] = match protocol {
-        Icmp => &[1],
-        Tcp => &[1, 2],
-        Http => &[1, 2, 4],
-        Udp | Dns => &[1, 4],
-        Tls | Quic => &[1, 2, 3],
-        Https => &[1, 2, 3, 4],
-    };
-    name.then_some(0)
-        .into_iter()
-        .chain(rest.iter().copied())
-        .collect()
-}
-
-/// The layer a failure belongs to.
-fn failed_layer(stage: &str, reason: &str) -> usize {
-    match (stage, reason) {
-        ("resolve", _) => 0,
-        (_, "unreachable" | "host_unreachable" | "network_unreachable" | "blocked_locally") => 1,
-        ("icmp", _) => 1,
-        ("connect", "timeout") => 1,
-        ("connect", _) => 2,
-        ("quic", "quic_no_answer" | "refused") => 2,
-        ("quic" | "tls", _) => 3,
-        _ => 4,
-    }
-}
-
-pub(crate) fn layers(
-    protocol: Protocol,
-    host: &str,
-    outcome: &str,
-    stage: &str,
-    reason: &str,
-) -> Vec<Layer> {
-    let bad = (outcome == "failed").then(|| failed_layer(stage, reason));
-    used(protocol, host)
-        .into_iter()
-        .map(|i| Layer {
-            name: LAYERS[i].into(),
-            state: match bad {
-                _ if outcome == "unknown" => "not_measured",
-                None => "ok",
-                Some(b) if i < b => "ok",
-                // Several layers may share one stage (UDP has no handshake).
-                Some(b) if i == b => "failed",
-                Some(_) => "not_reached",
-            }
-            .into(),
-        })
-        .collect()
-}
-
 // ------------------------------------------------------------ neighbours
 
 struct Latest {
@@ -570,71 +507,7 @@ pub fn spread(c: &Connection, agent: Option<i64>, now: i64) -> rusqlite::Result<
 
 // ------------------------------------------------------------ the autopsy
 
-/// Characters allowed in a suggested command without quoting.
-pub(crate) fn plain(s: &str) -> bool {
-    !s.is_empty()
-        && !s.starts_with('-')
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '_'))
-}
-
-/// Read-only commands that repeat the failing layer by hand.
-pub fn commands(t: &Target, family: &str) -> Vec<String> {
-    use Protocol::*;
-    let (host, server) = match t.host.split_once('@') {
-        Some((h, s)) => (h, Some(s)),
-        None => (t.host.as_str(), None),
-    };
-    if !plain(host) || server.is_some_and(|s| !plain(s)) {
-        return Vec::new();
-    }
-    let f = if family == "v6" { 6 } else { 4 };
-    let port = t.port.or(t.protocol.default_port()).unwrap_or(0);
-    let url_host = if host.contains(':') {
-        format!("[{host}]")
-    } else {
-        host.to_string()
-    };
-    let sni = t
-        .options
-        .sni
-        .as_deref()
-        .filter(|s| plain(s))
-        .unwrap_or(host);
-    let mut out = vec![format!("ping -{f} -c 20 {host}")];
-    let curl = |scheme: &str| {
-        format!(
-            "curl -{f} -sS -o /dev/null -w '%{{http_code}} %{{http_version}} %{{time_total}}s\\n' --max-time 10 {scheme}://{url_host}:{port}/"
-        )
-    };
-    let tls = || {
-        format!(
-            "openssl s_client -{f} -connect {url_host}:{port} -servername {sni} -brief </dev/null"
-        )
-    };
-    let tcp = || format!("nc -{f} -vz -w 5 {host} {port}");
-    match t.protocol {
-        Icmp => out.push(format!("tracepath -{f} {host}")),
-        Tcp => out.push(tcp()),
-        Udp => {}
-        Dns => {
-            let at = server.map_or(String::new(), |s| format!("@{s} "));
-            out = vec![format!("dig {at}{host}"), format!("dig +tcp {at}{host}")];
-        }
-        Http => out.extend([tcp(), curl("http")]),
-        Https => out.extend([tls(), curl("https")]),
-        Tls => out.extend([tcp(), tls()]),
-        // The usual curl has no HTTP/3, so only the TCP side is offered.
-        Quic => out.push(tcp()),
-    }
-    out
-}
-
-pub(crate) fn why(
-    stage: &str,
-    reason: &str,
-    tcp_answers: Option<bool>,
-) -> (&'static str, Confidence) {
+fn why(stage: &str, reason: &str) -> (&'static str, Confidence) {
     use Confidence::*;
     match (stage, reason) {
         ("resolve", _) => ("name_resolution", High),
@@ -648,22 +521,18 @@ pub(crate) fn why(
             ("no_route", High)
         }
         ("connect" | "response", "refused") => ("port_closed", High),
-        ("quic", "quic_no_answer" | "refused") if tcp_answers == Some(true) => {
-            ("quic_blocked", Medium)
-        }
-        ("quic", "quic_version" | "alpn_rejected") => ("quic_unsupported", High),
-        ("quic", "quic_no_answer") | ("icmp", _) | ("connect", "timeout") => ("no_packets", Medium),
+        ("icmp", _) | ("connect", "timeout") => ("no_packets", Medium),
         (_, "no_reply" | "no_replies") => ("no_packets", Medium),
         (_, "cert_expired" | "cert_not_yet_valid") => ("certificate_expired", High),
         (_, "cert_name_mismatch") => ("certificate_name", High),
         (_, "cert_untrusted") => ("certificate_untrusted", Medium),
         (_, "not_tls" | "malformed_response") => ("not_expected_protocol", High),
-        (_, "alpn_not_negotiated" | "alpn_rejected" | "tls_version") => ("protocol_version", High),
+        (_, "alpn_rejected" | "tls_version") => ("protocol_version", High),
         (_, "tls_timeout") => ("tls_silent", Medium),
-        (_, "reset" | "closed_early" | "disconnected" | "quic_closed" | "write_failed") => {
+        (_, "reset" | "closed_early" | "disconnected" | "write_failed") => {
             ("connection_cut", Medium)
         }
-        ("tls" | "quic", _) => ("tls_refused", Medium),
+        ("tls", _) => ("tls_refused", Medium),
         (_, "timeout" | "body_incomplete") => ("app_slow", Medium),
         (_, "unexpected_status" | "marker_missing" | "unexpected_reply") => ("app_error", High),
         _ => ("unknown", Low),
@@ -683,7 +552,7 @@ pub fn steps(code: &str) -> Vec<String> {
             "Ask its provider about an outage.",
         ],
         "path_from_source" | "no_packets" | "loss_single" | "delay_single" => &[
-            "Press Diagnose to measure the path while the problem lasts.",
+            "Run Route analysis on the Network page while the problem lasts.",
             "Check firewalls on both ends.",
             "Compare with another source.",
         ],
@@ -780,14 +649,18 @@ pub fn steps(code: &str) -> Vec<String> {
             "Compare the WebSocket path of the server with this configuration.",
             "Check the reverse proxy or CDN in front of the VPN service.",
         ],
-        "vpn_slow" => &[
-            "Check the load and the traffic of the VPN server.",
-            "Compare with the other configurations at the same time.",
+        "gateway_gone" => &[
+            "Check the server's network interface and cable or virtual switch.",
+            "Look for a provider notice.",
         ],
-        "vpn_expired" | "vpn_quota" => {
-            &["Renew the subscription in the panel or with its provider."]
+        "gateway_no_route" => {
+            &["Check the server's network configuration: the default route is missing."]
         }
-        "vpn_all_down" => &["Check this server's internet connection and firewall."],
+        "traffic_unusual" => &[
+            "Check which service causes the traffic.",
+            "Compare with the number of online users.",
+        ],
+        "node_reports_late" => &["Check the node's load and its connection to this server."],
         "node_stopped" => &["Start the service on the node: sudo systemctl start ivm"],
         "node_memory" => &[
             "Look for killed processes in the kernel log of the node.",
@@ -879,7 +752,7 @@ pub fn explain(
 ) -> Result<Option<Explanation>, TargetError> {
     let row = c
         .query_row(
-            "SELECT outcome, stage, reason, detail, facts, sent, received, ts_ms FROM check_results
+            "SELECT outcome, stage, reason, detail, sent, received FROM check_results
              WHERE target_id = ?1 AND family = ?2 AND ts_ms >= ?3 ORDER BY slot_start_ms DESC LIMIT 1",
             params![t.id, family, crate::targets::measured_from(c, t.id)?],
             |r| {
@@ -888,24 +761,17 @@ pub fn explain(
                     r.get::<_, String>(1)?,
                     r.get::<_, Option<String>>(2)?.unwrap_or_default(),
                     r.get::<_, Option<String>>(3)?,
-                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, Option<i64>>(4)?,
                     r.get::<_, Option<i64>>(5)?,
-                    r.get::<_, Option<i64>>(6)?,
-                    r.get::<_, i64>(7)?,
                 ))
             },
         )
         .optional()?;
-    let Some((outcome, stage, reason, detail, facts, sent, received, _)) = row else {
+    let Some((outcome, stage, reason, detail, sent, received)) = row else {
         return Ok(None);
     };
-    let facts: serde_json::Value = facts
-        .and_then(|f| serde_json::from_str(&f).ok())
-        .unwrap_or_default();
-    let fact = |k: &str| facts.get(k).and_then(serde_json::Value::as_f64);
     let mut e = Explanation {
         component: t.name.clone(),
-        layers: layers(t.protocol, &t.host, &outcome, &stage, &reason),
         ..Default::default()
     };
     if outcome == "unknown" {
@@ -917,20 +783,12 @@ pub fn explain(
         return Ok(Some(e));
     }
     if outcome == "failed" {
-        let tcp = fact("tcp_answers").map(|x| x > 0.0);
-        let (code, conf) = why(&stage, &reason, tcp);
+        let (code, conf) = why(&stage, &reason);
         set(&mut e, code, conf);
         e.evidence.push(match &detail {
             Some(d) => format!("Failed at {stage}: {} ({d})", reason.replace('_', " ")),
             None => format!("Failed at {stage}: {}", reason.replace('_', " ")),
         });
-        if let Some(ok) = tcp {
-            e.evidence.push(if ok {
-                "TCP on the same port is accepted".into()
-            } else {
-                "TCP on the same port is not accepted either".into()
-            });
-        }
     } else {
         set(&mut e, "unknown", Confidence::Low);
     }
@@ -944,13 +802,12 @@ pub fn explain(
     }
     compare(c, t, family, outcome == "failed", &mut e, now)?;
     e.steps = steps(&e.cause);
-    e.commands = commands(t, family);
     Ok(Some(e))
 }
 
 /// Add what other monitors measured at the same time: it tells a broken
 /// destination from a broken path and a broken source.
-pub fn compare(
+fn compare(
     c: &Connection,
     t: &Target,
     family: &str,
@@ -980,7 +837,7 @@ pub fn compare(
     // is already located.
     let network = matches!(
         e.cause.as_str(),
-        "no_packets" | "no_route" | "connection_cut" | "tls_silent" | "quic_blocked" | "app_slow"
+        "no_packets" | "no_route" | "connection_cut" | "tls_silent" | "app_slow"
     );
     if failed {
         if !up.is_empty() {
@@ -1004,9 +861,6 @@ pub fn compare(
                 },
             );
         }
-        if up.is_empty() && down.is_empty() {
-            e.missing.push("The same check from a second source".into());
-        }
     }
     // Other destinations of the same source.
     let s = spread_of(&all, t.agent_id, |l| !l.ok);
@@ -1027,9 +881,6 @@ pub fn compare(
                 },
             );
         }
-    } else if failed {
-        e.missing
-            .push("Another destination measured from this source".into());
     }
     // The other address family.
     if let Some(o) = all.iter().find(|l| l.id == t.id && l.family != family) {
@@ -1045,23 +896,6 @@ pub fn compare(
             }
         }
     }
-    e.alternatives.extend(match e.cause.as_str() {
-        "no_packets" | "path_from_source" => v(&[
-            "A firewall drops this kind of packet although the server runs",
-            "The destination limits or refuses requests from this source",
-        ]),
-        "destination_down" => v(&["A network that all sources share"]),
-        "source_network" => v(&["A resolver or upstream network that all these destinations need"]),
-        "tls_silent" | "connection_cut" => v(&[
-            "An overloaded service",
-            "A device on the path that interferes with this protocol or name",
-            "A packet size problem on the path",
-        ]),
-        "certificate_untrusted" => v(&["A proxy on the path that replaces the certificate"]),
-        "quic_blocked" => v(&["The server offers no QUIC on this port"]),
-        "app_slow" => v(&["Packet loss on the path"]),
-        _ => Vec::new(),
-    });
     Ok(())
 }
 
@@ -1070,7 +904,6 @@ pub fn compare(
 pub fn explain_quality(
     c: &Connection,
     t: &Target,
-    family: &str,
     delay: bool,
     slower: &[i64],
     now: i64,
@@ -1083,7 +916,6 @@ pub fn explain_quality(
     };
     let mut e = Explanation {
         component: t.name.clone(),
-        layers: layers(t.protocol, &t.host, "ok", "", ""),
         ..Default::default()
     };
     let shared = s.hosts >= 2 && s.failing >= 2 && s.failing * 2 >= s.hosts;
@@ -1107,20 +939,8 @@ pub fn explain_quality(
             s.failing.max(1),
             s.hosts
         ));
-    } else {
-        e.missing
-            .push("Another destination measured from this source".into());
     }
-    if !delay && t.protocol == Protocol::Icmp {
-        e.alternatives
-            .push("The destination limits ping answers while its services are fine".into());
-    }
-    e.alternatives
-        .push("Congestion at busy hours; compare the time of day in the history".into());
-    e.missing
-        .push("The path itself; Diagnose measures it while the problem lasts".into());
     e.steps = steps(&e.cause);
-    e.commands = commands(t, family);
     Ok(e)
 }
 
@@ -1194,15 +1014,6 @@ mod tests {
         );
         let e = of(&db, a);
         assert_eq!(e.cause, "no_packets");
-        let l: Vec<_> = e.layers.iter().map(|l| l.state.as_str()).collect();
-        assert_eq!(
-            l,
-            ["ok", "failed", "not_reached", "not_reached", "not_reached"]
-        );
-        assert!(
-            !e.missing.is_empty(),
-            "one source and one destination prove little"
-        );
 
         // Another source still reaches it: the path, not the destination.
         let b = add(
@@ -1241,17 +1052,16 @@ mod tests {
     }
 
     #[test]
-    fn every_failure_has_wording_and_safe_commands() {
+    fn every_failure_has_wording() {
         for (s, r) in [
             ("connect", "refused"),
             ("tls", "cert_expired"),
-            ("quic", "quic_no_answer"),
             ("query", "servfail"),
             ("response", "unexpected_status"),
             ("resolve", "dns_failure"),
             ("icmp", "no_replies"),
         ] {
-            let (code, _) = why(s, r, Some(true));
+            let (code, _) = why(s, r);
             assert!(
                 cause_text(code, false).is_some() && cause_text(code, true).is_some(),
                 "{code}"
@@ -1259,24 +1069,5 @@ mod tests {
             assert_ne!(code, "unknown", "{s}/{r}");
             assert!(!steps(code).is_empty());
         }
-        let (_d, mut db) = db();
-        let id = add(
-            &mut db,
-            "x",
-            "dns",
-            "a.example@192.0.2.53",
-            None,
-            None,
-            ("ok", "query", None),
-        );
-        let mut t = crate::targets::list(db.connection())
-            .unwrap()
-            .into_iter()
-            .find(|t| t.id == id)
-            .unwrap();
-        assert_eq!(commands(&t, "v4")[0], "dig @192.0.2.53 a.example");
-        t.host = "a.example;reboot".into();
-        assert!(commands(&t, "v4").is_empty());
-        assert!(!plain("-oProxyCommand=x"));
     }
 }

@@ -233,7 +233,6 @@ mod tests {
                         path: None,
                         expect: None,
                         timeout: std::time::Duration::from_millis(500),
-                        options: Default::default(),
                     },
                 })
                 .collect();
@@ -270,7 +269,6 @@ mod tests {
                 path: None,
                 expect: expect.map(Into::into),
                 timeout: std::time::Duration::from_millis(300),
-                options: Default::default(),
             },
         };
         let r = Runner::new(CancellationToken::new());

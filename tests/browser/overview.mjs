@@ -1,7 +1,7 @@
-// Overview rules, each tested on the real page code with one replaced answer
-// of api/v1/overview (synthetic data only): a missing, stale or failed answer
-// is never healthy, open problems come first and nothing is said twice.
-// How the server counts is tested in Rust (src/web/panel.rs).
+// Overview regression suite: false-healthy states, incident collapse,
+// server strip, sponsor banner. API answers are replaced per case with
+// Playwright routing (synthetic data only), so each rule is tested on the
+// real page code without depending on live probes.
 // Usage: node tests/browser/overview.mjs <base-url> <evidence-dir>
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -20,81 +20,170 @@ const errors = [];
 p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(base + '/login');
 await signIn(p, base);
+// Real answers still on their way must not reach the first scenario.
 await p.waitForLoadState('networkidle');
 
-const now = () => Date.now();
-const c = (total = 0, ok = total, bad = 0) => ({ total, ok, bad });
-const answer = (x = {}) => ({ at: now(), interval: 10, host: 'synthetic', server_status: 'ok', uptime: 86400, cpu: 12, ram: 40, disk: 50, rx: 1, tx: 1, nodes: c(), panels: c(), vpn_nodes: c(), configs: c(), monitors: c(), online_users: null, alerts: 0, incidents: [], events: [], ...x });
-const incident = (id, title, x = {}) => ({ incident: { id, rule: 'config_failure', resource: 'Synthetic ' + id, severity: 'warning', state: 'open', opened_ms: now() - 6e5, ...x }, code: 'INC-' + id, title, cause: 'The server refused the connection.', action: 'Check the service.' });
-let reply = answer();
-await p.route('**/api/v1/overview', (r) => {
-  if (reply === 'timeout') return undefined;
-  if (typeof reply === 'number') return r.fulfill({ status: reply, contentType: 'application/json', body: JSON.stringify({ error: reply === 503 ? 'no_samples_yet' : 'x' }) });
-  return r.fulfill({ status: 200, contentType: 'application/json', body: reply === 'invalid' ? '{not json' : JSON.stringify(reply) });
-});
-const one = (s) => s.replace(/\s+/g, ' ').trim();
-async function read(until = '#verdict, #page .empty', limit = 12000) {
-  await p.waitForSelector(until, { timeout: limit });
-  return p.evaluate(() => ({ all: document.querySelector('#page').innerText, lead: document.querySelector('#verdict')?.innerText || '', state: document.querySelector('#verdict')?.dataset.state || '', avail: document.querySelector('#avail')?.innerText || '', chip: document.querySelector('#mode').innerText }));
+const now = Date.now();
+const sub = (outcome, extra = {}) => ({ subscriptions: [{ subscription: { id: 1, enabled: true, test_interval_s: 300 }, configs: [{ config: { id: 'c1', name: 'Synthetic 01', removed_ms: null }, health: { last_outcome: outcome, last_attempt_ms: now - 60e3, last_success_ms: outcome === 'verified' ? now - 60e3 : null, ...extra } }] }], availability_30d: null });
+const json = (body, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
+const NOPANELS = { panels: [] };
+const NOINC = { incidents: [] };
+let cfg = {};
+await p.route('**/api/v1/panels', (r) => { const v = cfg.panels; if (v === 'timeout') return; if (typeof v === 'number') return r.fulfill(json({ error: 'x' }, v)); if (v === 'invalid') return r.fulfill({ status: 200, contentType: 'application/json', body: '{not json' }); return r.fulfill(json(v ?? NOPANELS)); });
+await p.route('**/api/v1/subscriptions', (r) => r.fulfill(json(cfg.subs ?? { subscriptions: [] })));
+await p.route('**/api/v1/incidents', (r) => { const v = cfg.inc; if (typeof v === 'number') return r.fulfill(json({ error: 'x' }, v)); return r.fulfill(json(v ?? NOINC)); });
+await p.route('**/api/v1/panels/7/nodes', (r) => r.fulfill(json(cfg.nodes)));
+async function scenario(c, wait = 1500) {
+  cfg = c;
+  await p.evaluate(() => { location.hash = '#settings'; });
+  await p.waitForTimeout(150);
+  await p.evaluate(() => { location.hash = ''; document.querySelector('[data-act=home]').click(); });
+  await p.waitForSelector('#attn .attnlead', { timeout: 12000 });
+  await p.waitForTimeout(wait);
+  return p.evaluate(() => ({ lead: document.querySelector('#attn').innerText, svc: document.querySelector('#ovServices')?.innerText || '' }));
 }
-async function scenario(x, ...a) { reply = x; await p.goto(base + '/#home'); await p.reload(); return read(...a); }
-const healthy = (r) => r.state === 'nok' || /Everything works/.test(r.all);
+const HEALTHY = /All monitored services working|Everything monitored is working/;
 
-{
-  const r = await scenario(answer({ configs: c(1, 1), nodes: c(2, 2) }));
-  check('all confirmed: one healthy sentence', healthy(r) && /Servers 3 \/ 3 online/.test(one(r.avail)) && /1 \/ 1 working All working/.test(one(r.avail)) && /All online/.test(r.avail), one(r.lead));
+// Bug 1: waiting / inconclusive / unsupported / unknown / stale are never healthy.
+for (const o of ['waiting', 'inconclusive', 'unsupported', 'unknown']) {
+  const r = await scenario({ subs: sub(o) });
+  check(`config "${o}" is not reported as healthy`, !HEALTHY.test(r.lead) && /not confirmed/.test(r.lead) && /0\s*(of|\/)\s*1/.test(r.svc), r.lead.replace(/\n/g, ' | '));
 }
 {
-  const r = await scenario(answer({ configs: c(3, 1) }));
-  check('results that are not confirmed are never healthy', !healthy(r) && /2 results not confirmed/.test(r.lead) && /1 \/ 3/.test(r.avail) && /2 not confirmed/.test(r.avail), one(r.lead));
+  const r = await scenario({ subs: sub('verified', { last_attempt_ms: now - 3 * 3600e3 }) });
+  check('stale verified result is not reported as healthy', !HEALTHY.test(r.lead) && /not confirmed/.test(r.lead), r.lead.replace(/\n/g, ' | '));
 }
 {
-  const r = await scenario(answer({ configs: c(1, 1), at: now() - 3 * 3600e3 }));
-  check('an old measurement is not healthy and says how old it is', !healthy(r) && /not known/.test(r.lead) && /3 h ago/.test(r.lead) && /Stale/.test(r.chip), one(r.lead + ' ' + r.chip));
+  const r = await scenario({ subs: sub('verified') });
+  check('a fresh verified result is healthy', HEALTHY.test(r.lead) && /1 of 1 configurations working/.test(r.lead), r.lead.replace(/\n/g, ' | '));
+}
+// Bug 2: an open incident wins over healthy-looking live data, without duplicates.
+{
+  const inc = { incidents: [{ code: 'INC-9', incident: { id: 9, rule: 'host_disk', resource: 'host /', severity: 'warning', state: 'open', opened_ms: now - 600e3 } }] };
+  const r = await scenario({ subs: sub('verified'), inc });
+  check('open incident is reported even when live data is healthy', !HEALTHY.test(r.lead) && /Disk almost full/.test(r.lead), r.lead.replace(/\n/g, ' | '));
+  check('services show the open alert count', /Open alerts\D*1\b/.test(r.svc), r.svc.replace(/\n/g, ' | '));
 }
 {
-  const r = await scenario(answer({ configs: c(2, 1, 1) }));
-  check('a failing item without an alert is still named', r.state === 'nwarn' && /1 configuration not working/.test(r.lead), one(r.lead));
+  const inc = { incidents: [{ code: 'INC-3', incident: { id: 3, rule: 'config_failure', resource: 'config c1', severity: 'warning', state: 'open', opened_ms: now - 600e3 } }] };
+  const r = await scenario({ subs: sub('transport_failed'), inc });
+  const n = (r.lead.match(/fail/gi) || []).length;
+  check('incident already shown by its configuration is not repeated', /Synthetic 01 failing/.test(r.lead) && !/Configuration failing/.test(r.lead) && !/View all/.test(r.lead), `${n} · ` + r.lead.replace(/\n/g, ' | '));
+}
+// Bug 3: API failures are never "No panel connected" or healthy.
+for (const [name, v] of [['HTTP 500', 500], ['invalid JSON', 'invalid'], ['timeout', 'timeout']]) {
+  const r = await scenario({ panels: v, subs: sub('verified') }, v === 'timeout' ? 9500 : 1500);
+  check(`panels API ${name} → unavailable, not "No panel connected"`, !/No panel connected/.test(r.svc) && /Panel data unavailable/.test(r.svc) && !HEALTHY.test(r.lead) && /VPN panels unavailable/.test(r.lead), r.lead.replace(/\n/g, ' | ') + ' || ' + r.svc.replace(/\n/g, ' | '));
 }
 {
-  const r = await scenario(answer({ configs: c(1, 1), alerts: 1, incidents: [incident(9, 'Disk almost full')], events: [{ id: 9, title: 'Disk almost full', resource: 'Synthetic 9', source: '', kind: 'opened', at: now() - 6e5, lasted_ms: null }] }));
-  check('an open problem wins over healthy counts', !healthy(r) && /1 active problem/.test(r.lead) && /refused the connection/.test(r.all), one(r.lead));
-  check('a problem is listed once', r.all.match(/Disk almost full/g).length === 1);
-}
-for (const [name, v, limit] of [['HTTP 500', 500], ['invalid JSON', 'invalid'], ['timeout', 'timeout', 25000]]) {
-  const r = await scenario(v, '#page .empty', limit);
-  check(`${name}: "could not be loaded", never healthy or empty`, !healthy(r) && /could not be loaded/.test(r.all) && !/Nothing is monitored/.test(r.all) && /Offline/.test(r.chip), one(r.all));
+  const r = await scenario({ inc: 503, subs: sub('verified') });
+  check('alerts API failure → "Alerts unavailable", never healthy', /Alerts unavailable/.test(r.lead) && !HEALTHY.test(r.lead) && /Alert data unavailable/.test(r.svc), r.lead.replace(/\n/g, ' | '));
 }
 {
-  await scenario(answer({ configs: c(1, 1) }));
-  reply = 500;
-  await p.waitForFunction(() => /Offline/.test(document.querySelector('#mode').innerText), null, { timeout: 30000 });
-  await p.waitForFunction(() => document.querySelector('#verdict')?.dataset.state !== 'nok', null, { timeout: 15000 }).catch(() => {});
-  const r = await read();
-  check('an answer that stops coming withdraws "Everything works"', !healthy(r) && /The last measurement is from/.test(r.lead) && /not known/.test(r.lead), one(r.all.slice(0, 160)));
+  const r = await scenario({});
+  check('empty dataset says nothing is monitored (not healthy)', /Nothing monitored yet/.test(r.lead) && /No panel connected/.test(r.svc), r.lead.replace(/\n/g, ' | '));
 }
+// Panel unreachable while nodes list answers: node states unknown, not online.
 {
-  const r = await scenario(503);
-  check('a server that has just started says so', /Waiting for the first measurement/.test(r.all) && !/Offline/.test(r.chip), one(r.all));
+  const panels = { panels: [{ panel: { id: 7, name: 'Synthetic panel', enabled: true }, state: 'ok' }] };
+  const nodes = { panel_ok: true, nodes: [
+    { id: 'a', name: 'Germany 01', state: 'online', last_online_ms: now, latest_event: null },
+    { id: 'b', name: 'France 01', state: 'offline', last_online_ms: now - 900e3, latest_event: { kind: 'offline', start_ms: now - 900e3, end_ms: null, last_ok_ms: now - 960e3 } },
+    { id: 'c', name: 'Turkey 01', state: 'online', last_online_ms: now, latest_event: { kind: 'traffic_drop', start_ms: now - 600e3, end_ms: null, value_bps: 1e6, baseline: { bps: 5e6 }, change_pct: -80 } },
+    { id: 'd', name: 'Finland 01', state: 'online', last_online_ms: now, latest_event: { kind: 'offline', start_ms: now - 7200e3, end_ms: now - 6000e3, observed_ms: 720e3 } },
+  ] };
+  const r = await scenario({ panels, nodes, subs: sub('verified') });
+  check("lead is the most important incident; the rest collapsed", /2 alerts/.test(r.lead) && /France 01 offline/.test(r.lead) && (await p.getAttribute('[data-ovtoggle]', 'aria-label')) === 'View all 2 incidents' && !(await p.isVisible('#attnAll')), r.lead.replace(/\n/g, ' | '));
+  check('services: "3 of 4"-style counts, never a green panel badge over an outage', /3\s*(of|\/)\s*4/.test(r.svc), r.svc.replace(/\n/g, ' | '));
+  await p.click('[data-ovtoggle]');
+  await p.waitForTimeout(400);
+  const list = await p.innerText('#attnAll');
+  check('expanding shows the other incident and the recovered history', await p.isVisible('#attnAll') && /Turkey 01 download -80%/.test(list) && /Finland 01 recovered/.test(list), list.replace(/\n/g, ' | '));
+  await p.screenshot({ path: `${outDir}/overview-incidents-expanded-390.png` });
+  await p.click('[data-ovtoggle]');
+  await p.waitForTimeout(400);
+  check('collapsing hides the list again', !(await p.isVisible('#attnAll')));
 }
+// P0: four panels, one node endpoint hangs. Unrelated cards and the other
+// panels' nodes must appear at once, without waiting for the slow one.
 {
-  const r = await scenario(answer());
-  check('an empty installation says nothing is monitored', /Nothing is monitored yet/.test(r.lead) && !healthy(r) && (await p.locator('#start a').count()) === 5 && !/All (working|online)/.test(r.all), one(r.all));
+  const four = { panels: [21, 22, 23, 24].map((id) => ({ panel: { id, name: 'Synthetic ' + id, enabled: true }, state: 'ok' })) };
+  const nodeOf = (id) => ({ panel_ok: true, nodes: [{ id: 'n' + id, name: 'Node ' + id, state: 'online', down_bps: 1e6, trend: [] }] });
+  await p.route(/\/api\/v1\/panels\/2[1-4]\/nodes$/, (r) => { const id = Number(r.request().url().match(/panels\/(\d+)/)[1]); if (id === 22) return; return r.fulfill(json(nodeOf(id))); });
+  cfg = { panels: four, subs: sub('verified') };
+  await p.evaluate(() => { location.hash = '#settings'; });
+  await p.waitForTimeout(150);
+  const t0 = Date.now();
+  await p.evaluate(() => { location.hash = ''; document.querySelector('[data-act=home]').click(); });
+  await p.waitForFunction(() => /Node 21/.test(document.querySelector('#ovNodes')?.innerText || '') && /1\s*\/\s*1/.test(document.querySelector('#ovServices')?.innerText || ''), null, { timeout: 6000 }).catch(() => {});
+  const ms = Date.now() - t0;
+  const svc = await p.locator('#ovServices').innerText();
+  check('hanging node endpoint: other cards and nodes appear without waiting', ms < 3000 && /Configurations[\s\S]*1\s*\/\s*1/.test(svc) && /Node 2[134]/.test(await p.locator('#ovNodes').innerText()), `${ms} ms`);
+  check('no empty card while one source is still loading', (await p.locator('#ovNodes').innerText()).trim().length > 0 && (await p.locator('#attn').innerText()).trim().length > 0);
+  await p.waitForTimeout(9000);
+  check('the hanging panel is reported unavailable after its timeout', /Synthetic 22 nodes unavailable/.test(await p.locator('#attn').innerText() + await p.evaluate(() => document.querySelector('#attnAll')?.textContent || '')));
+  await p.unroute(/\/api\/v1\/panels\/2[1-4]\/nodes$/);
 }
+// Server strip and sponsor banner (real API for sponsor).
+await p.unrouteAll({ behavior: 'ignoreErrors' });
+await p.evaluate(() => { location.hash = '#settings'; });
+await p.waitForTimeout(200);
+await p.evaluate(() => document.querySelector('[data-act=home]').click());
+await p.waitForSelector('.card.strip');
+const strip = await p.$eval('.card.strip', (e) => ({ h: e.getBoundingClientRect().height, t: e.innerText }));
+check('compact server strip 55–110 px on mobile with users and uptime', strip.h >= 55 && strip.h <= 110 && /online users/i.test(strip.t) && /Uptime/.test(strip.t), `${Math.round(strip.h)}px`);
+// Overview source picker: All panels sums only fresh panels; choice persists.
 {
-  const many = [1, 2, 3, 4, 5].map((i) => incident(i, 'Problem ' + i, i === 1 ? { severity: 'critical' } : {}));
-  const r = await scenario(answer({ panels: c(1, 1), vpn_nodes: c(4, 2, 2), alerts: 8, incidents: many, events: [{ id: 77, title: 'Synthetic recovery', resource: 'Germany 01', source: '', kind: 'recovered', at: now() - 36e5, lasted_ms: 72e4 }] }));
-  check('the server sends the most important problems; the rest is one link away', /8 active problems/.test(r.lead) && (await p.locator('.row.inc').count()) === 3 && (await p.locator('a.mini[href="#alerts"]').innerText()) === 'All 8');
-  check('counts stay honest next to a connected panel', /VPN panels 1 \/ 1 connected 2 of 4 VPN nodes online/.test(one(r.avail)), one(r.avail));
-  check('a problem opens its alert', await p.locator('.row.inc').first().click().then(() => p.evaluate(() => location.hash)) === '#alerts/1');
+  const mk = (id, name, state, on, act, nOn, nAll) => ({ panel: { id, name, enabled: true }, kind_label: 'PasarGuard', state, snapshot: { users: { online: on, active: act }, nodes: { connected: nOn, total: nAll } }, recent: [] });
+  await p.route(/\/api\/v1\/panels$/, (r) => r.fulfill({ json: { panels: [mk(31, 'Synthetic A', 'ok', 10, 40, 3, 4), mk(32, 'Synthetic B', 'ok', 5, 20, 2, 2), mk(33, 'Synthetic C', 'stale', 99, 99, 9, 9)], catalog: [], catalog_total: 0 } }));
+  await p.route(/\/api\/v1\/panels\/3[1-3]\/nodes$/, (r) => r.fulfill({ json: { nodes: [], panel_ok: true } }));
+  await p.reload();
+  await p.waitForFunction(() => /Synthetic/.test(document.getElementById('ovServices')?.textContent + document.getElementById('attn')?.textContent + document.getElementById('ovNodes')?.textContent) || window.IVMOv?.panels().length === 3, null, { timeout: 10000 });
+  await p.click('.card.strip [data-act=scope]');
+  await p.waitForSelector('#sheet [data-act=scopepick][data-v=all]');
+  check('picker lists All panels, each panel and the mother server', (await p.locator('#sheet [data-act=scopepick]').count()) === 5, String(await p.locator('#sheet [data-act=scopepick]').count()));
+  await p.click('#sheet [data-act=scopepick][data-v=all]');
+  await p.waitForFunction(() => document.getElementById('p-online')?.textContent === '15', null, { timeout: 8000 }).catch(() => {});
+  const v = await p.$eval('.card.strip', (e) => ({ t: e.innerText, on: document.getElementById('p-online')?.textContent, nodes: document.getElementById('p-nodes')?.textContent, act: document.getElementById('p-active')?.textContent }));
+  check('All panels: online, nodes up and active from fresh panels only (stale excluded)', v.on === '15' && v.nodes === '5 / 6' && v.act === '60' && /All panels/.test(v.t) && /2 of 3 answering/.test(v.t), JSON.stringify(v));
+  await p.reload();
+  await p.waitForFunction(() => window.IVMOv?.panels().length === 3, null, { timeout: 10000 });
+  check('source choice persists across reloads', /All panels/.test(await p.locator('.card.strip').innerText()));
+  await p.click('.card.strip [data-act=scope]');
+  await p.click('#sheet [data-act=scopepick][data-v="32"]');
+  await p.waitForFunction(() => document.getElementById('p-online')?.textContent === '5', null, { timeout: 8000 }).catch(() => {});
+  const one = await p.$eval('.card.strip', (e) => ({ t: e.innerText, on: document.getElementById('p-online')?.textContent, nodes: document.getElementById('p-nodes')?.textContent, act: document.getElementById('p-active')?.textContent }));
+  check('one panel: only that panel is counted', one.on === '5' && one.nodes === '2 / 2' && one.act === '20' && /Synthetic B/.test(one.t) , JSON.stringify(one));
+  await p.click('.card.strip [data-act=scope]');
+  await p.click('#sheet [data-act=scopepick][data-v=host]');
+  await p.waitForFunction(() => /Uptime/.test(document.querySelector('.card.strip')?.innerText || ''));
+  // (CPU / RAM is the fourth cell, hidden on phones by the strip layout.)
+  check('mother server source shows the server and its uptime again', /Mother server/.test(await p.locator('.card.strip').innerText()) && /Uptime/.test(await p.locator('.card.strip').innerText()) && await p.evaluate(() => localStorage.getItem('ivm-ov-scope')) === 'host');
+  await p.unrouteAll({ behavior: 'ignoreErrors' });
 }
-{
-  const r = await scenario(answer({ alerts: 1, configs: c(2, 1, 1), incidents: [incident(1, 'Problem 1', { severity: 'critical' })], events: [{ id: 77, title: 'Synthetic recovery', resource: 'Germany 01', source: '', kind: 'recovered', at: now() - 36e5, lasted_ms: 72e4 }] }));
-  check('a recovery is shown with its length', /Synthetic recovery · recovered/.test(r.all) && /lasted 12 min/.test(r.all));
-  check('critical problems are marked on the verdict', await p.locator('#verdict.crit').count() === 1);
-  await p.screenshot({ path: `${outDir}/overview-problems-390.png`, fullPage: true });
-}
-check('no advertising, globe or button that changes anything on the Overview', await scenario(answer({ nodes: c(1) })).then(() => p.evaluate(() => !document.querySelector('#page canvas, #page img') && [...document.querySelectorAll('#page button')].every((b) => b.dataset.range || b.dataset.ovm) && !document.querySelector('a[href^="https://t.me"]'))));
+check('globe and hero removed', (await p.$$('#earth, .hero')).length === 0);
+const noBanner = async () => (await p.$$('#sponsorSlot, #inmWrap, .homeCols .ad, a[href="https://t.me/inmapp"]')).length === 0;
+check('Overview has no sponsor slot or banner', await noBanner());
+check('service health immediately follows traffic', await p.locator('.homeCols > .trafficcard + .service #ovServices').count() === 1);
+check('no pause buttons (banner or live header)', (await p.$$('[data-adpause], [data-act=pause], button#mode')).length === 0 && (await p.getAttribute('#mode', 'role')) === 'status');
+await p.setViewportSize({ width: 390, height: 320 });
+await p.evaluate(() => scrollTo(0, 5000));
+await p.waitForTimeout(500);
+check('short screens have no sponsor animation', await noBanner());
+await p.evaluate(() => scrollTo(0, 0));
+await p.setViewportSize({ width: 390, height: 844 });
+const csrf = (await (await p.request.get(base + '/api/v1/session')).json()).csrf;
+const H = { 'X-CSRF-Token': csrf, Origin: new URL(base).origin };
+const ownResponse = await p.request.post(base + '/api/v1/sponsor', { data: { enabled: true, name: 'Synthetic sponsor', description: 'Test card', url: 'https://example.com/' }, headers: H });
+await p.evaluate(() => document.dispatchEvent(new CustomEvent('ivm-sponsor-changed')));
+await p.waitForTimeout(800);
+check('saved custom sponsor leaves Overview clear', ownResponse.ok() && await noBanner());
+await p.request.post(base + '/api/v1/sponsor', { data: { enabled: false, name: 'Synthetic sponsor', description: 'Test card', url: 'https://example.com/' }, headers: H });
+const off2 = await p.request.post(base + '/api/v1/sponsor/inmapp', { data: { enabled: false }, headers: H });
+await p.evaluate(() => document.dispatchEvent(new CustomEvent('ivm-sponsor-changed')));
+await p.waitForTimeout(800);
+check('switching INMAPP off hides the banner', off2.status() === 200 && (await p.$$('#sponsorSlot .ad a')).length === 0);
+await p.request.post(base + '/api/v1/sponsor/inmapp', { data: { enabled: true }, headers: H });
 check('no page errors', errors.length === 0, errors.join(' | '));
 
 await browser.close();

@@ -1,12 +1,9 @@
 //! Why a server node is silent.
 //!
 //! Nobody measures a silent node, so the explanation uses what it reported
-//! before, what the other nodes do, and (on request) whether its last known
-//! address still answers. Old evidence is always named as such.
+//! before and what the other nodes do.
 
-use super::run::{self, Path};
-use super::{Report, Verdict};
-use crate::autopsy::{self, Confidence, Explanation};
+use super::{Confidence, Explanation};
 use crate::domain::UnixMillis;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -52,7 +49,6 @@ struct Last {
     mem: Option<f64>,
     disk: Option<f64>,
     uptime_s: Option<i64>,
-    oom: bool,
 }
 
 fn last(c: &Connection, id: i64, seen: i64) -> rusqlite::Result<Option<Last>> {
@@ -67,7 +63,7 @@ fn last(c: &Connection, id: i64, seen: i64) -> rusqlite::Result<Option<Last>> {
         return Ok(None);
     };
     c.prepare_cached(
-        "SELECT MAX(mem_pct), MAX(COALESCE(extra ->> 'disk_max_pct', disk_pct)), IFNULL(SUM(extra ->> 'oom_kills'), 0) > 0
+        "SELECT MAX(mem_pct), MAX(COALESCE(extra ->> 'disk_max_pct', disk_pct))
          FROM agent_samples WHERE agent_id = ?1 AND ts_ms BETWEEN ?2 AND ?3",
     )?
     .query_row(params![id, seen - 600_000, seen + 1_000], |r| {
@@ -76,7 +72,6 @@ fn last(c: &Connection, id: i64, seen: i64) -> rusqlite::Result<Option<Last>> {
             uptime_s,
             mem: r.get(0)?,
             disk: r.get(1)?,
-            oom: r.get(2)?,
         }))
     })
 }
@@ -110,7 +105,7 @@ pub fn explain(c: &Connection, id: i64, seen: i64) -> rusqlite::Result<Explanati
         ("node_stopped", High)
     } else if others > 0 && with_it == others {
         ("nodes_all_silent", Medium)
-    } else if before.as_ref().is_some_and(|b| b.oom) || mem >= 97.0 {
+    } else if mem >= 97.0 {
         ("node_memory", Medium)
     } else if disk >= 99.0 {
         ("node_disk", Medium)
@@ -119,7 +114,7 @@ pub fn explain(c: &Connection, id: i64, seen: i64) -> rusqlite::Result<Explanati
     } else {
         ("node_silent", Low)
     };
-    autopsy::set(&mut e, code, conf);
+    super::set(&mut e, code, conf);
 
     if life.stopped_ms.is_some() {
         e.evidence
@@ -143,10 +138,6 @@ pub fn explain(c: &Connection, id: i64, seen: i64) -> rusqlite::Result<Explanati
         }
         e.evidence
             .push(format!("Last report at {}: {}", clock(seen), v.join(", ")));
-        if b.oom {
-            e.evidence
-                .push("The kernel ended a process for lack of memory shortly before".into());
-        }
     }
     if checks > 0 {
         e.evidence.push(format!(
@@ -165,103 +156,8 @@ pub fn explain(c: &Connection, id: i64, seen: i64) -> rusqlite::Result<Explanati
             format!("{with_it} of {others} other nodes went silent at the same time")
         });
     }
-    if code == "node_silent" {
-        e.alternatives = vec![
-            "The server is off or restarting".into(),
-            "Its network or a firewall blocks the way to this server".into(),
-            "The IVM service on it stopped".into(),
-        ];
-    }
-    e.missing
-        .push("Its state since then: a silent node cannot be measured".into());
-    e.steps = autopsy::steps(code);
-    e.commands = vec![
-        "systemctl status ivm --no-pager".into(),
-        "sudo ivm node status".into(),
-        "journalctl -u ivm -n 50 --no-pager".into(),
-    ];
+    e.steps = super::steps(code);
     Ok(e)
-}
-
-/// What an operator can see on request.
-pub struct Subject {
-    pub name: String,
-    /// Address the node last connected from.
-    pub address: Option<std::net::IpAddr>,
-    /// `None`: it reports normally.
-    pub silent: Option<Explanation>,
-    pub last_seen_ms: i64,
-    pub life: Life,
-}
-
-pub fn subject(c: &Connection, id: i64, now: UnixMillis) -> Result<Subject, String> {
-    let a = crate::agents::list(c, now)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .find(|a| a.id == id)
-        .ok_or("this node no longer exists")?;
-    let seen = a.last_seen_ms.ok_or("this node has never reported")?;
-    let db = |e: rusqlite::Error| e.to_string();
-    Ok(Subject {
-        address: a.address.as_deref().and_then(|x| x.parse().ok()),
-        silent: match a.state {
-            "online" => None,
-            _ => Some(explain(c, id, seen).map_err(db)?),
-        },
-        life: life(c, id).map_err(db)?,
-        name: a.name,
-        last_seen_ms: seen,
-    })
-}
-
-pub async fn diagnose(s: Subject) -> Report {
-    let mut rep = Report::default();
-    let Some(e) = s.silent else {
-        rep.verdict = Verdict::Good;
-        rep.problem = "The node reports normally.".into();
-        rep.explanation.component = s.name;
-        if let Some(o) = &s.life.outage {
-            rep.explanation
-                .evidence
-                .push(format!("During its last interruption it saw: {o}"));
-        }
-        if let Some(off) = s.life.clock_off_ms.filter(|o| o.abs() >= CLOCK_BAD_MS) {
-            rep.verdict = Verdict::Warning;
-            rep.problem = "The clock of the node is wrong.".into();
-            autopsy::set(&mut rep.explanation, "clock", Confidence::High);
-            rep.explanation.evidence.push(clock_text(off));
-            rep.explanation.steps = autopsy::steps("clock");
-        }
-        return rep;
-    };
-    rep.verdict = Verdict::Bad;
-    rep.problem = format!("The node has not reported since {}.", clock(s.last_seen_ms));
-    rep.explanation = e;
-    rep.explanation.component = s.name;
-    let Some(ip) = s.address.filter(|a| !crate::probes::forbidden(a)) else {
-        return rep;
-    };
-    let (step, path) = run::route(ip, 5).await;
-    rep.add(step);
-    let e = &mut rep.explanation;
-    if e.cause == "node_silent" {
-        match path {
-            Path::Open(l) if l < 50.0 => {
-                autopsy::set(e, "node_service", Confidence::Medium);
-                e.alternatives = vec![
-                    "A router in front of the node answers at this address instead of the node"
-                        .into(),
-                ];
-            }
-            Path::Refused => autopsy::set(e, "node_unreachable", Confidence::High),
-            _ => {
-                autopsy::set(e, "node_unreachable", Confidence::Low);
-                e.alternatives = vec!["The server runs, but its firewall drops ping".into()];
-            }
-        }
-        e.steps = autopsy::steps(&e.cause);
-    }
-    rep
 }
 
 /// A clock this wrong spoils times and certificates.

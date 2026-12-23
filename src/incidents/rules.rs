@@ -6,8 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::resources::{self, Rule};
 use super::{Evidence, Signal, Verdict};
-use crate::autopsy::{Confidence, Explanation};
-use crate::diagnose::{config, node};
+use crate::autopsy::{Confidence, Explanation, node, vpn};
 use crate::quality::{self, Trend};
 use crate::targets::Target;
 use std::collections::{BTreeMap, HashMap};
@@ -206,7 +205,7 @@ pub fn evaluate(c: &Connection, env: &Env<'_>, p: &Profile) -> rusqlite::Result<
     Ok(out)
 }
 
-const TARGET_KEYS: [&str; 6] = ["check", "unstable", "loss", "latency", "jitter", "tcert"];
+const TARGET_KEYS: [&str; 5] = ["check", "risk", "loss", "latency", "jitter"];
 
 /// Why an incident without a signal can never recover, or `None` when its
 /// data is only missing for now.
@@ -278,7 +277,7 @@ fn gone(c: &Connection, i: &super::Incident, now: i64) -> rusqlite::Result<Optio
             Some(true) => None,
         },
         "configs" | "cserver" => Some("too few configurations are tested"),
-        "config" | "cquality" => {
+        "config" => {
             let live = crate::subs::list(c)?
                 .iter()
                 .filter(|s| s.enabled)
@@ -291,11 +290,17 @@ fn gone(c: &Connection, i: &super::Incident, now: i64) -> rusqlite::Result<Optio
         }
         "source" => Some("too few destinations are measured from this source"),
         "cert" => Some("the web panel was switched off"),
+        "host_bandwidth" => Some("the capacity of the link was changed"),
+        // Alerts of earlier builds.
+        "unstable" | "tcert" | "clock" | "crash" | "cquality" | "host_inodes"
+        | "host_conntrack" | "host_oom" | "host_reboot" => {
+            Some("this check is no longer part of IVM")
+        }
         _ => None,
     })
 }
 
-/// A node that stopped reporting, restarted, or has a wrong clock. Its
+/// A node that stopped reporting, or reports but does not run well. Its
 /// destinations become unknown, not failed: nobody measures them.
 fn node_signals(
     c: &Connection,
@@ -358,47 +363,59 @@ fn node_signals(
     if quiet > crate::agents::OFFLINE_AFTER_MS {
         return Ok(());
     }
-    if let Some(at) = life.crashed_ms {
-        let verdict = if env.now - at < 900_000 {
-            Verdict::Bad(simple(
-                "the IVM service on the node ended without a normal stop and started again".into(),
-                "Check the service log of the node.",
-                1,
-            ))
-        } else {
-            Verdict::Good(simple("the service has run for 15 minutes".into(), "", 1))
-        };
-        let mut e = because("IVM service of the node", "service_crash", Confidence::High);
-        e.alternatives
-            .push("The whole server lost power or was reset".into());
-        e.commands = vec![
-            "journalctl -u ivm -n 80 --no-pager".into(),
-            "journalctl -k --since '1 hour ago' | grep -i 'out of memory'".into(),
-        ];
-        add("crash", "agent_restart", "warning", verdict, Some(e));
+    // Reports that came late: a missed one is a gap of two intervals.
+    let late: i64 = c
+        .prepare_cached(
+            "SELECT COUNT(*) FROM (SELECT ts_ms - LAG(ts_ms) OVER (ORDER BY ts_ms) gap FROM agent_samples
+               WHERE agent_id = ?1 AND ts_ms > ?2) WHERE gap BETWEEN 50000 AND ?3",
+        )?
+        .query_row([id, env.now - 900_000, NODE_OFFLINE_MS], |r| r.get(0))?;
+    let off = life.clock_off_ms.unwrap_or(0);
+    let crashed = life.crashed_ms.is_some_and(|t| env.now - t < 900_000);
+    let mut found = Vec::new();
+    if crashed {
+        found.push((
+            "service_crash",
+            "the IVM service on the node ended without a normal stop and started again".into(),
+        ));
     }
-    if let Some(off) = life.clock_off_ms {
-        let verdict = if off.abs() >= node::CLOCK_BAD_MS {
-            Verdict::Bad(simple(
-                node::clock_text(off),
-                "Switch on time synchronization on the node.",
-                1,
-            ))
-        } else if off.abs() < node::CLOCK_BAD_MS / 2 {
-            Verdict::Good(simple("the clocks agree".into(), "", 1))
-        } else {
-            Verdict::Unknown
-        };
-        let mut e = because("Clock of the node", "clock", Confidence::High);
-        e.evidence.push(node::clock_text(off));
-        e.commands = vec!["timedatectl status".into()];
-        add("clock", "agent_clock", "warning", verdict, Some(e));
+    if off.abs() >= node::CLOCK_BAD_MS {
+        found.push(("clock", node::clock_text(off)));
     }
+    if late >= 5 {
+        found.push((
+            "node_reports_late",
+            format!("{late} reports were missing in the last 15 minutes"),
+        ));
+    }
+    let verdict = if let Some((code, text)) = found.first() {
+        let next = crate::autopsy::steps(code);
+        Verdict::Bad(simple(
+            text.clone(),
+            next.first().map_or("", String::as_str),
+            1,
+        ))
+    } else if late <= 1 && off.abs() < node::CLOCK_BAD_MS / 2 {
+        Verdict::Good(simple("the node reports steadily".into(), "", 1))
+    } else {
+        Verdict::Unknown
+    };
+    let why = found.first().map(|(code, _)| {
+        let sure = if *code == "node_reports_late" {
+            Confidence::Medium
+        } else {
+            Confidence::High
+        };
+        let mut e = because("Server node", code, sure);
+        e.evidence = found.iter().map(|f| f.1.clone()).collect();
+        e
+    });
+    add("nodestate", "agent_degraded", "warning", verdict, why);
     Ok(())
 }
 
 /// An explanation with its cause and next steps.
-fn because(component: &str, code: &str, c: Confidence) -> Explanation {
+pub(super) fn because(component: &str, code: &str, c: Confidence) -> Explanation {
     let mut e = Explanation {
         component: component.into(),
         steps: crate::autopsy::steps(code),
@@ -406,6 +423,50 @@ fn because(component: &str, code: &str, c: Confidence) -> Explanation {
     };
     crate::autopsy::set(&mut e, code, c);
     e
+}
+
+/// Key of the gateway incident of a source.
+pub(super) fn gateway_key(agent: Option<i64>, env: &Env<'_>) -> String {
+    match agent {
+        Some(a) => format!("gateway:agent-{a}"),
+        None => format!("gateway:{}", env.observer),
+    }
+}
+
+/// Whether failures come and go: three of the last six checks, or 30% of
+/// the last ten to twenty. `seq` is newest first, `None` for unknown ones.
+fn risk(rows: &[quality::Check], seq: &[Option<bool>]) -> Verdict {
+    let known: Vec<bool> = seq.iter().flatten().copied().collect();
+    let count = |v: &[bool]| {
+        let failed = v.iter().filter(|x| !**x).count();
+        (failed, v.windows(2).filter(|w| w[0] != w[1]).count())
+    };
+    let all = known.len();
+    let hit = match known.get(..6).map(count) {
+        Some((failed, turns)) if failed >= 3 && turns >= 2 => Some((failed, 6)),
+        _ => {
+            let (failed, turns) = count(&known);
+            (all >= 10 && failed * 10 >= all * 3 && turns >= 3).then_some((failed, all))
+        }
+    };
+    if let Some((failed, of)) = hit {
+        return Verdict::Bad(Evidence {
+            value: Some((100.0 * failed as f64 / of as f64).round()),
+            unit: "% failed".into(),
+            threshold: ">= 30%".into(),
+            window_s: (rows[0].slot_ms - rows[of.min(rows.len()) - 1].slot_ms) / 1000,
+            observations: of,
+            coverage_pct: None,
+            detail: format!("{failed} of the last {of} checks failed, with successes in between"),
+            next_check: "Compare the failure times with other monitors.".into(),
+        });
+    }
+    let (failed, _) = count(&known);
+    if all >= 6 && known[..6].iter().all(|x| *x) && failed * 10 <= all {
+        Verdict::Good(simple("checks succeed steadily".into(), "", all))
+    } else {
+        Verdict::Unknown
+    }
 }
 
 /// Destination checks of this server and of all nodes.
@@ -426,6 +487,7 @@ fn checks(
     // Monitors slower than usual, to tell a shared cause from a single one.
     let mut slow = Vec::new();
     let mut quality = Vec::new();
+    let mut risks = Vec::new();
     for t in &list {
         // Results of a destination that was edited away say nothing here.
         let since = crate::targets::measured_from(c, t.id).map_err(db_err)?;
@@ -433,7 +495,6 @@ fn checks(
             .agent_id
             .and_then(|a| agents.iter().find(|x| x.0 == a))
             .map(|a| a.1.clone());
-        let mut cert: Option<(f64, String)> = None;
         for fam in ["v4", "v6"] {
             let rows = quality::recent(c, t.id, fam, since, 60)?;
             if rows.is_empty() {
@@ -507,33 +568,16 @@ fn checks(
             let failing = fresh && seq.iter().flatten().next() == Some(&false);
             sigs.push((t.agent_id, t.host.clone(), failing, s));
 
-            // Fails again and again without failing steadily.
-            let known: Vec<bool> = seq.iter().flatten().copied().collect();
-            let failed = known.iter().filter(|x| !**x).count();
-            let falls = known.windows(2).filter(|w| w[0] != w[1]).count();
-            let v = if !fresh || known.len() < 10 {
-                Verdict::Unknown
-            } else if run != Some(false) && failed * 10 >= known.len() * 3 && falls >= 3 {
-                Verdict::Bad(Evidence {
-                    value: Some((100.0 * failed as f64 / known.len() as f64).round()),
-                    unit: "% failed".into(),
-                    threshold: ">= 30%".into(),
-                    window_s: (rows[0].slot_ms - rows[known.len().min(rows.len()) - 1].slot_ms)
-                        / 1000,
-                    observations: known.len(),
-                    coverage_pct: None,
-                    detail: format!(
-                        "{failed} of the last {} checks failed, with successes in between",
-                        known.len()
-                    ),
-                    next_check: "Compare the failure times with other monitors.".into(),
-                })
-            } else if failed * 20 <= known.len() {
-                Verdict::Good(simple("checks succeed steadily".into(), "", known.len()))
+            // Fails again and again without failing steadily: an outage is
+            // possible, but none is confirmed.
+            let v = if run == Some(false) {
+                Verdict::Replaced("the outage is confirmed".into())
+            } else if fresh {
+                risk(&rows, &seq)
             } else {
                 Verdict::Unknown
             };
-            let mut s = sig("check_unstable", "unstable", "warning", v);
+            let mut s = sig("outage_risk", "risk", "warning", v);
             if matches!(s.verdict, Verdict::Bad(_)) {
                 let mut e = crate::autopsy::explain(c, t, fam, now)
                     .map_err(db_err)?
@@ -545,7 +589,7 @@ fn checks(
                 e.confidence = Some(Confidence::Medium);
                 s.explanation = Some(e);
             }
-            out.push(s);
+            risks.push((t.agent_id, s));
 
             // Loss among answered checks; an outage has its own incident, and
             // the checks next to it lost packets because of it.
@@ -587,7 +631,7 @@ fn checks(
                     }
                     _ => Verdict::Unknown,
                 };
-                quality.push((t, fam, sig("packet_loss", "loss", "warning", v)));
+                quality.push((t, sig("packet_loss", "loss", "warning", v)));
             }
 
             let base = quality::baseline(c, t.id, fam, since, now)?;
@@ -625,43 +669,8 @@ fn checks(
                     Trend::Normal if fresh => Verdict::Good(e),
                     _ => Verdict::Unknown,
                 };
-                quality.push((t, fam, sig(rule, key, "warning", v)));
+                quality.push((t, sig(rule, key, "warning", v)));
             }
-            if fresh
-                && let Some(d) = rows[0].fact("cert_days")
-                && cert.as_ref().is_none_or(|c| d < c.0)
-            {
-                cert = Some((d, format!("tcert:{}:{}:{fam}", env.observer, t.id)));
-            }
-        }
-        if let Some((days, key)) = cert {
-            let limit = quality::CERT_WARNING_DAYS;
-            let mut e = simple(
-                String::new(),
-                "Renew the certificate on the destination.",
-                1,
-            );
-            e.value = Some(days.floor());
-            e.unit = "days left".into();
-            e.threshold = format!("< {limit}");
-            out.push(Signal {
-                key,
-                rule: "target_certificate",
-                resource: t.name.clone(),
-                severity: "warning",
-                explanation: (days < limit).then(|| Explanation {
-                    component: "Certificate of the destination".into(),
-                    cause: "target_certificate".into(),
-                    likely_cause: "The certificate was not renewed yet; automatic renewal usually happens earlier.".into(),
-                    confidence: Some(Confidence::Medium),
-                    steps: vec!["Check the renewal job on the destination server.".into(), "Reload the service after the renewal.".into()],
-                    commands: crate::autopsy::commands(t, "v4").into_iter().filter(|c| c.starts_with("openssl")).collect(),
-                    ..Default::default()
-                }),
-                verdict: if days < limit { Verdict::Bad(e) } else { Verdict::Good(e) },
-                source: name.clone(),
-                parent: None,
-            });
         }
     }
     // Loss, delay and jitter of one monitor have one cause: the first one that
@@ -673,7 +682,7 @@ fn checks(
         .query_map([], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
     let monitor = |key: &str| key.split_once(':').map(|x| x.1.to_string());
-    for (t, fam, mut s) in quality {
+    for (t, mut s) in quality {
         if matches!(s.verdict, Verdict::Bad(_)) {
             if open
                 .iter()
@@ -685,7 +694,7 @@ fn checks(
             }
             open.push(s.key.clone());
             s.explanation = Some(
-                crate::autopsy::explain_quality(c, t, fam, s.rule != "packet_loss", &slow, now)
+                crate::autopsy::explain_quality(c, t, s.rule != "packet_loss", &slow, now)
                     .map_err(db_err)?,
             );
         }
@@ -742,6 +751,11 @@ fn checks(
         if bad {
             wide.push((*agent, key.clone()));
         }
+        let gateway = if bad {
+            resources::gateway_note(c, *agent, now)?
+        } else {
+            None
+        };
         let mut names = failing;
         names.sort_unstable();
         names.truncate(5);
@@ -754,7 +768,15 @@ fn checks(
             source: agent
                 .and_then(|a| agents.iter().find(|x| x.0 == a))
                 .map(|a| a.1.clone()),
-            parent: None,
+            // Without a gateway nothing answers.
+            parent: out
+                .iter()
+                .find(|s| {
+                    s.rule == "gateway"
+                        && s.key == gateway_key(*agent, env)
+                        && matches!(s.verdict, Verdict::Bad(_))
+                })
+                .map(|s| s.key.clone()),
             explanation: bad.then(|| Explanation {
                 component: "Network connection of the source".into(),
                 cause: "source_network".into(),
@@ -766,28 +788,25 @@ fn checks(
                 } else {
                     Confidence::Medium
                 }),
-                evidence: vec![format!(
-                    "{n} of {all} destinations fail, among them {}",
-                    names.join(", ")
-                )],
-                alternatives: vec![
-                    "A resolver or upstream network that all these destinations need".into(),
-                ],
+                evidence: [
+                    Some(format!(
+                        "{n} of {all} destinations fail, among them {}",
+                        names.join(", ")
+                    )),
+                    gateway.clone(),
+                ]
+                .into_iter()
+                .flatten()
+                .collect(),
                 steps: vec![
                     "Check the source server's interface, gateway and firewall.".into(),
                     "Check for a provider notice.".into(),
                 ],
-                commands: vec![
-                    "ip -br addr".into(),
-                    "ip route".into(),
-                    "ip -s link".into(),
-                    "resolvectl status".into(),
-                ],
-                ..Default::default()
             }),
         });
     }
-    for (agent, _, _, mut s) in sigs {
+    let single = sigs.into_iter().map(|x| (x.0, x.3)).chain(risks);
+    for (agent, mut s) in single {
         s.parent = wide.iter().find(|w| w.0 == agent).map(|w| w.1.clone());
         out.push(s);
     }
@@ -943,8 +962,6 @@ fn services(
                         "{up} of {} nodes of this panel are online",
                         newest.node_list.len()
                     ));
-                    e.missing
-                        .push("A check of this node from another place".into());
                     e
                 }),
                 verdict,
@@ -1000,7 +1017,6 @@ fn services(
                     if let Verdict::Bad(x) = &verdict {
                         e.evidence.push(x.detail.clone());
                     }
-                    e.alternatives.push("Fewer users than usual".into());
                     e
                 }),
                 verdict,
@@ -1110,13 +1126,11 @@ fn services(
             resource: "Web certificate".into(),
             severity: "warning",
             explanation: matches!(verdict, Verdict::Bad(_)).then(|| {
-                let mut e = because(
+                because(
                     "Certificate of this panel",
                     "own_certificate",
                     Confidence::Medium,
-                );
-                e.commands = vec!["sudo ivm tls check".into()];
-                e
+                )
             }),
             verdict,
             source: None,
@@ -1197,7 +1211,7 @@ fn configs(
             let verdict = match run {
                 Some(false) => Verdict::Bad(simple(
                     format!("{} consecutive failed tests", p.config_failures_to_open),
-                    "Press Diagnose on the Subscriptions page.",
+                    "Test the configuration again on the Subscriptions page.",
                     tests.len(),
                 )),
                 Some(true) => {
@@ -1206,7 +1220,7 @@ fn configs(
                 None => Verdict::Unknown,
             };
             let why = match (run, last) {
-                (Some(false), Some(t)) => Some(config::explain(
+                (Some(false), Some(t)) => Some(vpn::explain(
                     c,
                     &row.id,
                     &t.outcome,
@@ -1222,67 +1236,6 @@ fn configs(
                 failing: seq.iter().flatten().next().map(|ok| !ok),
                 confirmed: run == Some(false),
             });
-
-            // Works, but slower than usual or only sometimes. Judged once per
-            // test; between tests nothing changes.
-            if last.is_none_or(|t| now - t.ts_ms > 90_000) {
-                continue;
-            }
-            let known: Vec<bool> = seq.iter().flatten().copied().collect();
-            let failed = known.iter().filter(|x| !**x).count();
-            let flips = known.windows(2).filter(|w| w[0] != w[1]).count();
-            let shift = quality::config_shift(c, &row.id, now)?;
-            let slow = shift.is_some_and(|x| x.trend == Trend::Degraded);
-            let unstable = known.len() >= 10 && failed * 10 >= known.len() * 3 && flips >= 3;
-            let (verdict, code) = if run == Some(false) || known.len() < 5 {
-                (Verdict::Unknown, "")
-            } else if unstable {
-                let mut e = simple(
-                    format!(
-                        "{failed} of the last {} tests failed, with successes in between",
-                        known.len()
-                    ),
-                    "Compare with the other configurations of this server.",
-                    known.len(),
-                );
-                e.value = Some((100.0 * failed as f64 / known.len() as f64).round());
-                e.unit = "% failed".into();
-                (Verdict::Bad(e), "unstable")
-            } else if let Some(x) = shift.filter(|_| slow) {
-                let mut e = simple(
-                    format!(
-                        "{:.0} ms, usually {:.0} ms",
-                        x.now,
-                        x.usual.unwrap_or_default()
-                    ),
-                    "Compare with the other configurations of this server.",
-                    x.checks,
-                );
-                e.value = Some(x.now.round());
-                e.unit = "ms".into();
-                e.threshold = format!("> {:.0}", x.limit);
-                e.window_s = x.window_s;
-                (Verdict::Bad(e), "vpn_slow")
-            } else if failed * 20 <= known.len() && shift.is_none_or(|x| x.trend == Trend::Normal) {
-                (
-                    Verdict::Good(simple(
-                        "steady and as fast as usual".into(),
-                        "",
-                        known.len(),
-                    )),
-                    "",
-                )
-            } else {
-                (Verdict::Unknown, "")
-            };
-            let why = (!code.is_empty()).then(|| {
-                let mut e = because("VPN configuration", code, Confidence::Medium);
-                if let Some(t) = tests.iter().rev().find(|t| t.outcome.ends_with("_failed")) {
-                    e.evidence.push(format!("Last failure: {}", t.reason));
-                }
-                e
-            });
-            out.push(sig("cquality", "config_degraded", verdict, why));
         }
     }
 
@@ -1355,7 +1308,6 @@ fn configs(
                 ));
                 if let Some(x) = &first.signal.explanation {
                     e.evidence.extend(x.evidence.first().cloned());
-                    e.layers = x.layers.clone();
                 }
                 e
             }),

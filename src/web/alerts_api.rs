@@ -935,3 +935,59 @@ pub async fn telegram_proxy_delete(State(st): State<AppState>, headers: HeaderMa
         _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
 }
+
+#[derive(Deserialize)]
+pub struct PreviewQ {
+    #[serde(default)]
+    screen: Option<String>,
+    #[serde(default)]
+    lang: Option<String>,
+}
+
+/// The bot's real menu screen (text and buttons) rendered from current
+/// data, for the preview on the Telegram Bot page. Nothing is sent.
+pub async fn telegram_preview(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<PreviewQ>,
+) -> Response {
+    if let Err(r) = st.require(&headers, false).await {
+        return r;
+    }
+    let data = q.screen.unwrap_or_else(|| "m:home".into());
+    if data.len() > 64
+        || !data
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-' | '.'))
+    {
+        return err(StatusCode::BAD_REQUEST, "invalid");
+    }
+    let lang = if q.lang.as_deref() == Some("fa") {
+        crate::incidents::messages::Lang::Fa
+    } else {
+        crate::incidents::messages::Lang::En
+    };
+    let observer = st.cfg().observer.label.clone();
+    let interval = i64::try_from(st.cfg().collection.host_interval_secs).unwrap_or(10);
+    match st
+        .with_db(move |db| telegram::screen(db.connection(), &data, &observer, interval, lang))
+        .await
+    {
+        Some((text, kb)) => {
+            let rows: Vec<Vec<serde_json::Value>> = kb["inline_keyboard"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|r| {
+                    r.as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|b| json!({ "text": b["text"], "data": b["callback_data"] }))
+                        .collect()
+                })
+                .collect();
+            Json(json!({ "text": text, "buttons": rows })).into_response()
+        }
+        None => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}

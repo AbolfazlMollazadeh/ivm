@@ -187,10 +187,8 @@ pub async fn list_targets(
                 let c = db.connection();
                 let mut out = Vec::new();
                 let agents = sources(c, now)?;
-                let maint = crate::incidents::in_maintenance(c, now.0)?;
+                let warned = crate::incidents::warnings(c)?;
                 for t in targets::list(c)? {
-                    let (quality, state) =
-                        super::insight_api::assess(c, &t, &agents, maint, now.0)?;
                     let since = targets::measured_from(c, t.id)?;
                     let latest = targets::latest_results(c, t.id)?;
                     let mut fams = Vec::new();
@@ -212,7 +210,6 @@ pub async fn list_targets(
                             "fresh": fresh,
                             "last_success_ms": targets::last_success(c, t.id, fam, since)?,
                             "coverage": cov,
-                            "quality": quality.iter().find(|q| q.0 == fam).map(|q| &q.1),
                         }));
                     }
                     out.push(json!({
@@ -220,7 +217,7 @@ pub async fn list_targets(
                         "changed_ms": (since > 0).then_some(since),
                         "next_ms": next_ms(&t, now),
                         "source": source(&t, &agents),
-                        "state": state,
+                        "warning": warned.get(&t.id),
                         "target": t,
                     }));
                 }
@@ -985,7 +982,6 @@ mod history_tests {
             timeout_ms: 2000,
             approved: true,
             agent_id: None,
-            options: Default::default(),
         };
         let id = targets::add(db.connection_mut(), &t, UnixMillis(0)).unwrap();
         let c = db.connection();

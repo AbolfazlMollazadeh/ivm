@@ -6,6 +6,9 @@
 # Usage: tests/acme/pebble.sh <pebble-binary> <pebble-source-dir> <evidence-dir>
 # The source dir provides test/config/pebble-config.json and the minica root.
 set -euo pipefail
+# No standard monitors: tests never contact public servers. Releases before
+# 1.0.7 have none and do not know the setting.
+quiet() { grep -q ^default_monitors "$2" && return; case "$("$1" --version)" in *" 1.0."[0-6]) ;; *) sed -i '/^\[collection\]/a default_monitors = false' "$2" ;; esac; }
 PEBBLE=$1; SRC=$2; EV=$3
 BIN=${IVM_BIN:-$PWD/target/debug/ivm}
 PORT=17790
@@ -29,7 +32,7 @@ file_fp() { openssl x509 -in "$WORK/state/tls/server.pem" -noout -fingerprint -s
 wait_served() { for _ in $(seq 30); do [ "$(served)" = "$1" ] && return 0; sleep 3; done; return 1; }
 
 start_pebble
-"$BIN" --config "$WORK/c.toml" init --state-dir "$WORK/state" >/dev/null
+"$BIN" --config "$WORK/c.toml" init --state-dir "$WORK/state" >/dev/null; quiet "$BIN" "$WORK/c.toml"
 SETUP=(web setup --bind 127.0.0.1 --port $PORT --public-host 127.0.0.1 --allow 127.0.0.1/32
   --tls acme --acme-directory https://localhost:14000/dir --agree-tos --contact ops@example.com
   --acme-ca-root "$MINICA" --yes)
@@ -94,7 +97,7 @@ start_pebble  # stopped by the CA-down case above
 W3="$WORK/auto"; mkdir -p "$W3"
 # A non-loopback address of this host (web enable refuses loopback hosts).
 HOSTIP=$(hostname -I | awk '{print $1}')
-"$BIN" --config "$W3/c.toml" init --state-dir "$W3/state" >/dev/null
+"$BIN" --config "$W3/c.toml" init --state-dir "$W3/state" >/dev/null; quiet "$BIN" "$W3/c.toml"
 set +e
 IVM_TEST_ACME_DIRECTORY=https://localhost:14000/dir IVM_TEST_ACME_CA_ROOT="$MINICA" IVM_TEST_ACME_HTTP_PORT=5003 \
   "$BIN" --config "$W3/c.toml" web enable --host "$HOSTIP" --yes >"$EV/11-auto-failure.txt" 2>&1; rc=$?

@@ -492,7 +492,7 @@ mod tests {
             timeout_ms: 2000,
             enabled: true,
             agent_id: None,
-            options: Default::default(),
+            retired: None,
         }
     }
 

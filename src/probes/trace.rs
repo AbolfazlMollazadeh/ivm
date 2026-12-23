@@ -309,8 +309,6 @@ pub async fn trace(addr: IpAddr, rounds: u32, max_hops: u8) -> (Kind, Vec<Hop>) 
 pub struct Mtu {
     /// Size of this server's own link.
     pub local: u32,
-    /// Largest packet that was sent.
-    pub tried: u32,
     /// Largest packet that was answered.
     pub path: u32,
     /// The router that named the limit; `None`: nobody did.
@@ -346,16 +344,14 @@ pub fn local_mtu(addr: IpAddr) -> Option<u32> {
 }
 
 /// Measure the largest packet the path carries. `Err`: why it cannot be
-/// measured. `sizes`: smallest and largest packet to try.
-pub async fn mtu(addr: IpAddr, sizes: Option<(u32, u32)>) -> Result<Mtu, &'static str> {
+/// measured.
+pub async fn mtu(addr: IpAddr) -> Result<Mtu, &'static str> {
     if kind(addr) == Kind::Udp {
         return Err("this server may not send ICMP echo without privileges");
     }
     let least: u32 = if addr.is_ipv4() { 576 } else { 1280 };
     let local = local_mtu(addr).unwrap_or(1500).min(9216);
-    let (min, max) = sizes.unwrap_or((least, local));
-    let top = max.clamp(least, local.max(least));
-    let base = min.clamp(least, top);
+    let top = local.max(least);
     // Three tries, so ordinary loss is not taken for a limit.
     let test = async |size: u32| {
         let mut r = Reply::Lost;
@@ -374,21 +370,16 @@ pub async fn mtu(addr: IpAddr, sizes: Option<(u32, u32)>) -> Result<Mtu, &'stati
         }
         r
     };
-    if !matches!(test(base).await, Reply::Reached(..)) {
-        return Err(if base > least {
-            "the destination does not answer ICMP echo of the smallest size to try"
-        } else {
-            "the destination does not answer ICMP echo"
-        });
+    if !matches!(test(least).await, Reply::Reached(..)) {
+        return Err("the destination does not answer ICMP echo");
     }
     let mut out = Mtu {
         local,
-        tried: top,
-        path: base,
+        path: least,
         reported_by: None,
         black_hole: false,
     };
-    let (mut low, mut high) = (base, top);
+    let (mut low, mut high) = (least, top);
     let mut size = top;
     // Every message must lower the limit, so this ends.
     while size > low {
@@ -458,7 +449,7 @@ mod tests {
         assert_eq!(h.len(), 1, "{h:?}");
         assert!(h[0].reached && h[0].addrs == [lo] && h[0].rtts.len() == 2);
         if kind(lo) == Kind::Icmp {
-            let m = mtu(lo, None).await.unwrap();
+            let m = mtu(lo).await.unwrap();
             assert_eq!((m.path, m.black_hole), (m.local, false), "{m:?}");
         }
     }
@@ -476,7 +467,7 @@ mod tests {
             !h[0].reached && h[1].reached && h[0].addrs[0] != to,
             "{h:?}"
         );
-        let m = mtu(to, None).await.unwrap();
+        let m = mtu(to).await.unwrap();
         let hole = std::env::var("IVM_LAB_HOLE").is_ok();
         assert_eq!(m.path.to_string(), want, "{m:?}");
         assert_eq!(m.black_hole, hole, "{m:?}");

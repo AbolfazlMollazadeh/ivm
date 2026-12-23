@@ -27,7 +27,12 @@ pub(crate) fn summaries(c: &rusqlite::Connection, now: i64) -> rusqlite::Result<
                 s.test_interval_s,
                 now,
             );
-            cfgs.push(json!({ "config": row, "health": h, "state": state }));
+            let recent: Vec<i32> = subs::recent_tests(c, &row.id, 18)?
+                .iter()
+                .map(|t| i32::from(t.outcome == "verified"))
+                .collect();
+            let card = subs::hist::card(c, &row.id, now)?;
+            cfgs.push(json!({ "config": row, "health": h, "state": state, "history": recent, "card": card }));
         }
         out.push(json!({ "subscription": s, "configs": cfgs }));
     }
@@ -43,18 +48,21 @@ pub async fn list(State(st): State<AppState>, headers: HeaderMap) -> Response {
         .with_db(move |db| {
             let c = db.connection();
             let dest = subs::effective_destination(c)?;
-            Ok::<_, rusqlite::Error>((summaries(c, now)?, dest))
+            Ok::<_, rusqlite::Error>((
+                summaries(c, now)?,
+                dest,
+                subs::hist::availability_30d(c, now)?,
+            ))
         })
         .await;
     let families: Vec<_> = subs::parse::Family::ALL
         .iter()
-        .map(
-            |f| json!({ "id": f, "label": f.label(), "engine": crate::proxytest::engine_name(*f) }),
-        )
+        .map(|f| json!({ "id": f.id(), "label": f.label(), "engine": crate::proxytest::engine_name(*f) }))
         .collect();
     match r {
-        Some(Ok((list, (dest, mode)))) => Json(json!({
+        Some(Ok((list, (dest, mode), a30))) => Json(json!({
             "subscriptions": list,
+            "availability_30d": a30,
             "destination": dest,
             "destination_mode": mode,
             "destination_presets": subs::PRESETS.iter().map(|p| json!({"id": p.0, "label": p.1, "url": p.2})).collect::<Vec<_>>(),

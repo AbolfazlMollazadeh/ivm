@@ -30,6 +30,8 @@ impl Env {
         let text = text
             .replace("host_interval_secs = 10", "host_interval_secs = 1")
             .replace("host_deadline_ms = 2000", "host_deadline_ms = 500")
+            // Tests never contact public servers.
+            .replace("[collection]", "[collection]\ndefault_monitors = false")
             .replace("shutdown_grace_ms = 5000", "shutdown_grace_ms = 500");
         std::fs::write(&config, text).unwrap();
         Self { dir, config }

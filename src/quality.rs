@@ -3,7 +3,6 @@
 //! shown in the interface. Incident rules and the web API use the same
 //! assessment, so a list never says "healthy" while an alert says otherwise.
 
-use crate::targets::{Target, TargetError};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
@@ -300,166 +299,6 @@ pub fn jitter_shift(rows: &[Check], b: Option<&Baseline>, now: i64) -> Option<Sh
     usual.and_then(|(m, s)| shift(&v, now, Some(m), limit(m, s, 20.0)))
 }
 
-/// Request time through a VPN configuration against its own usual time:
-/// the tests of the last week without the newest twelve.
-pub fn config_shift(c: &Connection, config: &str, now: i64) -> rusqlite::Result<Option<Shift>> {
-    let v: Vec<(i64, f64)> = c
-        .prepare_cached(
-            "SELECT ts_ms, request_ms FROM config_tests WHERE config_id = ?1 AND ts_ms > ?2 AND outcome = 'verified' AND request_ms IS NOT NULL ORDER BY ts_ms DESC LIMIT 400",
-        )?
-        .query_map(params![config, now - 168 * HOUR], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<Result<_, _>>()?;
-    let mut old: Vec<f64> = v.iter().skip(12).map(|x| x.1).collect();
-    if old.len() < MIN_BASELINE {
-        return Ok(None);
-    }
-    Ok(center(&mut old).and_then(|(m, s)| shift(&v, now, Some(m), limit(m, s, 150.0))))
-}
-
-// ------------------------------------------------------------------ states
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum State {
-    Healthy,
-    Degraded,
-    Failed,
-    /// Cannot be measured from this source (no IPv6, no ICMP permission).
-    Unsupported,
-    Unknown,
-    /// No recent result although the source is connected.
-    Stale,
-    SourceOffline,
-    Maintenance,
-    Disabled,
-    Waiting,
-}
-
-/// What is known about the source of a monitor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Source {
-    pub offline: bool,
-    /// The node runs a release that knows this monitor type.
-    pub capable: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Quality {
-    pub state: State,
-    /// Short machine-readable causes of `degraded`.
-    pub why: Vec<&'static str>,
-    pub loss: Option<Loss>,
-    pub latency: Option<Shift>,
-    pub jitter: Option<Shift>,
-    pub baseline: Option<Baseline>,
-    /// Share of successful checks of the last 20 measured ones.
-    pub success_pct: Option<f64>,
-    pub cert_days: Option<f64>,
-}
-
-const NOT_MEASURABLE: &[&str] = &[
-    "family_unavailable",
-    "icmp_not_permitted",
-    "icmp_socket_unavailable",
-    "forbidden_destination",
-    "port_missing",
-    "no_resolver",
-];
-
-/// Days before expiry at which a certificate is a warning.
-pub const CERT_WARNING_DAYS: f64 = 14.0;
-
-pub fn assess(
-    c: &Connection,
-    t: &Target,
-    family: &str,
-    src: Source,
-    maintenance: bool,
-    now: i64,
-) -> Result<Quality, TargetError> {
-    let since = crate::targets::measured_from(c, t.id)?;
-    let rows = recent(c, t.id, family, since, 60)?;
-    let b = baseline(c, t.id, family, since, now)?;
-    let measured: Vec<bool> = rows
-        .iter()
-        .filter(|r| r.outcome != "unknown")
-        .take(20)
-        .map(|r| r.outcome == "ok")
-        .collect();
-    let mut q = Quality {
-        state: State::Healthy,
-        why: Vec::new(),
-        loss: loss(&rows, now, i64::from(t.interval_s)),
-        latency: latency_shift(&rows, b.as_ref(), now),
-        jitter: jitter_shift(&rows, b.as_ref(), now),
-        baseline: b,
-        success_pct: (!measured.is_empty()).then(|| {
-            100.0 * measured.iter().filter(|x| **x).count() as f64 / measured.len() as f64
-        }),
-        cert_days: rows.first().and_then(|r| r.fact("cert_days")),
-    };
-    let fresh_ms = t.fresh_ms();
-    let no_way = |r: &Check| {
-        r.outcome == "unknown"
-            && r.reason
-                .as_deref()
-                .is_some_and(|x| NOT_MEASURABLE.contains(&x))
-    };
-    q.state = if !t.enabled {
-        State::Disabled
-    } else if !src.capable {
-        State::Unsupported
-    } else if src.offline {
-        State::SourceOffline
-    } else if maintenance {
-        State::Maintenance
-    } else {
-        match rows.first() {
-            None => State::Waiting,
-            // Tried less often on purpose, so it may be older.
-            Some(r) if no_way(r) && now - r.ts_ms <= fresh_ms * crate::checks::SLOW_FACTOR => {
-                State::Unsupported
-            }
-            Some(r) if now - r.ts_ms > fresh_ms => State::Stale,
-            Some(r) if r.outcome == "unknown" => State::Unknown,
-            Some(r) if r.outcome == "failed" => State::Failed,
-            Some(_) => {
-                if q.loss.is_some_and(|l| l.pct >= 5.0 && l.low > 1.0) {
-                    q.why.push("loss");
-                }
-                // One check alone can already show heavy loss.
-                if let Some(r) = rows.first()
-                    && r.sent >= 5
-                    && r.received * 10 <= r.sent * 7
-                    && !q.why.contains(&"loss")
-                {
-                    q.why.push("loss");
-                }
-                if q.latency.is_some_and(|s| s.trend == Trend::Degraded) {
-                    q.why.push("latency");
-                }
-                if q.jitter.is_some_and(|s| s.trend == Trend::Degraded) {
-                    q.why.push("jitter");
-                }
-                if measured.len() >= 5
-                    && measured.iter().filter(|x| !**x).count() * 10 >= measured.len()
-                {
-                    q.why.push("intermittent");
-                }
-                if q.cert_days.is_some_and(|d| d < CERT_WARNING_DAYS) {
-                    q.why.push("certificate");
-                }
-                if q.why.is_empty() {
-                    State::Healthy
-                } else {
-                    State::Degraded
-                }
-            }
-        }
-    };
-    Ok(q)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,7 +307,7 @@ mod tests {
     const MIN: i64 = 60_000;
     const T0: i64 = 1_700_000_000_000 / HOUR * HOUR;
 
-    fn setup(interval_s: u32) -> (tempfile::TempDir, Db, Target) {
+    fn setup(interval_s: u32) -> (tempfile::TempDir, Db) {
         let d = tempfile::tempdir().unwrap();
         let mut db = Db::open(&d.path().join("q.db"), OpenMode::ReadWriteMigrate).unwrap();
         let t: crate::targets::NewTarget = serde_json::from_value(serde_json::json!({
@@ -477,8 +316,7 @@ mod tests {
         }))
         .unwrap();
         crate::targets::add(db.connection_mut(), &t, crate::domain::UnixMillis(0)).unwrap();
-        let t = crate::targets::list(db.connection()).unwrap().remove(0);
-        (d, db, t)
+        (d, db)
     }
 
     fn put(c: &Connection, at: i64, outcome: &str, ms: f64, jitter: f64, got: i64) {
@@ -490,28 +328,32 @@ mod tests {
         .unwrap();
     }
 
-    const ON: Source = Source {
-        offline: false,
-        capable: true,
-    };
+    fn now_loss(c: &Connection, now: i64) -> Loss {
+        loss(&recent(c, 1, "v4", 0, 60).unwrap(), now, 60).unwrap()
+    }
+
+    /// Trends of latency and jitter.
+    fn trends(c: &Connection, now: i64) -> (Shift, Shift) {
+        let rows = recent(c, 1, "v4", 0, 60).unwrap();
+        let b = baseline(c, 1, "v4", 0, now).unwrap();
+        (
+            latency_shift(&rows, b.as_ref(), now).unwrap(),
+            jitter_shift(&rows, b.as_ref(), now).unwrap(),
+        )
+    }
 
     #[test]
     fn heavy_loss_is_never_healthy() {
         // The case of v1.0.6: 40% loss at the default interval was healthy.
-        let (_d, db, t) = setup(60);
+        let (_d, db) = setup(60);
         let c = db.connection();
         put(c, T0, "ok", 20.0, 1.0, 6);
-        let q = assess(c, &t, "v4", ON, false, T0 + 1000).unwrap();
-        assert_eq!(
-            (q.state, q.why.as_slice()),
-            (State::Degraded, &["loss"][..])
-        );
         for i in 1..5 {
             put(c, T0 + i * MIN, "ok", 20.0, 1.0, 9);
         }
-        let q = assess(c, &t, "v4", ON, false, T0 + 4 * MIN + 1000).unwrap();
-        assert_eq!(q.state, State::Degraded, "{q:?}");
-        assert_eq!(q.loss.unwrap().sent, 50);
+        let l = now_loss(c, T0 + 4 * MIN + 1000);
+        assert_eq!((l.sent, l.lost), (50, 8));
+        assert!(l.pct >= 10.0 && l.low > 1.0, "{l:?}");
         // One lost packet in fifty is not a degradation.
         let (lo, hi) = loss_interval(1, 50);
         assert!(lo < 1.0 && hi < 10.0, "{lo} {hi}");
@@ -538,69 +380,26 @@ mod tests {
 
     #[test]
     fn a_persistent_rise_is_degraded_and_a_spike_is_not() {
-        let (_d, db, t) = setup(60);
+        let (_d, db) = setup(60);
         let c = db.connection();
         for i in 0..600 {
             put(c, T0 + i * MIN, "ok", 40.0 + (i % 5) as f64, 2.0, 10);
         }
         let now = T0 + 600 * MIN;
-        assert_eq!(
-            assess(c, &t, "v4", ON, false, now).unwrap().state,
-            State::Healthy
-        );
+        assert_eq!(trends(c, now).0.trend, Trend::Normal);
         // Two slow checks among ten.
         put(c, now, "ok", 300.0, 2.0, 10);
         put(c, now + MIN, "ok", 300.0, 2.0, 10);
-        let q = assess(c, &t, "v4", ON, false, now + MIN).unwrap();
-        assert_ne!(q.latency.unwrap().trend, Trend::Degraded, "{q:?}");
+        assert_ne!(trends(c, now + MIN).0.trend, Trend::Degraded);
         for i in 2..14 {
             put(c, now + i * MIN, "ok", 120.0, 60.0, 10);
         }
-        let q = assess(c, &t, "v4", ON, false, now + 13 * MIN).unwrap();
-        assert_eq!(q.why, ["latency", "jitter"], "{q:?}");
-        assert!((q.latency.unwrap().usual.unwrap() - 42.0).abs() < 1.5);
+        let (l, j) = trends(c, now + 13 * MIN);
+        assert_eq!((l.trend, j.trend), (Trend::Degraded, Trend::Degraded));
+        assert!((l.usual.unwrap() - 42.0).abs() < 1.5);
         for i in 14..28 {
             put(c, now + i * MIN, "ok", 43.0, 2.0, 10);
         }
-        let q = assess(c, &t, "v4", ON, false, now + 27 * MIN).unwrap();
-        assert_eq!(
-            (q.state, q.latency.unwrap().trend),
-            (State::Healthy, Trend::Normal)
-        );
-    }
-
-    #[test]
-    fn states_never_turn_missing_data_into_health() {
-        let (_d, db, mut t) = setup(60);
-        let c = db.connection();
-        let at = |t: &Target, src, m, now| assess(c, t, "v4", src, m, now).unwrap().state;
-        assert_eq!(at(&t, ON, false, T0), State::Waiting);
-        put(c, T0, "ok", 20.0, 1.0, 10);
-        assert_eq!(at(&t, ON, false, T0 + MIN), State::Healthy);
-        assert_eq!(at(&t, ON, false, T0 + 4 * MIN), State::Stale);
-        // A node reports every 30 s: what waits there is not stale yet.
-        let mut quick = t.clone();
-        quick.interval_s = 10;
-        assert_eq!(at(&quick, ON, false, T0 + 45_000), State::Stale);
-        quick.agent_id = Some(1);
-        assert_eq!(at(&quick, ON, false, T0 + 45_000), State::Healthy);
-        assert_eq!(at(&quick, ON, false, T0 + 65_000), State::Stale);
-        assert_eq!(at(&t, ON, true, T0 + MIN), State::Maintenance);
-        let off = Source {
-            offline: true,
-            ..ON
-        };
-        assert_eq!(at(&t, off, false, T0 + MIN), State::SourceOffline);
-        let old = Source {
-            capable: false,
-            ..ON
-        };
-        assert_eq!(at(&t, old, false, T0 + MIN), State::Unsupported);
-        put(c, T0 + 5 * MIN, "failed", 0.0, 0.0, 0);
-        assert_eq!(at(&t, ON, false, T0 + 5 * MIN), State::Failed);
-        c.execute("INSERT INTO check_results(target_id, family, slot_start_ms, ts_ms, outcome, stage, reason) VALUES (1,'v4',?1,?1,'unknown','icmp','icmp_not_permitted')", [T0 + 6 * MIN]).unwrap();
-        assert_eq!(at(&t, ON, false, T0 + 11 * MIN), State::Unsupported);
-        t.enabled = false;
-        assert_eq!(at(&t, ON, false, T0 + 11 * MIN), State::Disabled);
+        assert_eq!(trends(c, now + 27 * MIN).0.trend, Trend::Normal);
     }
 }

@@ -15,7 +15,6 @@ fn spec(protocol: Protocol, port: u16) -> TargetSpec {
         path: None,
         expect: None,
         timeout: Duration::from_millis(1500),
-        options: Options::default(),
     }
 }
 
@@ -69,14 +68,6 @@ impl Lab {
     }
     async fn check(&self, s: &TargetSpec) -> CheckResult {
         check_with_roots(s, Family::V4, Some(self.roots.clone())).await
-    }
-    fn quic(&self, alpn: &str) -> quinn::Endpoint {
-        let q = quinn::crypto::rustls::QuicServerConfig::try_from(self.server(&[alpn])).unwrap();
-        quinn::Endpoint::server(
-            quinn::ServerConfig::with_crypto(Arc::new(q)),
-            "127.0.0.1:0".parse().unwrap(),
-        )
-        .unwrap()
     }
 }
 
@@ -224,28 +215,18 @@ async fn https_checks_the_certificate_the_status_and_the_marker() {
 }
 
 #[tokio::test]
-async fn tls_reports_versions_certificates_and_refusals() {
+async fn https_names_what_is_wrong_with_the_encryption() {
     let lab = lab();
-    let p = https_server(&lab, &["h2"], b"").await;
-    let mut s = spec(Protocol::Tls, p);
-    s.options.alpn = Some("h2".into());
-    let r = lab.check(&s).await;
-    assert_eq!(say(&r), "ok", "{r:?}");
-    let d = r.detail.clone().unwrap();
-    assert!(d.starts_with("TLS 1.3, h2, cert expires"), "{d}");
-    assert_eq!(fact(&r, "tls_version"), Some(1.3));
-    s.options.alpn = Some("imap".into());
-    assert_eq!(say(&lab.check(&s).await), "tls/alpn_rejected");
-    s.options = Options {
-        sni: Some("other.example".into()),
-        ..Options::default()
-    };
+    let p = https_server(&lab, &["http/1.1"], b"").await;
+    let mut s = spec(Protocol::Https, p);
+    // The certificate is for 127.0.0.1 only.
+    s.host = "localhost".into();
     assert_eq!(say(&lab.check(&s).await), "tls/cert_name_mismatch");
     let plain = raw(false, b"HTTP/1.1 400 Bad Request\r\n\r\n", true).await;
-    let r = lab.check(&spec(Protocol::Tls, plain)).await;
+    let r = lab.check(&spec(Protocol::Https, plain)).await;
     assert_eq!(say(&r), "tls/not_tls", "{r:?}");
     let silent = raw(false, b"", false).await;
-    let r = lab.check(&spec(Protocol::Tls, silent)).await;
+    let r = lab.check(&spec(Protocol::Https, silent)).await;
     assert_eq!(say(&r), "tls/tls_timeout");
 }
 
@@ -256,42 +237,6 @@ fn dns_answer(q: &[u8]) -> Vec<u8> {
     r[7] = 1;
     r.extend_from_slice(&[0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 7]);
     r
-}
-
-#[tokio::test]
-async fn quic_needs_a_verified_handshake() {
-    let lab = lab();
-    let ep = lab.quic("h3");
-    let port = ep.local_addr().unwrap().port();
-    tokio::spawn(async move {
-        while let Some(i) = ep.accept().await {
-            tokio::spawn(async move {
-                if let Ok(c) = i.await {
-                    c.closed().await;
-                }
-            });
-        }
-    });
-    let mut s = spec(Protocol::Quic, port);
-    let r = lab.check(&s).await;
-    assert_eq!(say(&r), "ok", "{r:?}");
-    assert!(fact(&r, "handshake").is_some() && fact(&r, "cert_days").is_some());
-    let r = check(&s, Family::V4).await;
-    assert_eq!(say(&r), "quic/cert_untrusted", "{r:?}");
-    s.options.alpn = Some("doq".into());
-    let r = lab.check(&s).await;
-    assert_eq!(say(&r), "quic/alpn_rejected", "{r:?}");
-
-    // A server with TCP only: QUIC is missing, the server is not.
-    let tcp = raw(false, b"", false).await;
-    let r = lab.check(&spec(Protocol::Quic, tcp)).await;
-    assert_eq!(say(&r), "quic/quic_no_answer");
-    assert_eq!(fact(&r, "tcp_answers"), Some(1.0));
-    // Any UDP service is not QUIC.
-    let echo = udp(|b, _| Some(b.to_vec())).await;
-    let r = lab.check(&spec(Protocol::Quic, echo)).await;
-    assert_eq!(r.outcome, CheckOutcome::Failed, "{r:?}");
-    assert_eq!(fact(&r, "tcp_answers"), Some(0.0));
 }
 
 #[tokio::test]
@@ -367,7 +312,7 @@ async fn every_check_ends_at_its_deadline() {
     for p in Protocol::ALL {
         let mut s = spec(p, silent);
         s.timeout = Duration::from_millis(400);
-        if matches!(p, Protocol::Udp | Protocol::Quic) {
+        if matches!(p, Protocol::Udp) {
             s.port = Some(quiet);
         }
         if p == Protocol::Dns {
