@@ -84,7 +84,7 @@ for (const [name, v, limit] of [['HTTP 500', 500], ['invalid JSON', 'invalid'], 
 {
   const many = [1, 2, 3, 4, 5].map((i) => incident(i, 'Problem ' + i, i === 1 ? { severity: 'critical' } : {}));
   const r = await scenario(answer({ panels: c(1, 1), vpn_nodes: c(4, 2, 2), alerts: 8, incidents: many, events: [{ id: 77, title: 'Synthetic recovery', resource: 'Germany 01', source: '', kind: 'recovered', at: now() - 36e5, lasted_ms: 72e4 }] }));
-  check('the server sends the most important problems; the rest is one link away', /8 active problems/.test(r.lead) && (await p.locator('.row.inc').count()) === 5 && (await p.locator('a.mini[href="#alerts"]').innerText()) === 'All 8');
+  check('the server sends the most important problems; the rest is one link away', /8 active problems/.test(r.lead) && (await p.locator('.row.inc').count()) === 3 && (await p.locator('a.mini[href="#alerts"]').innerText()) === 'All 8');
   check('counts stay honest next to a connected panel', /VPN nodes 2 not working 2 \/ 4/.test(one(r.avail)), one(r.avail));
   check('a recovery is shown with its length', /Synthetic recovery · recovered/.test(r.all) && /lasted 12 min/.test(r.all));
   check('critical problems are marked on the verdict', await p.locator('#verdict.crit').count() === 1);

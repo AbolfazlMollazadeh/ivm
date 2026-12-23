@@ -28,10 +28,11 @@ Use `sudo ivm web setup …` or the menu rather than editing `[web]` by hand.
 * **VPN Panels** — connect, test, refresh interval, turn off, remove.
 * **Subscriptions** — links or pasted configurations, refresh and test
   intervals, approved internal ranges.
-* **Alerts** — acknowledge and silence.
+* **Alerts** — mark as seen, mute for one hour.
 * **Telegram** — bot, language, daily summary, proxy.
-* **Settings** — theme, time zone, access code, alert thresholds, maintenance
-  windows, VPN test destination, backup, location data.
+* **Settings** — theme, time zone, access code, backup, alert pauses during
+  maintenance; under *Advanced settings*: alert limits, the website used to
+  test VPN configurations, countries of nodes.
 
 ## Retention
 Raw samples 7 days, 5-minute rollups 30 days, hourly rollups 365 days;

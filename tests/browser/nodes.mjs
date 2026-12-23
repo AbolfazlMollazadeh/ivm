@@ -119,7 +119,7 @@ try {
   // Withdraw.
   await p.click('#page [data-nd=join]'); await p.fill('#ndForm [name=name]', 'Never'); await p.fill('#ndForm [name=ip]', '192.0.2.4'); await p.click('#ndForm button[type=submit]');
   await p.waitForSelector('[data-nd=copy]'); await p.click('#sheet [data-act=close]'); await p.waitForSelector('.t-nodes [data-wait]');
-  await menu('Never', 'Withdraw');
+  await menu('Never', 'Withdraw'); await p.click('[data-act=askyes]');
   await p.waitForFunction(() => !document.querySelector('.t-nodes [data-wait]'), null, { timeout: 8000 });
   check('a pending request can be withdrawn', !(await agents()).pending.length);
   // Detail.
@@ -157,7 +157,7 @@ await p.waitForFunction(() => /No other server is connected/.test(document.query
 check('removing the node empties the list', (await agents()).agents.length === 0);
 // Settings → Location data: table version, both switches (default on), save.
 await p.click('#side a[href="#settings"]');
-await p.click('[data-set=geo]');
+await p.click('details[data-k=adv] summary'); await p.click('[data-set=geo]');
 await p.waitForSelector('[data-set=geo-dns]');
 const geo = await p.locator('#sheet').innerText();
 check('location data shows the table and both switches on', /iptoasn-country 2\.3\.\d+/.test(geo) && (await p.getAttribute('[data-set=geo-auto]', 'aria-checked')) === 'true' && (await p.getAttribute('[data-set=geo-dns]', 'aria-checked')) === 'true', geo.replace(/\s+/g, ' ').slice(0, 160));

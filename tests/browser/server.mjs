@@ -34,7 +34,7 @@ async function signIn(ctxOpts) {
 const { ctx, p, errors } = await signIn({ viewport: { width: 1360, height: 1000 }, colorScheme: 'dark' });
 await p.goto(base + '/#network');
 await p.waitForSelector('#page [data-net=add]');
-check('empty state explains monitors are operator-added', /No monitor yet/.test(await p.locator('#page').innerText()) && /only checks what you add/.test(await p.locator('#page').innerText()));
+check('empty state explains monitors are operator-added', /Nothing is being checked yet/.test(await p.locator('#page').innerText()) && /only checks what you add/.test(await p.locator('#page').innerText()));
 check('legacy /manage redirects to the dashboard', /#network$/.test((await (await p.request.get(base + '/manage', { maxRedirects: 0 })).headers()).location || ''));
 
 const row = (name) => p.locator('.t-net .tb .tr', { hasText: name });
@@ -42,12 +42,12 @@ const count = () => p.locator('.t-net .tb .tr').count();
 const form = async () => { await p.click('#page [data-net=add]'); await p.waitForSelector('#nform'); };
 const closed = () => p.waitForFunction(() => !document.querySelector('#sheet').open, null, { timeout: 20000 });
 const closeSheet = async () => { await p.click('#sheet [data-act=close]'); await closed(); };
-const type = (k) => p.click(`#nform [data-mproto=${k}]`);
+const type = async (k) => { if (!(await p.isVisible(`#nform [data-mproto=${k}]`))) await p.click('#nform [data-types] summary'); await p.click(`#nform [data-mproto=${k}]`); };
 const ADV = ['group', 'expect', 'families', 'timeout_ms', 'sni', 'alpn'];
 async function addMonitor(fields) {
   const before = await count();
   await form();
-  if (Object.keys(fields).some((k) => ADV.includes(k))) await p.click('#nform details summary');
+  if (Object.keys(fields).some((k) => ADV.includes(k))) await p.click('#nform details:not([data-types]) summary');
   if (fields.protocol) await type(fields.protocol);
   for (const [k, v] of Object.entries(fields)) {
     if (k === 'protocol') continue;
@@ -67,7 +67,7 @@ check('protocol examples are placeholders only', ex.icmp === '192.0.2.10' && ex.
 await type('dns');
 check('DNS shows resolver (1.1.1.1 example) and record fields', await p.locator('#nform [name=resolver]').isVisible() && (await p.getAttribute('#nform [name=resolver]', 'placeholder')) === '1.1.1.1' && await p.locator('#nform [name=record]').isVisible());
 await type('udp');
-check('UDP explains that a reply service is required', /reply service/.test(await p.locator('#nform').innerText()));
+check('UDP explains that a reply service is required', /must run a DNS or echo service/.test(await p.locator('#nform').innerText()));
 await p.fill('#nform [name=host]', 'echo.example.com');
 await p.click('#nform button[type="submit"]');
 check('missing UDP port explained before anything is sent', /Add the port/.test(await p.locator('#e-host').innerText()) && (await p.getAttribute('#nform [name=port]', 'aria-invalid')) === 'true');
@@ -98,7 +98,7 @@ await addMonitor({ host: `http://127.0.0.1:${httpPort}/`, protocol: 'http', name
 await addMonitor({ host: '127.0.0.1:9', protocol: 'tcp', name: 'Closed local port', interval_s: 30, families: 'v4', timeout_ms: 2000 });
 await addMonitor({ host: '127.0.0.1', protocol: 'icmp', name: 'Loopback ICMP', interval_s: 30, families: 'v4', timeout_ms: 2000 });
 // The same check twice is refused with a clear message.
-await form(); await p.click('#nform details summary'); await type('icmp');
+await form(); await p.click('#nform details:not([data-types]) summary'); await type('icmp');
 await p.fill('#nform [name=host]', '127.0.0.1');
 await p.selectOption('#nform [name=families]', 'v4');
 await p.click('#nform button[type="submit"]');
@@ -133,24 +133,24 @@ const open = async (name) => { await row(name).locator('a').first().click(); awa
 const back = async () => { await p.goBack(); await p.waitForSelector('.t-net .tb .tr'); };
 const detail = async (name) => { await open(name); await p.click('details[data-k=setup] summary'); const t = (await p.locator('#page').innerText()).replace(/\s+/g, ' '); await back(); return t; };
 const local = await rowText('Local web service');
-check('local HTTP service: online, source, latency and availability in one row', /Mother server Online/.test(local) && /\d+(\.\d)? ms|<1 ms/.test(local) && /100%/.test(local), local);
+check('local HTTP service: online, source, latency and availability in one row', /Healthy/.test(local) && /\d+(\.\d)? ms|<1 ms/.test(local) && /100%/.test(local), local);
 const shut = await rowText('Closed local port'), shutD = await detail('Closed local port');
-check('closed port is offline with a readable reason in the list', /Offline/.test(shut) && /Connection refused/.test(shut) && !/ ms/.test(shut), shut);
-check('its page explains it', /nothing accepts connections/.test(shutD) && /Most likely cause/.test(shutD) && /Confidence/.test(shutD) && /Recommended solution/.test(shutD), shutD.slice(0, 500));
-check('a failing monitor never claims there were no failures', !/Nothing was recorded|The last check succeeded/.test(shutD));
+check('closed port is offline with a readable reason in the list', /Failing/.test(shut) && /Connection refused/.test(shut) && !/ ms/.test(shut), shut);
+check('its page explains it', /nothing accepts connections/.test(shutD) && /Most likely cause/.test(shutD) && /How sure IVM is/.test(shutD) && /What to do/.test(shutD), shutD.slice(0, 500));
+check('a failing monitor never claims there were no failures', !/Nothing was recorded|Everything is fine/.test(shutD));
 const order = await p.locator('.t-net .tb .tr .c-status').allInnerTexts();
-check('problems are listed first', /Offline/.test(order[0]) && /Online/.test(order.at(-1)), order.join('|'));
+check('problems are listed first', /Failing/.test(order[0]) && /Healthy/.test(order.at(-1)), order.join('|'));
 const icmp = await rowText('Loopback ICMP');
-check('ICMP shows a result or says why there is none', / ms|Unknown/.test(icmp), icmp);
+check('ICMP shows a result or says why there is none', / ms|Unknown|Not supported/.test(icmp), icmp);
 const localD = await detail('Local web service');
-check('details: measured values, source, interval and history', /Average/.test(localD) && /Availability 100%/.test(localD) && /from Mother server/.test(localD) && /Checked every 30 s/.test(localD) && /Checks succeeded/.test(localD) && /Monitor added/.test(localD), localD.slice(0, 700));
+check('details: measured values, source, interval and history', /Average/.test(localD) && /Availability 100%/.test(localD) && /checked from Mother server/.test(localD) && /Checked every 30 s/.test(localD) && /Checks succeeded/.test(localD) && /Monitor added/.test(localD), localD.slice(0, 700));
 const udp = await rowText('Local UDP echo');
-check('UDP echo verified by its reply', /Online/.test(udp) && /ms/.test(udp), udp);
+check('UDP echo verified by its reply', /Healthy/.test(udp) && /ms/.test(udp), udp);
 
 // Search and status filter.
 await p.fill('#netQ', 'closed'); check('search by name', (await count()) === 1);
 await p.fill('#netQ', String(httpPort)); check('search by destination', (await count()) === 1 && /Local web/.test(await p.locator('.t-net .tb').innerText()));
-await p.fill('#netQ', 'no such thing'); check('an empty search explains itself', /No monitor matches/.test(await p.locator('#page').innerText()));
+await p.fill('#netQ', 'no such thing'); check('an empty search explains itself', /Nothing matches/.test(await p.locator('#page').innerText()));
 await p.click('#page [data-net=clear]'); check('Show all resets the search', (await count()) === 4 && (await p.inputValue('#netQ')) === '');
 await p.selectOption('#netCat', 'problem'); check('filter by problems', (await count()) >= 1 && /Closed/.test(await p.locator('.t-net .tb').innerText()) && !/Local web/.test(await p.locator('.t-net .tb').innerText()));
 await p.selectOption('#netCat', '');
@@ -179,10 +179,10 @@ await p.screenshot({ path: `${outDir}/network-edit.png` });
 await p.click('#nform button[type=submit]'); await closed();
 now = await byName('Renamed port');
 check('the confirmed edit is applied in place and results restart', now.target.id === before.target.id && now.target.port === Number(httpPort) && now.changed_ms > 0 && (now.families[0].latest === null || now.families[0].latest.ts_ms > now.changed_ms));
-if (!now.families[0].latest) check('an edited monitor is waiting, not online, until its first check', !/Online/.test(await rowText('Renamed port')) || (await byName('Renamed port')).families[0].latest !== null);
+if (!now.families[0].latest) check('an edited monitor is waiting, not online, until its first check', !/Healthy/.test(await rowText('Renamed port')) || (await byName('Renamed port')).families[0].latest !== null);
 await p.waitForTimeout(4200); // the per-monitor test limit
 await pick('Renamed port', 'Check now');
-await p.waitForFunction(() => /Online/.test([...document.querySelectorAll('.t-net .tb .tr')].find((r) => /Renamed/.test(r.textContent))?.textContent || ''), null, { timeout: 15000 });
+await p.waitForFunction(() => /Healthy/.test([...document.querySelectorAll('.t-net .tb .tr')].find((r) => /Renamed/.test(r.textContent))?.textContent || ''), null, { timeout: 15000 });
 check('a manual check shows the verified result', / ms/.test(await rowText('Renamed port')), await rowText('Renamed port'));
 await open('Renamed port');
 const ed = (await p.locator('#page').innerText()).replace(/\s+/g, ' ');
@@ -190,7 +190,7 @@ check('the history keeps the old results and marks the edit', /Monitor edited/.t
 await back();
 await pick('Renamed port', 'Pause');
 await p.waitForFunction(() => /Paused/.test([...document.querySelectorAll('.t-net .tb .tr')].find((r) => /Renamed/.test(r.textContent))?.textContent || ''), null, { timeout: 8000 });
-check('a paused monitor is shown as paused, not online', !/Online/.test(await rowText('Renamed port')));
+check('a paused monitor is shown as paused, not online', !/Healthy/.test(await rowText('Renamed port')));
 await pick('Renamed port', 'Resume');
 await p.waitForFunction(() => !/Paused/.test([...document.querySelectorAll('.t-net .tb .tr')].find((r) => /Renamed/.test(r.textContent))?.textContent || ''), null, { timeout: 8000 });
 check('a resumed monitor runs again', (await byName('Renamed port')).target.enabled === true);
@@ -212,14 +212,16 @@ await closeSheet();
 // Server page.
 await p.goto(base + '/#server');
 await p.waitForSelector('[data-res=cpu]');
-check('server page: four resources, one chart, no nested cards', (await p.locator('[data-res]').count()) === 4 && (await p.locator('#page .card .card').count()) === 0 && (await p.locator('#page .plot, #page .mnone, #page .plotskel').count()) === 1);
+check('server page: four resources in plain words, no chart and no detail until asked', (await p.locator('[data-res]').count()) === 4 && (await p.locator('#page .card .card').count()) === 0 && (await p.locator('#page .plot').count()) === 0 && /This server|space|capacity|busy/i.test(await p.locator('#page').innerText()) && !/Swap/.test(await p.locator('#page').innerText()));
+await p.click('details[data-k=host] summary');
 const res = await p.locator('#page').innerText();
 check('server resources show absolute values', /CPU[\s\S]*%/.test(res) && /Memory[\s\S]*(GB|MB) of /.test(res) && /Disk[\s\S]*(GB|TB) of /.test(res) && /Mbps/.test(res), res.replace(/\s+/g, ' ').slice(0, 200));
 const homeDisk = (await (await p.request.get(base + '/api/v1/overview')).json()).disk;
 const diskPct = Number((await p.locator('[data-res=disk] b').innerText()).replace('%', ''));
 check('disk percentage matches the overview (root file system)', homeDisk != null && Math.abs(diskPct - homeDisk) <= (homeDisk < 10 ? 0.06 : 0.51), `${diskPct} vs ${homeDisk}`);
 for (const k of ['memory', 'disk', 'net', 'cpu']) { await p.click(`[data-res=${k}]`); await p.waitForSelector('#page .plot', { timeout: 10000 }); }
-check('every resource opens its stored history', (await p.getAttribute('[data-res=cpu]', 'aria-pressed')) === 'true');
+check('every resource opens its stored history, one at a time', (await p.locator('#page .plot').count()) === 1);
+check('the selected resource is marked', (await p.getAttribute('[data-res=cpu]', 'aria-pressed')) === 'true');
 const svc = (await p.locator('#page').innerText()).split('Services')[1] || '';
 check('service health names engine, certificate and Telegram', /Monitoring[\s\S]*Running/.test(svc) && /Web certificate[\s\S]*Expires in \d+ days/.test(svc) && /VPN test engine/.test(svc) && /Telegram alerts[\s\S]*Not set up/.test(svc), svc.replace(/\s+/g, ' '));
 // 409 is the server asking to confirm an edit, or saying that the scheduler

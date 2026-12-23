@@ -177,7 +177,7 @@ Add a subscription URL or paste configurations. A successful test means that an 
 ## Telegram bot
 
 1. Create a bot with **@BotFather** and copy its token.
-2. In **Telegram**, paste the token and choose **Verify bot**.
+2. In **Telegram**, paste the token and choose **Connect**.
 3. Press **Start** in the bot's private chat, then confirm in the dashboard.
 
 Messages are available in English and Persian. Send `/menu` for a read-only status menu. The bot answers only the paired private chat. [Telegram guide](docs/TELEGRAM.md)
@@ -186,7 +186,7 @@ Messages are available in English and Persian. Send `/menu` for a read-only stat
 
 ## Telegram proxy
 
-If the server cannot reach Telegram, open **Telegram** and choose **Proxy**. SOCKS5h, SOCKS5, HTTP and HTTPS proxies are supported. The same settings are in `sudo ivm` → **Telegram Bot**.
+If the server cannot reach Telegram, open **Telegram** → **Advanced · connection to Telegram**. SOCKS5h, SOCKS5, HTTP and HTTPS proxies are supported. The same settings are in `sudo ivm` → **Telegram Bot**.
 
 - Only Telegram traffic uses the proxy.
 - While it is on, IVM never falls back to a direct connection.
@@ -194,7 +194,7 @@ If the server cannot reach Telegram, open **Telegram** and choose **Proxy**. SOC
 
 ## Alerts and incidents
 
-**Alerts** lists open and recovered incidents with the affected resource, the reason and a next step. Acknowledge an incident, silence it for an hour, or plan a maintenance window. Thresholds are adjustable.
+**Alerts** lists open and recovered incidents with the affected resource, the reason and a next step. Each says what happened, why it matters, how sure IVM is and what to do; the evidence opens on request. Mark an alert as seen, mute it for an hour, or pause alerts during maintenance. The limits are adjustable.
 
 <p align="center"><a href="assets/screenshots/alerts.png"><img src="assets/screenshots/alerts.png" alt="Open incidents" width="100%"></a></p>
 
@@ -203,7 +203,7 @@ If the server cannot reach Telegram, open **Telegram** and choose **Proxy**. SOC
 
 ## Dashboard settings
 
-Theme (system, light or dark), time zone, login code, backup, alert thresholds, maintenance windows and location data are in **Settings**.
+Theme (system, light or dark), time zone, access code, backup and pausing alerts during maintenance are in **Settings**. Alert limits, the website used to test VPN configurations and the countries of nodes are under **Advanced settings** there.
 
 <p align="center"><a href="assets/screenshots/settings.png"><img src="assets/screenshots/settings.png" alt="Dashboard settings" width="100%"></a></p>
 
@@ -260,7 +260,7 @@ Server nodes are updated with the same command, run on the node. [Operations gui
 | Degraded service | `sudo ivm diagnose` or `sudo journalctl -u ivm -n 50` |
 | A node stays offline | `sudo ivm node status` and `sudo ivm node logs` on the node |
 | A panel address is refused | Private addresses need your approval; approve only ranges you control |
-| Telegram cannot be reached | Test a proxy under **Telegram** → **Proxy** |
+| Telegram cannot be reached | Test a proxy under **Telegram** → **Advanced** |
 
 [More solutions](docs/TROUBLESHOOTING.md)
 

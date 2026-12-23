@@ -145,16 +145,16 @@ await p.click('.backlink'); await p.waitForSelector('.t-pnodes .tb .tr');
 await nodeRow('Netherlands 01').locator('a').click();
 await p.click('details[data-k=node] summary');
 check('a node without a usable address has no invented location', /Location Unknown/.test(await place()), await place());
-// Panel settings: Sync now reads at once; a second request is rate limited.
+// Panel settings: Read now reads at once; a second request is rate limited.
 await p.goto(base + '/#panels/panel/1/settings');
 await p.waitForSelector('#page [data-pn=sync]', { timeout: 10000 });
 const readsBefore = seen.filter((x) => x === 'GET /api/system').length;
 await p.click('#page [data-pn=sync]');
-await p.waitForFunction(() => /Synced just now|did not answer|Requested/.test(document.getElementById('psync')?.textContent || ''), null, { timeout: 25000 });
-check('Sync now reads the panel at once', /Synced just now/.test(await p.locator('#psync').innerText()) && seen.filter((x) => x === 'GET /api/system').length > readsBefore, await p.locator('#psync').innerText());
+await p.waitForFunction(() => /Read just now|did not answer|Requested/.test(document.getElementById('psync')?.textContent || ''), null, { timeout: 25000 });
+check('Read now reads the panel at once', /Read just now/.test(await p.locator('#psync').innerText()) && seen.filter((x) => x === 'GET /api/system').length > readsBefore, await p.locator('#psync').innerText());
 await p.click('#page [data-pn=sync]');
 await p.waitForFunction(() => /Try again in/.test(document.getElementById('psync')?.textContent || ''), null, { timeout: 8000 });
-check('a second Sync now within 30 s is refused with a wait time', true);
+check('a second Read now within 30 s is refused with a wait time', true);
 check('settings never show the stored credentials', !/reader|synthetic-only/.test(await p.locator('#page').innerText()) && !/synthetic-only/.test(await (await p.request.get(base + '/api/v1/panels')).text()));
 await p.goto(base + '/#home');
 await p.waitForFunction(() => /VPN nodes[\s\S]*5 \/ 7/.test(document.querySelector('#avail')?.innerText || ''), null, { timeout: 20000 });

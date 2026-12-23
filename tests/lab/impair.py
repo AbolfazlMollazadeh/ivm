@@ -85,8 +85,11 @@ def relay(src, dst, peer):
             os.write(dst, p)
         elif a == DEAD or (a == LOSS and random.random() < 0.18):
             continue  # 18% each way: about a third of the round trips
-        elif a == FLAP and int(time.time()) // 10 % 2:
-            continue  # gone for every second check
+        elif a == FLAP and time.time() % 20 < 11:
+            # Gone for every second check. A gap of exactly one interval would
+            # let a check that starts in its last second through: the system
+            # repeats the connection request after one second.
+            continue
         elif a == SLOW:
             slow.append((now + 0.09, p))
         elif a == JITTER:

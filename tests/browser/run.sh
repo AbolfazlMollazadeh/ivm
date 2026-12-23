@@ -74,7 +74,7 @@ HTTP_PID=$!
 trap 'kill "$PID" "$HTTP_PID" 2>/dev/null || true; rm -rf "$WORK"' EXIT
 t server.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" $((PORT + 1))
 
-# Telegram proxy: a test-hooks build talks to a local fake Bot API instead of
+# Journey of a new operator and the Telegram proxy: a test-hooks build talks to a local fake Bot API instead of
 # Telegram (IVM_HOOKS_BIN; release builds have no such switch).
 if [ -n "${IVM_HOOKS_BIN:-}" ] && [ -x "$IVM_HOOKS_BIN" ]; then
   kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true
@@ -89,7 +89,8 @@ if [ -n "${IVM_HOOKS_BIN:-}" ] && [ -x "$IVM_HOOKS_BIN" ]; then
   until (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; do
     i=$((i + 1)); [ $i -gt 100 ] && { cat "$W3/engine.log"; exit 1; }; sleep 0.1
   done
+  t journey.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" "$IVM_HOOKS_BIN" "$W3/state/tls/server.pem" "$W3/state/tls/server.key" "$API" $((PORT + 23))
   t telegram-proxy.mjs "https://127.0.0.1:$PORT/IvmBrowserTest01" "$EVIDENCE" "$W3/state/tls/server.pem" "$W3/state/tls/server.key" "$API"
 else
-  echo "SKIP telegram-proxy.mjs: set IVM_HOOKS_BIN to a build with --features test-hooks"
+  echo "SKIP journey.mjs and telegram-proxy.mjs: set IVM_HOOKS_BIN to a build with --features test-hooks"
 fi

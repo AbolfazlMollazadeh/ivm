@@ -16,6 +16,29 @@ fn plain(r: &CheckResult) -> String {
     r.reason.unwrap_or("no reason given").replace('_', " ")
 }
 
+/// The same reason for a reader who does not know protocols.
+fn words(r: &CheckResult) -> String {
+    match r.reason.unwrap_or("") {
+        "refused" => "the connection is refused",
+        "timeout" | "no_response" | "no_replies" | "quic_no_answer" => "no answer in time",
+        "reset" => "the connection is cut off",
+        "unreachable" | "host_unreachable" | "network_unreachable" => {
+            "there is no way to the destination"
+        }
+        "dns_failure" | "nxdomain" | "no_answer" => "the name is not found",
+        "dns_timeout" | "servfail" => "the DNS server gives no answer for the name",
+        "tls_timeout" | "tls_handshake_failed" => "no secure connection comes about",
+        "cert_untrusted" => "the certificate is not trusted",
+        "cert_expired" => "the certificate has expired",
+        "cert_not_yet_valid" => "the certificate is not valid yet",
+        "cert_name_mismatch" => "the certificate belongs to another name",
+        "unexpected_status" => "the website gives an unexpected answer",
+        "marker_missing" => "the expected text is missing",
+        _ => return plain(r),
+    }
+    .into()
+}
+
 /// Whether a failure can lie on the way to the destination.
 fn on_the_way(code: &str) -> bool {
     matches!(
@@ -65,9 +88,9 @@ pub async fn monitor(spec: &TargetSpec, f: Family, both: bool, trouble: Option<&
         Verdict::Warning
     };
     rep.problem = if failed.len() == n {
-        format!("The check fails: {}.", plain(last))
+        format!("The check fails: {}.", words(last))
     } else {
-        format!("{} of {n} checks fail: {}.", failed.len(), plain(last))
+        format!("{} of {n} checks fail: {}.", failed.len(), words(last))
     };
     let e = &mut rep.explanation;
     let tcp = last.facts.iter().find(|x| x.0 == "tcp_answers");

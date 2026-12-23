@@ -61,9 +61,9 @@ const rows = () => p.locator('.t-subs .tb .tr').count();
 const feedApi = async () => (await p.request.get(base + '/api/v1/subscriptions')).text();
 // A local echo destination instead of the public default (no internet here).
 await p.click('#side a[href="#settings"]');
-await p.waitForFunction(() => /Automatic/.test(document.querySelector('[data-set=dest]')?.innerText || ''));
+await p.waitForFunction(() => /Automatic/.test(document.querySelector('[data-set=dest]')?.textContent || ''));
 check('default destination is automatic', true);
-await p.click('[data-set=dest]');
+await p.click('details[data-k=adv] summary'); await p.click('[data-set=dest]');
 check('the test destination states what is sent', /one small HTTPS request/.test(await p.locator('#sheet').innerText()) && /No subscription link, credential or configuration data is sent/.test(await p.locator('#sheet').innerText()));
 await p.selectOption('[data-setf=dest] [name=mode]', 'custom');
 await p.fill('[data-setf=dest] [name=url]', 'http://127.0.0.1/probe');
@@ -73,7 +73,7 @@ check('a plain HTTP destination is refused', /https/i.test(await p.locator('#set
 await p.fill('[data-setf=dest] [name=url]', `https://127.0.0.1:${dest.address().port}/probe`);
 await p.fill('[data-setf=dest] [name=marker]', 'ivm-ok');
 await p.click('[data-setf=dest] [type=submit]');
-await p.waitForFunction(() => !document.querySelector('#sheet').open && /Custom/.test(document.querySelector('[data-set=dest]')?.innerText || ''));
+await p.waitForFunction(() => !document.querySelector('#sheet').open && /Custom/.test(document.querySelector('[data-set=dest]')?.textContent || ''));
 check('custom destination saved', true);
 await p.click('#side a[href="#subs"]');
 await p.waitForSelector('#page [data-sub=add]');
@@ -89,22 +89,22 @@ await p.click('#sform [type=submit]');
 // Import → automatic test → result, each stated separately.
 await p.waitForFunction(() => /imported/.test(document.querySelector('#toast')?.innerText || ''), null, { timeout: 30000 });
 check('import states count and unreadable lines', /2 configurations imported, 1 unreadable/.test(await p.locator('#toast').innerText()), await p.locator('#toast').innerText());
-await p.waitForFunction(() => { const t = document.querySelector('.t-subs .tb')?.innerText || ''; return /Online/.test(t) && /Offline/.test(t) && !/Checking|Checked \d+ of/.test(document.querySelector('#page').innerText); }, null, { timeout: 60000 });
+await p.waitForFunction(() => { const t = document.querySelector('.t-subs .tb')?.innerText || ''; return /Working/.test(t) && /Failing/.test(t) && !/Checking|Checked \d+ of/.test(document.querySelector('#page').innerText); }, null, { timeout: 60000 });
 check('two rows, the broken one first', (await rows()) === 2 && /Customer-B/.test(await p.locator('.t-subs .tb .tr').first().innerText()));
 const listText = await p.locator('.t-subs .tb').innerText();
 check('original configuration names shown, no secrets', /Customer-A/.test(listText) && /Customer-B/.test(listText) && !/SECRET|synthetic|127\.0\.0\.1/.test(listText), listText);
 const a = (await row('Customer-A').innerText()).replace(/\s+/g, ' '), b = (await row('Customer-B').innerText()).replace(/\s+/g, ' ');
-check('working configuration verified end to end: protocol, latency, last success', /Trojan/.test(a) && /Online/.test(a) && /\d+ ms/.test(a) && /(ago|just now)/.test(a) && hits >= 1, `destination hits ${hits}; ${a}`);
-check('broken configuration names its problem', /Offline — —/.test(b) && /Connection refused|Server not reachable/.test(b) && !/ ms/.test(b), b);
+check('working configuration verified end to end: protocol, latency, last success', /Trojan/.test(a) && /Working/.test(a) && /\d+ ms/.test(a) && /(ago|just now)/.test(a) && hits >= 1, `destination hits ${hits}; ${a}`);
+check('broken configuration names its problem', /Failing — —/.test(b) && /Connection refused|Server not reachable/.test(b) && !/ ms/.test(b), b);
 // Config page.
 await row('Customer-A').locator('a').click();
 await p.waitForSelector('#cfgState', { timeout: 10000 });
 await p.waitForFunction(() => !document.querySelector('#page .skel'));
 check('config page has a deep link', /^#subs\/config\/[0-9a-f]{16}$/.test(await p.evaluate(() => location.hash)));
 const cp = await page();
-check('config page: state, latency, availability, failures, outages', /The last test succeeded/.test(cp) && /Current \d+ ms/.test(cp) && /Average \d+ ms/.test(cp) && /Failed tests 0/.test(cp) && /Outages/.test(cp), cp.slice(0, 400));
-check('availability never claims 100% after one test', /Availability —/.test(cp), cp);
-check('certificate-not-verified flag shown for insecure configuration', /does not verify the certificate/.test(cp));
+check('config page: state, latency, availability, failures, outages', /This configuration works/.test(cp) && /Now \d+ ms/.test(cp) && /Average \d+ ms/.test(cp) && /Failed tests 0/.test(cp) && /Outages/.test(cp), cp.slice(0, 400));
+check('availability never claims 100% after one test', /Successful tests —/.test(cp), cp);
+check('certificate-not-verified flag shown for insecure configuration', /certificate check is off/.test(cp));
 await p.click('[data-srg="7D"]');
 await p.waitForSelector('[data-srg="7D"][aria-pressed=true]');
 await p.reload(); await p.waitForSelector('#cfgState', { timeout: 10000 });
@@ -116,7 +116,7 @@ await p.click('#page [data-diag=config]');
 await p.waitForSelector('#diag [data-diag-again]', { timeout: 100000 });
 await p.click('#diag details.more > summary').catch(() => {});
 const dg = (await p.locator('#diag').innerText()).replace(/\s+/g, ' ');
-check('Diagnose finds the first failing step of a configuration', /Most likely cause/.test(dg) && /Fails here/.test(dg) && /Not reached/.test(dg) && /Recommended solution/.test(dg) && /refused|port/i.test(dg), dg.slice(0, 900));
+check('Diagnose finds the first failing step of a configuration', /Most likely cause/.test(dg) && /Fails here/.test(dg) && /Not reached/.test(dg) && /What to do/.test(dg) && /refused|port/i.test(dg), dg.slice(0, 900));
 check('the report shows no credential', !/synthetic-trojan|SECRET123/.test(dg));
 await p.screenshot({ path: `${outDir}/diagnose-config.png` });
 await p.click('#sheet [data-act=close] >> nth=0');
@@ -145,7 +145,7 @@ await p.waitForFunction(() => /Refresh failing/.test(document.querySelector('#pa
 check('feed page: failure explained, last valid list kept', /stays in place and is still tested/.test(await page()), (await page()).slice(0, 600));
 await p.click('.backlink');
 await p.waitForSelector('.t-subs .tb .tr');
-check('a broken link keeps the previous configurations and says so', (await rows()) === 2 && /Online/.test(await row('Customer-A').innerText()) && /cannot be refreshed/.test(await page()));
+check('a broken link keeps the previous configurations and says so', (await rows()) === 2 && /Working/.test(await row('Customer-A').innerText()) && /cannot be refreshed/.test(await page()));
 // Pasted import: sing-box JSON, recognized automatically, nothing fetched.
 await p.click('#page [data-sub=add]');
 await p.click('#sform [data-src=paste]');

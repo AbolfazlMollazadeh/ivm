@@ -56,10 +56,55 @@ const menu=(a,label)=>sq(a+' aria-haspopup="menu" aria-expanded="false"','more',
 // The one list every page uses. cols: [title, class]; rows: {id, href, name,
 // sub, cells, menu, attrs}. Below 1180 px a row becomes two lines, and an
 // empty cell ("—") takes no space there.
-function table(kind,label,cols,rows){
-  return '<div class="card tbl t-'+kind+'" role="table" aria-label="'+label+'"><div class="tr th" role="row">'+cols.map(c=>'<span role="columnheader">'+c[0]+'</span>').join('')+'<span></span></div><div class="tb" role="rowgroup" data-keyed>'
+function table(kind,label,cols,rows,flat){
+  return '<div class="'+(flat?'':'card ')+'tbl t-'+kind+'" role="table" aria-label="'+label+'"><div class="tr th" role="row">'+cols.map(c=>'<span role="columnheader">'+c[0]+(c[2]?hint(c[2]):'')+'</span>').join('')+'<span></span></div><div class="tb" role="rowgroup" data-keyed>'
     +rows.map(r=>'<div class="tr" role="row" data-v="'+esc(r.id)+'" '+(r.attrs||'')+'><span role="cell" class="c-name">'+(r.href?'<a href="'+r.href+'">':'<span>')+'<b class="clip">'+(r.lead||'')+r.name+'</b>'+(r.sub?'<small class="clip">'+r.sub+'</small>':'')+(r.href?'</a>':'</span>')+'</span>'
       +r.cells.map((c,i)=>'<span role="cell" class="c-'+cols[i+1][1]+(c==='—'?' none':'')+'">'+c+'</span>').join('')+'<span role="cell" class="c-menu">'+(r.menu||'')+'</span></div>').join('')+'</div></div>'}
+// Technical words in plain English. hint() puts a small "?" next to a word;
+// words() lists every known word that appears in a text.
+const WORDS={
+  states:['What the states mean',['Healthy, Online, Working: the last check succeeded.','Degraded: it works, but clearly worse than usual.','Failing: the last check did not succeed.','Offline: the server no longer reports to IVM.','Waiting: added, but there is no result yet.','Stale: the last result is too old to rely on.','Unknown: it could not be measured, so IVM does not guess.','Not supported: this check cannot run from there.','Paused: you switched it off.']],
+  latency:['Response time','How long an answer takes to come back, also called latency or ping time. 1000 ms is one second. Lower is better; far away servers are always slower.',/latency|response time|round.trip/i],
+  availability:['Availability','The share of checks that succeeded. 100% means that every check worked. Times without a measurement are not counted.',/availability/i],
+  loss:['Packet loss','Data travels in small pieces called packets. Loss is the share that never arrives. Even 2% can make calls stutter and downloads slow.',/packet loss|lost packets|packets? (?:get )?lost/i],
+  jitter:['Jitter','How much the response time jumps around. High jitter makes calls and games uneven, even when the average looks fine.',/jitter/i],
+  mtu:['MTU','The largest piece of data that fits through a connection. If it is set too high in a VPN, small messages work but pages or downloads hang.',/\bP?MTU\b/],
+  tls:['TLS','The encryption behind https:// and many VPN types. Both sides first agree on keys (the handshake), and the server proves its identity with a certificate.',/\bTLS\b|handshake/i],
+  cert:['Certificate','The proof that a server is what it claims to be. It has an end date and must be renewed before that day.',/certificate/i],
+  dns:['DNS','The phone book of the Internet. It turns a name such as example.com into the address of a server.',/\bDNS\b|resolver/i],
+  tcp:['TCP','The most common way to open a connection. The other side confirms that it is there before any data is sent.',/\bTCP\b/],
+  udp:['UDP','A way to send data without confirming a connection first. Some networks slow it down or block it.',/\bUDP\b/],
+  quic:['QUIC','A newer, faster kind of encrypted connection that runs over UDP. Hysteria2 and TUIC use it.',/\bQUIC\b/],
+  icmp:['Ping','A small message that asks a server to answer. Some servers ignore it on purpose.',/\bICMP\b|\bping\b|echo repl/i],
+  retrans:['Retransmissions','Data that had to be sent again because it did not arrive. Many of them mean a bad or overloaded connection.',/retransmi/i],
+  congestion:['Congestion','More traffic than a line can carry, like a traffic jam. Everything gets slower until the load drops.',/congest/i],
+  port:['Port','A numbered door of a server. Each service listens at its own port; websites use 443.',/\bports?\b/i],
+  route:['Route','The chain of networks between two servers. Each stop on the way is called a hop.',/\broute|\bhops?\b/i],
+  firewall:['Firewall','A filter that decides which connections a server or network lets through.',/firewall/i],
+  sni:['Server name','The name a client asks for when it opens an encrypted connection, also called SNI. Some networks filter by this name.',/\bSNI\b|server name/],
+  load:['Load','How many programs want to run at once. A load above the number of processor cores means that some of them have to wait.',/\bload average|\bload\b/i],
+  swap:['Swap','Disk space used when memory is full. It is much slower, so a lot of swap in use slows the server down.',/\bswap\b/i],
+  proxy:['Proxy','A server in between that passes your connection on.',/\bproxy\b/i],
+  monitor:['Monitor','Something IVM checks for you again and again, such as a website or a server.'],
+  source:['Source','The server that runs the checks: this one, or a node you connected. The same destination can work from one source and fail from another.'],
+  mother:['Mother server','The server IVM and this dashboard run on. Nodes are other servers that report to it.'],
+  token:['API token','A long password that a program uses instead of your own. You create it in the settings of the panel.'],
+};
+// What an incident is about: a node by its name, everything else with the
+// server that measured it.
+const where=i=>i.rule?.startsWith('agent_')&&i.source?i.source:i.resource+(i.source?', checked from '+i.source:'');
+const hint=k=>'<button type="button" class="hint" data-word="'+k+'" aria-label="What is this? '+esc(WORDS[k][0])+'"></button>';
+const words=text=>{const l=Object.values(WORDS).filter(w=>w[2]?.test(text));return l.length?'<h3>Words used here</h3><dl class="words">'+l.map(w=>'<dt>'+esc(w[0])+'</dt><dd>'+esc(w[1])+'</dd>').join('')+'</dl>':''};
+let tip=null,tipOf='';
+function untip(){tip?.remove();tip=null;tipOf=''}
+document.addEventListener('click',e=>{const b=e.target.closest?.('[data-word]'),k=b?.dataset.word,again=tipOf===k;
+  if(tip&&!tip.contains(e.target))untip();if(!b)return;e.preventDefault();e.stopPropagation();if(again)return;
+  const w=WORDS[k];tipOf=k;tip=document.createElement('div');tip.className='tip';tip.setAttribute('role','status');
+  tip.innerHTML='<b>'+esc(w[0])+'</b>'+(Array.isArray(w[1])?w[1].map(x=>{const i=x.indexOf(':');return '<p><b>'+esc(x.slice(0,i))+'</b>'+esc(x.slice(i))+'</p>'}).join(''):'<p>'+esc(w[1])+'</p>');
+  (b.closest('dialog')||document.body).append(tip);const r=b.getBoundingClientRect(),W=document.documentElement.clientWidth,h=tip.offsetHeight;
+  tip.style.left=Math.max(10,Math.min(W-tip.offsetWidth-10,r.left-20))+'px';tip.style.top=(r.bottom+h+12>innerHeight&&r.top>h+12?r.top-h-6:Math.min(r.bottom+6,Math.max(8,innerHeight-h-8)))+'px'},true);
+document.addEventListener('keydown',e=>{if(tip&&e.key==='Escape'){e.preventDefault();e.stopPropagation();untip()}},true);
+addEventListener('scroll',()=>untip(),true);addEventListener('hashchange',untip);
 // Progress of something that takes a few steps: each step is marked only
 // when the server has confirmed it.
 function flow(host,t){
@@ -180,5 +225,5 @@ document.addEventListener('pointerdown',e=>{const el=e.target.closest('.plot');i
 document.addEventListener('pointermove',e=>{const el=e.target.closest('.plot');if(el&&(e.buttons||e.pointerType==='mouse'))inspect(el,(e.clientX-el.getBoundingClientRect().left)/el.clientWidth)});
 document.addEventListener('pointerout',e=>{if(e.pointerType==='mouse'){const el=e.target.closest('.plot');if(el&&!el.contains(e.relatedTarget)){const o=el.querySelector('.overlay');if(o)o.innerHTML=''}}});
 const inspecting=()=>!!document.querySelector('.plot .guide');
-return {ic,logo,brand,esc,cc,plain,flag,flagOf,btn,sq,chip,title,tabs,row,stack,box,rows,stats,setting,toggle,back,note,empty,menu,table,flow,problem,graph,plot,inspect,dense,bands,RANGES,hydrate,time,zone,tz,setTz,span,ago,ms,pct,mbps,bytes,count,uptime,api,get,inspecting};
+return {ic,logo,brand,esc,cc,plain,flag,flagOf,btn,sq,chip,title,tabs,row,stack,box,rows,stats,setting,toggle,back,note,empty,menu,table,where,hint,words,flow,problem,graph,plot,inspect,dense,bands,RANGES,hydrate,time,zone,tz,setTz,span,ago,ms,pct,mbps,bytes,count,uptime,api,get,inspecting};
 })();

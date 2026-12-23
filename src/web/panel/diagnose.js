@@ -4,28 +4,36 @@
 // most likely cause, how certain that is, the evidence and what to do.
 (()=>{
 const U=window.UI,A=window.IVMApp,by=id=>document.getElementById(id),esc=U.esc,ic=U.ic;
-const CONF={high:['Confirmed by measurements','mint'],medium:['Probable','warn'],low:['Suspected','muted']};
+// Never worded as a fact: even strong evidence only makes a cause very likely.
+const CONF={high:['Very likely: the measurements point to it','mint'],medium:['Probable, not proven','warn'],low:['Only a possibility','muted']};
+// Why a problem matters, by alert rule. Possible effects, not claims.
+const IMPACT={check_failure:'Everything that depends on this destination probably does not work right now.',check_unstable:'It works only some of the time, so people may notice interruptions.',packet_loss:'Lost data has to be sent again. Pages load slowly; calls and games may stutter.',latency:'Everything that uses this connection may feel slower.',jitter:'Calls, games and video may stutter.',
+  agent_offline:'IVM cannot check anything from this server, and other services on it may be down too.',agent_restart:'Checks from this node paused for a moment. Repeated restarts point to a fault.',agent_clock:'With a wrong clock, times in reports are wrong and secure connections can fail.',source_network:'The destinations may be fine: the server that checks them has a problem with its own connection.',
+  host_cpu:'Everything on this server may respond slowly, including VPN connections.',host_memory:'If memory runs out, the system stops programs, possibly the VPN.',host_disk:'When the disk is full, services can stop and IVM can no longer store results.',host_inodes:'When this limit is reached, no new file can be created, even with free space left.',host_io:'Programs wait for the disk, so the server may respond slowly.',
+  node_down:'Users of this VPN node probably cannot connect through it.',nodes_multi:'Users of these VPN nodes probably cannot connect through them.',node_traffic:'Fewer users may be reaching this node. Low traffic alone does not prove a fault.',panel_read:'IVM cannot see the users and nodes of this panel. The VPN itself may still work.',subscription_refresh:'New or changed configurations are not picked up. The last list is still tested.',
+  config_failure:'People who use this configuration probably cannot connect.',config_server:'People whose configurations use this server probably cannot connect.',config_degraded:'People who use this configuration may have a slow or unstable connection.',certificate:'After the end date, browsers warn about this dashboard or refuse to open it.',target_certificate:'After the end date, browsers and apps refuse to connect to this destination.',notification_queue:'You may not be getting alerts in Telegram.'};
 const LAYER={ok:['check','mint','Works'],failed:['warn','bad','Fails here'],not_reached:['clock','muted','Not reached'],not_measured:['info','muted','Not measured']};
 const list=(t,a,tag='ul')=>a?.length?'<h3>'+t+'</h3><'+tag+' class="plain">'+a.map(x=>'<li>'+esc(x)+'</li>').join('')+'</'+tag+'>':'';
 const cmd=c=>'<div class="cmd"><code>'+esc(c)+'</code>'+U.sq('data-copy="'+esc(c)+'"','copy','Copy command')+'</div>';
 const layers=l=>l?.length?'<ol class="layers" aria-label="Steps on the way">'+l.map(x=>{const s=LAYER[x.state]||LAYER.not_measured;return '<li class="'+s[1]+'"><i>'+ic(s[0])+'</i><b>'+esc(x.name)+'</b><small>'+s[2]+'</small></li>'}).join('')+'</ol>':'';
 const conf=e=>CONF[String(e?.confidence||'').toLowerCase()]||['Not known','muted'];
 // The short part everyone needs. `problem` is optional (an alert has a title).
-function brief(e,{problem='',evidence=true}={}){
+function brief(e,{what='',impact=''}={}){
   e=e||{};const c=conf(e),cause=e.likely_cause||'',steps=e.steps||[];
-  return '<dl class="report">'+(problem?'<dt>Problem</dt><dd><b>'+esc(problem)+'</b></dd>':'')
+  return '<dl class="report">'+(what?'<dt>What happened</dt><dd>'+esc(what)+'</dd>':'')+(impact?'<dt>Why it matters</dt><dd>'+esc(impact)+'</dd>':'')
     +'<dt>Most likely cause</dt><dd>'+(cause?esc(cause):'Not known from the measurements so far.')+'</dd>'
-    +'<dt>Confidence</dt><dd>'+U.chip(cause?c[0]:'Unknown',cause?c[1]:'muted')+'</dd>'
-    +(evidence&&e.evidence?.length?'<dt>Evidence</dt><dd><ul class="plain">'+e.evidence.slice(0,3).map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></dd>':'')
-    +(steps.length?'<dt>Recommended solution</dt><dd>'+(steps.length>1?'<ol class="plain">'+steps.slice(0,3).map(x=>'<li>'+esc(x)+'</li>').join('')+'</ol>':esc(steps[0]))+'</dd>':'')+'</dl>'}
+    +'<dt>How sure IVM is</dt><dd>'+U.chip(cause?c[0]:'Unknown',cause?c[1]:'muted')+'</dd>'
+    +(steps.length?'<dt>What to do</dt><dd>'+(steps.length>1?'<ol class="plain">'+steps.slice(0,3).map(x=>'<li>'+esc(x)+'</li>').join('')+'</ol>':esc(steps[0]))+'</dd>':'')+'</dl>'}
 // Everything else, closed by default.
 function more(e,{steps=[],key='more',from=''}={}){
   e=e||{};const pair=a=>(a||[]).map(([k,v])=>'<div class="between"><small>'+esc(k)+'</small><b>'+esc(v)+'</b></div>').join('');
   const s=steps.map(x=>'<li class="'+({good:'mint',warning:'warn',bad:'bad'}[x.verdict]||'muted')+'"><i class="point"></i><div class="grow"><b>'+esc(x.title)+'</b><small>'+esc(x.summary||'')+'</small>'+(x.measured?.length||x.rows?.length||x.estimated?.length?'<div class="facts">'+pair(x.measured)+pair((x.estimated||[]).map(([k,v])=>[k+' (estimate)',v]))+'</div>':'')
       +(x.rows?.length?'<div class="scroll"><table><tr>'+(x.head||[]).map(t=>'<th>'+esc(t)+'</th>').join('')+'</tr>'+x.rows.map(r=>'<tr>'+r.map(c=>'<td>'+esc(c)+'</td>').join('')+'</tr>').join('')+'</table></div>':'')+(x.notes||[]).map(t=>'<small>'+esc(t)+'</small>').join('')+'</div></li>').join('');
-  const body=layers(e.layers)+(s?'<h3>What was checked</h3><ol class="checked">'+s+'</ol>':'')+list('More evidence',(e.evidence||[]).slice(3))+list('Could also be',e.alternatives)+list('Not measured',[...(e.missing||[]),...steps.flatMap(x=>x.missing||[])])+list('Further steps',(e.steps||[]).slice(3))
+  const facts=list('Evidence',e.evidence),plain=facts+list('Could also be',e.alternatives)+list('Not measured',[...(e.missing||[]),...steps.flatMap(x=>x.missing||[])]);
+  const body=layers(e.layers)+(s?'<h3>What was checked</h3><ol class="checked">'+s+'</ol>':'')+plain+list('Further steps',(e.steps||[]).slice(3))
     +(e.commands?.length?'<h3>Check by hand'+(from?' on '+esc(from):'')+'</h3><p class="small">These commands only read or measure. They change nothing.</p>'+e.commands.map(cmd).join(''):'');
-  return body?'<details class="more" data-k="'+esc(key)+'"><summary>Technical details</summary>'+body+'</details>':''}
+  const said=[plain,e.likely_cause,...(e.steps||[]),...steps.map(x=>x.title+' '+(x.summary||''))].join(' ');
+  return body?'<details class="more" data-k="'+esc(key)+'"><summary>Evidence and technical details</summary>'+body+U.words(said)+'</details>':''}
 
 let run=0;
 const HEAD={good:['nok','No problem found'],warning:['nwarn',''],bad:['nwarn crit',''],unknown:['nunk','']};
@@ -33,7 +41,7 @@ function report(v,o){
   const r=v.report,e=r.explanation||{},good=r.verdict==='good',h=HEAD[r.verdict]||HEAD.unknown,p=good?h[1]:r.problem||'The cause could not be determined';
   const s=r.steps||[],sum=s.find(x=>x.verdict===r.verdict)?.summary||'';
   return U.note('<b>'+esc(p)+'</b><small>'+esc(o.name)+' · '+U.time(v.finished_ms||Date.now(),false,true)+'</small>',h[0])
-    +(good?'<p>'+esc([r.problem,sum||'Every check that fits this item succeeded.'].filter(Boolean).join(' '))+'</p>':brief(e))+more(e,{steps:s,key:'diag',from:o.from})
+    +(good?'<p>'+esc([r.problem,sum||'Every check that fits this item succeeded.'].filter(Boolean).join(' '))+'</p>':brief(e,{impact:r.verdict==='bad'?IMPACT[{monitor:'check_failure',config:'config_failure'}[o.kind]]||'':''}))+more(e,{steps:s,key:'diag',from:o.from})
     +'<div class="flex actions">'+U.btn('data-act="close"','Close')+U.btn('data-diag-again','Diagnose again','refresh','primary')+'</div>'}
 async function open(o){
   const my=++run,mine=()=>my===run&&by('diag');
@@ -58,5 +66,5 @@ async function open(o){
 }
 document.addEventListener('click',e=>{const b=e.target.closest('[data-diag]');if(b)open({kind:b.dataset.diag,subject:b.dataset.sub,name:b.dataset.name,from:b.dataset.from||''})});
 const button=(kind,sub,name,from='',cl='primary')=>U.btn('data-diag="'+kind+'" data-sub="'+esc(sub)+'" data-name="'+esc(name)+'" data-from="'+esc(from)+'"','Diagnose','search',cl);
-window.IVMDiag={open,button,brief,more,cmd,conf};
+window.IVMDiag={impact:k=>IMPACT[k]||'',open,button,brief,more,cmd,conf};
 })();

@@ -327,7 +327,7 @@ async fn bot_commands_delivery_and_failures() {
     assert!(
         new[0].starts_with("🔥 CPU under sustained load")
             && new[0].contains("<blockquote expandable>")
-            && new[1].starts_with("✅ Resolved: CPU pressure"),
+            && new[1].starts_with("✅ Resolved: CPU overloaded"),
         "{new:?}"
     );
     let ob = crate::incidents::outbox(lock(&b.db).connection(), 10).unwrap();

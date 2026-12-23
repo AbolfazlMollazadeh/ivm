@@ -11,6 +11,15 @@
   sign-in page and the dashboard and applied before the first paint.
 * **Density:** one list or one chart per card, problems first, no number twice
   on a page. Details open on request.
+* **Words:** written for operators who do not know networks. A problem answers
+  what happened, why it matters, the most likely cause, how sure IVM is and
+  what to do. An unproven cause is called probable or possible. Technical
+  words stand only next to a "?" that explains them (`WORDS` in `ui.js`) or
+  behind "Evidence and technical details"; `tests/preview/test.mjs` checks it.
+* **States of a monitor:** healthy, degraded, failing, partly failing, stale,
+  waiting, not supported, paused, maintenance; a server is online or offline.
+* **Asking first:** whatever deletes, disconnects or resets names its
+  consequence and needs a second click.
 * **Type:** the fonts of the system, tabular numerals for measurements.
 * **States:** loading, empty, waiting, stale, failed and unsupported are shown
   as what they are. Gaps stay gaps; nothing unmeasured is green.

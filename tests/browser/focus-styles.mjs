@@ -68,8 +68,9 @@ await Promise.all([['dark', 1280], ['light', 390]].map(async ([mode, width]) => 
   // Dialogs opened from their own buttons.
   for (const [page, button] of [['network', '#page [data-net=add]'], ['agents', '#page [data-nd=join]'], ['panels', '#page [data-pn=add]'], ['subs', '#page [data-sub=add]'], ['settings', '[data-set=limits]']]) {
     await p.goto(base + '/#' + page); await p.reload();
-    const b = p.locator(button).first();
-    if (!(await b.waitFor({ timeout: 8000 }).then(() => true, () => false))) { check(`${mode} ${page}: dialog button found`, false); continue; }
+    const b = p.locator(button).first(); await p.waitForTimeout(300);
+    if (!(await b.waitFor({ timeout: 8000, state: 'attached' }).then(() => true, () => false))) { check(`${mode} ${page}: dialog button found`, false); continue; }
+    if (!(await b.isVisible())) await p.click('details[data-k=adv] summary');
     await b.click(); await p.waitForSelector('#sheet[open]');
     await headings(p, `${mode} ${page} dialog`); await walk(p, `${mode} ${page} dialog`);
   }

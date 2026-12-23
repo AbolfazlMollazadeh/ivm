@@ -60,7 +60,7 @@ macro_rules! rule {
 }
 
 pub const RULES: &[Rule] = &[
-    rule!("host_cpu", "CPU pressure", "%", > 90.0 / 75.0, "host.cpu.util", "cpu_pct", 300 / 180, "CPU",
+    rule!("host_cpu", "CPU overloaded", "%", > 90.0 / 75.0, "host.cpu.util", "cpu_pct", 300 / 180, "CPU",
         "One or more processes keep the processor busy.",
         ["Inspect the busiest processes before resizing the server.", "Compare the start time with deployments and scheduled jobs."],
         ["top -b -n 1 -o %CPU | head -n 20", "uptime"]),
@@ -72,11 +72,11 @@ pub const RULES: &[Rule] = &[
         "Files fill the filesystem; logs and old packages are common.",
         ["Find what grows. IVM never deletes files."],
         ["df -h", "du -xh --max-depth=2 / 2>/dev/null | sort -h | tail -n 20"]),
-    rule!("host_io", "Disk I/O pressure", "% waiting", > 20.0 / 10.0, "host.psi.io_some", "io_psi", 300 / 300, "Disk I/O",
+    rule!("host_io", "Disk too slow", "% waiting", > 20.0 / 10.0, "host.psi.io_some", "io_psi", 300 / 300, "Disk I/O",
         "Processes wait for the disk.",
         ["Check which processes read and write most.", "Check the disk's health and the provider's limits."],
         ["cat /proc/pressure/io", "vmstat 5 3"]),
-    rule!("host_inodes", "Inodes almost used up", "% used", > 90.0 / 85.0, "host.fs.inodes_pct", "inode_pct", 600 / 300, "Inodes",
+    rule!("host_inodes", "Too many files on the disk", "% used", > 90.0 / 85.0, "host.fs.inodes_pct", "inode_pct", 600 / 300, "Inodes",
         "Very many small files; new files fail although space is free.",
         ["Find the directory with the most files."],
         ["df -i"]),

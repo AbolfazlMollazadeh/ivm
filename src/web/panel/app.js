@@ -13,7 +13,7 @@ let route='',path=[],seq=0,timer=0,shown='',failed=false,loaded=false;
 // ---- header status ---------------------------------------------------------------
 // One small request says whether the monitoring behind the page is alive.
 let tone='',live=null,liveAt=0,liveErr=false,feedT=0,feeding=null;
-const status=()=>{if(liveErr||!live)return live||liveErr?['Offline','bad','The dashboard cannot reach IVM']:['Connecting','muted',''];
+const status=()=>{if(liveErr||!live)return live||liveErr?['Offline','bad','The dashboard cannot reach IVM. Values on the page are from earlier']:['Connecting','muted',''];
   const age=Date.now()-live.at,old=age>Math.max(60000,live.interval*4000);
   return old?['Stale','warn','The newest measurement is from '+U.ago(live.at)]:['Live','mint','Last measurement '+U.ago(live.at)]};
 function feed(){return feeding||=(async()=>{

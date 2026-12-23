@@ -28,9 +28,10 @@ check('failing target added', t.status() === 201, String(t.status()));
 
 // Settings: short rows, one dialog each.
 await p.click('#side a[href="#settings"]');
-await p.waitForSelector('[data-set=limits]');
+await p.waitForSelector('[data-set=limits]', { state: 'attached' });
 check('settings start as short grouped rows (no form open)', (await p.locator('#page form').count()) === 0 && (await p.locator('#page section.card').count()) === 4);
-await p.click('[data-set=limits]');
+check('expert settings stay closed until asked for', !(await p.isVisible('[data-set=limits]')) && await p.isVisible('[data-set=maint]'));
+await p.click('details[data-k=adv] summary'); await p.click('[data-set=limits]');
 await p.fill('[data-setf=limits] [name=cpu_recover_pct]', '95');
 await p.click('[data-setf=limits] [type=submit]');
 await p.waitForSelector('#setRes .notice');
@@ -44,6 +45,7 @@ await p.waitForFunction(() => !document.querySelector('#sheet').open && /Changed
 const profile = async () => (await (await p.request.get(base + '/api/v1/settings/alerts')).json()).profile;
 check('thresholds saved', (await profile()).cpu_recover_pct === 65);
 await p.click('[data-set=limits]'); await p.click('[data-set=limits-default]');
+check('restoring the defaults asks first', /cannot be undone/.test(await p.locator('#sheet').innerText()) && (await (await p.request.get(base + '/api/v1/settings/alerts')).json()).profile.cpu_recover_pct === 65); await p.click('[data-act=askyes]');
 await p.waitForFunction(() => !document.querySelector('#sheet').open && /Default/.test(document.querySelector('[data-set=limits]').innerText));
 check('defaults restored', (await profile()).cpu_recover_pct !== 65);
 // Maintenance: planned, listed, removed.
@@ -51,9 +53,9 @@ await p.click('[data-set=maint]'); await p.click('[data-setf=maint] [type=submit
 await p.waitForSelector('[data-set=wdel]');
 check('maintenance window planned', (await (await p.request.get(base + '/api/v1/maintenance')).json()).windows.length === 1);
 await p.click('[data-set=wdel]');
-await p.waitForFunction(() => document.querySelector('#sheet').open && !document.querySelector('[data-set=wdel]'));
+check('removing a pause asks first', (await (await p.request.get(base + '/api/v1/maintenance')).json()).windows.length === 1); await p.click('[data-act=askyes]');
+await p.waitForFunction(() => !document.querySelector('#sheet').open && /None/.test(document.querySelector('[data-set=maint]').innerText));
 check('maintenance window removed', (await (await p.request.get(base + '/api/v1/maintenance')).json()).windows.length === 0);
-await p.click('#sheet [data-act=close]');
 // About this server.
 await p.click('[data-set=about]');
 const sys = await p.locator('#sheet').innerText();
@@ -92,19 +94,19 @@ check('sustained target failure opened one incident', (await item.count()) === 1
 check('a closed alert already names the probable cause', (await item.locator('> summary .cause').innerText()).length > 10, await item.locator('> summary .cause').innerText());
 await item.locator('> summary').click();
 const body = (await item.innerText()).replace(/\s+/g, ' ');
-check('an open alert says what, why, how sure and what to do', /Most likely cause .*Confidence .*Evidence .*Recommended solution /.test(body) && /INC-\d+/.test(body), body.slice(0, 500));
+check('an open alert says what, why, how sure and what to do', /What happened .*Why it matters .*Most likely cause .*How sure IVM is .*What to do /.test(body) && /INC-\d+/.test(body), body.slice(0, 500));
 check('commands and alternatives stay closed until asked for', !(await item.locator('details.more').first().getAttribute('open')) && !(await item.locator('.cmd').first().isVisible().catch(() => false)));
 await item.locator('[data-inc=ack]').click();
-await p.waitForFunction(() => /Acknowledged/.test(document.querySelector('.inc summary')?.innerText || ''));
+await p.waitForFunction(() => /Seen/.test(document.querySelector('.inc summary')?.innerText || ''));
 await item.locator('[data-inc=silence]').click();
-await p.waitForFunction(() => /Silenced/.test(document.querySelector('.inc summary')?.innerText || ''));
+await p.waitForFunction(() => /Muted/.test(document.querySelector('.inc summary')?.innerText || ''));
 const stored = (await (await p.request.get(base + '/api/v1/incidents')).json());
 const mine = stored.incidents.find((x) => /Closed local port/.test(x.incident.resource)).incident;
 check('acknowledge and silence recorded separately', mine.ack_ms > 0 && mine.silence_until_ms > Date.now() + 50 * 60e3 && mine.state === 'open');
 check('the alert stays open while it is read and updated', (await item.getAttribute('open')) !== null);
 check('messages wait while Telegram is not set up', !(stored.outbox || []).some((o) => o.state === 'delivered'));
 await p.screenshot({ path: `${outDir}/alerts-1280.png`, fullPage: true });
-await item.locator('a', { hasText: 'Show details' }).click();
+await item.locator('a', { hasText: 'Open its page' }).click();
 check('an alert leads to the affected monitor', /^#network\/\d+$/.test(await p.evaluate(() => location.hash)));
 // Other alerts of this machine may open or close meanwhile, so the page is
 // compared with the answer of the server at the same time. A shared cause and

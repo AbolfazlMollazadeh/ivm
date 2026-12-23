@@ -2,7 +2,7 @@
 
 ## Setup
 1. Create a bot with @BotFather and copy its token.
-2. In **Telegram**, paste the token and choose **Verify bot**.
+2. In **Telegram**, paste the token and choose **Connect**.
 3. Open the bot's private chat, press **Start**, then confirm
    **Yes, this is me — connect** in the dashboard.
 
@@ -16,7 +16,7 @@ deletes it.
 
 ## Proxy
 If the server cannot reach Telegram, open **Telegram** and choose
-**Proxy**, or `sudo ivm` → **Telegram Bot**.
+**Advanced · connection to Telegram**, or `sudo ivm` → **Telegram Bot**.
 
 | Type | Telegram's address is looked up by |
 | --- | --- |

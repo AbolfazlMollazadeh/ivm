@@ -190,6 +190,7 @@ fn events(c: &Connection, now: i64) -> rusqlite::Result<Vec<Value>> {
         let (opened, resolved): (i64, Option<i64>) = (r.get(4)?, r.get(5)?);
         Ok(json!({
             "id": r.get::<_, i64>(0)?,
+            "rule": r.get::<_, String>(1)?,
             "title": crate::incidents::title(&r.get::<_, String>(1)?),
             "resource": r.get::<_, String>(2)?,
             "source": r.get::<_, Option<String>>(3)?,

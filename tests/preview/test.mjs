@@ -29,14 +29,14 @@ async function use() {
   await sel('mixed'); await p.click('[data-pv=play]');
   for (const [h, want] of [['network/4', /nothing listens on this port/], ['network/6', /changed route/], ['agents/3', /does not answer from here either/], ['subs/config/a1c0de0000000005', /does not accept this configuration/], ['network/1', /No problem found/]]) {
     await go(p, h); await p.click('#page [data-diag] >> nth=0'); await p.waitForSelector('[data-diag-again]', { timeout: 15000 }); const t = await text(p, '#sheet');
-    check('Diagnose ' + h, want.test(t) && (/No problem/.test(t) || /Confidence/.test(t) && /Evidence/.test(t) && /Recommended solution/.test(t)), t); await p.click('#sheet [data-act=close] >> nth=0'); }
-  await go(p, 'network'); await p.fill('#netQ', 'mail'); await p.waitForTimeout(100); check('search filters the list', await p.locator('.t-net .tb .tr').count() === 1); await p.fill('#netQ', '');
-  await p.click('[data-net=add] >> nth=0'); await p.fill('#nform [name=host]', '192.0.2.99'); await p.click('#nform [type=submit]'); await p.waitForTimeout(3500); await p.evaluate(() => IVMApp.run()); await p.waitForTimeout(400); check('a monitor can be added and answers', /192\.0\.2\.99/.test(await text(p)), await text(p));
-  await go(p, 'alerts'); const c = await p.locator('#incList .inc').count(); await p.locator('#incList .inc > summary').first().click(); await p.locator('[data-inc=ack]').first().click(); await p.waitForTimeout(700); check('an alert can be acknowledged', c > 3 && /Acknowledged/.test(await text(p)), c);
+    check('Diagnose ' + h, want.test(t) && (/No problem/.test(t) || /How sure IVM is/.test(t) && /Evidence/.test(t) && /What to do/.test(t)), t); await p.click('#sheet [data-act=close] >> nth=0'); }
+  await go(p, 'network'); await p.fill('#netQ', 'mail'); await p.waitForTimeout(100); check('search opens the matching source', await p.locator('.t-net .tb .tr').count() === 1); await p.fill('#netQ', '');
+  await p.click('[data-net=add] >> nth=0'); await p.fill('#nform [name=host]', '192.0.2.99'); await p.click('#nform [type=submit]'); await p.waitForTimeout(3500); await p.evaluate(() => IVMApp.run()); await p.click('.ghead >> nth=0'); await p.waitForTimeout(400); check('a monitor can be added and answers', /192\.0\.2\.99/.test(await text(p)), await text(p));
+  await go(p, 'alerts'); const c = await p.locator('#incList .inc').count(); await p.locator('#incList .inc > summary').first().click(); await p.locator('[data-inc=ack]').first().click(); await p.waitForTimeout(700); check('an alert can be marked as seen', c > 3 && /Seen/.test(await text(p)), c);
   await p.click('[data-imode=recovered]'); check('recovered alerts', await p.locator('#incList .inc').count() >= 3);
   await go(p, 'agents'); await p.click('[data-nd=join]'); await p.fill('#ndForm [name=name]', 'Paris edge'); await p.fill('#ndForm [name=ip]', '192.0.2.44'); await p.click('#ndForm [type=submit]'); await p.click('[data-nd=show]'); check('pairing shows no real code', /PREVW-SAMPL/.test(await text(p, '#ndCmd'))); await p.waitForSelector('#ndNotice .nok', { timeout: 30000 }); check('a new node connects', /is connected/.test(await text(p, '#ndNotice'))); await p.click('#sheet [data-act=close] >> nth=0');
   await go(p, 'bot'); await p.click('[data-tg=test]'); await p.waitForTimeout(500); check('Telegram test is listed', /Test message/.test(await text(p)));
-  await go(p, 'settings'); for (const k of ['zone', 'limits', 'maint', 'dest', 'code', 'backup', 'about', 'geo']) { await p.click(`#page [data-set=${k}]`); check('settings: ' + k, (await text(p, '#sheetBody')).length > 40); await p.click('#sheet [data-act=close] >> nth=0') }
+  await go(p, 'settings'); for (const k of ['zone', 'limits', 'maint', 'dest', 'code', 'backup', 'about', 'geo']) { if (!(await p.isVisible(`#page [data-set=${k}]`))) await p.click('details[data-k=adv] summary'); await p.click(`#page [data-set=${k}]`); check('settings: ' + k, (await text(p, '#sheetBody')).length > 40); await p.click('#sheet [data-act=close] >> nth=0') }
   await p.click('[data-theme-pref=light]'); await p.waitForTimeout(700); check('light theme', await p.evaluate(() => document.documentElement.dataset.mode) === 'light');
   check('no error, no request, no missing answer', !p.errs.length && !(await p.evaluate(() => IVMPreview.unknown.length)), p.errs.join('; ') + await p.evaluate(() => IVMPreview.unknown.join('; ')));
   await p.click('#side [data-act=logout]'); await p.waitForSelector('#pin-input'); if (shots) await p.screenshot({ path: `${shots}/login.png` }); await p.fill('#pin-input', '12345678'); await p.waitForSelector('#verdict', { timeout: 10000 }); check('sign out and sign in', true);
@@ -48,10 +48,23 @@ const dialogs = async () => { if (shots) await Promise.all(['network/4', 'networ
 // Nothing of a list is cut off at any width between a phone and a desktop.
 const widths = async () => {
   const p = await open(1360, 900), cut = [];
-  for (const h of ['network', 'subs', 'agents', 'panels', 'panels/panel/1/nodes']) { await go(p, h);
+  for (const h of ['network', 'subs', 'agents', 'panels', 'panels/panel/1/nodes']) { await go(p, h); for (const g of await p.locator('.ghead').all()) await g.click();
     for (const w of [320, 600, 761, 900, 1024, 1180, 1181, 1200, 1360]) { await p.setViewportSize({ width: w, height: 900 }); await p.waitForTimeout(60);
       if (await p.evaluate(() => [...document.querySelectorAll('.tb .tr')].some((r) => [...r.children].some((e) => { const b = e.getBoundingClientRect(); return b.width && b.right > r.getBoundingClientRect().right + 1 })) || document.documentElement.scrollWidth > innerWidth)) cut.push(h + ' at ' + w) } }
   check('lists show every column at every width', !cut.length, cut.join(', ')); await p.context().close();
+};
+// Lists and explanations are readable without knowing protocols: technical
+// words appear only next to their "?" or behind a closed detail.
+const words = async () => {
+  const p = await open(1360, 900), found = [];
+  const re = /\b(TLS|SSL|SNI|ALPN|MTU|RTT|ICMP|UDP|jitter|handshakes?|resolver|retransmi\w+|timed? ?outs?|thresholds?|percentile|payload|heartbeat|SERVFAIL|NXDOMAIN|INC-\d+)\b/i;
+  for (const h of PAGES) { await go(p, h);
+    for (const x of await p.evaluate(() => { const out = [], w = document.createTreeWalker(document.querySelector('#page'), NodeFilter.SHOW_TEXT);
+      while (w.nextNode()) { const e = w.currentNode.parentElement; if (!e.checkVisibility() || e.closest('.c-name small, code') || e.parentElement.querySelector('.hint') || e.querySelector('.hint')) continue; out.push(w.currentNode.textContent) } return out })) if (re.test(x)) found.push(h + ': ' + x) }
+  check('no unexplained technical word in the default view', !found.length, [...new Set(found)].join(' | '));
+  await go(p, 'server'); await p.click('details[data-k=host] summary'); const q = p.locator('#page .hint:visible').first(); await q.click();
+  check('"?" explains a word and Escape closes it', (await text(p, '.tip')).length > 40); await p.keyboard.press('Escape'); await p.waitForTimeout(100); check('the explanation is gone', !(await p.locator('.tip').count()));
+  await p.context().close();
 };
 // Names and texts from panels, feeds, nodes and destinations are data. The
 // preview allows inline scripts, so unescaped markup would really run here.
@@ -67,5 +80,5 @@ const markup = async () => {
   await p.context().close();
 };
 const live = async () => { const p = await open(1360, 900); await p.waitForFunction(() => /Public API/.test(document.querySelector('#page').innerText), null, { timeout: 75000 }); check('live: a new failure appears by itself', true); await p.context().close() };
-const r = await Promise.allSettled([tour(1360, 900, 'dark'), tour(1360, 900, 'light'), tour(390, 844, 'dark'), use(), live(), dialogs(), markup(), widths()]); for (const x of r) if (x.status === 'rejected') check('ran to its end', false, x.reason?.message);
+const r = await Promise.allSettled([tour(1360, 900, 'dark'), tour(1360, 900, 'light'), tour(390, 844, 'dark'), tour(390, 844, 'light'), use(), live(), dialogs(), markup(), widths(), words()]); for (const x of r) if (x.status === 'rejected') check('ran to its end', false, x.reason?.message);
 await b.close(); console.log(`${n - bad}/${n} passed`); process.exit(bad ? 1 : 0);

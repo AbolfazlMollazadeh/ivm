@@ -25,41 +25,55 @@ const row = (n) => p.locator('.t-net .tb .tr', { hasText: n });
 const count = () => p.locator('.t-net .tb .tr').count();
 const shut = () => p.waitForFunction(() => !document.querySelector('#sheet').open, null, { timeout: 20000 });
 const close = async () => { await p.click('#sheet [data-act=close] >> nth=0'); await shut(); };
+// Rows are inside their source, which starts closed when there are several.
+const unfold = async (p) => { await p.waitForTimeout(150); while (await p.locator('.ghead[aria-expanded=false]').count()) await p.locator('.ghead[aria-expanded=false]').first().click(); };
+const pickType = async (k) => { if (!(await p.isVisible(`[data-mproto=${k}]`))) await p.click('#nform [data-types] summary'); await p.click(`[data-mproto=${k}]`); };
 const cat = (n) => row(n).getAttribute('data-cat');
 const text = async (s) => (await p.locator(s).innerText()).replace(/\s+/g, ' ');
 
-check('a new node gets no monitors by itself', /No monitor yet/.test(await text('#page')));
+check('a new node gets no monitors by itself', /Nothing is being checked yet/.test(await text('#page')));
 
 // Every type can be entered; the form asks only what it needs.
 const FORM = { icmp: ['127.0.0.2'], tcp: ['127.0.0.1', closedPort], udp: ['127.0.0.1', closedPort], dns: ['example.com'], http: [`http://127.0.0.1:${webPort}/`], https: [`https://127.0.0.1:${closedPort}/`], tls: ['127.0.0.1', closedPort], quic: ['127.0.0.1', closedPort] };
 let added = 0; const refused = [];
 await p.click('#page [data-net=add]'); await p.waitForSelector('#nform');
-check('the form offers exactly the eight types', (await p.locator('[data-mproto]').evaluateAll((l) => l.map((e) => e.dataset.mproto).join())) === Object.keys(FORM).join());
+check('the form offers exactly the eight types', (await p.locator('[data-mproto]').evaluateAll((l) => l.map((e) => e.dataset.mproto).sort().join())) === Object.keys(FORM).sort().join());
+check('three common types first, the others behind one step', (await p.locator('[data-mproto]:visible').evaluateAll((l) => l.map((e) => e.innerText).join())) === 'Website,Server,Port');
 const shownFields = {};
-for (const k of Object.keys(FORM)) { await p.click(`[data-mproto=${k}]`); shownFields[k] = await p.locator('#nform label.fl:visible, #nform input.port:visible').count(); }
+for (const k of Object.keys(FORM)) { await pickType(k); shownFields[k] = await p.locator('#nform label.fl:visible, #nform input.port:visible').count(); }
 check('a type shows only its own fields', shownFields.icmp === 3 && shownFields.http === 3 && shownFields.dns === 5 && shownFields.udp === 5 && shownFields.tcp === 4, JSON.stringify(shownFields));
 await close();
 async function add(k, name, from) {
   const [host, port] = FORM[k];
   await p.click('#page [data-net=add]'); await p.waitForSelector('#nform');
-  await p.click(`[data-mproto=${k}]`); await p.fill('#nform [name=host]', host);
+  await pickType(k); await p.fill('#nform [name=host]', host);
   if (port) await p.fill('#nform [name=port]', port);
   if (k === 'dns') await p.fill('#nform [name=resolver]', '127.0.0.1');
   if (from) { await p.waitForFunction((n) => [...document.querySelector('#nform [name=src]').options].some((o) => o.textContent === n), from); await p.selectOption('#nform [name=src]', { label: from }); }
-  if (k === 'tls') { await p.click('#nform details summary'); await p.fill('#nform [name=sni]', 'edge.example.com'); await p.fill('#nform [name=alpn]', 'h2'); }
+  if (k === 'tls') { await p.click('#nform details:not([data-types]) summary'); await p.fill('#nform [name=sni]', 'edge.example.com'); await p.fill('#nform [name=alpn]', 'h2'); }
   await p.fill('#nform [name=name]', name); await p.click('#nform [type=submit]');
   const r = await Promise.race([shut().then(() => ''), p.waitForSelector('#nresult .notice, #nform [aria-invalid=true]', { timeout: 20000 }).then((e) => e.innerText())]).catch((e) => e.message);
-  if (r === '') { await row(name).waitFor(); return true; }
+  if (r === '') { await unfold(p); await row(name).waitFor(); return true; }
   refused.push(k + ': ' + r); await close(); return false;
 }
 for (const k of Object.keys(FORM)) if (await add(k, 'Type ' + (k === 'http' ? 'web' : k))) added++;
 check('all 8 types can be added', added === 8, refused.join(' | '));
 check('a monitor can run on the node', await add('http', 'Web from node', nodeName) && await add('tcp', 'Port from node', nodeName), refused.join(' | '));
-await p.waitForFunction(() => ['Type web', 'Type tcp', 'Web from node', 'Port from node'].every((n) => /Online|Offline/.test([...document.querySelectorAll('.t-net .tb .tr')].find((e) => e.textContent.includes(n))?.textContent || '')), null, { timeout: 90000 });
+await p.waitForFunction(() => ['Type web', 'Type tcp', 'Web from node', 'Port from node'].every((n) => /Healthy|Failing/.test([...document.querySelectorAll('.t-net .tb .tr')].find((e) => e.textContent.includes(n))?.textContent || '')), null, { timeout: 90000 });
 check('an open HTTP service is online, a closed port offline, from both places', (await cat('Type web')) === 'online' && (await cat('Type tcp')) === 'offline' && (await cat('Web from node')) === 'online' && (await cat('Port from node')) === 'offline');
 check('a closed UDP port is never online', (await cat('Type udp')) !== 'online' && (await cat('Type quic')) !== 'online');
-check('each row names its source', (await row('Web from node').locator('.c-source').innerText()) === nodeName && (await row('Type web').locator('.c-source').innerText()) === 'Mother server');
-const order = await p.locator('.t-net .tb .tr').evaluateAll((l) => l.map((e) => e.dataset.cat));
+const group = (n) => p.locator('.group', { has: p.locator('.ghead b', { hasText: n }) });
+check('monitors are listed under the server that runs them', (await group(nodeName).locator('.tr', { hasText: 'Web from node' }).count()) === 1 && (await group('Mother server').locator('.tr', { hasText: 'Type web' }).count()) === 1 && (await group(nodeName).locator('.tb .tr').count()) === 2);
+// Closed groups say enough; what is open is remembered.
+await group(nodeName).locator('.ghead').click(); await p.waitForFunction((n) => [...document.querySelectorAll('.group')].find((e) => e.textContent.includes(n)).querySelector('.tb') === null, nodeName);
+const closedGroup = await group(nodeName).innerText();
+check('a closed source still names its problem', /2 monitors/.test(closedGroup) && /1 failing/.test(closedGroup) && /Port from node/.test(closedGroup), closedGroup);
+await p.reload(); await p.waitForSelector('.group');
+check('open and closed sources are remembered', (await group(nodeName).locator('.ghead').getAttribute('aria-expanded')) === 'false' && (await group('Mother server').locator('.ghead').getAttribute('aria-expanded')) === 'true');
+await p.evaluate(() => IVMApp.run()); await p.waitForTimeout(400);
+check('a refresh keeps them', (await group(nodeName).locator('.ghead').getAttribute('aria-expanded')) === 'false' && (await group('Mother server').locator('.tb').count()) === 1);
+await unfold(p);
+const order = await group('Mother server').locator('.t-net .tb .tr').evaluateAll((l) => l.map((e) => e.dataset.cat));
 check('problems are listed first', order[0] === 'offline' && order.lastIndexOf('offline') < order.indexOf('online'), order.join(' '));
 await p.screenshot({ path: evidence + '/network-dark.png', fullPage: true });
 
@@ -80,7 +94,7 @@ async function diagnose(n) {
   await close(); await p.goBack(); await p.waitForSelector('.t-net .tb .tr'); return t;
 }
 const here = await diagnose('Type tcp');
-check('a diagnosis names problem, cause, confidence, evidence and solution', /Most likely cause/.test(here) && /Confidence (Confirmed by measurements|Probable|Suspected)/.test(here) && /Evidence/.test(here) && /Recommended solution/.test(here) && /refused|nothing (accepts|listens)|closed/i.test(here), here.slice(0, 700));
+check('a diagnosis names problem, cause, confidence, evidence and solution', /Most likely cause/.test(here) && /How sure IVM is (Very likely|Probable|Only a possibility)/.test(here) && /Evidence/.test(here) && /What to do/.test(here) && /refused|nothing (accepts|listens)|closed/i.test(here), here.slice(0, 700));
 check('it shows where the connection stops', /Network path Works/.test(here) && /Transport Fails here/.test(here), here.slice(0, 1200));
 check('commands are offered as text and only read', /change nothing/.test(here) && !/systemctl (restart|stop)|iptables -[AID]|ufw (allow|deny|disable)|\brm /.test(here));
 const there = await diagnose('Port from node');
@@ -100,13 +114,13 @@ await p.selectOption('#netCat', '');
 await row('Type tcp').locator('a').first().click(); await p.waitForSelector('#monState');
 await p.waitForFunction(() => /Most likely cause/.test(document.querySelector('#monState').innerText), null, { timeout: 20000 });
 const a = await text('#page');
-check('a failing monitor explains itself', /Most likely cause/.test(a) && /Evidence/.test(a) && /Recommended solution/.test(a));
+check('a failing monitor explains itself', /Why it matters/.test(a) && /Most likely cause/.test(a) && /Evidence/.test(a) && /What to do/.test(a));
 check('its page has what the list leaves out', /Availability/.test(a) && a.includes('127.0.0.1:' + closedPort) && (await p.locator('[data-nrange]').count()) === 5 && /History/.test(a));
 await p.screenshot({ path: evidence + '/network-explained.png', fullPage: true });
 
 // Phone, light.
 const m = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'light' });
-await m.waitForSelector('.t-net .tb .tr');
+await m.waitForSelector('.group'); check('sources are closed at first', (await m.locator('.t-net').count()) === 0 && (await m.locator('.ghead').first().boundingBox()).height >= 44); await unfold(m); await m.waitForSelector('.t-net .tb .tr');
 const box = await m.locator('.t-net .tb .tr').first().boundingBox(); check('rows are compact and easy to touch', box.height >= 44 && box.height <= 96, String(box.height));
 check('no sideways scrolling on a phone', (await m.evaluate(() => document.documentElement.scrollWidth)) <= 390);
 check('status and latency are not cut off', await m.evaluate(() => [...document.querySelectorAll('.t-net .c-status, .t-net .c-num')].filter((e) => e.offsetParent).every((e) => e.scrollWidth <= e.clientWidth + 1)));

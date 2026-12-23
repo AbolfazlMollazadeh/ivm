@@ -4,7 +4,7 @@
 // returns them. Every number comes from the panel's own read-only API.
 (()=>{
 const U=window.UI,A=window.IVMApp,by=id=>document.getElementById(id),esc=U.esc,n=U.count;
-const STATE={ok:['Connected','mint'],stale:['No recent sync','warn'],failed:['Not connected','bad'],pending:['Waiting','muted'],disabled:['Paused','muted']};
+const STATE={ok:['Connected','mint'],stale:['Stale','warn'],failed:['Not connected','bad'],pending:['Waiting','muted'],disabled:['Paused','muted']};
 const NODE={online:['Online','mint'],offline:['Offline','bad'],error:['Error','bad'],connecting:['Connecting','warn'],limited:['Limited','warn'],disabled:['Paused','muted'],unknown:['Unknown','muted']};
 const SPAN={'6H':6,'12H':12,'24H':24,'7D':168,'30D':720};
 let data=null,nodes=null,hist=null,nh=null,range='24H',metric='online',nm='down_avg',syncing='';
@@ -16,9 +16,9 @@ function problem(x){const c=x.snapshot?.nodes;
   if(x.state==='ok'&&c&&c.connected<c.total)return (c.total-c.connected)+' node'+(c.total-c.connected>1?'s':'')+' offline';return ''}
 function listHtml(st){
   if(!data)return st.failed?A.lost('The VPN panels'):'';const add=U.btn('data-pn="add"','Connect panel','add','primary');
-  if(!data.panels.length)return U.box(U.empty('panels','No VPN panel connected','IVM reads users, nodes and traffic with a read-only account and never changes the panel.',add));
+  if(!data.panels.length)return U.box(U.empty('panels','No VPN panel connected','IVM shows the nodes and users of your panel and tells you when a node goes down. It only reads and never changes the panel.',add));
   return '<div class="between"><p class="small">'+data.panels.filter(x=>x.state==='ok').length+' of '+data.panels.length+' connected</p>'+add+'</div>'
-    +U.table('panels','VPN panels',[['Panel','name'],['Status','status'],['Nodes online','num'],['Users online','users'],['Last sync','seen'],['Problem','problem']],data.panels.map(x=>{const [t,c]=STATE[x.state]||STATE.pending,s=x.snapshot,p=x.panel;
+    +U.table('panels','VPN panels',[['Panel','name'],['Status','status','states'],['Nodes online','num'],['Users online','users'],['Last read','seen'],['Problem','problem']],data.panels.map(x=>{const [t,c]=STATE[x.state]||STATE.pending,s=x.snapshot,p=x.panel;
       return {id:p.id,href:'#panels/panel/'+p.id,name:esc(p.name),sub:esc(x.kind_label),cells:[U.chip(t,c),s?.nodes?n(s.nodes.connected)+' / '+n(s.nodes.total):'—',s?.users?.online!=null?n(s.users.online):'—',x.last_ok_ms?U.ago(x.last_ok_ms):'—',U.problem(problem(x))],menu:U.menu('data-pn="menu" data-id="'+p.id+'"',p.name)}}))}
 
 // ---- one panel -------------------------------------------------------------------------
@@ -27,7 +27,7 @@ function panelHtml(id,tab,st){
   if(!x)return back+U.box(U.empty('warn','This panel is not connected',''));
   const [t,c]=STATE[x.state]||STATE.pending,p=x.panel,s=x.snapshot,T=[['overview','Overview'],['nodes','Nodes'],['history','History'],['settings','Settings']];
   const body={overview,nodes:nodesTab,history:historyTab,settings}[tab](x,s,id);
-  return back+'<div class="between wrap head"><div class="grow"><h2>'+esc(p.name)+'</h2><small>'+esc(x.kind_label)+(s?.version?' '+esc(s.version):'')+' · synced '+U.ago(x.last_ok_ms)+'</small></div>'+U.chip(t,c)+'</div>'
+  return back+'<div class="between wrap head"><div class="grow"><h2>'+esc(p.name)+'</h2><small>'+esc(x.kind_label)+(s?.version?' '+esc(s.version):'')+' · read '+U.ago(x.last_ok_ms)+'</small></div>'+U.chip(t,c)+'</div>'
     +'<nav class="tabs" aria-label="Panel">'+T.map(([k,l])=>'<a href="#panels/panel/'+id+(k==='overview'?'':'/'+k)+'" class="'+(k===tab?'active':'')+'"'+(k===tab?' aria-current="page"':'')+'>'+l+'</a>').join('')+'</nav>'+body}
 const num=(k,v)=>'<div><small>'+k+'</small><b>'+v+'</b></div>',up=s=>s?.nodes?n(s.nodes.connected)+' / '+n(s.nodes.total):'—';
 function overview(x,s){
@@ -35,7 +35,7 @@ function overview(x,s){
   const more=[...[['Users in total',u.total],['Disabled',u.disabled],['Expired',u.expired],['Data limit reached',u.limited],['On hold',u.on_hold]].filter(r=>r[1]!=null).map(([k,v])=>[k,n(v)]),...(s?.traffic?[['Uploaded',U.bytes(s.traffic.up_bytes)],['Downloaded',U.bytes(s.traffic.down_bytes)]]:[]),
     ...(h?[h.cpu_pct!=null&&['Panel server CPU',U.pct(h.cpu_pct)],h.mem_pct!=null&&['Panel server memory',U.pct(h.mem_pct)],h.disk_total&&['Panel server disk',U.pct(h.disk_used/h.disk_total*100)],h.uptime_s!=null&&['Panel server uptime',U.uptime(h.uptime_s)]].filter(Boolean):[]),...(s?.core_running!=null?[['VPN core',(s.core_version?esc(s.core_version)+' · ':'')+(s.core_running?'running':'stopped')]]:[])];
   return (e?U.note('<b>'+esc(e.message||'The panel does not answer')+'</b><small>'+esc(e.action||'')+'</small>'):pb?'<a class="notice nwarn" href="#panels/panel/'+x.panel.id+'/nodes"><span class="mark">'+U.ic('warn')+'</span><div class="grow"><b>'+esc(pb)+'</b><small>Show the nodes</small></div></a>':s?.core_running===false?U.note('<b>The VPN core is stopped</b><small>The panel answers, but reports that its core is not running.</small>'):'')
-    +U.box(s?'<div class="metrics">'+num('Users online',n(u.online))+num('Active users',n(u.active))+num('Nodes online',up(s))+num('Panel answered, 24 h',x.availability_24h!=null?U.pct(x.availability_24h):'—')+'</div>'+(s.online_window?'<p class="small">Online means '+esc(s.online_window)+'.</p>':''):'<p class="small">Waiting for the first successful sync.</p>')
+    +U.box(s?'<div class="metrics">'+num('Users online',n(u.online))+num('Active users',n(u.active))+num('Nodes online',up(s))+num('Panel available, 24 h'+U.hint('availability'),x.availability_24h!=null?U.pct(x.availability_24h):'—')+'</div>'+(s.online_window?'<p class="small">Online means '+esc(s.online_window)+'.</p>':''):'<p class="small">Waiting for the first answer of the panel.</p>')
     +(more.length?'<details class="card pad more" data-k="pdetails"><summary>Details</summary>'+U.stats(more)+'</details>':'')}
 const nodeProblem=v=>{const e=v.latest_event;return down(v.state)?v.message||(e?.kind==='offline'&&!e.end_ms?'Offline since '+U.time(e.start_ms,true):'Offline'):v.open_event==='traffic_drop'&&e?'Traffic '+Math.round(e.change_pct??0)+'% against usual':''};
 function nodesTab(x,s,id){
@@ -54,8 +54,8 @@ function historyTab(x,s,id){
     ev=U.box('<h2>Connection to the panel</h2>'+(L.length?'<ol class="tline">'+L.slice(-8).reverse().map(p=>'<li><i class="point '+(p.ok?'mint':'bad')+'"></i><div class="grow"><b>'+(p.ok?'Answering again':'Stopped answering')+'</b>'+(p.err?'<small>'+esc(String(p.err).replace(/_/g,' '))+'</small>':'')+'</div><time>'+U.time(p.t,true)+'</time></li>').join('')+'</ol>':'<p class="small">No interruption in this range.</p>'))}
   return U.box('<div class="between wrap">'+U.tabs(Object.entries(METRIC).map(([k,v])=>[k,v[0]]),metric,v=>'data-pmetric="'+v+'"')+U.tabs(U.RANGES,range,v=>'data-prange="'+v+'"')+'</div><div class="histplot">'+body+'</div>')+ev}
 function settings(x,s,id){const p=x.panel;
-  return U.box(U.stats([['Type',esc(x.kind_label)],['Address',esc(p.address)],['Sign-in',p.auth==='token'?'API token':'User name and password'],['Synced',U.span(p.interval_s*1000)+' apart'],...(p.private_ca?[['Certificate','Private CA']]:[])])
-    +'<div class="flex wrap">'+(p.enabled?U.btn('data-pn="sync" data-id="'+id+'"','Sync now','refresh'):'')+U.btn('data-pn="'+(p.enabled?'disable':'enable')+'" data-id="'+id+'"',p.enabled?'Pause':'Resume',p.enabled?'pause':'play')+U.btn('data-pn="remove" data-id="'+id+'"','Remove','trash','danger')+'</div><p class="small" id="psync" role="status">'+esc(syncing)+'</p>')}
+  return U.box(U.stats([['Type',esc(x.kind_label)],['Address',esc(p.address)],['Sign-in',p.auth==='token'?'API token':'User name and password'],['Read every',U.span(p.interval_s*1000)],...(p.private_ca?[['Certificate','Private CA']]:[])])
+    +'<div class="flex wrap">'+(p.enabled?U.btn('data-pn="sync" data-id="'+id+'"','Read now','refresh'):'')+U.btn('data-pn="'+(p.enabled?'disable':'enable')+'" data-id="'+id+'"',p.enabled?'Pause':'Resume',p.enabled?'pause':'play')+U.btn('data-pn="remove" data-id="'+id+'"','Remove','trash','danger')+'</div><p class="small" id="psync" role="status">'+esc(syncing)+'</p>')}
 
 // ---- one panel node ---------------------------------------------------------------------
 const rate=v=>U.mbps(v);
@@ -102,11 +102,11 @@ const KINDS=[
 // fallback before the list has loaded.
 const authModes=k=>(data?.catalog||[]).find(x=>x.adapter===k&&Array.isArray(x.auth))?.auth||(KINDS.find(x=>x[0]===k)?.[2]?['token']:['password','token']);
 function connectForm(){
-  A.show('Connect panel','<form id="pform" autocomplete="off" novalidate><label class="fl"><span class="lab">Panel type</span><select name="kind">'+KINDS.map(([v,l])=>'<option value="'+v+'">'+l+'</option>').join('')+'</select></label><label class="fl"><span class="lab">Name</span><input name="name" maxlength="48" required placeholder="Main"></label>'
+  A.show('Connect panel','<form id="pform" autocomplete="off" novalidate><label class="fl"><span class="lab">Panel type</span><select name="kind">'+KINDS.map(([v,l])=>'<option value="'+v+'">'+l+'</option>').join('')+'</select></label>'
     +'<label class="fl"><span class="lab">Panel address</span><input name="url" inputmode="url" spellcheck="false" autocapitalize="off" autocomplete="off" required><small data-kindhint></small></label><p class="small" data-urlnote role="status"></p>'
     +'<div class="tabs full" role="group" aria-label="Sign in with" data-authset><button type="button" data-pauth="password">User name and password</button><button type="button" data-pauth="token">API token</button></div><input type="hidden" name="auth" value="password">'
-    +'<div class="fgrid" data-auth="password"><label class="fl"><span class="lab">User name</span><input name="username" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label class="fl"><span class="lab">Password</span><input name="password" type="password" autocomplete="new-password"></label></div><label class="fl" data-auth="token" hidden><span class="lab">API token</span><input name="token" type="password" autocomplete="off" spellcheck="false"></label>'
-    +'<details class="more"><summary>Advanced</summary><label class="fl"><span class="lab">Sync</span><select name="interval_s"><option value="60">Every minute</option><option value="300" selected>Every 5 minutes</option><option value="900">Every 15 minutes</option></select></label><label class="fl"><span class="lab">Private CA certificate (PEM)</span><textarea name="ca_pem" rows="3" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label><label class="fl" data-generic hidden><span class="lab">Mapping (JSON)</span><textarea name="spec" rows="6" spellcheck="false"></textarea></label><div data-ops></div></details>'
+    +'<div class="fgrid" data-auth="password"><label class="fl"><span class="lab">User name</span><input name="username" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label class="fl"><span class="lab">Password</span><input name="password" type="password" autocomplete="new-password"></label></div><label class="fl" data-auth="token" hidden><span class="lab">API token'+U.hint('token')+'</span><input name="token" type="password" autocomplete="off" spellcheck="false"></label><label class="fl"><span class="lab">Name <em>optional</em></span><input name="name" maxlength="48"></label>'
+    +'<details class="more"><summary>Advanced</summary><label class="fl"><span class="lab">Read the panel</span><select name="interval_s"><option value="60">Every minute</option><option value="300" selected>Every 5 minutes</option><option value="900">Every 15 minutes</option></select></label><label class="fl"><span class="lab">Own certificate authority (PEM) <em>only if the panel uses one</em></span><textarea name="ca_pem" rows="3" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label><label class="fl" data-generic hidden><span class="lab">Mapping (JSON)</span><textarea name="spec" rows="6" spellcheck="false"></textarea></label><div data-ops></div></details>'
     +'<p class="small">Use a read-only account. IVM never changes the panel, and sends the credentials only to this address.</p><div id="presult" role="status" aria-live="polite"></div><button class="btn primary wide" type="submit">Test and connect</button></form>');
   const f=by('pform');applyKind(f);f.onsubmit=e=>{e.preventDefault();connect(f)};let t=0;
   f.addEventListener('input',e=>{if(e.target.name==='url'){clearTimeout(t);t=setTimeout(()=>normalize(f),450)}});
@@ -118,7 +118,7 @@ function setAuth(f,m){f.elements.auth.value=m;for(const d of f.querySelectorAll(
   if(m==='token')f.elements.password.value=f.elements.username.value='';else f.elements.token.value=''}
 function applyKind(f){
   const k=KINDS.find(x=>x[0]===f.elements.kind.value)||KINDS[0],modes=authModes(k[0]),ops=(data?.catalog||[]).find(x=>x.adapter===k[0])?.operations;
-  f.querySelector('[data-generic]').hidden=k[0]!=='generic';f.querySelector('[data-authset]').hidden=modes.length<2;
+  f.querySelector('[data-generic]').hidden=k[0]!=='generic';if(k[0]==='generic')f.querySelector('details').open=true;f.querySelector('[data-authset]').hidden=modes.length<2;
   setAuth(f,modes.includes(f.elements.auth.value)?f.elements.auth.value:modes[0]);
   f.elements.url.placeholder='https://panel.example.com'+(k[4]?'/'+k[4]+'/':'');f.querySelector('[data-kindhint]').textContent=k[3];
   f.querySelector('[data-ops]').innerHTML=ops?.length?'<span class="lab">Read-only requests IVM sends</span><ul class="plain">'+ops.map(o=>'<li><code>'+esc(o.method)+' '+esc(o.path)+'</code></li>').join('')+'</ul>':''}
@@ -126,8 +126,8 @@ async function normalize(f){
   const note=f.querySelector('[data-urlnote]'),url=f.elements.url.value.trim();note.textContent='';if(!url)return null;
   const r=await U.api('POST','api/v1/panels/normalize',{kind:f.elements.kind.value,url}).catch(()=>null);if(!r?.ok)return null;const b=r.body;
   note.innerHTML=b.error?'<span class="warnline">'+esc(b.error)+'</span>':b.changed?'IVM will use <b>'+esc(b.url)+'</b> ('+esc(b.notes.join('; '))+').':'';return b}
-const FAIL={bad_credentials:['Sign-in failed','Check the user name and password, or the token.'],insufficient_scope:['Not enough permissions','The account can sign in but cannot read statistics. Give it read permission.'],unsupported_version:['Unsupported panel or version','Check the panel type and the address: it must be the panel’s API base, not a dashboard page.'],certificate:['Certificate not trusted','Fix the panel’s certificate, or add its private CA under Advanced.'],timeout:['The panel did not answer in time','Check that it is running and reachable from this server.'],transport:['Panel not reachable','Check the address, port and firewall.'],redirect:['The address redirects','Enter the final address.'],invalid_url:['Address not valid','Use https://host[:port]/base-path/.'],schema_drift:['Unexpected answer','The panel answered in an unexpected format. Check the panel type.'],refused:['Address not allowed','The address is on a network IVM does not contact.'],
-  path:['Wrong API path','The address answered, but this API path was not found. Check the panel type and the web base path.'],permission:['Not enough permissions','Give the account read permission.'],rate_limited:['Too many requests','The panel is limiting requests. Wait a minute and try again.']};
+const FAIL={bad_credentials:['Sign-in failed','Check the user name and password, or the token.'],insufficient_scope:['Not enough permissions','The account can sign in but cannot read statistics. Give it read permission.'],unsupported_version:['Unsupported panel or version','Check the panel type. Then copy the address you use to sign in to the panel, without the part after its path.'],certificate:['The panel’s certificate is not trusted','Install a valid certificate on the panel. If it uses its own certificate authority, add that under Advanced.'],timeout:['The panel did not answer in time','Check that it is running and reachable from this server.'],transport:['Panel not reachable','Check the address and port, that the panel is running, and that its firewall allows this server.'],redirect:['The address leads somewhere else','Open the panel in your browser and copy the address shown after it has loaded.'],invalid_url:['Address not valid','Enter it like https://panel.example.com:2053/your-path/.'],schema_drift:['Unexpected answer','The panel answered in an unexpected format. Check the panel type.'],refused:['Address not allowed','The address is on a network IVM does not contact.'],
+  path:['Panel not found at this address','Something answered, but not this panel. Check the panel type and the path after the domain.'],permission:['Not enough permissions','Give the account read permission.'],rate_limited:['Too many requests','The panel is limiting requests. Wait a minute and try again.']};
 const STAGES=['Connecting to the panel','Signing in','Reading statistics','Finding nodes'],AT={connect:0,auth:1,read:2,nodes:3},KAT={bad_credentials:1,insufficient_scope:2,unsupported_version:2,schema_drift:2};
 async function connect(f){
   const b=f.querySelector('[type=submit]'),out=by('presult'),E=f.elements;if(b.disabled)return;b.disabled=true;out.innerHTML='';
@@ -135,8 +135,8 @@ async function connect(f){
     // The corrected address is shown, and an ambiguous one is asked about,
     // before any credential is sent.
     const nb=await normalize(f);if(nb?.error){out.innerHTML=U.note('<b>'+esc(nb.error)+'</b><small>'+FAIL.invalid_url[1]+'</small>');return}
-    if(nb?.suggested&&f.dataset.keep!==nb.url){out.innerHTML=U.note('<b>Which address is the panel’s API base?</b><small>'+esc(nb.url)+' '+esc(nb.suggest_note)+'. Nothing has been sent yet.</small><div class="flex wrap">'+U.btn('data-pbase="'+esc(nb.suggested)+'"','Use '+esc(nb.suggested),'','primary')+U.btn('data-pkeep="'+esc(nb.url)+'"','Keep '+esc(nb.url))+'</div>');return}
-    const d={kind:E.kind.value,name:E.name.value.trim(),url:nb?.url||E.url.value.trim(),auth:E.auth.value,interval_s:+E.interval_s.value,ca_pem:E.ca_pem.value.trim()||null,spec:E.kind.value==='generic'?E.spec.value.trim():null,approve:true};
+    if(nb?.suggested&&f.dataset.keep!==nb.url){out.innerHTML=U.note('<b>Which address belongs to the panel?</b><small>'+esc(nb.url)+' '+esc(nb.suggest_note)+'. Nothing has been sent yet.</small><div class="flex wrap">'+U.btn('data-pbase="'+esc(nb.suggested)+'"','Use '+esc(nb.suggested),'','primary')+U.btn('data-pkeep="'+esc(nb.url)+'"','Keep '+esc(nb.url))+'</div>');return}
+    const d={kind:E.kind.value,name:E.name.value.trim()||(KINDS.find(x=>x[0]===E.kind.value)?.[1]||'Panel').replace(/ \(.*|\s*\/.*/,''),url:nb?.url||E.url.value.trim(),auth:E.auth.value,interval_s:+E.interval_s.value,ca_pem:E.ca_pem.value.trim()||null,spec:E.kind.value==='generic'?E.spec.value.trim():null,approve:true};
     if(d.auth==='password'){d.username=E.username.value.trim();d.password=E.password.value}else d.token=E.token.value.trim();
     const L=U.flow(out,'Connecting…').step(STAGES[0]),r=await U.api('POST','api/v1/panels',d).catch(()=>null);if(!f.isConnected)return A.run();
     if(r?.status===201){f.reset();const c=r.body.nodes?.nodes_total;A.toast('Panel connected'+(c!=null?' · '+c+' node'+(c===1?'':'s')+' found':''));by('sheet').close();location.hash='#panels/panel/'+r.body.id;return A.run()}
@@ -149,8 +149,8 @@ async function act(a,id){
   if(a==='sync'){const was=get(id)?.recent?.at(-1)?.ts_ms||0;syncing='Reading the panel…';A.paint();
     const r=await U.api('POST','api/v1/panels/'+id+'/sync').catch(()=>null);
     if(r?.status!==202)syncing=r?.body.message||'The panel could not be read. Try again.';
-    else for(let i=0;i<20&&syncing==='Reading the panel…';i++){await new Promise(f=>setTimeout(f,1000));await A.run();const x=get(id),l=x?.recent?.at(-1);if(l?.ts_ms>was)syncing=l.ok?'Synced just now.':'The panel did not answer: '+(x.last_error?.message||'')}
-    if(syncing==='Reading the panel…')syncing='Requested. The result appears with the next sync.';A.toast(syncing);return A.paint()}
+    else for(let i=0;i<20&&syncing==='Reading the panel…';i++){await new Promise(f=>setTimeout(f,1000));await A.run();const x=get(id),l=x?.recent?.at(-1);if(l?.ts_ms>was)syncing=l.ok?'Read just now.':'The panel did not answer: '+(x.last_error?.message||'')}
+    if(syncing==='Reading the panel…')syncing='Requested. The result appears in a moment.';A.toast(syncing);return A.paint()}
   const r=await U.api('POST','api/v1/panels/'+id+'/'+a).catch(()=>null);A.toast(r?.ok?(a==='enable'?'Panel resumed':'Panel paused'):'The change could not be saved. Try again');A.run()}
 document.addEventListener('click',e=>{const g=s=>e.target.closest(s);let b;
   if((b=g('[data-prange]'))){range=b.dataset.prange;hist=nh=null;A.paint(true);return A.run(true)}
@@ -160,6 +160,6 @@ document.addEventListener('click',e=>{const g=s=>e.target.closest(s);let b;
   if((b=g('[data-pkeep]'))){const f=by('pform');f.dataset.keep=b.dataset.pkeep;return connect(f)}
   if(!(b=g('[data-pn]')))return;const a=b.dataset.pn,id=b.dataset.id,x=get(id);
   if(a==='add')return connectForm();if(a==='geo')return geo(id,b.dataset.v);
-  if(a==='menu'&&x){const on=x.panel.enabled;return IVMPop.open(b,[{v:'sync',t:'Sync now',icon:'refresh',off:!on},{v:on?'disable':'enable',t:on?'Pause':'Resume',icon:on?'pause':'play'},null,{v:'remove',t:'Remove',icon:'trash',danger:true}],v=>act(v,id),{label:'Actions for '+x.panel.name})}
+  if(a==='menu'&&x){const on=x.panel.enabled;return IVMPop.open(b,[{v:'sync',t:'Read now',icon:'refresh',off:!on},{v:on?'disable':'enable',t:on?'Pause':'Resume',icon:on?'pause':'play'},null,{v:'remove',t:'Remove',icon:'trash',danger:true}],v=>act(v,id),{label:'Actions for '+x.panel.name})}
   act(a,id)});
 })();
