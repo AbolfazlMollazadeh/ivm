@@ -248,7 +248,9 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm install playwright@1.63.0
           echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
-      - run: tests/browser/run.sh "$RUNNER_TEMP/evidence"
+      - name: Build for the stand-in Telegram API (journey.mjs, telegram-proxy.mjs)
+        run: cargo build --locked --features test-hooks --target-dir "$RUNNER_TEMP/hooks"
+      - run: IVM_HOOKS_BIN="$RUNNER_TEMP/hooks/debug/ivm" tests/browser/run.sh "$RUNNER_TEMP/evidence"
       - name: The interactive preview works without a server
         run: |
           python3 tests/preview/build.py "$RUNNER_TEMP/preview.html"
