@@ -138,14 +138,16 @@ dialog h2{font-size:17px}dialog>.between{position:sticky;top:-18px;z-index:2;mar
 @keyframes reveal{from{clip-path:circle(0 at var(--rx) var(--ry))}to{clip-path:circle(var(--rr) at var(--rx) var(--ry))}}
 .themefade *{transition:background-color .28s,color .28s,border-color .28s!important}
 
-@media(max-width:1080px){.t-net{--cols:minmax(160px,2fr) 100px 70px 86px minmax(110px,1.3fr) 32px}.t-net .c-source,.t-net .th>:nth-child(2){display:none}.cols{grid-template-columns:1fr}}
-@media(max-width:760px){
-  #side{transform:translateX(-100%);visibility:hidden;transition:transform .2s,visibility .2s;width:250px}.menu #side{transform:none;visibility:visible}.menu .veil{display:block;position:fixed;inset:0;z-index:5;background:#05060999}
-  .mobile{display:block}main{margin:0;padding:14px 14px 40px}#bar{margin-bottom:14px}.btn,.search input,.tools select{min-height:42px}.btn.square{width:42px}.nav{padding:12px}
+/* Tables need about 900 px beside the side bar; below that a row is two lines. */
+@media(max-width:1180px){.cols{grid-template-columns:1fr}
   .tr.th{display:none}.tb .tr:first-child{border-top:0}
   .tr{display:flex;flex-wrap:wrap;gap:3px 12px;padding:11px 46px 11px 14px;position:relative;font-size:13px}.c-name{flex:1 1 60%}.c-status{margin-left:auto}.c-status~span{font-size:12px}
   .c-problem{order:3;flex:1 1 100%}.c-menu{position:absolute;right:4px;top:10px}.c-menu .btn{width:38px;height:38px;min-height:38px}.tr .none,.c-seen,.c-source,.c-avail,.t-subs .c-proto,.t-panels .c-users,.t-panels .c-num{display:none}
   .t-pnodes .tr{padding-right:14px}.t-pnodes .c-menu{display:none}
+}
+@media(max-width:760px){
+  #side{transform:translateX(-100%);visibility:hidden;transition:transform .2s,visibility .2s;width:250px}.menu #side{transform:none;visibility:visible}.menu .veil{display:block;position:fixed;inset:0;z-index:5;background:#05060999}
+  .mobile{display:block}main{margin:0;padding:14px 14px 40px}#bar{margin-bottom:14px}.btn,.search input,.tools select{min-height:42px}.btn.square{width:42px}.nav{padding:12px}
   .tools{flex-wrap:wrap}.search{flex:1 1 55%}.tools select{flex:1 1 30%}.tools .btn{flex:1 1 auto;margin:0}
   .metrics{grid-template-columns:1fr 1fr}.report{grid-template-columns:1fr;gap:3px}.report dd{margin-bottom:9px}.head .flex{width:100%}.head .flex .primary{flex:1}.incbody{padding-left:16px}.row.ev>small,.tline time{font-size:11px}
   dialog{width:100vw;max-width:100vw;margin:auto 0 0;max-height:92dvh;border-radius:16px 16px 0 0;border-width:1px 0 0}

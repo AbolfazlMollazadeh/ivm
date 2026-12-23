@@ -45,6 +45,14 @@ async function use() {
 // Pictures of an open dialog are taken apart from the use of the page: in
 // headless Chromium such a picture can leave the page behind it unclickable.
 const dialogs = async () => { if (shots) await Promise.all(['network/4', 'network/6', 'agents/3', 'subs/config/a1c0de0000000005', 'network/1'].map(async (h) => { const p = await open(1360, 900); await go(p, h); await p.click('#page [data-diag] >> nth=0'); await p.waitForSelector('[data-diag-again]', { timeout: 15000 }); await p.screenshot({ path: `${shots}/diagnose-${h.replace(/\//g, '_')}.png` }); await p.context().close() })) };
+// Nothing of a list is cut off at any width between a phone and a desktop.
+const widths = async () => {
+  const p = await open(1360, 900), cut = [];
+  for (const h of ['network', 'subs', 'agents', 'panels', 'panels/panel/1/nodes']) { await go(p, h);
+    for (const w of [320, 600, 761, 900, 1024, 1180, 1181, 1200, 1360]) { await p.setViewportSize({ width: w, height: 900 }); await p.waitForTimeout(60);
+      if (await p.evaluate(() => [...document.querySelectorAll('.tb .tr')].some((r) => [...r.children].some((e) => { const b = e.getBoundingClientRect(); return b.width && b.right > r.getBoundingClientRect().right + 1 })) || document.documentElement.scrollWidth > innerWidth)) cut.push(h + ' at ' + w) } }
+  check('lists show every column at every width', !cut.length, cut.join(', ')); await p.context().close();
+};
 // Names and texts from panels, feeds, nodes and destinations are data. The
 // preview allows inline scripts, so unescaped markup would really run here.
 const markup = async () => {
@@ -59,5 +67,5 @@ const markup = async () => {
   await p.context().close();
 };
 const live = async () => { const p = await open(1360, 900); await p.waitForFunction(() => /Public API/.test(document.querySelector('#page').innerText), null, { timeout: 75000 }); check('live: a new failure appears by itself', true); await p.context().close() };
-const r = await Promise.allSettled([tour(1360, 900, 'dark'), tour(1360, 900, 'light'), tour(390, 844, 'dark'), use(), live(), dialogs(), markup()]); for (const x of r) if (x.status === 'rejected') check('ran to its end', false, x.reason?.message);
+const r = await Promise.allSettled([tour(1360, 900, 'dark'), tour(1360, 900, 'light'), tour(390, 844, 'dark'), use(), live(), dialogs(), markup(), widths()]); for (const x of r) if (x.status === 'rejected') check('ran to its end', false, x.reason?.message);
 await b.close(); console.log(`${n - bad}/${n} passed`); process.exit(bad ? 1 : 0);

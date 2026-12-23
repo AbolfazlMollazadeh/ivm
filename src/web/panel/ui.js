@@ -54,7 +54,7 @@ const empty=(icon,t,sub,more='')=>'<div class="empty">'+ic(icon)+'<b>'+t+'</b>'+
 const menu=(a,label)=>sq(a+' aria-haspopup="menu" aria-expanded="false"','more','Actions for '+esc(label));
 
 // The one list every page uses. cols: [title, class]; rows: {id, href, name,
-// sub, cells, menu, attrs}. Below 760 px a row becomes two lines, and an
+// sub, cells, menu, attrs}. Below 1180 px a row becomes two lines, and an
 // empty cell ("—") takes no space there.
 function table(kind,label,cols,rows){
   return '<div class="card tbl t-'+kind+'" role="table" aria-label="'+label+'"><div class="tr th" role="row">'+cols.map(c=>'<span role="columnheader">'+c[0]+'</span>').join('')+'<span></span></div><div class="tb" role="rowgroup" data-keyed>'

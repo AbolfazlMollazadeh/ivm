@@ -107,8 +107,9 @@ await p.screenshot({ path: `${outDir}/alerts-1280.png`, fullPage: true });
 await item.locator('a', { hasText: 'Show details' }).click();
 check('an alert leads to the affected monitor', /^#network\/\d+$/.test(await p.evaluate(() => location.hash)));
 // Other alerts of this machine may open or close meanwhile, so the page is
-// compared with the answer of the server at the same time.
-const shows = async (sel, text) => { for (let i = 0; i < 40; i++) { const n = (await (await p.request.get(base + '/api/v1/incidents')).json()).incidents.filter((x) => x.incident.state === 'open').length; const t = await p.locator(sel).first().innerText().catch(() => ''); if (n > 0 && text(n).test(t)) return true; await p.waitForTimeout(1000) } return false };
+// compared with the answer of the server at the same time. A shared cause and
+// the incidents below it count once.
+const shows = async (sel, text) => { for (let i = 0; i < 40; i++) { const n = (await (await p.request.get(base + '/api/v1/incidents')).json()).incidents.filter((x) => x.incident.state === 'open' && !x.incident.parent_id).length; const t = await p.locator(sel).first().innerText().catch(() => ''); if (n > 0 && text(n).test(t)) return true; await p.waitForTimeout(1000) } return false };
 check('navigation shows the number of open problems', await shows('#navAlerts', (n) => new RegExp(`^${n}$`)));
 await p.click('#side a[href="#home"]');
 check('the Overview shows it too', await shows('#verdict', (n) => new RegExp(`^${n} active problem`)));
