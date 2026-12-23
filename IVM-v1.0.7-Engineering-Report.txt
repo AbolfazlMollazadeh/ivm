@@ -98,6 +98,7 @@ Found by the new tests:
   - The alert list lagged behind its count
   - A monitor created right after another was deleted could receive the last results
     of the deleted one; numbers are no longer used twice
+  - Node monitors with a short interval looked outdated between two reports
   - Nodes started no checks while the Mother did not answer
   - Nodes needed up to five minutes to report again; now at most one
   - Certificates of the built-in CA lacked the authority key identifier (strict

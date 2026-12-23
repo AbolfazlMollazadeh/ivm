@@ -162,7 +162,7 @@ pub async fn list_targets(
                         let last = latest.iter().find(|r| r.family == fam).cloned();
                         let fresh = last
                             .as_ref()
-                            .is_some_and(|r| now.0 - r.ts_ms <= i64::from(t.interval_s) * 3000);
+                            .is_some_and(|r| now.0 - r.ts_ms <= t.fresh_ms());
                         fams.push(json!({
                             "family": fam,
                             "latest": last,
@@ -562,7 +562,7 @@ pub async fn diagnosis(State(st): State<AppState>, headers: HeaderMap) -> Respon
                 .collect();
             let observed: Vec<Observed<'_>> = results
                 .iter()
-                .map(|(i, r)| Observed { target: &list[*i], result: r, fresh: now.0 - r.ts_ms <= i64::from(list[*i].interval_s) * 3000 })
+                .map(|(i, r)| Observed { target: &list[*i], result: r, fresh: now.0 - r.ts_ms <= list[*i].fresh_ms() })
                 .collect();
             let pressure = analysis::capacity(c, now, iv)
                 .map(|v| v.iter().any(|r| r.assessment.state == analysis::Sustain::Sustained))

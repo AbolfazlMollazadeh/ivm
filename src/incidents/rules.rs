@@ -489,7 +489,7 @@ fn checks(
             let step = i64::from(t.interval_s) * 1000;
             // The newest result must belong to the current or previous slot;
             // older means collection stopped (unknown, never "recovered").
-            let fresh = now - rows[0].slot_ms <= step * 2 + i64::from(t.timeout_ms);
+            let fresh = now - rows[0].slot_ms <= step * 2 + i64::from(t.timeout_ms) + t.report_ms();
             let mut seq = Vec::new();
             if !fresh {
                 seq.push(None);

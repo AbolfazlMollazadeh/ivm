@@ -107,6 +107,20 @@ pub struct Target {
 }
 
 impl Target {
+    /// A result is on time until this age: three intervals, and for a node also
+    /// the time until its next report.
+    pub fn fresh_ms(&self) -> i64 {
+        i64::from(self.interval_s) * 3000 + self.report_ms()
+    }
+
+    /// How long a node may hold a result before it reports.
+    pub fn report_ms(&self) -> i64 {
+        match self.agent_id {
+            Some(_) => i64::from(crate::agents::HEARTBEAT_S) * 1000,
+            None => 0,
+        }
+    }
+
     pub fn spec(&self) -> TargetSpec {
         TargetSpec {
             protocol: self.protocol,

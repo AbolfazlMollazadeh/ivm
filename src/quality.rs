@@ -7,8 +7,6 @@ use crate::targets::{Target, TargetError};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
-/// A result older than this many intervals says nothing about now.
-pub const FRESH_INTERVALS: i64 = 3;
 /// Packets needed before a loss rate is judged at all.
 pub const MIN_PACKETS: i64 = 20;
 const HOUR: i64 = 3_600_000;
@@ -399,7 +397,7 @@ pub fn assess(
         }),
         cert_days: rows.first().and_then(|r| r.fact("cert_days")),
     };
-    let fresh_ms = i64::from(t.interval_s) * 1000 * FRESH_INTERVALS;
+    let fresh_ms = t.fresh_ms();
     let no_way = |r: &Check| {
         r.outcome == "unknown"
             && r.reason
@@ -643,6 +641,13 @@ mod tests {
         put(c, T0, "ok", 20.0, 1.0, 10);
         assert_eq!(at(&t, ON, false, T0 + MIN), State::Healthy);
         assert_eq!(at(&t, ON, false, T0 + 4 * MIN), State::Stale);
+        // A node reports every 30 s: what waits there is not stale yet.
+        let mut quick = t.clone();
+        quick.interval_s = 10;
+        assert_eq!(at(&quick, ON, false, T0 + 45_000), State::Stale);
+        quick.agent_id = Some(1);
+        assert_eq!(at(&quick, ON, false, T0 + 45_000), State::Healthy);
+        assert_eq!(at(&quick, ON, false, T0 + 65_000), State::Stale);
         assert_eq!(at(&t, ON, true, T0 + MIN), State::Maintenance);
         let off = Source {
             offline: true,

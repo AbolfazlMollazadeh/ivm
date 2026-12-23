@@ -29,6 +29,7 @@ Network intelligence: IVM now explains where a connection breaks, from which ser
 - A monitor created right after another was deleted could receive the last
   results and the schedule of the deleted one. Numbers of monitors, diagnoses
   and nodes are no longer used twice.
+- Monitors of a node with a short interval looked outdated between two reports.
 - A server node skipped checks while it waited for a Mother that did not answer.
 - A server node could take five minutes to report again after a longer connection loss; now at most one.
 - Certificates of the built-in CA lacked the authority key identifier, so strict clients (Python 3.13, for example) refused them. New and renewed certificates have it; the CA and its pins stay.
