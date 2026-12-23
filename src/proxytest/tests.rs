@@ -294,10 +294,8 @@ async fn all_supported_families_verify_end_to_end_and_fail_closed() {
             Outcome::HandshakeFailed,
         ),
         (
-            format!(
-                "vless://{UUID}@127.0.0.1:{}?security=tls&sni=127.0.0.1&allowInsecure=1",
-                p[8]
-            ),
+            // Nothing listens here, and no test beside this one is given it.
+            format!("vless://{UUID}@127.0.0.1:1?security=tls&sni=127.0.0.1&allowInsecure=1"),
             Outcome::TransportFailed,
         ),
     ] {
