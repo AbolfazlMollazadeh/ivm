@@ -116,6 +116,9 @@ pub struct Heartbeat {
     pub metrics: Metrics,
     #[serde(default)]
     pub results: Vec<AgentResult>,
+    /// Finished diagnoses; only for a Mother that announces [`EXTENDED`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub done: Vec<crate::diagnose::TaskResult>,
 }
 
 /// A network check the agent should run.
@@ -155,6 +158,43 @@ pub struct HeartbeatReply {
     pub checks: Vec<Assignment>,
     #[serde(default)]
     pub features: Vec<String>,
+    /// Diagnoses this node should have running; others are stopped.
+    #[serde(default, deserialize_with = "known_tasks")]
+    pub tasks: Vec<crate::diagnose::Task>,
+    /// Checks to run now, whatever their schedule.
+    #[serde(default)]
+    pub run_now: Vec<i64>,
+}
+
+/// Tasks of a newer Mother that this release does not know are skipped.
+fn known_tasks<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<crate::diagnose::Task>, D::Error> {
+    Ok(Vec::<serde_json::Value>::deserialize(d)?
+        .into_iter()
+        .filter_map(|v| serde_json::from_value(v).ok())
+        .collect())
+}
+
+/// "Test now" for monitors of nodes, until their next heartbeat.
+static RUN_NOW: std::sync::Mutex<BTreeMap<i64, Vec<i64>>> = std::sync::Mutex::new(BTreeMap::new());
+
+pub fn run_soon(agent: i64, target: i64) {
+    let mut m = RUN_NOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let v = m.entry(agent).or_default();
+    if !v.contains(&target) && v.len() < 50 {
+        v.push(target);
+    }
+}
+
+pub fn take_run_now(agent: i64) -> Vec<i64> {
+    RUN_NOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&agent)
+        .unwrap_or_default()
 }
 
 /// Checks this release cannot read (a newer Mother's protocol types) are
@@ -521,6 +561,17 @@ pub fn join(
         params![now.0, id.to_string()],
     )?;
     tx.commit()?;
+    // A new node starts with the default monitors; a reconnected one keeps
+    // what it has. Pairing succeeds even if they cannot be created.
+    if again.is_none() {
+        crate::provision::forget(conn, id)?;
+        let p = crate::provision::profile(conn)?;
+        if p.enabled
+            && let Err(e) = crate::provision::apply(conn, id, &p, false, now)
+        {
+            tracing::warn!(error = %e, agent = id, "default monitors were not created");
+        }
+    }
     {
         let mut j = JOINED
             .lock()
@@ -663,6 +714,9 @@ pub fn heartbeat(
             "DELETE FROM agent_samples WHERE agent_id = ?1 AND ts_ms < ?2",
             params![agent, now.0 - KEEP_SAMPLES_MS],
         )?;
+    }
+    for d in hb.done.iter().take(10) {
+        crate::diagnose::finish(&tx, Some(agent), d.clone(), now)?;
     }
     let mut stored = 0;
     for r in &hb.results {
@@ -822,6 +876,7 @@ pub fn history(
 pub fn remove(conn: &Connection, agent: i64, now: UnixMillis) -> Result<bool, AgentError> {
     let n = conn.execute("DELETE FROM agents WHERE id = ?1", [agent])?;
     if n > 0 {
+        crate::provision::forget(conn, agent)?;
         conn.execute(
             "INSERT INTO audit(at_ms, actor, action, subject, outcome) VALUES (?1, 'web', 'agent.revoke', ?2, 'ok')",
             params![now.0, agent.to_string()],

@@ -391,6 +391,8 @@ pub async fn heartbeat(
                     interval_s: agents::HEARTBEAT_S,
                     checks: agents::assignments(db.connection(), id)?,
                     features: vec![agents::EXTENDED.into()],
+                    tasks: crate::diagnose::open_tasks(db.connection(), id, UnixMillis::now())?,
+                    run_now: agents::take_run_now(id),
                 }))
             },
         )

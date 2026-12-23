@@ -271,6 +271,30 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/targets/{id}/details",
             get(super::monitor::target_details),
         )
+        .route(
+            "/api/v1/targets/{id}/quality",
+            get(super::insight_api::target_quality),
+        )
+        .route(
+            "/api/v1/diagnostics",
+            get(super::insight_api::diagnostics).post(super::insight_api::diagnose_start),
+        )
+        .route(
+            "/api/v1/diagnostics/{id}/cancel",
+            post(super::insight_api::diagnose_cancel),
+        )
+        .route(
+            "/api/v1/diagnostics/{id}",
+            axum::routing::delete(super::insight_api::diagnose_delete),
+        )
+        .route(
+            "/api/v1/provision",
+            get(super::insight_api::provision_get).put(super::insight_api::provision_set),
+        )
+        .route(
+            "/api/v1/provision/{source}",
+            post(super::insight_api::provision_apply),
+        )
         .route("/api/v1/diagnosis", get(super::monitor::diagnosis))
         .route(
             "/api/v1/panels",

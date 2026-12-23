@@ -118,16 +118,31 @@ fn heartbeat_stores_samples_and_only_own_results() {
     let mine = target(&mut db, Some(a.id), "one.example");
     let theirs = target(&mut db, Some(b.id), "two.example");
     let local = target(&mut db, None, "three.example");
-    assert_eq!(
-        assignments(db.connection(), a.id)
-            .unwrap()
-            .iter()
-            .map(|x| x.id)
-            .collect::<Vec<_>>(),
-        vec![mine]
+    let given_ids: Vec<i64> = assignments(db.connection(), a.id)
+        .unwrap()
+        .iter()
+        .map(|x| x.id)
+        .collect();
+    assert!(
+        given_ids.contains(&mine) && !given_ids.contains(&theirs) && !given_ids.contains(&local)
     );
+    // The rest are its default monitors, sent according to its release.
+    let given: i64 = db
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM provisioned WHERE source = ?1",
+            [a.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        given as usize,
+        crate::provision::Profile::default().items.len()
+    );
+    assert!(given_ids.len() > 1 && given_ids.len() <= given as usize + 1);
     assert_eq!(list(db.connection(), now).unwrap()[0].state, "waiting");
     let hb = Heartbeat {
+        done: vec![],
         hostname: "edge-1".into(),
         version: "1.0.0".into(),
         metrics: Metrics {
@@ -283,6 +298,7 @@ fn gaps_and_edited_checks() {
     let mine = target(&mut db, Some(a.id), "one.example");
     let mut beat = |at: i64, results: Vec<AgentResult>| {
         let hb = Heartbeat {
+            done: vec![],
             hostname: "e".into(),
             version: "1".into(),
             metrics: Metrics::default(),
@@ -338,6 +354,7 @@ fn gaps_and_edited_checks() {
     targets::update(db.connection_mut(), mine, &new, true, edit).unwrap();
     let mut beat = |at: i64, results: Vec<AgentResult>| {
         let hb = Heartbeat {
+            done: vec![],
             hostname: "e".into(),
             version: "1".into(),
             metrics: Metrics::default(),

@@ -581,6 +581,11 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
     let mut checks: Vec<Assignment> = Vec::new();
     let runner = crate::checks::Runner::new(shutdown.clone());
     let mut extended = false;
+    // Diagnoses by id: running ones can be stopped, finished ones wait here
+    // until the Mother has them.
+    let mut tasks: std::collections::HashMap<i64, CancellationToken> = Default::default();
+    let (done_tx, mut done_rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut done: Vec<crate::diagnose::TaskResult> = Vec::new();
     let buffer: Arc<Mutex<VecDeque<AgentResult>>> = Arc::default();
     let mut next_hb = Instant::now() + Duration::from_secs(1);
     let mut backoff = Duration::from_secs(5);
@@ -617,6 +622,13 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
             // The start names the slot; the end could already be in the next.
             b.push_back(AgentResult::from_check(f.id, f.started.0, &f.result));
         });
+        while let Ok(r) = done_rx.try_recv() {
+            done.push(r);
+            // Someone waits for this one.
+            if failing == Some(false) {
+                next_hb = Instant::now();
+            }
+        }
         if Instant::now() < next_hb {
             continue;
         }
@@ -637,6 +649,7 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
             version: env!("CARGO_PKG_VERSION").into(),
             metrics,
             results,
+            done: if extended { done.clone() } else { Vec::new() },
         };
         match send_heartbeat(&nc, &token, &hb).await {
             Ok(reply) => {
@@ -644,6 +657,32 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
                 checks = reply.checks;
                 next_hb = Instant::now()
                     + Duration::from_secs(u64::from(reply.interval_s.clamp(10, 300)));
+                for id in &hb.done {
+                    done.retain(|d| d.id != id.id);
+                    tasks.remove(&id.id);
+                }
+                for id in reply.run_now.iter().take(50) {
+                    runner.forget(*id);
+                    // Long enough for the checks to end.
+                    next_hb = next_hb.min(Instant::now() + Duration::from_secs(12));
+                }
+                tasks.retain(|id, stop| {
+                    let wanted = reply.tasks.iter().any(|t| t.id == *id);
+                    if !wanted {
+                        stop.cancel();
+                    }
+                    wanted
+                });
+                for t in reply.tasks.into_iter().take(10) {
+                    tasks.entry(t.id).or_insert_with(|| {
+                        let stop = shutdown.child_token();
+                        let (tx, token) = (done_tx.clone(), stop.clone());
+                        tokio::spawn(async move {
+                            let _ = tx.send(crate::diagnose::perform(t, token).await);
+                        });
+                        stop
+                    });
+                }
                 backoff = Duration::from_secs(5);
                 st.last_ok_ms = Some(UnixMillis::now().0);
                 st.checks = checks.len();

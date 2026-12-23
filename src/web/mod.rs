@@ -11,6 +11,7 @@ mod agents_api;
 mod alerts_api;
 mod api;
 mod assets;
+mod insight_api;
 mod monitor;
 mod panel;
 mod panels_api;

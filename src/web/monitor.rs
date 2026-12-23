@@ -144,7 +144,10 @@ pub async fn list_targets(
                 let c = db.connection();
                 let mut out = Vec::new();
                 let agents = sources(c, now)?;
+                let maint = crate::incidents::in_maintenance(c, now.0)?;
                 for t in targets::list(c)? {
+                    let (quality, state) =
+                        super::insight_api::assess(c, &t, &agents, maint, now.0)?;
                     let since = targets::measured_from(c, t.id)?;
                     let latest = targets::latest_results(c, t.id)?;
                     let mut fams = Vec::new();
@@ -166,6 +169,7 @@ pub async fn list_targets(
                             "fresh": fresh,
                             "last_success_ms": targets::last_success(c, t.id, fam, since)?,
                             "coverage": cov,
+                            "quality": quality.iter().find(|q| q.0 == fam).map(|q| &q.1),
                         }));
                     }
                     out.push(json!({
@@ -173,6 +177,7 @@ pub async fn list_targets(
                         "changed_ms": (since > 0).then_some(since),
                         "next_ms": next_ms(&t, now),
                         "source": source(&t, &agents),
+                        "state": state,
                         "target": t,
                     }));
                 }
@@ -488,10 +493,11 @@ async fn run_checks(st: &AppState, id: i64) -> Response {
     };
     // A check assigned to a server node runs only there: its first result
     // arrives with the node's next heartbeat, never from the Mother server.
-    if t.agent_id.is_some() {
+    if let Some(a) = t.agent_id {
+        crate::agents::run_soon(a, id);
         return (
             StatusCode::ACCEPTED,
-            Json(json!({ "queued": true, "message": "The server node runs this check; its first result arrives with the next heartbeat." })),
+            Json(json!({ "queued": true, "message": "The server node runs this check after its next report, within half a minute." })),
         )
             .into_response();
     }

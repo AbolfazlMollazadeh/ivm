@@ -65,7 +65,7 @@ impl Families {
 }
 
 /// A new target as submitted by the operator.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewTarget {
     pub name: String,
@@ -130,7 +130,7 @@ pub enum TargetError {
     Sql(#[from] rusqlite::Error),
 }
 
-fn valid_host(h: &str) -> bool {
+pub fn host_ok(h: &str) -> bool {
     let name = h.split_once('@').map_or(h, |(n, _)| n);
     !name.is_empty()
         && name.len() <= 253
@@ -155,7 +155,7 @@ impl NewTarget {
         if n.is_empty() || n.chars().count() > 60 || n.chars().any(char::is_control) {
             return Err(Invalid("name must be 1-60 printable characters"));
         }
-        if !valid_host(&self.host) {
+        if !host_ok(&self.host) {
             return Err(Invalid("host must be an IP address or a DNS name"));
         }
         if let Ok(ip) = self.host.parse::<std::net::IpAddr>()

@@ -548,6 +548,8 @@ CREATE TABLE provisioned (
     item TEXT NOT NULL,
     target_id INTEGER REFERENCES targets(id) ON DELETE SET NULL,
     created_ms INTEGER NOT NULL,
+    -- As created (JSON), to tell an edited monitor from an untouched one.
+    spec TEXT NOT NULL,
     PRIMARY KEY (source, item)
 ) STRICT, WITHOUT ROWID;
 

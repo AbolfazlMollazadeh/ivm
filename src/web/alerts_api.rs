@@ -357,7 +357,7 @@ pub async fn profile_get(State(st): State<AppState>, headers: HeaderMap) -> Resp
         return r;
     }
     match st.with_db(|db| crate::settings::get::<Profile>(db.connection(), incidents::rules::SETTING_PROFILE)).await {
-        Some(Ok(p)) => Json(json!({ "profile": p.unwrap_or_default(), "defaults": Profile::default(), "policy_version": incidents::POLICY_VERSION })).into_response(),
+        Some(Ok(p)) => Json(json!({ "profile": p.unwrap_or_default(), "defaults": Profile::default(), "rules": incidents::resources::RULES, "switches": incidents::resources::SWITCHES, "policy_version": incidents::POLICY_VERSION })).into_response(),
         _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
 }

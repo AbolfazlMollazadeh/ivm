@@ -603,6 +603,110 @@ pub(super) async fn websocket(spec: &TargetSpec, cx: &mut Ctx) -> Result<Done, F
     }
 }
 
+// --------------------------------------------------------------- transfers
+
+/// Zero bytes for an upload, counted as they leave.
+struct Zeros {
+    left: u64,
+    count: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl hyper::body::Body for Zeros {
+    type Data = Bytes;
+    type Error = std::convert::Infallible;
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Bytes>, Self::Error>>> {
+        static ZERO: [u8; 32 * 1024] = [0; 32 * 1024];
+        let n = self.left.min(ZERO.len() as u64);
+        if n == 0 {
+            return std::task::Poll::Ready(None);
+        }
+        self.left -= n;
+        self.count
+            .fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+        std::task::Poll::Ready(Some(Ok(hyper::body::Frame::data(Bytes::from_static(
+            &ZERO[..n as usize],
+        )))))
+    }
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        hyper::body::SizeHint::with_exact(self.left)
+    }
+}
+
+/// Move data over one HTTPS connection: download, or upload `up` bytes of
+/// zeros. Every byte adds to `count`; the caller stops it by dropping it.
+pub async fn transfer(
+    (host, port, path): (&str, u16, &str),
+    family: super::Family,
+    up: Option<u64>,
+    limit: u64,
+    count: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    roots: Option<rustls::RootCertStore>,
+) -> Result<(), String> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let start = Instant::now();
+    let mut cx = Ctx {
+        family,
+        start,
+        deadline: start + std::time::Duration::from_secs(8),
+        facts: Vec::new(),
+        samples: None,
+        roots: roots.map(std::sync::Arc::new),
+    };
+    let say = |f: Fail| format!("{} failed: {}", f.stage, f.reason.replace('_', " "));
+    let (tcp, _) = cx.connect(host, port).await.map_err(say)?;
+    let (s, _) = secure::tls_connect(&mut cx, tcp, host, &["http/1.1"])
+        .await
+        .map_err(say)?;
+    let (mut tx, conn) = hyper::client::conn::http1::Builder::new()
+        .max_buf_size(BODY_LIMIT)
+        .handshake(hyper_util::rt::TokioIo::new(s))
+        .await
+        .map_err(|_| "the connection was closed".to_string())?;
+    let mut driver = JoinSet::new();
+    driver.spawn(async move {
+        let _ = conn.await;
+    });
+    let req = http::Request::builder()
+        .method(if up.is_some() { "POST" } else { "GET" })
+        .uri(path)
+        .header(
+            "host",
+            if port == 443 {
+                host.to_string()
+            } else {
+                format!("{host}:{port}")
+            },
+        )
+        .header("user-agent", concat!("IVM/", env!("CARGO_PKG_VERSION")))
+        .header("content-type", "application/octet-stream")
+        .body(Zeros {
+            left: up.unwrap_or(0),
+            count: count.clone(),
+        })
+        .map_err(|_| "this address cannot be requested".to_string())?;
+    let r = tx
+        .send_request(req)
+        .await
+        .map_err(|_| "the connection was closed".to_string())?;
+    if !r.status().is_success() {
+        return Err(format!("the server answered HTTP {}", r.status().as_u16()));
+    }
+    let mut body = r.into_body();
+    while let Some(f) = body.frame().await {
+        let f = f.map_err(|_| "the transfer was cut off".to_string())?;
+        if up.is_none()
+            && let Some(d) = f.data_ref()
+            && count.fetch_add(d.len() as u64, Relaxed) + d.len() as u64 >= limit
+        {
+            break;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

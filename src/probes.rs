@@ -13,11 +13,12 @@
 //! not the main latency (phases, certificate days, clock offset) are `facts`.
 
 pub mod dns;
-mod dnsq;
-mod http;
+pub mod dnsq;
+pub(crate) mod http;
 mod icmp;
-mod secure;
+pub(crate) mod secure;
 mod text;
+pub mod trace;
 mod udp;
 
 pub(crate) use secure::{classify_tls, tls_roots};
