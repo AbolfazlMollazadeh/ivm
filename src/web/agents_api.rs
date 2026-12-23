@@ -390,6 +390,7 @@ pub async fn heartbeat(
                 Ok(Some(agents::HeartbeatReply {
                     interval_s: agents::HEARTBEAT_S,
                     checks: agents::assignments(db.connection(), id)?,
+                    features: vec![agents::EXTENDED.into()],
                 }))
             },
         )

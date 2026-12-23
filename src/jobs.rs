@@ -5,18 +5,11 @@ use crate::domain::UnixMillis;
 use crate::history::{self, SeriesCache};
 use crate::linux::host::HostCollector;
 use crate::linux::uptime;
-use crate::probes::Family;
 use crate::runtime::{JobCtx, JobError, JobFn};
 use crate::storage::Db;
 use crate::targets;
-use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
-use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
-
-/// Maximum ordinary in-flight network checks (E05).
-pub const MAX_INFLIGHT_CHECKS: usize = 4;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -126,26 +119,17 @@ pub fn geoip_job(state_dir: std::path::PathBuf, db: Arc<Mutex<Db>>) -> JobFn {
     })
 }
 
-/// Dispatches due target checks with bounded concurrency. One run per
-/// target, family and slot; a check still running is never started again;
-/// a slot that could not start in time is missed (and shows as lost
-/// coverage) rather than queued.
+/// Runs the checks assigned to the Mother itself.
 pub struct TargetRunner {
     db: Arc<Mutex<Db>>,
-    permits: Arc<Semaphore>,
-    running: Mutex<HashSet<(i64, Family)>>,
-    done: Mutex<HashMap<(i64, Family), i64>>,
-    shutdown: CancellationToken,
+    runner: Arc<crate::checks::Runner>,
 }
 
 impl TargetRunner {
     pub fn new(db: Arc<Mutex<Db>>, shutdown: CancellationToken) -> Arc<Self> {
         Arc::new(Self {
             db,
-            permits: Arc::new(Semaphore::new(MAX_INFLIGHT_CHECKS)),
-            running: Mutex::new(HashSet::new()),
-            done: Mutex::new(HashMap::new()),
-            shutdown,
+            runner: crate::checks::Runner::new(shutdown),
         })
     }
 
@@ -162,53 +146,28 @@ impl TargetRunner {
             .await
             .map_err(|e| JobError(e.to_string()))?
             .map_err(|e| JobError(e.to_string()))?;
-        let now = UnixMillis::now();
         // Checks assigned to an agent run there and arrive with its heartbeat.
-        for t in list
+        let items = list
             .into_iter()
             .filter(|t| t.enabled && t.agent_id.is_none())
-        {
-            let slot = targets::slot_start(now, t.interval_s);
-            for &fam in t.families.list() {
-                let key = (t.id, fam);
-                if lock(&self.done).get(&key).is_some_and(|d| *d >= slot)
-                    || lock(&self.running).contains(&key)
-                {
-                    continue;
-                }
-                let Ok(permit) = self.permits.clone().try_acquire_owned() else {
-                    return Ok(());
-                };
-                lock(&self.running).insert(key);
-                let me = self.clone();
-                let spec = t.spec();
-                let id = t.id;
-                tokio::spawn(async move {
-                    let _permit = permit;
-                    let hard = spec.timeout + Duration::from_secs(2);
-                    let result = tokio::select! {
-                        () = me.shutdown.cancelled() => None,
-                        r = tokio::time::timeout(hard, crate::probes::check(&spec, fam)) => Some(r.unwrap_or_else(|_| crate::probes::CheckResult::fail(fam, "check", "timeout"))),
-                    };
-                    if let Some(r) = result {
-                        let db = me.db.clone();
-                        let _ = tokio::task::spawn_blocking(move || {
-                            targets::record(
-                                lock(&db).connection(),
-                                id,
-                                slot,
-                                &r,
-                                now,
-                                UnixMillis::now(),
-                            )
-                        })
-                        .await;
-                        lock(&me.done).insert(key, slot);
-                    }
-                    lock(&me.running).remove(&key);
-                });
-            }
-        }
+            .map(|t| crate::checks::Item {
+                id: t.id,
+                interval_s: t.interval_s,
+                families: t.families,
+                spec: t.spec(),
+            })
+            .collect();
+        let db = self.db.clone();
+        self.runner.start(items, UnixMillis::now(), move |f| {
+            let _ = targets::record(
+                lock(&db).connection(),
+                f.id,
+                f.slot,
+                &f.result,
+                f.started,
+                UnixMillis::now(),
+            );
+        });
         Ok(())
     }
 }

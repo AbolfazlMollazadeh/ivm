@@ -499,11 +499,8 @@ async fn run_checks(st: &AppState, id: i64) -> Response {
     let slot = targets::slot_start(UnixMillis::now(), t.interval_s);
     let mut out = Vec::new();
     for &fam in t.families.list() {
-        let hard = spec.timeout + std::time::Duration::from_secs(2);
         let started = UnixMillis::now();
-        let r = tokio::time::timeout(hard, crate::probes::check(&spec, fam))
-            .await
-            .unwrap_or_else(|_| crate::probes::CheckResult::fail(fam, "check", "timeout"));
+        let r = crate::probes::check(&spec, fam).await;
         let stored = r.clone();
         let _ = st
             .with_db(move |db| {
@@ -938,6 +935,7 @@ mod history_tests {
             timeout_ms: 2000,
             approved: true,
             agent_id: None,
+            options: Default::default(),
         };
         let id = targets::add(db.connection_mut(), &t, UnixMillis(0)).unwrap();
         let c = db.connection();

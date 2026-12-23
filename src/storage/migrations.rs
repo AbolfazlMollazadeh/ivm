@@ -509,4 +509,62 @@ DROP TABLE node_locations;
 ALTER TABLE node_locations_new RENAME TO node_locations;
 "#,
     },
+    Migration {
+        version: 14,
+        name: "probe_engine",
+        sql: r#"
+-- 1.0.7: seventeen protocol types. The type is checked by the program, so a
+-- new one needs no table rebuild. `options` holds per-protocol settings.
+CREATE TABLE targets_new (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    grp TEXT NOT NULL CHECK (grp IN ('domestic', 'international', 'custom')),
+    protocol TEXT NOT NULL CHECK (length(protocol) BETWEEN 1 AND 20),
+    host TEXT NOT NULL,
+    port INTEGER,
+    path TEXT,
+    expect TEXT,
+    families TEXT NOT NULL CHECK (families IN ('v4', 'v6', 'both')),
+    interval_s INTEGER NOT NULL CHECK (interval_s BETWEEN 10 AND 3600),
+    timeout_ms INTEGER NOT NULL CHECK (timeout_ms BETWEEN 100 AND 30000),
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    approved_at_ms INTEGER NOT NULL,
+    created_ms INTEGER NOT NULL,
+    agent_id INTEGER REFERENCES agents(id) ON DELETE CASCADE,
+    options TEXT NOT NULL DEFAULT '{}'
+) STRICT;
+INSERT INTO targets_new SELECT id, name, grp, protocol, host, port, path, expect, families, interval_s, timeout_ms, enabled, approved_at_ms, created_ms, agent_id, '{}' FROM targets;
+DROP TABLE targets;
+ALTER TABLE targets_new RENAME TO targets;
+-- Named numbers of a check (phases, percentiles, certificate days) as JSON.
+ALTER TABLE check_results ADD COLUMN facts TEXT;
+-- Further server metrics of a node as JSON: missing stays missing.
+ALTER TABLE agent_samples ADD COLUMN extra TEXT;
+
+-- Monitors IVM created by itself. The row outlives the monitor, so a deleted
+-- one is never created again. source 0 is the Mother, else a server node.
+CREATE TABLE provisioned (
+    source INTEGER NOT NULL,
+    item TEXT NOT NULL,
+    target_id INTEGER REFERENCES targets(id) ON DELETE SET NULL,
+    created_ms INTEGER NOT NULL,
+    PRIMARY KEY (source, item)
+) STRICT, WITHOUT ROWID;
+
+-- Diagnostics and quality tests, run on request. agent_id NULL: the Mother.
+CREATE TABLE diagnostics (
+    id INTEGER PRIMARY KEY,
+    agent_id INTEGER REFERENCES agents(id) ON DELETE CASCADE,
+    target_id INTEGER REFERENCES targets(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'done', 'failed', 'cancelled')),
+    params TEXT NOT NULL,
+    result TEXT,
+    created_ms INTEGER NOT NULL,
+    finished_ms INTEGER
+) STRICT;
+CREATE INDEX diagnostics_time ON diagnostics(created_ms);
+"#,
+    },
 ];

@@ -34,6 +34,7 @@ fn target(db: &mut Db, agent: Option<i64>, host: &str) -> i64 {
         timeout_ms: 2000,
         approved: true,
         agent_id: agent,
+        options: Default::default(),
     };
     targets::add(db.connection_mut(), &t, UnixMillis(0)).unwrap()
 }
@@ -54,6 +55,7 @@ fn result(target_id: i64, ts: i64) -> AgentResult {
         sent: None,
         received: None,
         detail: None,
+        facts: Default::default(),
     }
 }
 
@@ -197,6 +199,7 @@ fn agent_checks_are_not_duplicates_of_mother_checks_and_need_a_paired_node() {
         timeout_ms: 2000,
         approved: true,
         agent_id: Some(999),
+        options: Default::default(),
     };
     assert!(targets::add(db.connection_mut(), &t, now).is_err());
 }
@@ -329,6 +332,7 @@ fn gaps_and_edited_checks() {
         timeout_ms: 2000,
         approved: true,
         agent_id: Some(a.id),
+        options: Default::default(),
     };
     let edit = UnixMillis(t0 + 650_000);
     targets::update(db.connection_mut(), mine, &new, true, edit).unwrap();

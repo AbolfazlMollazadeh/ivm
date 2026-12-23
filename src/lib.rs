@@ -10,6 +10,7 @@ pub mod analysis;
 pub mod app;
 pub mod auth;
 pub mod backup;
+pub mod checks;
 pub mod cli;
 pub mod cli_i18n;
 pub mod config;

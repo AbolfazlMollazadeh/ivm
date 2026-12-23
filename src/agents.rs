@@ -16,6 +16,7 @@ use crate::targets::{self, Families};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 
 /// Heartbeat period asked of every agent.
 pub const HEARTBEAT_S: u32 = 30;
@@ -53,7 +54,15 @@ pub struct Metrics {
     pub rx_bps: Option<f64>,
     pub tx_bps: Option<f64>,
     pub uptime_s: Option<u64>,
+    /// Further metrics by name; sent only to a Mother that announces
+    /// [`EXTENDED`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, f64>,
 }
+
+/// Feature a Mother announces in its reply when it accepts the 1.0.7 fields.
+/// Older releases refuse unknown fields, so a node must not send them first.
+pub const EXTENDED: &str = "extended";
 
 /// One check outcome reported by an agent.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -73,6 +82,8 @@ pub struct AgentResult {
     pub sent: Option<u32>,
     pub received: Option<u32>,
     pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub facts: BTreeMap<String, f64>,
 }
 
 impl AgentResult {
@@ -92,6 +103,7 @@ impl AgentResult {
             sent: r.sent,
             received: r.received,
             detail: r.detail.clone(),
+            facts: r.facts.iter().map(|f| (f.0.to_string(), f.1)).collect(),
         }
     }
 }
@@ -118,6 +130,8 @@ pub struct Assignment {
     pub families: Families,
     pub interval_s: u32,
     pub timeout_ms: u32,
+    #[serde(default, skip_serializing_if = "crate::probes::Options::is_empty")]
+    pub options: crate::probes::Options,
 }
 
 impl Assignment {
@@ -129,6 +143,7 @@ impl Assignment {
             path: self.path.clone(),
             expect: self.expect.clone(),
             timeout: std::time::Duration::from_millis(u64::from(self.timeout_ms)),
+            options: self.options.clone(),
         }
     }
 }
@@ -136,7 +151,19 @@ impl Assignment {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeartbeatReply {
     pub interval_s: u32,
+    #[serde(deserialize_with = "known_checks")]
     pub checks: Vec<Assignment>,
+    #[serde(default)]
+    pub features: Vec<String>,
+}
+
+/// Checks this release cannot read (a newer Mother's protocol types) are
+/// skipped instead of refusing the whole list.
+fn known_checks<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Assignment>, D::Error> {
+    Ok(Vec::<serde_json::Value>::deserialize(d)?
+        .into_iter()
+        .filter_map(|v| serde_json::from_value(v).ok())
+        .collect())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -232,6 +259,16 @@ fn pct(v: Option<f64>) -> Option<f64> {
 
 fn nonneg(v: Option<f64>) -> Option<f64> {
     v.filter(|x| x.is_finite() && *x >= 0.0)
+}
+
+/// Named numbers of a node, checked and bounded, as stored.
+fn numbers(m: &BTreeMap<String, f64>, max: usize) -> Option<String> {
+    targets::facts_json(
+        m.iter()
+            .filter(|(k, _)| code_ok(k))
+            .take(max)
+            .map(|(k, v)| (k.as_str(), *v)),
+    )
 }
 
 // ------------------------------------------------------------------ store
@@ -513,7 +550,28 @@ pub fn authenticate(conn: &Connection, token: &str) -> Result<Option<i64>, Agent
         .optional()?)
 }
 
+/// `1.0.7` or newer: understands every protocol type and the options.
+pub fn is_extended(version: &str) -> bool {
+    let mut n = version
+        .split(['-', '+'])
+        .next()
+        .unwrap_or_default()
+        .split('.')
+        .map(|p| p.parse::<u32>().unwrap_or(0));
+    let v = [(); 3].map(|()| n.next().unwrap_or(0));
+    v >= [1, 0, 7]
+}
+
+/// The checks this node should run. A node before 1.0.7 gets only those it
+/// can run as configured.
 pub fn assignments(conn: &Connection, agent: i64) -> Result<Vec<Assignment>, AgentError> {
+    let version: Option<String> = conn
+        .query_row("SELECT version FROM agents WHERE id = ?1", [agent], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .flatten();
+    let all = is_extended(version.as_deref().unwrap_or_default());
     Ok(targets::list(conn)
         .map_err(|e| match e {
             targets::TargetError::Sql(e) => AgentError::Sql(e),
@@ -521,6 +579,7 @@ pub fn assignments(conn: &Connection, agent: i64) -> Result<Vec<Assignment>, Age
         })?
         .into_iter()
         .filter(|t| t.enabled && t.agent_id == Some(agent))
+        .filter(|t| all || (t.protocol.in_first_release() && t.options.request().is_empty()))
         .map(|t| Assignment {
             id: t.id,
             protocol: t.protocol,
@@ -531,6 +590,7 @@ pub fn assignments(conn: &Connection, agent: i64) -> Result<Vec<Assignment>, Age
             families: t.families,
             interval_s: t.interval_s,
             timeout_ms: t.timeout_ms,
+            options: if all { t.options } else { Default::default() },
         })
         .collect())
 }
@@ -583,8 +643,8 @@ pub fn heartbeat(
     if last.is_none_or(|t| now.0 - t >= 10_000) {
         let m = &hb.metrics;
         tx.execute(
-            "INSERT OR REPLACE INTO agent_samples(agent_id, ts_ms, cpu_pct, mem_pct, disk_pct, swap_pct, load1, rx_bps, tx_bps, uptime_s)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT OR REPLACE INTO agent_samples(agent_id, ts_ms, cpu_pct, mem_pct, disk_pct, swap_pct, load1, rx_bps, tx_bps, uptime_s, extra)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 agent,
                 now.0,
@@ -595,7 +655,8 @@ pub fn heartbeat(
                 nonneg(m.load1),
                 nonneg(m.rx_bps),
                 nonneg(m.tx_bps),
-                m.uptime_s.and_then(|u| i64::try_from(u).ok())
+                m.uptime_s.and_then(|u| i64::try_from(u).ok()),
+                numbers(&m.extra, 80)
             ],
         )?;
         tx.execute(
@@ -637,6 +698,7 @@ pub fn heartbeat(
             sent: r.sent,
             received: r.received,
             detail: detail.as_deref(),
+            facts: numbers(&r.facts, 24),
         };
         let slot = targets::slot_start(UnixMillis(r.ts_ms), *interval);
         targets::record_row(&tx, r.target_id, slot, &row, UnixMillis(r.ts_ms.min(now.0))).map_err(

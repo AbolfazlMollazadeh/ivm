@@ -24,7 +24,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{CertificateError, DigitallySignedStruct, SignatureScheme};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -33,7 +33,6 @@ use tokio_util::sync::CancellationToken;
 pub const SECRET_ID: &str = "node.agent_token";
 const PURPOSE: &str = "server node token";
 const MAX_BUFFER: usize = 500;
-const PARALLEL_CHECKS: usize = 8;
 
 static OPS: &[Allowed] = &[
     Allowed {
@@ -481,6 +480,7 @@ pub fn summarize(ms: &[crate::linux::host::Metric], uptime_s: Option<u64>) -> Me
         rx_bps: net("host.net.rx_bps"),
         tx_bps: net("host.net.tx_bps"),
         uptime_s,
+        extra: Default::default(),
     }
 }
 
@@ -578,10 +578,9 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
         .and_then(|u| u.boot_id);
     let _ = collector.collect(Instant::now(), boot.as_deref());
     let mut checks: Vec<Assignment> = Vec::new();
-    let done: Arc<Mutex<HashMap<(i64, &'static str), i64>>> = Arc::default();
-    let running: Arc<Mutex<HashSet<(i64, &'static str)>>> = Arc::default();
+    let runner = crate::checks::Runner::new(shutdown.clone());
+    let mut extended = false;
     let buffer: Arc<Mutex<VecDeque<AgentResult>>> = Arc::default();
-    let permits = Arc::new(tokio::sync::Semaphore::new(PARALLEL_CHECKS));
     let mut next_hb = Instant::now() + Duration::from_secs(1);
     let mut backoff = Duration::from_secs(5);
     let mut st = status(&cfg).unwrap_or_default();
@@ -599,47 +598,24 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
             }
             () = tokio::time::sleep(Duration::from_secs(1)) => {}
         }
-        let now = UnixMillis::now();
-        for a in &checks {
-            let slot = crate::targets::slot_start(now, a.interval_s);
-            for &fam in a.families.list() {
-                let key = (a.id, fam.as_str());
-                if lock(&done).get(&key).is_some_and(|d| *d >= slot)
-                    || lock(&running).contains(&key)
-                {
-                    continue;
-                }
-                let Ok(permit) = permits.clone().try_acquire_owned() else {
-                    break;
-                };
-                lock(&running).insert(key);
-                let (spec, id) = (a.spec(), a.id);
-                let (done, running, buffer, shutdown) = (
-                    done.clone(),
-                    running.clone(),
-                    buffer.clone(),
-                    shutdown.clone(),
-                );
-                tokio::spawn(async move {
-                    let _permit = permit;
-                    let hard = spec.timeout + Duration::from_secs(2);
-                    let r = tokio::select! {
-                        () = shutdown.cancelled() => None,
-                        r = tokio::time::timeout(hard, crate::probes::check(&spec, fam)) =>
-                            Some(r.unwrap_or_else(|_| crate::probes::CheckResult::fail(fam, "check", "timeout"))),
-                    };
-                    if let Some(r) = r {
-                        let mut b = lock(&buffer);
-                        if b.len() >= MAX_BUFFER {
-                            b.pop_front();
-                        }
-                        b.push_back(AgentResult::from_check(id, UnixMillis::now().0, &r));
-                        lock(&done).insert(key, slot);
-                    }
-                    lock(&running).remove(&key);
-                });
+        let items = checks
+            .iter()
+            .map(|a| crate::checks::Item {
+                id: a.id,
+                interval_s: a.interval_s,
+                families: a.families,
+                spec: a.spec(),
+            })
+            .collect();
+        let store = buffer.clone();
+        runner.start(items, UnixMillis::now(), move |f| {
+            let mut b = lock(&store);
+            if b.len() >= MAX_BUFFER {
+                b.pop_front();
             }
-        }
+            // The start names the slot; the end could already be in the next.
+            b.push_back(AgentResult::from_check(f.id, f.started.0, &f.result));
+        });
         if Instant::now() < next_hb {
             continue;
         }
@@ -647,7 +623,14 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
             .ok()
             .map(|u| u.uptime_secs.max(0.0) as u64);
         let metrics = summarize(&collector.collect(Instant::now(), boot.as_deref()), uptime);
-        let results: Vec<AgentResult> = lock(&buffer).drain(..).collect();
+        let mut metrics = metrics;
+        let mut results: Vec<AgentResult> = lock(&buffer).drain(..).collect();
+        if !extended {
+            metrics.extra.clear();
+            for r in &mut results {
+                r.facts.clear();
+            }
+        }
         let hb = Heartbeat {
             hostname: hostname(),
             version: env!("CARGO_PKG_VERSION").into(),
@@ -656,8 +639,7 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
         };
         match send_heartbeat(&nc, &token, &hb).await {
             Ok(reply) => {
-                let ids: HashSet<i64> = reply.checks.iter().map(|c| c.id).collect();
-                lock(&done).retain(|k, _| ids.contains(&k.0));
+                extended = reply.features.iter().any(|f| f == crate::agents::EXTENDED);
                 checks = reply.checks;
                 next_hb = Instant::now()
                     + Duration::from_secs(u64::from(reply.interval_s.clamp(10, 300)));
@@ -672,6 +654,8 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
                 failing = Some(false);
             }
             Err(e) => {
+                // The Mother may have been rolled back: ask again first.
+                extended = false;
                 // Unsent results go back to the front; the oldest drop first.
                 {
                     let mut b = lock(&buffer);

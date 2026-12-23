@@ -220,8 +220,7 @@ fn udp_migration_keeps_targets_and_their_history() {
         )
         .unwrap();
     assert_eq!(n, 1, "the rebuild must not cascade-delete history");
-    // After migration 12 the table also has agent_id (NULL: the Mother runs it).
-    c.execute("INSERT INTO targets VALUES (2,'u','custom','udp','example.com',9,NULL,NULL,'both',60,5000,1,1,1,NULL)", []).unwrap();
+    c.execute("INSERT INTO targets VALUES (2,'u','custom','udp','example.com',9,NULL,NULL,'both',60,5000,1,1,1,NULL,'{}')", []).unwrap();
     let fk: i64 = c
         .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
             r.get(0)
@@ -232,4 +231,58 @@ fn udp_migration_keeps_targets_and_their_history() {
         .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
         .unwrap();
     assert_eq!(on, 1, "foreign keys are back on after migrating");
+}
+
+/// The v1.0.6 schema (13) with a node, its monitors and results.
+#[test]
+fn upgrade_from_1_0_6_keeps_nodes_monitors_and_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.db");
+    let before: Vec<Migration> = MIGRATIONS
+        .iter()
+        .filter(|m| m.version <= 13)
+        .cloned()
+        .collect();
+    {
+        let db = Db::open_with(&path, OpenMode::ReadWriteMigrate, &before).unwrap();
+        db.connection()
+            .execute_batch(
+                "INSERT INTO agents VALUES (7,'edge',x'00','h','1.0.6','192.0.2.1',1,2);
+                 INSERT INTO agent_samples(agent_id, ts_ms, cpu_pct) VALUES (7, 5, 12.5);
+                 INSERT INTO targets VALUES (1,'a','international','icmp','192.0.2.9',NULL,NULL,NULL,'v4',60,5000,0,1,1,NULL);
+                 INSERT INTO targets VALUES (2,'b','custom','https','example.com',443,'/x','2xx|ok','both',30,4000,1,1,1,7);
+                 INSERT INTO target_schedule VALUES (1,60,0,1),(2,30,1,1);
+                 INSERT INTO check_results(target_id, family, slot_start_ms, ts_ms, outcome, stage, sent, received) VALUES (1,'v4',60000,60001,'ok','icmp',5,4);
+                 INSERT INTO incidents(key, rule, resource, severity, state, opened_ms, open_evidence, last_evidence, policy_version) VALUES ('check:o:2:v4','check_failure','b (IPv4)','critical','open',9,'{}','{}',1);",
+            )
+            .unwrap();
+    }
+    let db = Db::open(&path, OpenMode::ReadWriteMigrate).unwrap();
+    let c = db.connection();
+    let t = crate::targets::list(c).unwrap();
+    assert_eq!(t.len(), 2);
+    let b = t.iter().find(|t| t.id == 2).unwrap();
+    assert_eq!((b.agent_id, b.interval_s, b.enabled), (Some(7), 30, true));
+    assert_eq!(b.expect.as_deref(), Some("2xx|ok"));
+    assert!(b.options.is_empty());
+    assert!(!t.iter().find(|t| t.id == 1).unwrap().enabled);
+    let r = crate::targets::latest_results(c, 1).unwrap();
+    assert_eq!(
+        (r[0].sent, r[0].received, r[0].facts.is_none()),
+        (Some(5), Some(4), true)
+    );
+    let count = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(count("SELECT COUNT(*) FROM target_schedule"), 2);
+    assert_eq!(
+        count("SELECT COUNT(*) FROM agent_samples WHERE cpu_pct = 12.5"),
+        1
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM incidents WHERE state = 'open'"),
+        1
+    );
+    assert_eq!(count("SELECT COUNT(*) FROM pragma_foreign_key_check"), 0);
+    // Removing the node still removes its monitors.
+    c.execute("DELETE FROM agents WHERE id = 7", []).unwrap();
+    assert_eq!(count("SELECT COUNT(*) FROM targets"), 1);
 }

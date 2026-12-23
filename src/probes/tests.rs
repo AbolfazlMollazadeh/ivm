@@ -10,6 +10,7 @@ fn spec(protocol: Protocol, host: &str, port: Option<u16>) -> TargetSpec {
         path: None,
         expect: None,
         timeout: Duration::from_secs(3),
+        options: Options::default(),
     }
 }
 
@@ -35,17 +36,6 @@ fn loss_and_jitter_definitions() {
     assert_eq!(loss_pct(5, 5), Some(0.0));
     assert_eq!(jitter(&[10.0]), None);
     assert_eq!(jitter(&[10.0, 12.0, 11.0]), Some(1.5));
-}
-
-#[test]
-fn status_expectations() {
-    assert!(expected_status(None, 200));
-    assert!(expected_status(None, 301));
-    assert!(!expected_status(None, 404));
-    assert!(expected_status(Some("2xx"), 204));
-    assert!(!expected_status(Some("2xx"), 301));
-    assert!(expected_status(Some("200,204|marker"), 204));
-    assert!(!expected_status(Some("200"), 500));
 }
 
 #[test]
@@ -109,7 +99,7 @@ async fn http_status_marker_and_application_errors() {
     let mut s = spec(Protocol::Http, "127.0.0.1", Some(port));
     let ok = check(&s, Family::V4).await;
     assert_eq!(ok.outcome, CheckOutcome::Ok, "{ok:?}");
-    assert_eq!(ok.detail.as_deref(), Some("HTTP 200"));
+    assert_eq!(ok.detail.as_deref(), Some("HTTP 200, HTTP/1.1"));
     s.expect = Some("2xx|IVM".into());
     assert_eq!(check(&s, Family::V4).await.outcome, CheckOutcome::Ok);
     s.expect = Some("2xx|absent-marker".into());
@@ -122,7 +112,7 @@ async fn http_status_marker_and_application_errors() {
         (r.outcome, r.stage, r.reason),
         (CheckOutcome::Failed, "response", Some("unexpected_status"))
     );
-    assert_eq!(r.detail.as_deref(), Some("HTTP 503"));
+    assert_eq!(r.detail.as_deref(), Some("HTTP 503, HTTP/1.1"));
     let garbage = http_server("not http at all").await;
     assert_eq!(
         check(
@@ -275,7 +265,7 @@ async fn icmp_reports_missing_permission_instead_of_failing() {
     match r.outcome {
         // Host allows unprivileged ICMP (e.g. CI runners): real replies.
         CheckOutcome::Ok => {
-            assert_eq!(r.sent, Some(ICMP_COUNT));
+            assert_eq!(r.sent, Some(u32::from(SAMPLES)));
             assert!(r.received.unwrap() > 0 && r.rtt_avg_ms.is_some());
         }
         // ping_group_range excludes us: explained unknown, never a failure.

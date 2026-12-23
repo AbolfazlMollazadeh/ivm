@@ -492,6 +492,7 @@ mod tests {
             timeout_ms: 2000,
             enabled: true,
             agent_id: None,
+            options: Default::default(),
         }
     }
 
@@ -509,6 +510,7 @@ mod tests {
             sent: None,
             received: None,
             detail: None,
+            facts: None,
         }
     }
 
