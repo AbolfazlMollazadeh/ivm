@@ -9,7 +9,7 @@ const [base, evidence, nodeName, closedPort, webPort] = process.argv.slice(2);
 mkdirSync(evidence, { recursive: true });
 let fail = 0;
 const check = (n, ok, d = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${n}${d && !ok ? ' — ' + d : ''}`); if (!ok) fail++; };
-const b = await chromium.launch({ executablePath: process.env.IVM_CHROME || undefined });
+const b = await chromium.launch(process.env.IVM_CHROME ? { executablePath: process.env.IVM_CHROME } : { channel: 'chrome' });
 const errors = [];
 async function open(opts) {
   const c = await b.newContext({ ignoreHTTPSErrors: true, reducedMotion: 'reduce', ...opts });
