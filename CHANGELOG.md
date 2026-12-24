@@ -3,12 +3,12 @@
 All notable changes to IVM (Intelligent VPN Monitor). Versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [1.0.7] - Unreleased
+## [1.0.7] - 2026-12-24
 
 The familiar dashboard with a more reliable and lighter monitoring engine, a few network functions, and MikroTik routers.
 
 ### Added
-- **MikroTik RouterOS** v6 and v7 under VPN Panels: resources, interfaces, traffic, VPN connections and sessions, read-only through the encrypted API. Tested with a simulated router; real devices are not verified yet. Setup: [MIKROTIK.md](docs/MIKROTIK.md).
+- **MikroTik RouterOS** v6 and v7 under VPN Panels (experimental): resources, interfaces, traffic, VPN connections and sessions, read-only through the encrypted API. Tested with a simulated router; real devices are not verified yet. Setup: [MIKROTIK.md](docs/MIKROTIK.md).
 - **Degraded** and **Outage risk** on monitors: slower or less reliable than usual, and failures that come and go. Both are kept apart from a confirmed outage.
 - **MTU Discovery**, **Route Analysis** and **Route changes** on the Network page, from the Mother or a node.
 - Nine standard monitors for every server: google.com, cloudflare.com, github.com and six public DNS services. Added once; existing, changed and deleted monitors are respected.
@@ -48,6 +48,12 @@ The familiar dashboard with a more reliable and lighter monitoring engine, a few
 - Update the Mother first. Older nodes keep working and gain the new functions when they are updated.
 - The standard monitors contact public services. To prevent that, set `default_monitors = false` before the update; see [CONFIGURATION.md](docs/CONFIGURATION.md).
 - Monitors of a type other than ping, TCP, UDP, DNS, HTTP and HTTPS exist only in preview builds. They are paused and kept.
+
+### Not verified
+- MikroTik with a real or virtual router. The support stays experimental until then.
+- The nine standard monitors against the real public services; tested with local servers.
+- Live VPN panels, a certificate from a public authority, live Telegram delivery, arm64 hardware, Safari, screen readers, and use by an operator without experience.
+- Endurance was measured for 90 minutes, not for 72 hours.
 
 ## [1.0.6] - 2026-12-22
 

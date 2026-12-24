@@ -92,6 +92,8 @@ for T in $TARGETS; do
   STAGE="$OUT/$NAME"
   rm -rf "$STAGE"; mkdir -p "$STAGE"
   BIN="target/$TRIPLE/release/ivm"
+  # The interactive preview (tests/preview) and its sample data never ship.
+  if grep -aqE 'IVMPreview|Synthetic preview' "$BIN"; then echo "the binary contains the preview" >&2; exit 1; fi
   install -m 0755 "$BIN" "$STAGE/ivm"
   for f in ivm.service ivm-renew.service ivm-renew.timer; do install -m 0644 "packaging/systemd/$f" "$STAGE/$f"; done
   install -m 0755 packaging/install.sh "$STAGE/install.sh"

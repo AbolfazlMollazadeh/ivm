@@ -213,7 +213,7 @@ impl PanelKind {
             Self::SUi => "S-UI (alireza0/s-ui)",
             Self::HUi => "H-UI (jonssonyan/h-ui)",
             Self::VpnUi => "VPN-UI (Sir-MmD/vpn-ui, 3X-UI based)",
-            Self::Mikrotik => "MikroTik RouterOS (v6, v7)",
+            Self::Mikrotik => "MikroTik RouterOS (experimental)",
         }
     }
     pub fn allowed(self) -> &'static [http::Allowed] {
@@ -358,9 +358,9 @@ pub const CATALOG: [CatalogEntry; 15] = [
     },
     CatalogEntry {
         id: "T15",
-        name: "MikroTik RouterOS",
+        name: "MikroTik RouterOS (experimental)",
         kind: Some(PanelKind::Mikrotik),
-        evidence: "Adapter from MikroTik's documented API protocol (binary sentences over TLS, api-ssl on port 8729) for RouterOS v6 and v7, including the sign-in before 6.43. Sends only sign-in and print commands. Tested against a mock router; no reading of a real device yet.",
+        evidence: "Experimental. Adapter from MikroTik's documented API protocol (binary sentences over TLS, api-ssl on port 8729) for RouterOS v6 and v7, including the sign-in before 6.43. Sends only sign-in and print commands. Tested against a mock router; no reading of a real device yet.",
         next_action: "Read-only account on an owner router, one v6 and one v7, for a live read.",
     },
 ];

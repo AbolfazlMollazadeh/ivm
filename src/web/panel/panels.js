@@ -490,7 +490,7 @@ const KINDS=[
   ['hiddify','Hiddify Manager',1,'Include the admin proxy path; the key is the admin UUID.'],
   ['s-ui','S-UI',1,'Include the web path if you set one. Create the API token in S-UI settings.'],
   ['h-ui','H-UI',0,'Include the web context path if you set one.'],
-  ['mikrotik','MikroTik RouterOS',0,'The address of the router, as an IP address or a name. RouterOS v6 and v7.'],
+  ['mikrotik','MikroTik RouterOS (experimental)',0,'The address of the router, as an IP address or a name. RouterOS v6 and v7. Experimental: not yet tested with a real router.'],
   ['generic','Generic API',1,'The API’s base address. IVM sends only the GET requests in your mapping.'],
 ];
 const PATH_EXAMPLES={

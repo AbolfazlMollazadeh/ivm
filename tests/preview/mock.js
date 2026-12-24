@@ -50,7 +50,7 @@ function reset() {
     { id: 2, name: 'Backup', kind: '3x-ui', label: '3X-UI', version: '3.0.2', address: 'https://panel2.example.net:2053/base/', total: 240, active: 201, online: 28, enabled: true,
       nodes: [n('1', 'Sweden 01', 'SE', 4.1e6, .3), n('2', 'Canada 01', 'CA', 3.2e6, .28)] },
     { id: 3, name: 'Legacy', kind: 'h-ui', label: 'H-UI', version: '0.0.21', address: 'https://panel3.example.org/', total: 35, active: 30, online: null, enabled: true, plain: true, nodes: [] },
-    { id: 4, name: 'Office router', kind: 'mikrotik', label: 'MikroTik RouterOS', version: '7.16.2 (stable)', address: 'https://192.0.2.1:8729/', enabled: true, router: true, nodes: [['ether1', 'ether', 5.6e6], ['to-branch', 'l2tp-out', 4e5], ['ether2', 'ether', 4.4e6], ['ether3', 'ether', 0, 'offline'], ['bridge', 'bridge', 4.4e6]].map(([name, type, down, st = 'online']) => ({ id: 'if:' + name, name, type, down, mem: null, st })) },
+    { id: 4, name: 'Office router', kind: 'mikrotik', label: 'MikroTik RouterOS (experimental)', version: '7.16.2 (stable)', address: 'https://192.0.2.1:8729/', enabled: true, router: true, nodes: [['ether1', 'ether', 5.6e6], ['to-branch', 'l2tp-out', 4e5], ['ether2', 'ether', 4.4e6], ['ether3', 'ether', 0, 'offline'], ['bridge', 'bridge', 4.4e6]].map(([name, type, down, st = 'online']) => ({ id: 'if:' + name, name, type, down, mem: null, st })) },
   ];
   feeds = [{ id: 1, name: 'Customers', host: 'feed.example.com', added: T0 - 60 * D }, { id: 2, name: 'Test accounts', host: 'pasted', added: T0 - 4 * D }];
   const c = (id, sub, name, family, transport, base, mode = 'ok', since = 0) => ({ id, sub, name, family, transport, base, mode, since });

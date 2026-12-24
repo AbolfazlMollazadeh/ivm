@@ -86,7 +86,7 @@ Manual verification and offline installation: [installation guide](docs/INSTALL.
 | **Network** | Ping, TCP, UDP, DNS, HTTP and HTTPS checks with latency, loss and events, and early warnings before an outage |
 | **Network tools** | Path MTU, route analysis and route changes, from the Mother or a node |
 | **Nodes** | Check the same destination from several servers, each paired with one command |
-| **VPN panels** | Users, traffic and node health through read-only panel APIs; MikroTik routers too |
+| **VPN panels** | Users, traffic and node health through read-only panel APIs; MikroTik routers (experimental) |
 | **Subscriptions** | Real HTTPS requests through each configuration, not just an open port |
 | **Alerts** | Incidents with separate opening and recovery conditions, silencing and maintenance windows |
 | **Telegram** | Alerts, a daily summary and a read-only status menu, optionally through a proxy |
@@ -159,7 +159,7 @@ Each panel node has its own history of traffic, CPU, memory and outages.
 
 <p align="center"><a href="assets/screenshots/router.png"><img src="assets/screenshots/router.png" alt="MikroTik router with resources and connection state, sample data" width="100%"></a></p>
 
-**Supported:** 3X-UI, Alireza X-UI, Marzban, Rebecca, PasarGuard, Marzneshin, Remnawave, Hiddify Manager, S-UI, H-UI, VPN-UI and a configurable Generic REST adapter. **MikroTik RouterOS** v6 and v7 is read through its encrypted API (tested with a simulated router so far; see [MikroTik](docs/MIKROTIK.md)). **Remnawave** accepts an API token only. The [compatibility matrix](docs/PANEL-COMPATIBILITY.md) lists metrics, sign-in methods and what has been tested; tests so far used controlled servers.
+**Supported:** 3X-UI, Alireza X-UI, Marzban, Rebecca, PasarGuard, Marzneshin, Remnawave, Hiddify Manager, S-UI, H-UI, VPN-UI and a configurable Generic REST adapter. **MikroTik RouterOS** v6 and v7 is **experimental**: read through its encrypted API, tested with a simulated router only (see [MikroTik](docs/MIKROTIK.md)). **Remnawave** accepts an API token only. The [compatibility matrix](docs/PANEL-COMPATIBILITY.md) lists metrics, sign-in methods and what has been tested; tests so far used controlled servers.
 
 ## Subscription monitoring
 

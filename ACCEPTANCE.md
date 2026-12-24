@@ -396,8 +396,8 @@ SSH tunnels, live VPN panels, live Telegram delivery, arm64 hosts.
 
 ## v1.0.7 (2026-12-24)
 
-State: **BLOCKED**. Scope and open gates are in
+State: **ready, waiting for the approval of the owner**. Scope and gates are in
 [docs/V1.0.7-SCOPE.md](docs/V1.0.7-SCOPE.md); measurements are in
 [docs/V1.0.7-RESOURCES.md](docs/V1.0.7-RESOURCES.md). Not executed, and not
-claimed: 72-hour endurance, a real or virtual MikroTik router, arm64 hardware, live VPN panels, a public
+claimed: 72-hour endurance (waived by the owner; 90 minutes were run), a real or virtual MikroTik router, arm64 hardware, live VPN panels, a public
 certificate authority, live Telegram delivery, Safari.

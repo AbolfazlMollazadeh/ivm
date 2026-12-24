@@ -1,5 +1,7 @@
 # MikroTik RouterOS
 
+**Experimental.** Tested with a simulated router only, not yet with a real one.
+
 IVM reads routers with RouterOS v6 and v7. It never changes them.
 
 ## Set up
