@@ -480,8 +480,8 @@ pub fn coverage(
         known_slots: known,
         successful_slots: ok,
         failed_slots: known - ok,
-        availability_pct: (known > 0).then(|| 100.0 * ok as f64 / known as f64),
-        coverage_pct: (eligible > 0).then(|| 100.0 * known as f64 / eligible as f64),
+        availability_pct: (known > 0).then_some(100.0 * ok as f64 / known as f64),
+        coverage_pct: (eligible > 0).then_some(100.0 * known as f64 / eligible as f64),
         maintenance_excluded_ms: excluded_ms,
         method: "wall-aligned slots per schedule segment",
     }

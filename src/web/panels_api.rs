@@ -783,63 +783,6 @@ pub async fn node_history(
     .into_response()
 }
 
-#[cfg(test)]
-mod series_tests {
-    use super::*;
-
-    #[test]
-    fn rates_are_computed_before_thinning_and_keep_resets_gaps_and_peaks() {
-        // 1000 reads, 60 s apart, 1 MB/min download; one hidden counter reset
-        // at 500, one failed read at 700 and one 50x burst at 801.
-        let mut down: u64 = 0;
-        let mut v: Vec<serde_json::Value> = (0..1000)
-            .map(|i| {
-                let ok = i != 700;
-                if i == 500 {
-                    down = 10;
-                } else if i == 801 {
-                    down += 50_000_000;
-                } else {
-                    down += 1_000_000;
-                }
-                json!({ "t": i64::from(i) * 60_000, "ok": ok, "up": ok.then_some(0u64),
-                        "down": ok.then_some(down) })
-            })
-            .collect();
-        add_rates(&mut v);
-        let steady = 1_000_000.0 * 8.0 / 1e6 / 60.0;
-        assert!((v[10]["down_mbps"].as_f64().unwrap() - steady).abs() < 1e-9);
-        assert_eq!(v[500]["reset"], json!(true));
-        assert!(
-            v[500]["down_mbps"].is_null(),
-            "no negative or fake rate at a reset"
-        );
-        assert!(v[700]["down_mbps"].is_null());
-        // After the failed read the next pair spans both minutes honestly.
-        let after_gap = v[701]["down_mbps"].as_f64().unwrap();
-        assert!((after_gap - steady).abs() < 1e-9, "{after_gap}");
-        let t = thin_series(&v, 360);
-        assert_eq!(t.len(), 360);
-        assert_eq!(t.last().unwrap()["t"], v[999]["t"]);
-        assert_eq!(t.iter().filter(|p| p["reset"] == json!(true)).count(), 1);
-        assert_eq!(t.iter().filter(|p| p["gap"] == json!(true)).count(), 1);
-        let peak = t
-            .iter()
-            .filter_map(|p| p["down_mbps"].as_f64())
-            .fold(0.0, f64::max);
-        assert!(
-            (peak - 50.0 * steady).abs() < 1e-9,
-            "the burst survives thinning: {peak}"
-        );
-        // No thinned rate is ever negative.
-        assert!(
-            t.iter()
-                .filter_map(|p| p["down_mbps"].as_f64())
-                .all(|r| r >= 0.0)
-        );
-    }
-}
-
 #[derive(Deserialize)]
 pub struct LocationBody {
     /// ISO 3166 alpha-2 code, or null for automatic (node IP).
@@ -951,5 +894,62 @@ pub async fn sync_now(
         Some(Ok(Some(false))) => err(StatusCode::CONFLICT, "paused"),
         Some(Ok(None)) => err(StatusCode::NOT_FOUND, "not_found"),
         _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+#[cfg(test)]
+mod series_tests {
+    use super::*;
+
+    #[test]
+    fn rates_are_computed_before_thinning_and_keep_resets_gaps_and_peaks() {
+        // 1000 reads, 60 s apart, 1 MB/min download; one hidden counter reset
+        // at 500, one failed read at 700 and one 50x burst at 801.
+        let mut down: u64 = 0;
+        let mut v: Vec<serde_json::Value> = (0..1000)
+            .map(|i| {
+                let ok = i != 700;
+                if i == 500 {
+                    down = 10;
+                } else if i == 801 {
+                    down += 50_000_000;
+                } else {
+                    down += 1_000_000;
+                }
+                json!({ "t": i64::from(i) * 60_000, "ok": ok, "up": ok.then_some(0u64),
+                        "down": ok.then_some(down) })
+            })
+            .collect();
+        add_rates(&mut v);
+        let steady = 1_000_000.0 * 8.0 / 1e6 / 60.0;
+        assert!((v[10]["down_mbps"].as_f64().unwrap() - steady).abs() < 1e-9);
+        assert_eq!(v[500]["reset"], json!(true));
+        assert!(
+            v[500]["down_mbps"].is_null(),
+            "no negative or fake rate at a reset"
+        );
+        assert!(v[700]["down_mbps"].is_null());
+        // After the failed read the next pair spans both minutes honestly.
+        let after_gap = v[701]["down_mbps"].as_f64().unwrap();
+        assert!((after_gap - steady).abs() < 1e-9, "{after_gap}");
+        let t = thin_series(&v, 360);
+        assert_eq!(t.len(), 360);
+        assert_eq!(t.last().unwrap()["t"], v[999]["t"]);
+        assert_eq!(t.iter().filter(|p| p["reset"] == json!(true)).count(), 1);
+        assert_eq!(t.iter().filter(|p| p["gap"] == json!(true)).count(), 1);
+        let peak = t
+            .iter()
+            .filter_map(|p| p["down_mbps"].as_f64())
+            .fold(0.0, f64::max);
+        assert!(
+            (peak - 50.0 * steady).abs() < 1e-9,
+            "the burst survives thinning: {peak}"
+        );
+        // No thinned rate is ever negative.
+        assert!(
+            t.iter()
+                .filter_map(|p| p["down_mbps"].as_f64())
+                .all(|r| r >= 0.0)
+        );
     }
 }

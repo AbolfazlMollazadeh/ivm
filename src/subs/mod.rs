@@ -683,8 +683,8 @@ pub fn health(c: &Connection, config: &str, now: i64, window_ms: i64) -> rusqlit
             .rev()
             .find(|r| r.1 == "verified")
             .and_then(|r| r.4),
-        availability_pct: (!known.is_empty()).then(|| ok as f64 * 100.0 / known.len() as f64),
-        coverage_pct: (!rows.is_empty()).then(|| known.len() as f64 * 100.0 / rows.len() as f64),
+        availability_pct: (!known.is_empty()).then_some(ok as f64 * 100.0 / known.len() as f64),
+        coverage_pct: (!rows.is_empty()).then_some(known.len() as f64 * 100.0 / rows.len() as f64),
         attempts: rows.len() as i64,
         last_recovery_ms: last_recovery,
         cert_unverified: last.is_some_and(|r| r.5 == 1),
