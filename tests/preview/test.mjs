@@ -37,7 +37,7 @@ async function use() {
   await go(p, 'panels/panel/4'); check('router: values, and what is missing is not zero', /RB5009/.test(await text(p)) && /Hotspot users\s*Not available/.test(await text(p)));
   await go(p, 'panels/connect'); await p.selectOption('#pform [name=kind]', 'mikrotik'); await p.click('[data-pact=mtsetup]'); check('router instructions', /policy=read,api/.test(await text(p, '#sheet'))); await p.click('#sheet [data-act=close] >> nth=0');
   await p.fill('#pform [name=name]', 'Branch router'); await p.fill('#pform [name=url]', '198.51.100.1'); await p.fill('#pform [name=username]', 'reader'); await p.fill('#pform [name=password]', 'x'); await p.click('#pform [type=submit]'); await p.waitForSelector('.fxlink[data-state=ok]', { timeout: 12000 }); check('a router can be connected', true);
-  await go(p, 'alerts'); const c = await p.locator('.incrow').count(); await p.click('[data-aact=ack] >> nth=0'); await p.waitForTimeout(900); check('an alert can be acknowledged', c > 3 && /acknowledged/.test(await text(p)));
+  await go(p, 'alerts'); await p.waitForSelector('.incrow'); const c = await p.locator('.incrow').count(); await p.locator('.incrow', { hasText: 'Mail server' }).locator('[data-aact=ack]').click(); const acked = await p.waitForFunction(() => /acknowledged/.test(document.getElementById('view').innerText), null, { timeout: 9000 }).then(() => true, () => false); check('an alert can be acknowledged', c > 3 && acked, `${c} rows ${await text(p)}`);
   await go(p, 'settings'); await p.click('[data-act=themepref][data-v=light]'); await p.waitForTimeout(500); check('light theme', await p.evaluate(() => document.documentElement.dataset.mode) === 'light');
   await clean(p, 'use');
 }

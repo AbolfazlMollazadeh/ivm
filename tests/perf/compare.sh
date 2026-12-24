@@ -17,7 +17,10 @@ ip link set lo up; echo "0 2147483647" >/proc/sys/net/ipv4/ping_group_range 2>/d
 PIN=01258947 O=https://127.0.0.1:20911 P=/IvmPerfLab0001
 j() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 mkdir "$W/www"; echo ok >"$W/www/index.html"
-python3 -m http.server 8004 --bind 0.0.0.0 --directory "$W/www" >/dev/null 2>&1 & PIDS+=($!)
+# The usual five waiting connections of http.server overflow when many checks start together.
+python3 -c 'import functools, http.server as h, sys
+h.ThreadingHTTPServer.request_queue_size = 512
+h.ThreadingHTTPServer(("0.0.0.0", 8004), functools.partial(h.SimpleHTTPRequestHandler, directory=sys.argv[1])).serve_forever()' "$W/www" >/dev/null 2>&1 & PIDS+=($!)
 "$B" --config "$W/m.toml" init --state-dir "$W/m" >/dev/null; quiet "$B" "$W/m.toml"
 "$B" --config "$W/m.toml" web setup --bind 127.0.0.1 --port 20911 --public-host 127.0.0.1 --allow 127.0.0.1/32 --tls lab --panel-path "${P#/}" --yes >/dev/null 2>&1
 printf '%s\n%s\n' $PIN $PIN | script -qec "$B --config $W/m.toml auth reset --custom" /dev/null >/dev/null
@@ -96,6 +99,8 @@ if missed:  # did the whole machine stand still, or only these monitors?
     gaps = sorted(((y - x, x - begin) for x, y in zip(ts, ts[1:])), reverse=True)[:3]
     print("longest pauses between any two results:", *(f"{g} ms at {at / 1000:.0f} s" for g, at in gaps), file=sys.stderr)
 wrong = c.execute("SELECT COUNT(*) FROM check_results WHERE ts_ms >= ? AND (outcome = 'ok') <> ?", (begin, load != "failures")).fetchone()[0]
+for row in c.execute("SELECT t.name, r.outcome, r.stage, r.reason, r.latency_ms, r.ts_ms - ? FROM check_results r JOIN targets t ON t.id = r.target_id WHERE r.ts_ms >= ? AND (r.outcome = 'ok') <> ? LIMIT 5", (begin, begin, load != "failures")):
+    print("wrong result:", *row, file=sys.stderr)
 for k, (p, d) in P.items():
     print("\t".join(str(x) for x in [label, load, k, f"{statistics.median(rss[k]):.1f}", f"{pss(p):.1f}", f"{st(p, 'RssAnon'):.1f}", f"{max(rss[k]):.1f}", f"{st(p, 'VmHWM'):.1f}", f"{float(start):.1f}" if k == "mother" else "-", f"{100 * (cpu(p) - a[k][0]) / took:.2f}", int(st(p, "Threads") * 1024), len(os.listdir(f"/proc/{p}/fd")), f"{(wr(p) - a[k][1]) / took * 60 / 1e6:.2f}", f"{(db(d) - a[k][2]) / took * 86400 / 1e6:.0f}", f"{(lo() - l0) / took / 1000:.1f}", f"{missed}/{missed + got}" if k == "mother" else "-", wrong if k == "mother" else "-", f"{os.path.getsize(binary) / 1e6:.1f}"]))
 PY

@@ -440,6 +440,8 @@ struct Latest {
     protocol: String,
     port: Option<i64>,
     ok: bool,
+    /// Packets were lost: some, or all of them without any answer. A refusal
+    /// or a bad certificate is an answer, and no sign of loss.
     lossy: bool,
 }
 
@@ -447,7 +449,7 @@ struct Latest {
 /// measuring itself.
 fn latest(c: &Connection, now: i64) -> rusqlite::Result<Vec<Latest>> {
     let mut st = c.prepare_cached(
-        "SELECT t.name, a.name, t.agent_id, t.id, t.host, r.family, r.outcome, IFNULL(r.sent, 0), IFNULL(r.received, 0), t.protocol, t.port
+        "SELECT t.name, a.name, t.agent_id, t.id, t.host, r.family, r.outcome, IFNULL(r.sent, 0), IFNULL(r.received, 0), t.protocol, t.port, r.stage, IFNULL(r.reason, '')
          FROM targets t LEFT JOIN agents a ON a.id = t.agent_id
          JOIN check_results r ON r.target_id = t.id AND r.slot_start_ms =
            (SELECT MAX(slot_start_ms) FROM check_results x WHERE x.target_id = t.id AND x.family = r.family)
@@ -455,6 +457,9 @@ fn latest(c: &Connection, now: i64) -> rusqlite::Result<Vec<Latest>> {
     )?;
     st.query_map([now], |r| {
         let (sent, got): (i64, i64) = (r.get(7)?, r.get(8)?);
+        let ok = r.get::<_, String>(6)? == "ok";
+        let silent =
+            !ok && why(&r.get::<_, String>(11)?, &r.get::<_, String>(12)?).0 == "no_packets";
         Ok(Latest {
             name: r.get(0)?,
             source: r.get(1)?,
@@ -462,8 +467,8 @@ fn latest(c: &Connection, now: i64) -> rusqlite::Result<Vec<Latest>> {
             id: r.get(3)?,
             host: r.get(4)?,
             family: r.get(5)?,
-            ok: r.get::<_, String>(6)? == "ok",
-            lossy: sent >= 5 && got * 10 <= sent * 9,
+            ok,
+            lossy: silent || (sent >= 5 && got * 10 <= sent * 9),
             protocol: r.get(9)?,
             port: r.get(10)?,
         })
@@ -921,7 +926,7 @@ pub fn explain_quality(
     let s = if delay {
         spread_of(&all, t.agent_id, |l| slower.contains(&l.id))
     } else {
-        spread_of(&all, t.agent_id, |l| l.lossy || !l.ok)
+        spread_of(&all, t.agent_id, |l| l.lossy)
     };
     let mut e = Explanation {
         component: t.name.clone(),
@@ -1005,6 +1010,43 @@ mod tests {
         explain(db.connection(), &t, "v4", T + 1000)
             .unwrap()
             .unwrap()
+    }
+
+    #[test]
+    fn only_missing_answers_count_as_shared_loss() {
+        let (_d, mut db) = db();
+        let ok = ("ok", "icmp", None);
+        let id = add(&mut db, "A", "icmp", "a.example", None, None, ok);
+        let lose = |db: &Db| {
+            db.connection()
+                .execute(
+                    "UPDATE check_results SET sent = 10, received = 6 WHERE target_id = ?1",
+                    [id],
+                )
+                .unwrap();
+        };
+        lose(&db);
+        let cause = |db: &Db| {
+            let c = db.connection();
+            let t = crate::targets::list(c).unwrap().remove(0);
+            assert_eq!(t.id, id);
+            explain_quality(c, &t, false, &[], T + 1000).unwrap().cause
+        };
+        // Others fail with an answer: a bad certificate, a DNS error, a refusal.
+        let port = Some(443);
+        let tls = ("failed", "tls", Some("cert_untrusted"));
+        add(&mut db, "B", "https", "b.example", port, None, tls);
+        let refused = ("failed", "connect", Some("refused"));
+        add(&mut db, "C", "tcp", "c.example", port, None, refused);
+        assert_eq!(cause(&db), "loss_single");
+        // Others that do not answer at all lose packets too.
+        db.connection()
+            .execute(
+                "UPDATE check_results SET stage = 'connect', reason = 'timeout' WHERE target_id <> ?1",
+                [id],
+            )
+            .unwrap();
+        assert_eq!(cause(&db), "loss_shared");
     }
 
     #[test]

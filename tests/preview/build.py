@@ -58,8 +58,9 @@ text = json.dumps(pages).replace("</", "<\\/")
 out = pathlib.Path(sys.argv[1])
 out.write_text(
     "<!doctype html><meta charset=\"UTF-8\"><title>IVM v1.0.7 preview (synthetic data)</title>\n"
+    "<meta name=\"claude:search\" content=\"Interactive preview of the IVM v1.0.7 server monitoring dashboard with invented data. Click through servers, nodes, network monitors, VPN panels, a MikroTik router, subscriptions and alerts; switch between situations, dark and light, desktop and phone size.\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n"
     "<!-- Interactive preview of IVM v1.0.7. Synthetic data only; nothing is measured and no request leaves this file. Built by tests/preview/build.py. -->\n"
-    f"<script>const p={text};document.open();document.write(p[location.hash==='#login'?'login':'panel']);document.close()</script>\n",
+    f"<script>const p={text};document.open();document.write(p[location.hash==='#login'?'login':'panel'].replace('script-src',location.protocol==='file:'?'script-src':\"script-src 'self'\"));document.close()</script>\n",
     encoding="utf-8",
 )
 print(f"{out} {out.stat().st_size / 1024:.0f} KB")

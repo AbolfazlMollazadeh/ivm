@@ -43,7 +43,7 @@ j "d['code']" <<<"$R" | bash -c "$JOIN --code-stdin" >/dev/null
 sleep 3
 A=$(api GET agents | j "d['agents'][0]['id']")
 for who in null "$A"; do
-  for t in icmp:127.0.0.1:null icmp:127.0.0.2:null tcp:127.0.0.1:8004 http:127.0.0.1:8004 https:127.0.0.1:20911 tls:127.0.0.1:20911; do
+  for t in icmp:127.0.0.1:null icmp:127.0.0.2:null tcp:127.0.0.1:8004 http:127.0.0.1:8004 https:127.0.0.1:20911 tcp:127.0.0.1:20911; do
     IFS=: read -r proto host port <<<"$t"
     path=null; [ "$proto" = https ] && path="\"$P/\""
     api POST targets "{\"name\":\"$t\",\"group\":\"custom\",\"protocol\":\"$proto\",\"host\":\"$host\",\"port\":$port,\"path\":$path,\"expect\":null,\"families\":\"v4\",\"interval_s\":10,\"timeout_ms\":2000,\"approved\":true,\"agent_id\":$who}" >/dev/null
