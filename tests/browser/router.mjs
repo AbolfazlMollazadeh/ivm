@@ -86,7 +86,7 @@ await p.screenshot({ path: path.join(outDir, 'router-vpn.png'), fullPage: true }
 // Further readings: speeds come from two of them.
 const sync = async () => {
   const n = state.seen.filter((s) => s[0] === '/login').length;
-  for (let i = 0; i < 40; i++) { const r = await p.request.post(base + `/api/v1/panels/${id}/sync`, { headers }); if (r.status() === 202) break; await p.waitForTimeout(1000); }
+  for (let i = 0; i < 40; i++) { const r = await p.request.post(base + `/api/v1/panels/${id}/sync`, { data: {}, headers }); if (r.status() === 202) break; await p.waitForTimeout(1000); }
   for (let i = 0; i < 20 && state.seen.filter((s) => s[0] === '/login').length === n; i++) await p.waitForTimeout(500);
   await p.waitForTimeout(800);
 };
