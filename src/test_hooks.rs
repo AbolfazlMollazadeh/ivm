@@ -32,6 +32,11 @@ pub fn add_jobs(s: &mut Scheduler) {
                         i,
                         "synthetic log flood line with padding ............................................"
                     );
+                    // Jobs of the engine give their thread back; without this
+                    // two floods can hold both threads past the shutdown.
+                    if i % 50 == 49 {
+                        tokio::task::yield_now().await;
+                    }
                 }
                 Ok(())
             })
