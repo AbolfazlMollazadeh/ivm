@@ -11,7 +11,7 @@ import base64, json, pathlib, re, sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PANEL, ASSETS, HERE = ROOT / "src/web/panel", ROOT / "src/web/assets", pathlib.Path(__file__).parent
-NAV = [("location.replace('login')", "IVMPreview.nav('login')"), ("location.replace('./')", "IVMPreview.nav('home')"), ("here=r=>pages[r]&&FILES[r].every(f=>got.get(f)===true)", "here=r=>!!pages[r]")]
+NAV = [("location.replace('login')", "IVMPreview.nav('login')"), ("location.replace('./')", "IVMPreview.nav('home')")]
 
 
 def read(p):
@@ -19,9 +19,6 @@ def read(p):
 
 
 def page(html, folder, name):
-    if name == "panel":  # the scripts that the dashboard loads when a page is opened
-        more = [p.name for p in sorted(PANEL.glob("*.js")) if f'src="{p.name}"' not in html]
-        html = html.replace("</head>", "".join(f'<script defer src="{f}"></script>' for f in more) + "</head>")
     data = lambda p, mime: f"data:{mime};base64," + base64.b64encode(p.read_bytes()).decode()
     last = []
 
@@ -38,14 +35,16 @@ def page(html, folder, name):
             return ""
         return tag
 
-    html = re.sub(r'<link rel="stylesheet" href="([^"]+)">', lambda m: f"<style>/* {m[1]} */\n{read(folder(m[1]))}</style>", html)
+    font = lambda css: re.sub(r'url\(["\']?(?:\./|assets/)?([\w-]+\.woff2?)["\']?\)', lambda m: 'url(' + data(next(d / m[1] for d in (PANEL, ASSETS) if (d / m[1]).exists()), 'font/woff2' if m[1].endswith('2') else 'font/woff') + ')', css)
+    html = re.sub(r'<link rel="stylesheet" href="([^"]+)">', lambda m: f"<style>/* {m[1]} */\n{font(read(folder(m[1])))}</style>", html)
     html = re.sub(r'<script[^>]*?src="([^"]+)"[^>]*></script>', script, html)
     html = re.sub(r'(href|src)="(assets/[^"]+\.svg)"', lambda m: m[1] + '="' + data(ROOT / "assets/logo.svg", "image/svg+xml") + '"', html)
+    html = html.replace('href="./"', 'href="#login"')
     left = re.findall(r'(?:src|href)="(?!https://|data:|#)([^"]+)"', re.sub(r"<script>.*?</script>", "", html, flags=re.S))
     if left:
         sys.exit(f"not embedded: {left}")
     mock, bar = read(HERE / "mock.js"), read(HERE / "bar.js")
-    first = f"<script>window.IVMPreviewPage='{name}';</script><script>{mock}</script><script>{bar}</script>"
+    first = f"<script>window.IVMPreviewPage='{name}';window.IVMPreviewCatalog={read(HERE / 'catalog.json').strip()};</script><script>{mock}</script><script>{bar}</script>"
     policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-src 'self' file:\">"
     html = re.sub(r"(<meta charset=[^>]+>)", lambda m: m[1] + policy + first, html, count=1, flags=re.I)
     return html.replace("</body>", "".join(last) + "</body>")
