@@ -3,131 +3,143 @@
     <source media="(prefers-reduced-motion: reduce) and (max-width: 600px)" srcset="assets/readme/hero-mobile-still.webp">
     <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/hero-still.webp">
     <source media="(max-width: 600px)" srcset="assets/readme/hero-mobile.webp">
-    <img src="assets/readme/hero.webp" width="800" alt="IVM, Intelligent VPN Monitor: the dashboard on a desktop and on a phone">
+    <img src="assets/readme/hero.webp" width="720" alt="IVM, Intelligent VPN Monitor: the dashboard on a desktop, then on a phone">
   </picture></a>
 </p>
 
-<p align="center"><a href="https://abolfazlmollazadeh.github.io/ivm/"><b>Live Demo →</b></a></p>
+<p align="center"><a href="https://abolfazlmollazadeh.github.io/ivm/"><b>▶ Live Demo</b></a><br><sub>simulated data, no installation</sub></p>
 
 <p align="center">
   <a href="https://github.com/AbolfazlMollazadeh/ivm/releases/latest"><img src="https://img.shields.io/github/v/release/AbolfazlMollazadeh/ivm?style=flat&amp;logo=github&amp;logoColor=F5D98E&amp;label=release&amp;labelColor=24262C&amp;color=3A3D45" alt="Latest release"></a>
   <a href="https://github.com/AbolfazlMollazadeh/ivm/stargazers"><img src="https://img.shields.io/github/stars/AbolfazlMollazadeh/ivm?style=flat&amp;logo=github&amp;logoColor=F5D98E&amp;label=stars&amp;labelColor=24262C&amp;color=3A3D45" alt="GitHub stars"></a>
   <a href="https://github.com/AbolfazlMollazadeh/ivm/releases"><img src="https://img.shields.io/github/downloads/AbolfazlMollazadeh/ivm/total?style=flat&amp;logo=linux&amp;logoColor=F5D98E&amp;label=downloads&amp;labelColor=24262C&amp;color=3A3D45" alt="Release file downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/AbolfazlMollazadeh/ivm?style=flat&amp;logo=gnu&amp;logoColor=F5D98E&amp;label=license&amp;labelColor=24262C&amp;color=3A3D45" alt="License"></a>
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/AbolfazlMollazadeh/ivm/ci.yml?branch=main&amp;event=push&amp;style=flat&amp;logo=githubactions&amp;logoColor=F5D98E&amp;label=CI&amp;labelColor=24262C" alt="CI on main"></a>
+  <a href="https://github.com/AbolfazlMollazadeh/ivm/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/AbolfazlMollazadeh/ivm/ci.yml?branch=main&amp;event=push&amp;style=flat&amp;logo=githubactions&amp;logoColor=F5D98E&amp;label=build&amp;labelColor=24262C" alt="Build status of main"></a>
 </p>
 
 <p align="center"><b>English</b> · <a href="README_FA.md">فارسی</a> · <a href="README_RU.md">Русский</a> · <a href="README_ZH.md">简体中文</a></p>
 
-IVM is a lightweight, self-hosted, open-source monitor for Linux servers, network quality, VPN panels, distributed nodes and subscription configurations.
-
-It shows what is slow, what is failing and where the problem starts. Everything runs on your own server, with no cloud account.
+IVM is a lightweight, self-hosted, open-source monitor for Linux servers, networks, VPN panels and subscription configurations.
 
 <a id="install"></a>
 
 ## 🚀 Quick Start
 
-Run this over SSH on the server that will host the dashboard:
+### Install
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh)
 ```
 
-Answer **Y** at **Enable Web Panel?**, open the printed **Panel URL** and sign in with the **Login Code**, which is shown only once.
+1. Run the install command on your server.
+2. Answer **Y** to **Enable Web Panel?**
+3. Open the **Panel URL** and enter the **Login Code**.
 
-**Requirements:** Ubuntu 22.04 or 24.04, or Debian 12 or 13, on amd64, with systemd and root access.
-
-> **Access:** the quick setup accepts connections from any address and protects them with the login code. To allow only your own addresses, run `sudo ivm` and open **Settings → Advanced Web Settings → IP Restrictions**. IVM never changes your firewall.
->
-> Without a domain, IVM uses its own HTTPS certificate, so your browser shows a warning.
-
-To update, run the command below. It makes a backup first and returns to the previous version if the new one does not start. All options are in the [installation guide](docs/INSTALL.md).
+### Update
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh) --action update
 ```
 
+### Open management menu
+
+```bash
+sudo ivm
+```
+
+**Supported systems:** Ubuntu 22.04 / 24.04 and Debian 12 / 13, amd64.
+
+> **Security:** the panel accepts connections from any address and is protected by the login code. You can [restrict access by IP](docs/INSTALL.md#after-installing). Without a public certificate, your browser shows a warning.
+
 <a id="features"></a>
 
 ## ✨ Features
 
-**Servers and nodes**
+| Feature | Description |
+| :--- | :--- |
+| 🖥️ **Server Monitoring** | CPU, RAM, disk, traffic and uptime, with history. |
+| 🌐 **Network Monitoring** | ICMP, TCP, UDP, DNS, HTTP and HTTPS checks. |
+| 📡 **Distributed Nodes** | Check the same destination from several locations. |
+| 📉 **Degradation Detection** | Finds unusual latency, jitter and packet loss. |
+| ⚠️ **Outage Risk Detection** | Shows early warning signs of possible connection problems. |
+| 🛠️ **Network Diagnostics** | MTU discovery, route analysis and route change detection. |
+| 🔌 **Gateway Monitoring** | Detects problems with the default gateway. |
+| 📊 **Network Capacity** | Bandwidth use and saturation, when the link speed is known. |
+| 🛡️ **VPN Panels** | Users, traffic and panel health, read-only. |
+| 🔗 **Subscriptions** | Tests each VPN configuration with a real request. |
+| 📶 **MikroTik** | Experimental, read-only monitoring of RouterOS v6 and v7. |
+| 🔔 **Smart Alerts** | Notifies you when an incident starts and when it ends. |
+| ✈️ **Telegram Bot** | Notifications, daily summary and current status. |
+| 🎨 **Web Dashboard** | Live charts on desktop and phone, dark and light themes. |
+| 💾 **Backup & Recovery** | Backup, restore and rollback of updates. |
 
-- CPU, memory, disk, traffic and uptime of each server, with history.
-- Extra servers join as nodes with one command, so you can test a destination from several places.
-- Gateway checks, and link saturation when the link speed is known.
+## 🧩 Compatibility
 
-**Network**
+### VPN panels
 
-- Ping, TCP, UDP, DNS, HTTP and HTTPS monitors with latency and packet loss.
-- Early signs of degradation and outage risk, shown separately from a confirmed outage.
-- MTU discovery, route analysis and a history of route changes.
+| Group | Panels |
+| :--- | :--- |
+| **X-UI** | 3X-UI, Alireza X-UI |
+| **Marzban family** | Marzban, Marzneshin, PasarGuard, Rebecca |
+| **Other panels** | Remnawave, Hiddify Manager, S-UI, H-UI, VPN-UI |
+| **Custom** | Generic REST adapter |
 
-**VPN services**
+### VPN protocols
 
-- Users, traffic and node health of your VPN panels, read-only.
-- Subscription health, tested with a real request through each configuration.
+| Type | Protocols |
+| :--- | :--- |
+| **Encrypted proxy** | VLESS, VMess, Trojan, Shadowsocks |
+| **QUIC** | Hysteria2, TUIC v5 |
+| **Tunnel** | WireGuard |
+| **Standard proxy** | SOCKS5, HTTP(S) |
 
-**Alerts and dashboard**
+### MikroTik RouterOS (Experimental)
 
-- Telegram notifications, a daily summary and a read-only bot menu.
-- A responsive dashboard with dark and light themes.
+RouterOS v6 and v7, read-only. Tested with simulated routers, not with real RouterOS devices.
 
-## Compatibility
+Details: [panels](docs/PANEL-COMPATIBILITY.md) · [protocols](docs/PROTOCOL-COMPATIBILITY.md) · [MikroTik](docs/MIKROTIK.md)
 
-- **Panels:** 3X-UI, Alireza X-UI, Marzban, Marzneshin, PasarGuard, Rebecca, Remnawave, Hiddify Manager, S-UI, H-UI, VPN-UI and a generic REST adapter. [Details and test status](docs/PANEL-COMPATIBILITY.md)
-- **Protocols:** VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC v5, WireGuard, SOCKS5 and HTTP(S) proxy. [Supported variants](docs/PROTOCOL-COMPATIBILITY.md)
-- **Routers (Experimental):** MikroTik RouterOS v6 and v7, read-only. Tested with a simulated router only, not yet on a real device. [Setup](docs/MIKROTIK.md)
+## 📊 Performance
 
-## Preview
+| Metric | Measured in v1.0.7 |
+| :--- | :--- |
+| Mother server memory | **About 13 MB** |
+| Node memory | **About 12 MB** |
+| Program size | **14.2 MB** |
+| CPU under heavy load | **0.42–0.43% of one core** |
+| Missed results under heavy load | **0** |
 
-The [live demo](https://abolfazlmollazadeh.github.io/ivm/) is the full v1.0.7 dashboard with sample data, and needs no installation. More pictures are in the [screenshot gallery](docs/SCREENSHOTS.md).
-
-<p align="center"><img src="assets/readme/network-detail.webp" width="720" alt="Latency history of one monitor, with sample data"></p>
-
-## Performance
-
-In our lab, on a 4-core amd64 machine with a light load, IVM used about 13 MB of memory on the main server and 12 MB on a node. Signing in briefly raises this to about 31 MB. The program is 14.2 MB. Your results will vary. [Method, all results and limits](docs/V1.0.7-RESOURCES.md)
+Lab test on a 4-core amd64 machine. Memory is for a light load; heavy load means 106 monitors every 10 seconds. Your results may differ. [Full report](docs/V1.0.7-RESOURCES.md)
 
 <a id="documentation"></a>
 
 ## 📖 Documentation
 
-- [Installation and updates](docs/INSTALL.md)
-- [Configuration](docs/CONFIGURATION.md)
-- [Network monitoring](docs/MONITORING.md)
-- [VPN panels](docs/PANEL-COMPATIBILITY.md)
-- [Nodes, operation and backup](docs/OPERATIONS.md)
-- [Telegram](docs/TELEGRAM.md)
-- [Performance](docs/V1.0.7-RESOURCES.md)
-- [Troubleshooting](docs/TROUBLESHOOTING.md)
-- [Changelog](CHANGELOG.md)
+| Topic | Guides |
+| :--- | :--- |
+| **Setup** | [Installation and updates](docs/INSTALL.md) · [Configuration](docs/CONFIGURATION.md) |
+| **Monitoring** | [Network monitoring](docs/MONITORING.md) · [VPN panels](docs/PANEL-COMPATIBILITY.md) · [Nodes](docs/OPERATIONS.md#server-nodes) · [Telegram](docs/TELEGRAM.md) |
+| **Operation** | [Backup and recovery](docs/BACKUP-RESTORE.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) |
+| **Reference** | [Performance](docs/V1.0.7-RESOURCES.md) · [Screenshots](docs/SCREENSHOTS.md) · [Changelog](CHANGELOG.md) |
 
 <a id="security"></a>
 
 ## 🔒 Security
 
-- Your data stays on your server. IVM has no telemetry.
-- Stored credentials are encrypted, and the service runs without root rights.
-- IVM only reads from panels and routers. It never changes them.
-- The standard monitors contact Google, Cloudflare, GitHub and public DNS services once a minute. You can pause or delete them.
-- Every release is signed, and the installer rejects a package that fails verification.
+- Self-hosted, with no telemetry.
+- Stored credentials are encrypted.
+- Panels and routers are only read, never changed.
+- Releases are signed, and the installer verifies them.
+- The standard monitors contact Google, Cloudflare, GitHub and public DNS services every minute. You can pause or delete them.
 
 Release key fingerprint (SHA-256 of the DER public key):
 
 `324064988d516df6f0a25898e240cbccfab44d1b71367583e750361e81abc8da`
 
-Please report vulnerabilities privately, as described in the [security policy](SECURITY.md).
-
-<a id="community"></a>
+Report vulnerabilities privately: [security policy](SECURITY.md).
 
 ## 🤝 Community and License
 
-- [INM LABS](https://t.me/INMLABS): news and releases
-- [INMAPP](https://t.me/inmapp): BGP, ASN and network tools in Telegram
-- Help: [support](SUPPORT.md) and [contributing](CONTRIBUTING.md)
-- Sponsorship: [@aqabolbol](https://t.me/aqabolbol)
-
-IVM is free software under the [AGPL-3.0 license](LICENSE).
-
-<p align="center"><a href="https://t.me/INMLABS"><img src="assets/readme/inmlabs.webp" width="220" alt="INM LABS"></a></p>
+<p align="center">
+  <a href="https://t.me/INMLABS"><b>INM LABS</b></a> · <a href="https://t.me/inmapp"><b>INMAPP</b></a> · <a href="SUPPORT.md">Support</a> · <a href="CONTRIBUTING.md">Contributing</a> · <a href="https://t.me/aqabolbol">Sponsorship</a> · <a href="LICENSE">AGPL-3.0 License</a>
+</p>

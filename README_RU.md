@@ -3,133 +3,145 @@
     <source media="(prefers-reduced-motion: reduce) and (max-width: 600px)" srcset="assets/readme/hero-mobile-still.webp">
     <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/hero-still.webp">
     <source media="(max-width: 600px)" srcset="assets/readme/hero-mobile.webp">
-    <img src="assets/readme/hero.webp" width="800" alt="IVM, Intelligent VPN Monitor: панель на компьютере и на телефоне">
+    <img src="assets/readme/hero.webp" width="720" alt="IVM, Intelligent VPN Monitor: панель на компьютере, затем на телефоне">
   </picture></a>
 </p>
 
-<p align="center"><a href="https://abolfazlmollazadeh.github.io/ivm/"><b>Живая демоверсия →</b></a></p>
+<p align="center"><a href="https://abolfazlmollazadeh.github.io/ivm/"><b>▶ Живая демоверсия</b></a><br><sub>имитированные данные, без установки</sub></p>
 
 <p align="center">
   <a href="https://github.com/AbolfazlMollazadeh/ivm/releases/latest"><img src="https://img.shields.io/github/v/release/AbolfazlMollazadeh/ivm?style=flat&amp;logo=github&amp;logoColor=F5D98E&amp;label=release&amp;labelColor=24262C&amp;color=3A3D45" alt="Latest release"></a>
   <a href="https://github.com/AbolfazlMollazadeh/ivm/stargazers"><img src="https://img.shields.io/github/stars/AbolfazlMollazadeh/ivm?style=flat&amp;logo=github&amp;logoColor=F5D98E&amp;label=stars&amp;labelColor=24262C&amp;color=3A3D45" alt="GitHub stars"></a>
   <a href="https://github.com/AbolfazlMollazadeh/ivm/releases"><img src="https://img.shields.io/github/downloads/AbolfazlMollazadeh/ivm/total?style=flat&amp;logo=linux&amp;logoColor=F5D98E&amp;label=downloads&amp;labelColor=24262C&amp;color=3A3D45" alt="Release file downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/AbolfazlMollazadeh/ivm?style=flat&amp;logo=gnu&amp;logoColor=F5D98E&amp;label=license&amp;labelColor=24262C&amp;color=3A3D45" alt="License"></a>
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/AbolfazlMollazadeh/ivm/ci.yml?branch=main&amp;event=push&amp;style=flat&amp;logo=githubactions&amp;logoColor=F5D98E&amp;label=CI&amp;labelColor=24262C" alt="CI on main"></a>
+  <a href="https://github.com/AbolfazlMollazadeh/ivm/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/AbolfazlMollazadeh/ivm/ci.yml?branch=main&amp;event=push&amp;style=flat&amp;logo=githubactions&amp;logoColor=F5D98E&amp;label=build&amp;labelColor=24262C" alt="Build status of main"></a>
 </p>
 
 <p align="center"><a href="README.md">English</a> · <a href="README_FA.md">فارسی</a> · <b>Русский</b> · <a href="README_ZH.md">简体中文</a></p>
 
-IVM — лёгкая система мониторинга с открытым кодом, которую вы размещаете на своём сервере. Она следит за серверами Linux, качеством сети, VPN-панелями, удалёнными узлами и конфигурациями подписок.
-
-IVM показывает, что тормозит, что не работает и где начинается проблема. Всё работает на вашем сервере, облачная учётная запись не нужна.
+IVM — лёгкая система мониторинга с открытым кодом для серверов Linux, сетей, VPN-панелей и конфигураций подписок. Она работает на вашем собственном сервере.
 
 <a id="install"></a>
 
 ## 🚀 Быстрый старт
 
-Выполните по SSH на сервере, где будет работать панель управления:
+### Установка
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh)
 ```
 
-На вопрос **Enable Web Panel?** ответьте **Y**, откройте показанный адрес **Panel URL** и войдите с кодом **Login Code**. Код показывается только один раз.
+1. Выполните команду установки на сервере.
+2. На вопрос **Enable Web Panel?** ответьте **Y**.
+3. Откройте **Panel URL** и введите **Login Code**.
 
-**Требования:** Ubuntu 22.04 или 24.04 либо Debian 12 или 13, архитектура amd64, systemd и права root.
-
-> **Доступ:** при быстрой настройке панель принимает подключения с любых адресов, вход защищён кодом. Чтобы разрешить только свои адреса, запустите `sudo ivm` и откройте **Settings → Advanced Web Settings → IP Restrictions**. IVM никогда не меняет настройки межсетевого экрана.
->
-> Без домена IVM использует собственный сертификат HTTPS, поэтому браузер покажет предупреждение.
-
-Для обновления выполните команду ниже. Сначала создаётся резервная копия; если новая версия не запустится, вернётся прежняя. Все параметры описаны в [руководстве по установке](docs/INSTALL.md).
+### Обновление
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh) --action update
 ```
 
+### Открыть меню управления
+
+```bash
+sudo ivm
+```
+
+**Поддерживаемые системы:** Ubuntu 22.04 / 24.04 и Debian 12 / 13, amd64.
+
+> **Безопасность:** панель принимает подключения с любых адресов, вход защищён кодом. Доступ можно [ограничить по IP](docs/INSTALL.md#after-installing). Без публичного сертификата браузер покажет предупреждение.
+
 <a id="features"></a>
 
 ## ✨ Возможности
 
-**Серверы и узлы**
+| Функция | Описание |
+| :--- | :--- |
+| 🖥️ **Серверы** | Процессор, память, диск, трафик и время работы с историей. |
+| 🌐 **Сеть** | Проверки ICMP, TCP, UDP, DNS, HTTP и HTTPS. |
+| 📡 **Удалённые узлы** | Проверка одного адреса из разных мест. |
+| 📉 **Ухудшение связи** | Выявляет необычные задержки, джиттер и потери пакетов. |
+| ⚠️ **Риск сбоя** | Показывает ранние признаки возможных проблем со связью. |
+| 🛠️ **Диагностика сети** | Определение MTU, анализ маршрута и его изменений. |
+| 🔌 **Шлюз** | Обнаруживает проблемы со шлюзом по умолчанию. |
+| 📊 **Загрузка канала** | Использование и насыщение канала, если известна его скорость. |
+| 🛡️ **VPN-панели** | Пользователи, трафик и состояние панели, только чтение. |
+| 🔗 **Подписки** | Проверка каждой VPN-конфигурации реальным запросом. |
+| 📶 **MikroTik** | RouterOS v6 и v7, только чтение (эксперимент). |
+| 🔔 **Умные оповещения** | Сообщает о начале сбоя и о восстановлении. |
+| ✈️ **Telegram-бот** | Уведомления, ежедневная сводка и текущее состояние. |
+| 🎨 **Веб-панель** | Живые графики на компьютере и телефоне, тёмная и светлая темы. |
+| 💾 **Резервные копии** | Копирование, восстановление и откат обновлений. |
 
-- Процессор, память, диски, трафик и время работы каждого сервера с историей.
-- Другие серверы подключаются как узлы одной командой, чтобы проверять один адрес из разных мест.
-- Проверка шлюза и загрузка канала, если известна его скорость.
+## 🧩 Совместимость
 
-**Сеть**
+### VPN-панели
 
-- Проверки Ping, TCP, UDP, DNS, HTTP и HTTPS с задержкой и потерями пакетов.
-- Ранние признаки ухудшения связи и риска сбоя отдельно от подтверждённого сбоя.
-- Определение MTU, анализ маршрута и история его изменений.
+| Группа | Панели |
+| :--- | :--- |
+| **X-UI** | 3X-UI, Alireza X-UI |
+| **Семейство Marzban** | Marzban, Marzneshin, PasarGuard, Rebecca |
+| **Другие панели** | Remnawave, Hiddify Manager, S-UI, H-UI, VPN-UI |
+| **Своя панель** | Универсальный адаптер REST |
 
-**VPN-сервисы**
+### VPN-протоколы
 
-- Пользователи, трафик и состояние узлов VPN-панелей, только чтение.
-- Проверка подписок реальным запросом через каждую конфигурацию.
+| Тип | Протоколы |
+| :--- | :--- |
+| **Прокси с защитой** | VLESS, VMess, Trojan, Shadowsocks |
+| **QUIC** | Hysteria2, TUIC v5 |
+| **Туннель** | WireGuard |
+| **Обычный прокси** | SOCKS5, HTTP(S) |
 
-**Оповещения и панель управления**
+### MikroTik RouterOS (экспериментально)
 
-- Уведомления в Telegram, ежедневная сводка и меню бота только для просмотра.
-- Адаптивный интерфейс с тёмной и светлой темой.
+RouterOS v6 и v7, только чтение. Проверено на имитации маршрутизаторов, но не на реальных устройствах RouterOS.
 
-## Совместимость
+Подробнее: [панели](docs/PANEL-COMPATIBILITY.md) · [протоколы](docs/PROTOCOL-COMPATIBILITY.md) · [MikroTik](docs/MIKROTIK.md)
 
-- **Панели:** 3X-UI, Alireza X-UI, Marzban, Marzneshin, PasarGuard, Rebecca, Remnawave, Hiddify Manager, S-UI, H-UI, VPN-UI и универсальный адаптер REST. [Подробности и статус проверки](docs/PANEL-COMPATIBILITY.md)
-- **Протоколы:** VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC v5, WireGuard, SOCKS5 и HTTP(S)-прокси. [Поддерживаемые варианты](docs/PROTOCOL-COMPATIBILITY.md)
-- **Маршрутизаторы (экспериментально, Experimental):** MikroTik RouterOS v6 и v7, только чтение. Проверено лишь на имитации маршрутизатора, не на реальном устройстве. [Настройка](docs/MIKROTIK.md)
+## 📊 Производительность
 
-## Как это выглядит
+| Показатель | Измерено в v1.0.7 |
+| :--- | :--- |
+| Память главного сервера | **Около 13 МБ** |
+| Память узла | **Около 12 МБ** |
+| Размер программы | **14,2 МБ** |
+| Процессор при высокой нагрузке | **0,42–0,43% одного ядра** |
+| Пропущенные результаты при высокой нагрузке | **0** |
 
-[Живая демоверсия](https://abolfazlmollazadeh.github.io/ivm/) — это полный интерфейс v1.0.7 с демонстрационными данными, установка не нужна. Другие снимки есть в [галерее](docs/SCREENSHOTS.md).
-
-<p align="center"><img src="assets/readme/network-detail.webp" width="720" alt="История задержки одного монитора, демонстрационные данные"></p>
-
-## Производительность
-
-В нашей лаборатории на 4-ядерной машине amd64 при небольшой нагрузке IVM занимал около 13 МБ памяти на главном сервере и 12 МБ на узле. При входе в панель потребление кратковременно растёт примерно до 31 МБ. Размер программы — 14,2 МБ. Ваши результаты могут отличаться. [Методика, все результаты и ограничения](docs/V1.0.7-RESOURCES.md)
+Лабораторный тест на 4-ядерной машине amd64. Память указана для небольшой нагрузки; высокая нагрузка — 106 мониторов каждые 10 секунд. Ваши результаты могут отличаться. [Полный отчёт](docs/V1.0.7-RESOURCES.md)
 
 <a id="documentation"></a>
 
 ## 📖 Документация
 
-Подробные руководства доступны на английском языке.
+| Тема | Руководства |
+| :--- | :--- |
+| **Начало работы** | [Установка и обновление](docs/INSTALL.md) · [Настройка](docs/CONFIGURATION.md) |
+| **Мониторинг** | [Мониторинг сети](docs/MONITORING.md) · [VPN-панели](docs/PANEL-COMPATIBILITY.md) · [Узлы](docs/OPERATIONS.md#server-nodes) · [Telegram](docs/TELEGRAM.md) |
+| **Работа** | [Резервные копии](docs/BACKUP-RESTORE.md) · [Решение проблем](docs/TROUBLESHOOTING.md) |
+| **Справка** | [Измерения](docs/V1.0.7-RESOURCES.md) · [Снимки экрана](docs/SCREENSHOTS.md) · [История изменений](CHANGELOG.md) |
 
-- [Установка и обновление](docs/INSTALL.md)
-- [Настройка](docs/CONFIGURATION.md)
-- [Мониторинг сети](docs/MONITORING.md)
-- [VPN-панели](docs/PANEL-COMPATIBILITY.md)
-- [Узлы, эксплуатация и резервные копии](docs/OPERATIONS.md)
-- [Telegram](docs/TELEGRAM.md)
-- [Производительность](docs/V1.0.7-RESOURCES.md)
-- [Устранение неполадок](docs/TROUBLESHOOTING.md)
-- [История изменений](CHANGELOG.md)
+Подробные руководства доступны на английском языке.
 
 <a id="security"></a>
 
 ## 🔒 Безопасность
 
-- Данные остаются на вашем сервере. Телеметрии в IVM нет.
-- Сохранённые учётные данные шифруются, служба работает без прав root.
-- IVM только читает данные панелей и маршрутизаторов и ничего в них не меняет.
+- Работает на вашем сервере, без телеметрии.
+- Сохранённые учётные данные шифруются.
+- Данные панелей и маршрутизаторов только читаются и не изменяются.
+- Релизы подписаны, установщик проверяет подпись.
 - Стандартные мониторы раз в минуту обращаются к Google, Cloudflare, GitHub и публичным DNS. Их можно приостановить или удалить.
-- Каждый релиз подписан; установщик отклоняет пакет, не прошедший проверку.
 
 Отпечаток ключа релизов (SHA-256 открытого ключа в формате DER):
 
 `324064988d516df6f0a25898e240cbccfab44d1b71367583e750361e81abc8da`
 
-Об уязвимостях сообщайте конфиденциально, как описано в [политике безопасности](SECURITY.md).
-
-<a id="community"></a>
+Сообщить об уязвимости конфиденциально: [политика безопасности](SECURITY.md).
 
 ## 🤝 Сообщество и лицензия
 
-- [INM LABS](https://t.me/INMLABS): новости и релизы
-- [INMAPP](https://t.me/inmapp): BGP, ASN и сетевые инструменты в Telegram
-- Помощь и участие: [поддержка](SUPPORT.md), [как внести вклад](CONTRIBUTING.md)
-- Спонсорство: [@aqabolbol](https://t.me/aqabolbol)
-
-IVM — свободное ПО под [лицензией AGPL-3.0](LICENSE).
-
-<p align="center"><a href="https://t.me/INMLABS"><img src="assets/readme/inmlabs.webp" width="220" alt="INM LABS"></a></p>
+<p align="center">
+  <a href="https://t.me/INMLABS"><b>INM LABS</b></a> · <a href="https://t.me/inmapp"><b>INMAPP</b></a> · <a href="SUPPORT.md">Поддержка</a> · <a href="CONTRIBUTING.md">Участие в проекте</a> · <a href="https://t.me/aqabolbol">Спонсорство</a> · <a href="LICENSE">Лицензия AGPL-3.0</a>
+</p>

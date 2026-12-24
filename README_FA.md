@@ -3,33 +3,31 @@
     <source media="(prefers-reduced-motion: reduce) and (max-width: 600px)" srcset="assets/readme/hero-mobile-still.webp">
     <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/hero-still.webp">
     <source media="(max-width: 600px)" srcset="assets/readme/hero-mobile.webp">
-    <img src="assets/readme/hero.webp" width="800" alt="IVM، پایشگر هوشمند VPN: داشبورد روی دسکتاپ و موبایل">
+    <img src="assets/readme/hero.webp" width="720" alt="IVM، پایشگر هوشمند VPN: داشبورد روی دسکتاپ و سپس روی موبایل">
   </picture></a>
 </p>
 
-<p align="center"><a href="https://abolfazlmollazadeh.github.io/ivm/"><b>دموی زنده</b></a></p>
+<p align="center" dir="rtl"><a href="https://abolfazlmollazadeh.github.io/ivm/"><b>▶ دموی زنده</b></a><br><sub>با دادهٔ شبیه‌سازی‌شده، بدون نصب</sub></p>
 
 <p align="center">
   <a href="https://github.com/AbolfazlMollazadeh/ivm/releases/latest"><img src="https://img.shields.io/github/v/release/AbolfazlMollazadeh/ivm?style=flat&amp;logo=github&amp;logoColor=F5D98E&amp;label=release&amp;labelColor=24262C&amp;color=3A3D45" alt="Latest release"></a>
   <a href="https://github.com/AbolfazlMollazadeh/ivm/stargazers"><img src="https://img.shields.io/github/stars/AbolfazlMollazadeh/ivm?style=flat&amp;logo=github&amp;logoColor=F5D98E&amp;label=stars&amp;labelColor=24262C&amp;color=3A3D45" alt="GitHub stars"></a>
   <a href="https://github.com/AbolfazlMollazadeh/ivm/releases"><img src="https://img.shields.io/github/downloads/AbolfazlMollazadeh/ivm/total?style=flat&amp;logo=linux&amp;logoColor=F5D98E&amp;label=downloads&amp;labelColor=24262C&amp;color=3A3D45" alt="Release file downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/AbolfazlMollazadeh/ivm?style=flat&amp;logo=gnu&amp;logoColor=F5D98E&amp;label=license&amp;labelColor=24262C&amp;color=3A3D45" alt="License"></a>
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/AbolfazlMollazadeh/ivm/ci.yml?branch=main&amp;event=push&amp;style=flat&amp;logo=githubactions&amp;logoColor=F5D98E&amp;label=CI&amp;labelColor=24262C" alt="CI on main"></a>
+  <a href="https://github.com/AbolfazlMollazadeh/ivm/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/AbolfazlMollazadeh/ivm/ci.yml?branch=main&amp;event=push&amp;style=flat&amp;logo=githubactions&amp;logoColor=F5D98E&amp;label=build&amp;labelColor=24262C" alt="Build status of main"></a>
 </p>
 
 <p align="center"><a href="README.md">English</a> · <b>فارسی</b> · <a href="README_RU.md">Русский</a> · <a href="README_ZH.md">简体中文</a></p>
 
 <div dir="rtl">
 
-برنامهٔ IVM ابزاری سبک و متن‌باز برای مانیتورینگ سرورهای لینوکس، کیفیت شبکه، پنل‌های VPN، نودها و کانفیگ‌های اشتراک است که روی سرور خودتان نصب می‌شود.
-
-با آن می‌بینید چه چیزی کند شده، چه چیزی قطع است و مشکل از کجا شروع می‌شود. همه‌چیز روی سرور خودتان می‌ماند و به حساب ابری نیازی نیست.
+برنامهٔ IVM ابزاری سبک و متن‌باز برای مانیتورینگ سرورهای لینوکس، شبکه، پنل‌های VPN و کانفیگ‌های اشتراک است که روی سرور خودتان نصب می‌شود.
 
 <a id="install"></a>
 
 ## 🚀 شروع سریع
 
-این دستور را از طریق SSH روی سروری اجرا کنید که داشبورد روی آن نصب می‌شود:
+### نصب
 
 </div>
 
@@ -39,15 +37,11 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/
 
 <div dir="rtl">
 
-در پاسخ به <span dir="ltr"><b>Enable Web Panel?</b></span> کلید **Y** را بزنید. سپس آدرس **Panel URL** را باز کنید و با **Login Code** وارد شوید. این کد فقط یک بار نمایش داده می‌شود.
+1. دستور نصب را روی سرور اجرا کنید.
+2. در پاسخ به <span dir="ltr"><b>Enable Web Panel?</b></span> کلید **Y** را بزنید.
+3. آدرس **Panel URL** را باز کنید و **Login Code** را وارد کنید.
 
-**پیش‌نیازها:** سیستم‌عامل Ubuntu نسخهٔ 22.04 یا 24.04، یا Debian نسخهٔ 12 یا 13، با معماری amd64، سرویس systemd و دسترسی root.
-
-> **دسترسی:** در راه‌اندازی سریع، داشبورد از هر آدرسی باز می‌شود و کد ورود از آن محافظت می‌کند. برای محدودکردن دسترسی به آدرس‌های خودتان، دستور `sudo ivm` را اجرا کنید و به این بخش بروید: <span dir="ltr"><b>Settings → Advanced Web Settings → IP Restrictions</b></span>. برنامه هیچ‌وقت تنظیمات فایروال را تغییر نمی‌دهد.
->
-> اگر دامنه نداشته باشید، IVM از گواهی HTTPS خودش استفاده می‌کند و مرورگر هشدار نشان می‌دهد.
-
-برای به‌روزرسانی، دستور زیر را اجرا کنید. ابتدا نسخهٔ پشتیبان گرفته می‌شود و اگر نسخهٔ جدید اجرا نشود، نسخهٔ قبلی برمی‌گردد. همهٔ گزینه‌ها در [راهنمای نصب](docs/fa/INSTALL.md) آمده است.
+### به‌روزرسانی
 
 </div>
 
@@ -57,71 +51,102 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/
 
 <div dir="rtl">
 
+### بازکردن منوی مدیریت
+
+</div>
+
+```bash
+sudo ivm
+```
+
+<div dir="rtl">
+
+**سیستم‌عامل‌های پشتیبانی‌شده:** <span dir="ltr">Ubuntu 22.04 / 24.04</span> و <span dir="ltr">Debian 12 / 13</span> با معماری amd64.
+
+> **امنیت:** پنل از هر آدرسی باز می‌شود و کد ورود از آن محافظت می‌کند. می‌توانید [دسترسی را به IPهای خودتان محدود کنید](docs/fa/INSTALL.md#اولین-ورود-به-داشبورد). اگر گواهی عمومی نداشته باشید، مرورگر هشدار نشان می‌دهد.
+
 <a id="features"></a>
 
 ## ✨ امکانات
 
-**سرورها و نودها**
+| امکان | توضیح |
+| ---: | ---: |
+| 🖥️ **مانیتورینگ سرور** | پردازنده، رم، دیسک، ترافیک و آپ‌تایم، همراه با تاریخچه. |
+| 🌐 **مانیتورینگ شبکه** | بررسی با <span dir="ltr">ICMP, TCP, UDP, DNS, HTTP, HTTPS</span>. |
+| 📡 **نودهای توزیع‌شده** | بررسی یک مقصد از چند نقطهٔ مختلف. |
+| 📉 **تشخیص افت کیفیت** | تشخیص تأخیر، جیتر و پکت‌لاس غیرعادی. |
+| ⚠️ **تشخیص خطر قطعی** | نمایش نشانه‌های اولیهٔ مشکل احتمالی در اتصال. |
+| 🛠️ **عیب‌یابی شبکه** | تشخیص MTU، تحلیل مسیر و تشخیص تغییر مسیر. |
+| 🔌 **مانیتورینگ گیت‌وی** | تشخیص مشکل گیت‌وی پیش‌فرض. |
+| 📊 **ظرفیت شبکه** | مصرف پهنای باند و پرشدن لینک، وقتی سرعت لینک مشخص باشد. |
+| 🛡️ **پنل‌های VPN** | کاربران، ترافیک و سلامت پنل، فقط خواندنی. |
+| 🔗 **اشتراک‌ها** | تست هر کانفیگ VPN با یک درخواست واقعی. |
+| 📶 **میکروتیک** | مانیتورینگ آزمایشی و فقط‌خواندنی RouterOS نسخهٔ 6 و 7. |
+| 🔔 **هشدار هوشمند** | اطلاع‌رسانی هنگام شروع مشکل و پس از رفع آن. |
+| ✈️ **ربات تلگرام** | اعلان‌ها، گزارش روزانه و وضعیت فعلی. |
+| 🎨 **داشبورد وب** | نمودار زنده روی دسکتاپ و موبایل، با تم تیره و روشن. |
+| 💾 **پشتیبان‌گیری و بازیابی** | تهیهٔ نسخهٔ پشتیبان، بازیابی و برگشت از به‌روزرسانی. |
 
-- مصرف CPU، رم، دیسک و ترافیک و مدت روشن‌بودن هر سرور، همراه با تاریخچه.
-- افزودن سرورهای دیگر به‌عنوان نود با یک دستور، برای تست یک مقصد از چند نقطه.
-- بررسی گیت‌وی، و نمایش پرشدن ظرفیت لینک وقتی سرعت آن مشخص باشد.
+## 🧩 سازگاری
 
-**شبکه**
+### پنل‌های VPN
 
-- مانیتورهای Ping، TCP، UDP، DNS، HTTP و HTTPS با نمایش تأخیر و پکت‌لاس.
-- هشدار زودهنگام افت کیفیت و احتمال قطعی، جدا از قطعی تأییدشده.
-- تشخیص MTU، تحلیل مسیر و تاریخچهٔ تغییر مسیر.
+| گروه | پنل‌ها |
+| ---: | ---: |
+| **X-UI** | <span dir="ltr">3X-UI, Alireza X-UI</span> |
+| **خانوادهٔ مرزبان** | <span dir="ltr">Marzban, Marzneshin, PasarGuard, Rebecca</span> |
+| **پنل‌های دیگر** | <span dir="ltr">Remnawave, Hiddify Manager, S-UI, H-UI, VPN-UI</span> |
+| **سفارشی** | آداپتور عمومی REST |
 
-**سرویس‌های VPN**
+### پروتکل‌های VPN
 
-- وضعیت کاربران، ترافیک و نودهای پنل، فقط با دسترسی خواندن.
-- بررسی سلامت اشتراک‌ها با ارسال یک درخواست واقعی از داخل هر کانفیگ.
+| نوع | پروتکل‌ها |
+| ---: | ---: |
+| **پروکسی رمزنگاری‌شده** | <span dir="ltr">VLESS, VMess, Trojan, Shadowsocks</span> |
+| **QUIC** | <span dir="ltr">Hysteria2, TUIC v5</span> |
+| **تونل** | <span dir="ltr">WireGuard</span> |
+| **پروکسی معمولی** | <span dir="ltr">SOCKS5, HTTP(S)</span> |
 
-**هشدارها و داشبورد**
+### میکروتیک RouterOS (آزمایشی)
 
-- اعلان در تلگرام، گزارش روزانه و منوی ربات برای دیدن وضعیت.
-- داشبورد سازگار با موبایل و دسکتاپ، با تم تیره و روشن.
+نسخه‌های 6 و 7 سیستم‌عامل RouterOS، فقط خواندنی. این بخش با روتر شبیه‌سازی‌شده تست شده است، نه با دستگاه واقعی.
 
-## سازگاری
+جزئیات: [پنل‌ها](docs/fa/PANEL-COMPATIBILITY.md) · [پروتکل‌ها](docs/fa/PROTOCOL-COMPATIBILITY.md) · [میکروتیک](docs/MIKROTIK.md)
 
-- **پنل‌ها:** <span dir="ltr">3X-UI, Alireza X-UI, Marzban, Marzneshin, PasarGuard, Rebecca, Remnawave, Hiddify Manager, S-UI, H-UI, VPN-UI</span> و آداپتور عمومی REST. [جزئیات و وضعیت تست](docs/fa/PANEL-COMPATIBILITY.md)
-- **پروتکل‌ها:** <span dir="ltr">VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC v5, WireGuard, SOCKS5, HTTP(S) proxy</span>. [حالت‌های پشتیبانی‌شده](docs/fa/PROTOCOL-COMPATIBILITY.md)
-- **روتر (آزمایشی، Experimental):** میکروتیک با RouterOS نسخهٔ 6 و 7، فقط خواندنی. این بخش فعلاً فقط با روتر شبیه‌سازی‌شده تست شده است، نه با دستگاه واقعی. [راه‌اندازی](docs/MIKROTIK.md)
+## 📊 مصرف منابع
 
-## پیش‌نمایش
+| معیار | نتیجه در نسخهٔ 1.0.7 |
+| ---: | ---: |
+| رم سرور اصلی | **حدود ۱۳ مگابایت** |
+| رم نود | **حدود ۱۲ مگابایت** |
+| حجم برنامه | **۱۴٫۲ مگابایت** |
+| پردازنده زیر بار سنگین | **۰٫۴۲ تا ۰٫۴۳ درصد یک هسته** |
+| نتایج ازدست‌رفته زیر بار سنگین | **صفر** |
 
-[دموی زنده](https://abolfazlmollazadeh.github.io/ivm/) همان داشبورد کامل نسخهٔ 1.0.7 با داده‌های نمونه است و نیازی به نصب ندارد. تصاویر بیشتر در [گالری تصاویر](docs/SCREENSHOTS.md) هست.
-
-<p align="center"><img src="assets/readme/network-detail.webp" width="720" alt="تاریخچهٔ تأخیر یک مانیتور با دادهٔ نمونه"></p>
-
-## مصرف منابع
-
-در تست آزمایشگاهی ما، روی سیستمی با ۴ هستهٔ amd64 و بار سبک، مصرف رم در سرور اصلی حدود ۱۳ مگابایت و در نود حدود ۱۲ مگابایت بود. هنگام ورود به داشبورد، این عدد برای لحظه‌ای به حدود ۳۱ مگابایت می‌رسد. حجم برنامه ۱۴٫۲ مگابایت است. نتیجه روی سرور شما ممکن است فرق کند. [روش تست، همهٔ نتایج و محدودیت‌ها](docs/V1.0.7-RESOURCES.md)
+تست آزمایشگاهی روی سیستمی با ۴ هستهٔ amd64. مصرف رم مربوط به بار سبک است و بار سنگین یعنی ۱۰۶ مانیتور، هر ۱۰ ثانیه. نتیجه روی سرور شما ممکن است فرق کند. [گزارش کامل](docs/V1.0.7-RESOURCES.md)
 
 <a id="documentation"></a>
 
 ## 📖 مستندات
 
-- [نصب و به‌روزرسانی](docs/fa/INSTALL.md)
-- [تنظیمات](docs/fa/CONFIGURATION.md)
-- [مانیتورینگ شبکه](docs/MONITORING.md) (انگلیسی)
-- [پنل‌های VPN](docs/fa/PANEL-COMPATIBILITY.md)
-- [نودها و مدیریت سرویس](docs/fa/OPERATIONS.md)
-- [تلگرام](docs/fa/TELEGRAM.md)
-- [مصرف منابع](docs/V1.0.7-RESOURCES.md) (انگلیسی)
-- [عیب‌یابی](docs/fa/TROUBLESHOOTING.md)
-- [تغییرات نسخه‌ها](docs/fa/CHANGELOG.md)
+| موضوع | راهنماها |
+| ---: | ---: |
+| **راه‌اندازی** | [نصب و به‌روزرسانی](docs/fa/INSTALL.md) · [تنظیمات](docs/fa/CONFIGURATION.md) |
+| **مانیتورینگ** | [مانیتورینگ شبکه](docs/MONITORING.md) · [پنل‌های VPN](docs/fa/PANEL-COMPATIBILITY.md) · [نودها](docs/fa/OPERATIONS.md#نودهای-سرور) · [تلگرام](docs/fa/TELEGRAM.md) |
+| **نگه‌داری** | [پشتیبان‌گیری و بازیابی](docs/fa/BACKUP-RESTORE.md) · [عیب‌یابی](docs/fa/TROUBLESHOOTING.md) |
+| **مرجع** | [مصرف منابع](docs/V1.0.7-RESOURCES.md) · [تصاویر](docs/SCREENSHOTS.md) · [تغییرات نسخه‌ها](docs/fa/CHANGELOG.md) |
+
+راهنماهای شبکه، میکروتیک، مصرف منابع و تصاویر فعلاً انگلیسی‌اند.
 
 <a id="security"></a>
 
 ## 🔒 امنیت
 
-- داده‌ها روی سرور خودتان می‌ماند و IVM هیچ اطلاعاتی برای سازنده نمی‌فرستد.
-- اطلاعات ورودِ ذخیره‌شده رمزنگاری می‌شود و سرویس بدون دسترسی root اجرا می‌شود.
-- برنامه فقط اطلاعات پنل‌ها و روترها را می‌خواند و چیزی را در آن‌ها تغییر نمی‌دهد.
+- روی سرور خودتان اجرا می‌شود و تله‌متری ندارد.
+- اطلاعات ورودِ ذخیره‌شده رمزنگاری می‌شود.
+- اطلاعات پنل‌ها و روترها فقط خوانده می‌شود و چیزی در آن‌ها تغییر نمی‌کند.
+- نسخه‌ها امضا شده‌اند و نصب‌کننده امضا را بررسی می‌کند.
 - مانیتورهای پیش‌فرض هر دقیقه به Google، Cloudflare، GitHub و چند DNS عمومی وصل می‌شوند. می‌توانید آن‌ها را متوقف یا حذف کنید.
-- همهٔ نسخه‌ها امضا شده‌اند و اگر بررسی امضا ناموفق باشد، نصب انجام نمی‌شود.
 
 اثر انگشت کلید انتشار (SHA-256 کلید عمومی با فرمت DER):
 
@@ -131,19 +156,16 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/
 
 <div dir="rtl">
 
-آسیب‌پذیری‌های امنیتی را به‌صورت خصوصی و طبق [سیاست امنیتی](docs/fa/SECURITY.md) گزارش دهید.
-
-<a id="community"></a>
-
-## 🤝 جامعهٔ کاربران و مجوز
-
-- کانال [INM LABS](https://t.me/INMLABS): اخبار و نسخه‌های جدید
-- ربات [INMAPP](https://t.me/inmapp): ابزارهای BGP، ASN و شبکه در تلگرام
-- راهنمایی و همکاری: [پشتیبانی](docs/fa/SUPPORT.md) و [مشارکت در پروژه](docs/fa/CONTRIBUTING.md)
-- حمایت مالی: <a href="https://t.me/aqabolbol"><span dir="ltr">@aqabolbol</span></a>
-
-برنامهٔ IVM نرم‌افزاری آزاد با مجوز [AGPL-3.0](LICENSE) است.
+گزارش خصوصی آسیب‌پذیری: [سیاست امنیتی](docs/fa/SECURITY.md).
 
 </div>
 
-<p align="center"><a href="https://t.me/INMLABS"><img src="assets/readme/inmlabs.webp" width="220" alt="INM LABS"></a></p>
+<div dir="rtl">
+
+## 🤝 جامعهٔ کاربران و مجوز
+
+</div>
+
+<p align="center" dir="rtl">
+  <a href="https://t.me/INMLABS"><b>INM LABS</b></a> · <a href="https://t.me/inmapp"><b>INMAPP</b></a> · <a href="docs/fa/SUPPORT.md">پشتیبانی</a> · <a href="docs/fa/CONTRIBUTING.md">مشارکت در پروژه</a> · <a href="https://t.me/aqabolbol">حمایت مالی</a> · <a href="LICENSE">مجوز AGPL-3.0</a>
+</p>
