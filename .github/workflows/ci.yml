@@ -119,6 +119,38 @@ jobs:
             ${{ runner.temp }}/unsigned/*.html
           if-no-files-found: error
 
+  network-lab:
+    name: monitoring lab (paths, node compatibility, resource limits)
+    # Private network namespaces only; no traffic leaves the runner.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: shellcheck tests/lab/run.sh tests/perf/run.sh tests/agents/compat.sh
+      - run: cargo build --release --locked && cargo test --lib --no-run --locked
+      - name: Route tracing and MTU discovery against a known path
+        run: |
+          T=$(cargo test --lib --no-run --locked --message-format=json | jq -r 'select(.profile.test == true) | .executable')
+          sudo tests/lab/run.sh "$T"
+      - name: Network tools, followed routes and gateway, from a Mother and a node, against known answers
+        run: sudo unshare -nm tests/lab/tools.py "$PWD/target/release/ivm"
+      - name: Nodes and Mothers of the last release keep working with this one
+        run: |
+          mkdir "$RUNNER_TEMP/old" && cd "$RUNNER_TEMP/old"
+          curl -fsSLO https://github.com/AbolfazlMollazadeh/ivm/releases/download/v1.0.6/ivm-v1.0.6-linux-amd64.tar.gz
+          curl -fsSLO https://github.com/AbolfazlMollazadeh/ivm/releases/download/v1.0.6/SHA256SUMS
+          sha256sum -c --ignore-missing SHA256SUMS && tar xzf ivm-*.tar.gz
+          cd "$GITHUB_WORKSPACE"
+          OLD="$RUNNER_TEMP/old/ivm-v1.0.6-linux-amd64/ivm" NEW="$PWD/target/release/ivm"
+          for pair in "$NEW $NEW" "$NEW $OLD" "$OLD $NEW"; do
+            # shellcheck disable=SC2086
+            sudo unshare -n tests/agents/compat.sh $pair
+          done
+      - name: Loss, delay, jitter, outages, resets and lost nodes are reported as what they are
+        run: sudo unshare -n tests/lab/impair.py "$PWD/target/release/ivm"
+      - name: Memory and CPU limits of a Mother and a node
+        run: sudo unshare -n tests/perf/run.sh "$PWD/target/release/ivm"
+
   arm64:
     name: arm64 cross build (run under QEMU)
     runs-on: ubuntu-24.04
@@ -205,7 +237,17 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm install playwright@1.63.0
           echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
-      - run: tests/browser/run.sh "$RUNNER_TEMP/evidence"
+      - name: Build for the stand-in Telegram API (telegram-proxy.mjs)
+        run: cargo build --locked --features test-hooks --target-dir "$RUNNER_TEMP/hooks"
+      - run: IVM_HOOKS_BIN="$RUNNER_TEMP/hooks/debug/ivm" tests/browser/run.sh "$RUNNER_TEMP/evidence"
+      - name: The interactive preview works without a server
+        run: |
+          python3 tests/preview/build.py "$RUNNER_TEMP/preview.html"
+          node tests/preview/test.mjs "$RUNNER_TEMP/preview.html"
+      - name: The live demo works as a static website
+        run: |
+          python3 tests/preview/site.py "$RUNNER_TEMP/site"
+          node tests/preview/test.mjs "$RUNNER_TEMP/site"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -262,7 +304,7 @@ jobs:
       - name: Upgrade the published release and install fresh, with systemd, on Ubuntu 22.04, 24.04 and Debian 12
         run: |
           D=$(ls -d "$RUNNER_TEMP"/dist/ivm-*-linux-*/)
-          tests/installer/systemd-containers.sh "$D" "$D/DEV-TRUST-ROOT.pub" v1.0.5 "$RUNNER_TEMP/systemd"
+          tests/installer/systemd-containers.sh "$D" "$D/DEV-TRUST-ROOT.pub" v1.0.6 "$RUNNER_TEMP/systemd"
       - name: Tampered package is refused
         run: |
           cd "$RUNNER_TEMP/dist" && cd ivm-*-linux-*/

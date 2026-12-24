@@ -1,5 +1,7 @@
 //! Operator-approved targets: storage, validation, scheduling and results.
 
+pub mod defaults;
+
 use crate::domain::UnixMillis;
 use crate::history::{Coverage, Segment, coverage};
 use crate::probes::{CheckOutcome, CheckResult, Family, Protocol, TargetSpec};
@@ -65,7 +67,7 @@ impl Families {
 }
 
 /// A new target as submitted by the operator.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewTarget {
     pub name: String,
@@ -101,9 +103,26 @@ pub struct Target {
     pub enabled: bool,
     /// `None`: checked by the Mother server; otherwise by this agent.
     pub agent_id: Option<i64>,
+    /// The type this monitor had, when this release does not run it any more.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retired: Option<String>,
 }
 
 impl Target {
+    /// A result is on time until this age: three intervals, and for a node also
+    /// the time until its next report.
+    pub fn fresh_ms(&self) -> i64 {
+        i64::from(self.interval_s) * 3000 + self.report_ms()
+    }
+
+    /// How long a node may hold a result before it reports.
+    pub fn report_ms(&self) -> i64 {
+        match self.agent_id {
+            Some(_) => i64::from(crate::agents::HEARTBEAT_S) * 1000,
+            None => 0,
+        }
+    }
+
     pub fn spec(&self) -> TargetSpec {
         TargetSpec {
             protocol: self.protocol,
@@ -126,7 +145,7 @@ pub enum TargetError {
     Sql(#[from] rusqlite::Error),
 }
 
-fn valid_host(h: &str) -> bool {
+pub fn host_ok(h: &str) -> bool {
     let name = h.split_once('@').map_or(h, |(n, _)| n);
     !name.is_empty()
         && name.len() <= 253
@@ -151,7 +170,7 @@ impl NewTarget {
         if n.is_empty() || n.chars().count() > 60 || n.chars().any(char::is_control) {
             return Err(Invalid("name must be 1-60 printable characters"));
         }
-        if !valid_host(&self.host) {
+        if !host_ok(&self.host) {
             return Err(Invalid("host must be an IP address or a DNS name"));
         }
         if let Ok(ip) = self.host.parse::<std::net::IpAddr>()
@@ -165,7 +184,7 @@ impl NewTarget {
             return Err(Invalid("name@resolver form is only for DNS targets"));
         }
         if matches!(self.protocol, Protocol::Tcp | Protocol::Udp) && self.port.is_none() {
-            return Err(Invalid("TCP targets need a port"));
+            return Err(Invalid("TCP and UDP monitors need a port"));
         }
         if self.port == Some(0) {
             return Err(Invalid("port must be 1-65535"));
@@ -177,15 +196,26 @@ impl NewTarget {
         {
             return Err(Invalid("path must start with / and contain no spaces"));
         }
-        if self.protocol == Protocol::Udp
-            && self
+        if self.protocol == Protocol::Udp {
+            let echo_or_dns = self
                 .expect
                 .as_deref()
-                .is_some_and(|e| e != crate::probes::UDP_DNS)
-        {
-            return Err(Invalid(
-                "UDP monitors expect either a DNS answer (\"dns\") or an echo of IVM's nonce (empty)",
-            ));
+                .is_none_or(|e| e == crate::probes::UDP_DNS);
+            if !echo_or_dns {
+                return Err(Invalid(
+                    "a UDP monitor expects a DNS answer (\"dns\") or an echo (empty)",
+                ));
+            }
+        }
+        if let Some((_, r)) = self.host.split_once('@') {
+            match r.parse::<std::net::IpAddr>() {
+                Ok(ip) if !crate::probes::forbidden(&ip) => {}
+                _ => {
+                    return Err(Invalid(
+                        "the resolver after @ must be an allowed IP address",
+                    ));
+                }
+            }
         }
         if self.expect.as_ref().is_some_and(|e| e.len() > 200) {
             return Err(Invalid("expected value is too long"));
@@ -311,7 +341,9 @@ impl Target {
         let port = self.port.map_or(String::new(), |p| format!(":{p}"));
         format!(
             "{} {}{port}{}",
-            self.protocol.as_str().to_uppercase(),
+            self.retired
+                .clone()
+                .unwrap_or_else(|| self.protocol.as_str().to_uppercase()),
             self.host,
             self.path.as_deref().unwrap_or("")
         )
@@ -390,7 +422,7 @@ pub fn update(
     }
     tx.execute(
         "UPDATE targets SET name = ?2, grp = ?3, protocol = ?4, host = ?5, port = ?6, path = ?7, expect = ?8,
-            families = ?9, interval_s = ?10, timeout_ms = ?11, agent_id = ?12, approved_at_ms = ?13 WHERE id = ?1",
+            families = ?9, interval_s = ?10, timeout_ms = ?11, agent_id = ?12, approved_at_ms = ?13, options = '{}' WHERE id = ?1",
         params![
             id,
             t.name.trim(),
@@ -434,6 +466,8 @@ pub fn update(
     Ok(Edited::Saved)
 }
 
+pub const RETIRED: &str = "this monitor type is not available any more; edit the monitor to choose another type, or delete it";
+
 pub fn set_enabled(
     conn: &mut Connection,
     id: i64,
@@ -441,21 +475,19 @@ pub fn set_enabled(
     now: UnixMillis,
 ) -> Result<bool, TargetError> {
     let tx = conn.transaction()?;
-    let interval: Option<i64> = tx
-        .query_row("SELECT interval_s FROM targets WHERE id = ?1", [id], |r| {
-            r.get(0)
-        })
-        .optional()?;
-    let Some(interval) = interval else {
+    let Some(t) = list(&tx)?.into_iter().find(|t| t.id == id) else {
         return Ok(false);
     };
+    if enabled && t.retired.is_some() {
+        return Err(TargetError::Invalid(RETIRED));
+    }
     tx.execute(
         "UPDATE targets SET enabled = ?2 WHERE id = ?1",
         params![id, enabled],
     )?;
     tx.execute(
         "INSERT OR REPLACE INTO target_schedule(target_id, interval_s, enabled, effective_from_ms) VALUES (?1, ?2, ?3, ?4)",
-        params![id, interval, enabled, now.0],
+        params![id, t.interval_s, enabled, now.0],
     )?;
     tx.commit()?;
     Ok(true)
@@ -469,14 +501,21 @@ pub fn remove(conn: &Connection, id: i64) -> Result<bool, TargetError> {
 
 pub fn list(conn: &Connection) -> Result<Vec<Target>, TargetError> {
     let mut st = conn.prepare(
-        "SELECT id, name, grp, protocol, host, port, path, expect, families, interval_s, timeout_ms, enabled, agent_id FROM targets ORDER BY grp, name",
+        "SELECT id, name, grp, protocol, host, port, path, expect, families, interval_s, timeout_ms, enabled, agent_id, options FROM targets ORDER BY grp, name",
     )?;
     let rows = st.query_map([], |r| {
+        let kind: String = r.get(3)?;
+        let protocol = Protocol::parse(&kind)
+            // Settings that only a preview build of 1.0.7 could store.
+            .filter(|_| r.get::<_, String>(13).is_ok_and(|o| o == "{}"))
+            .unwrap_or(Protocol::Retired);
+        let retired = protocol == Protocol::Retired;
         Ok(Target {
             id: r.get(0)?,
             name: r.get(1)?,
             group: Group::parse(&r.get::<_, String>(2)?),
-            protocol: Protocol::parse(&r.get::<_, String>(3)?).unwrap_or(Protocol::Tcp),
+            protocol,
+            retired: retired.then(|| kind.to_uppercase()),
             host: r.get(4)?,
             port: r.get(5)?,
             path: r.get(6)?,
@@ -484,7 +523,7 @@ pub fn list(conn: &Connection) -> Result<Vec<Target>, TargetError> {
             families: Families::parse(&r.get::<_, String>(8)?),
             interval_s: r.get(9)?,
             timeout_ms: r.get(10)?,
-            enabled: r.get::<_, i64>(11)? == 1,
+            enabled: r.get::<_, i64>(11)? == 1 && !retired,
             agent_id: r.get(12)?,
         })
     })?;
@@ -511,6 +550,19 @@ pub struct Row<'a> {
     pub sent: Option<u32>,
     pub received: Option<u32>,
     pub detail: Option<&'a str>,
+    /// JSON object of named numbers.
+    pub facts: Option<String>,
+}
+
+/// Facts as stored; `None` without any. Those of a failure explain it. Of a
+/// success only the days left of its certificate are used later.
+pub fn facts_json<'a>(ok: bool, f: impl Iterator<Item = (&'a str, f64)>) -> Option<String> {
+    let m: serde_json::Map<String, serde_json::Value> = f
+        .filter(|x| x.1.is_finite() && (!ok || x.0 == "cert_days"))
+        .map(|(k, v)| (k, (v * 10.0).round() / 10.0))
+        .map(|(k, v)| (k.to_string(), v.into()))
+        .collect();
+    (!m.is_empty()).then(|| serde_json::Value::Object(m).to_string())
 }
 
 impl CheckResult {
@@ -528,6 +580,10 @@ impl CheckResult {
             sent: self.sent,
             received: self.received,
             detail: self.detail.as_deref(),
+            facts: facts_json(
+                self.outcome == crate::probes::CheckOutcome::Ok,
+                self.facts.iter().copied(),
+            ),
         }
     }
 }
@@ -558,12 +614,13 @@ pub fn record_row(
 ) -> Result<(), TargetError> {
     conn.execute(
         "INSERT INTO check_results(target_id, family, slot_start_ms, ts_ms, outcome, stage, reason, latency_ms, rtt_min_ms, rtt_avg_ms,
-            rtt_max_ms, jitter_ms, sent, received, detail)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+            rtt_max_ms, jitter_ms, sent, received, detail, facts)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
          ON CONFLICT(target_id, family, slot_start_ms) DO UPDATE SET ts_ms = excluded.ts_ms, outcome = excluded.outcome,
             stage = excluded.stage, reason = excluded.reason, latency_ms = excluded.latency_ms, rtt_min_ms = excluded.rtt_min_ms,
             rtt_avg_ms = excluded.rtt_avg_ms, rtt_max_ms = excluded.rtt_max_ms, jitter_ms = excluded.jitter_ms,
-            sent = excluded.sent, received = excluded.received, detail = excluded.detail",
+            sent = excluded.sent, received = excluded.received, detail = excluded.detail,
+            facts = excluded.facts",
         params![
             target,
             r.family,
@@ -579,7 +636,8 @@ pub fn record_row(
             r.jitter_ms,
             r.sent,
             r.received,
-            r.detail
+            r.detail,
+            r.facts
         ],
     )?;
     Ok(())
@@ -599,13 +657,14 @@ pub struct StoredResult {
     pub sent: Option<i64>,
     pub received: Option<i64>,
     pub detail: Option<String>,
+    pub facts: Option<serde_json::Value>,
 }
 
 /// Latest result per family of what the monitor measures now.
 pub fn latest_results(conn: &Connection, target: i64) -> Result<Vec<StoredResult>, TargetError> {
     let since = measured_from(conn, target)?;
     let mut st = conn.prepare(
-        "SELECT family, slot_start_ms, ts_ms, outcome, stage, reason, latency_ms, rtt_avg_ms, jitter_ms, sent, received, detail
+        "SELECT family, slot_start_ms, ts_ms, outcome, stage, reason, latency_ms, rtt_avg_ms, jitter_ms, sent, received, detail, facts
          FROM check_results c WHERE target_id = ?1 AND ts_ms >= ?2
            AND slot_start_ms = (SELECT MAX(slot_start_ms) FROM check_results WHERE target_id = c.target_id AND family = c.family)",
     )?;
@@ -623,6 +682,9 @@ pub fn latest_results(conn: &Connection, target: i64) -> Result<Vec<StoredResult
             sent: r.get(9)?,
             received: r.get(10)?,
             detail: r.get(11)?,
+            facts: r
+                .get::<_, Option<String>>(12)?
+                .and_then(|f| serde_json::from_str(&f).ok()),
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -669,7 +731,7 @@ pub fn stats(
                 MIN(CASE WHEN outcome = 'ok' THEN COALESCE(rtt_min_ms, latency_ms) END),
                 MAX(CASE WHEN outcome = 'ok' THEN COALESCE(rtt_max_ms, latency_ms) END),
                 AVG(CASE WHEN outcome = 'ok' THEN jitter_ms END), SUM(sent), SUM(received)
-           FROM check_results WHERE target_id = ?1 AND family = ?2 AND ts_ms >= ?3",
+           FROM check_results WHERE target_id = ?1 AND family = ?2 AND slot_start_ms >= ?3",
         params![target, family, from],
         |r| {
             Ok(Stats {
@@ -710,7 +772,7 @@ pub fn runs(
     let mut st = conn.prepare(
         "WITH r AS (SELECT slot_start_ms s, ts_ms, outcome, stage, reason, detail,
                     LAG(outcome || ':' || IFNULL(reason, '')) OVER (ORDER BY slot_start_ms) p
-                FROM check_results WHERE target_id = ?1 AND family = ?2 AND ts_ms >= ?3),
+                FROM check_results WHERE target_id = ?1 AND family = ?2 AND slot_start_ms >= ?3),
               g AS (SELECT *, SUM(p IS NULL OR p != outcome || ':' || IFNULL(reason, '')) OVER (ORDER BY s) n FROM r)
          SELECT MIN(ts_ms), MAX(ts_ms), outcome, stage, reason, detail, COUNT(*) FROM g GROUP BY n ORDER BY n DESC LIMIT ?4",
     )?;
@@ -1014,6 +1076,7 @@ mod tests {
             sent: None,
             received: None,
             detail: None,
+            facts: vec![],
         };
         // A failure then a retry success in the same slot: one final outcome.
         record(

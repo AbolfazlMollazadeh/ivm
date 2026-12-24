@@ -8,6 +8,7 @@ use std::time::Duration;
 use http_body_util::{BodyExt, Empty, Limited};
 use hyper::body::Bytes;
 
+use crate::autopsy::vpn::Plan;
 use crate::proxytest::Env;
 
 pub const TIMEOUT: Duration = Duration::from_secs(20);
@@ -77,13 +78,38 @@ pub fn validate(url: &str) -> Result<String, FetchError> {
     parse(url).map(|t| t.host)
 }
 
-pub async fn get(url: &str, env: &Env, limit: usize) -> Result<Vec<u8>, FetchError> {
+pub struct Feed {
+    pub body: Vec<u8>,
+    pub plan: Plan,
+}
+
+/// `upload=1; download=2; total=3; expire=4` (bytes, seconds since 1970).
+fn plan(header: &str) -> Plan {
+    let get = |k: &str| {
+        header.split(';').find_map(|p| {
+            let (n, v) = p.split_once('=')?;
+            (n.trim().eq_ignore_ascii_case(k)).then(|| v.trim().parse::<f64>().ok())?
+        })
+    };
+    let int = |v: f64| (0.0..9e15).contains(&v).then_some(v as i64);
+    let used = match (get("upload"), get("download")) {
+        (None, None) => None,
+        (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
+    };
+    Plan {
+        used: used.and_then(int),
+        total: get("total").and_then(int),
+        expire_ms: get("expire").map(|s| s * 1000.0).and_then(int),
+    }
+}
+
+pub async fn get(url: &str, env: &Env, limit: usize) -> Result<Feed, FetchError> {
     tokio::time::timeout(TIMEOUT, get_inner(url, env, limit))
         .await
         .unwrap_or(Err(FetchError::Timeout))
 }
 
-async fn get_inner(url: &str, env: &Env, limit: usize) -> Result<Vec<u8>, FetchError> {
+async fn get_inner(url: &str, env: &Env, limit: usize) -> Result<Feed, FetchError> {
     let mut t = parse(url)?;
     for _ in 0..=3 {
         let addrs = crate::proxytest::resolve(&t.host, t.port, env)
@@ -173,9 +199,16 @@ async fn get_inner(url: &str, env: &Env, limit: usize) -> Result<Vec<u8>, FetchE
             driver.abort();
             return Err(FetchError::Status(status.as_u16()));
         }
+        let plan = resp
+            .headers()
+            .get("subscription-userinfo")
+            .and_then(|v| v.to_str().ok())
+            .map(plan)
+            .unwrap_or_default();
         let body = Limited::new(resp.into_body(), limit).collect().await;
         driver.abort();
-        return body.map(|b| b.to_bytes().to_vec()).map_err(|e| {
+        let body = body.map(|b| b.to_bytes().to_vec());
+        return body.map(|body| Feed { body, plan }).map_err(|e| {
             if e.to_string().contains("length limit") {
                 FetchError::TooLarge
             } else {
@@ -189,6 +222,17 @@ async fn get_inner(url: &str, env: &Env, limit: usize) -> Result<Vec<u8>, FetchE
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plans() {
+        let p = plan("upload=10; download=20; total=100; expire=1700000000");
+        assert_eq!(
+            (p.used, p.total, p.expire_ms),
+            (Some(30), Some(100), Some(1_700_000_000_000))
+        );
+        assert_eq!(plan("nonsense; total=x"), Plan::default());
+        assert_eq!(plan("total=-1; expire=1e99"), Plan::default());
+    }
 
     #[test]
     fn urls() {

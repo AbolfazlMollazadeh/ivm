@@ -12,6 +12,7 @@ mod alerts_api;
 mod api;
 mod assets;
 mod monitor;
+mod nettools_api;
 mod panel;
 mod panels_api;
 pub mod plain;

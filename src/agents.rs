@@ -16,6 +16,7 @@ use crate::targets::{self, Families};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 
 /// Heartbeat period asked of every agent.
 pub const HEARTBEAT_S: u32 = 30;
@@ -53,7 +54,18 @@ pub struct Metrics {
     pub rx_bps: Option<f64>,
     pub tx_bps: Option<f64>,
     pub uptime_s: Option<u64>,
+    /// Further metrics by name; sent only to a Mother that announces
+    /// [`EXTENDED`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, f64>,
 }
+
+/// Feature a Mother announces in its reply when it accepts the 1.0.7 fields.
+/// Older releases refuse unknown fields, so a node must not send them first.
+pub const EXTENDED: &str = "extended";
+/// Round trip from the node to the Mother in ms, measured by the TCP connect
+/// of its reports. One of [`Metrics::extra`].
+pub const RTT: &str = "mother_rtt_ms";
 
 /// One check outcome reported by an agent.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -73,6 +85,8 @@ pub struct AgentResult {
     pub sent: Option<u32>,
     pub received: Option<u32>,
     pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub facts: BTreeMap<String, f64>,
 }
 
 impl AgentResult {
@@ -92,6 +106,7 @@ impl AgentResult {
             sent: r.sent,
             received: r.received,
             detail: r.detail.clone(),
+            facts: r.facts.iter().map(|f| (f.0.to_string(), f.1)).collect(),
         }
     }
 }
@@ -104,6 +119,25 @@ pub struct Heartbeat {
     pub metrics: Metrics,
     #[serde(default)]
     pub results: Vec<AgentResult>,
+    /// Finished tests; only for a Mother that announces [`EXTENDED`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub done: Vec<crate::nettools::TaskResult>,
+    /// Clock, stops and interruptions; only for such a Mother, too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub life: Option<LifeSigns>,
+}
+
+/// What a node says about itself, to explain silence and restarts later.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LifeSigns {
+    pub time_ms: i64,
+    /// The last report before an orderly stop.
+    pub stopping: bool,
+    /// The run before this one ended without a normal stop.
+    pub crashed: bool,
+    /// Why it could not report for a while, in its own words.
+    pub outage: Option<String>,
 }
 
 /// A network check the agent should run.
@@ -136,7 +170,56 @@ impl Assignment {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeartbeatReply {
     pub interval_s: u32,
+    #[serde(deserialize_with = "known_checks")]
     pub checks: Vec<Assignment>,
+    #[serde(default)]
+    pub features: Vec<String>,
+    /// Network tests this node should have running; others are stopped.
+    #[serde(default, deserialize_with = "known_tasks")]
+    pub tasks: Vec<crate::nettools::Task>,
+    /// Checks to run now, whatever their schedule.
+    #[serde(default)]
+    pub run_now: Vec<i64>,
+}
+
+/// Tasks of a newer Mother that this release does not know are skipped.
+fn known_tasks<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<crate::nettools::Task>, D::Error> {
+    Ok(Vec::<serde_json::Value>::deserialize(d)?
+        .into_iter()
+        .filter_map(|v| serde_json::from_value(v).ok())
+        .collect())
+}
+
+/// "Test now" for monitors of nodes, until their next heartbeat.
+static RUN_NOW: std::sync::Mutex<BTreeMap<i64, Vec<i64>>> = std::sync::Mutex::new(BTreeMap::new());
+
+pub fn run_soon(agent: i64, target: i64) {
+    let mut m = RUN_NOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let v = m.entry(agent).or_default();
+    if !v.contains(&target) && v.len() < 50 {
+        v.push(target);
+    }
+}
+
+pub fn take_run_now(agent: i64) -> Vec<i64> {
+    RUN_NOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&agent)
+        .unwrap_or_default()
+}
+
+/// Checks this release cannot read (a newer Mother's protocol types) are
+/// skipped instead of refusing the whole list.
+fn known_checks<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Assignment>, D::Error> {
+    Ok(Vec::<serde_json::Value>::deserialize(d)?
+        .into_iter()
+        .filter_map(|v| serde_json::from_value(v).ok())
+        .collect())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -232,6 +315,14 @@ fn pct(v: Option<f64>) -> Option<f64> {
 
 fn nonneg(v: Option<f64>) -> Option<f64> {
     v.filter(|x| x.is_finite() && *x >= 0.0)
+}
+
+/// Named numbers of a node, checked and bounded.
+fn numbers(m: &BTreeMap<String, f64>, max: usize) -> impl Iterator<Item = (&str, f64)> {
+    m.iter()
+        .filter(|(k, _)| code_ok(k))
+        .take(max)
+        .map(|(k, v)| (k.as_str(), *v))
 }
 
 // ------------------------------------------------------------------ store
@@ -513,6 +604,30 @@ pub fn authenticate(conn: &Connection, token: &str) -> Result<Option<i64>, Agent
         .optional()?)
 }
 
+/// When a node reports next. While someone tests from it, it asks for work
+/// more often, so that only the first test waits for a usual report.
+pub fn next_report_s(conn: &Connection, agent: i64, now: UnixMillis) -> Result<u32, AgentError> {
+    let busy: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM diagnostics WHERE agent_id = ?1 AND created_ms > ?2)",
+        params![agent, now.0 - 180_000],
+        |r| r.get(0),
+    )?;
+    Ok(if busy { 10 } else { HEARTBEAT_S })
+}
+
+/// `1.0.7` or newer: has the network tools.
+pub fn is_extended(version: &str) -> bool {
+    let mut n = version
+        .split(['-', '+'])
+        .next()
+        .unwrap_or_default()
+        .split('.')
+        .map(|p| p.parse::<u32>().unwrap_or(0));
+    let v = [(); 3].map(|()| n.next().unwrap_or(0));
+    v >= [1, 0, 7]
+}
+
+/// The checks this node should run.
 pub fn assignments(conn: &Connection, agent: i64) -> Result<Vec<Assignment>, AgentError> {
     Ok(targets::list(conn)
         .map_err(|e| match e {
@@ -580,11 +695,12 @@ pub fn heartbeat(
         )
         .optional()?
         .flatten();
-    if last.is_none_or(|t| now.0 - t >= 10_000) {
+    let stopping = hb.life.as_ref().is_some_and(|l| l.stopping);
+    if !stopping && last.is_none_or(|t| now.0 - t >= 10_000) {
         let m = &hb.metrics;
         tx.execute(
-            "INSERT OR REPLACE INTO agent_samples(agent_id, ts_ms, cpu_pct, mem_pct, disk_pct, swap_pct, load1, rx_bps, tx_bps, uptime_s)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT OR REPLACE INTO agent_samples(agent_id, ts_ms, cpu_pct, mem_pct, disk_pct, swap_pct, load1, rx_bps, tx_bps, uptime_s, extra)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 agent,
                 now.0,
@@ -595,13 +711,34 @@ pub fn heartbeat(
                 nonneg(m.load1),
                 nonneg(m.rx_bps),
                 nonneg(m.tx_bps),
-                m.uptime_s.and_then(|u| i64::try_from(u).ok())
+                m.uptime_s.and_then(|u| i64::try_from(u).ok()),
+                targets::facts_json(false, numbers(&m.extra, 40))
             ],
         )?;
         tx.execute(
             "DELETE FROM agent_samples WHERE agent_id = ?1 AND ts_ms < ?2",
             params![agent, now.0 - KEEP_SAMPLES_MS],
         )?;
+    }
+    if let Some(x) = &hb.life {
+        let mut l = crate::autopsy::node::life(&tx, agent)?;
+        // The report was on its way for a moment; seconds do not matter.
+        l.clock_off_ms = Some((x.time_ms - now.0).clamp(-1 << 50, 1 << 50));
+        l.stopped_ms = x.stopping.then_some(now.0);
+        if x.crashed {
+            l.crashed_ms = Some(now.0);
+        }
+        if let Some(o) = &x.outage {
+            l.back_ms = Some(now.0);
+            l.outage = Some(clean_text(&crate::redact::redact(o), 200));
+        }
+        tx.execute(
+            "UPDATE agents SET life = ?2 WHERE id = ?1",
+            params![agent, serde_json::to_string(&l).unwrap_or_default()],
+        )?;
+    }
+    for d in hb.done.iter().take(10) {
+        crate::nettools::finish(&tx, Some(agent), d.clone(), now)?;
     }
     let mut stored = 0;
     for r in &hb.results {
@@ -637,6 +774,7 @@ pub fn heartbeat(
             sent: r.sent,
             received: r.received,
             detail: detail.as_deref(),
+            facts: targets::facts_json(r.outcome.as_str() == "ok", numbers(&r.facts, 24)),
         };
         let slot = targets::slot_start(UnixMillis(r.ts_ms), *interval);
         targets::record_row(&tx, r.target_id, slot, &row, UnixMillis(r.ts_ms.min(now.0))).map_err(
@@ -666,6 +804,8 @@ pub struct Sample {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AgentView {
+    /// Round trip to the Mother in ms, measured by the node.
+    pub latency_ms: Option<f64>,
     pub id: i64,
     pub name: String,
     pub hostname: Option<String>,
@@ -680,6 +820,8 @@ pub struct AgentView {
     pub state: &'static str,
     pub latest: Option<Sample>,
     pub checks: i64,
+    /// Open incidents that were measured by this node.
+    pub problems: i64,
 }
 
 fn sample_row(r: &rusqlite::Row<'_>, o: usize) -> rusqlite::Result<Sample> {
@@ -708,7 +850,8 @@ pub fn list(conn: &Connection, now: UnixMillis) -> Result<Vec<AgentView>, AgentE
     let mut st = conn.prepare(
         "SELECT a.id, a.name, a.hostname, a.version, a.last_addr, a.created_ms, a.last_seen_ms,
                 (SELECT COUNT(*) FROM targets t WHERE t.agent_id = a.id),
-                s.ts_ms, s.cpu_pct, s.mem_pct, s.disk_pct, s.swap_pct, s.load1, s.rx_bps, s.tx_bps, s.uptime_s
+                s.ts_ms, s.cpu_pct, s.mem_pct, s.disk_pct, s.swap_pct, s.load1, s.rx_bps, s.tx_bps, s.uptime_s, s.extra,
+                (SELECT COUNT(*) FROM incidents i WHERE i.state = 'open' AND i.parent_id IS NULL AND i.source = a.name)
          FROM agents a
          LEFT JOIN agent_samples s ON s.agent_id = a.id
               AND s.ts_ms = (SELECT MAX(ts_ms) FROM agent_samples WHERE agent_id = a.id)
@@ -721,7 +864,11 @@ pub fn list(conn: &Connection, now: UnixMillis) -> Result<Vec<AgentView>, AgentE
             Some(_) => Some(sample_row(r, 8)?),
             None => None,
         };
+        let extra: Option<String> = r.get(17)?;
         Ok(AgentView {
+            latency_ms: extra
+                .and_then(|x| serde_json::from_str::<serde_json::Value>(&x).ok())
+                .and_then(|x| x[RTT].as_f64()),
             id: r.get(0)?,
             name: r.get(1)?,
             hostname: r.get(2)?,
@@ -737,6 +884,7 @@ pub fn list(conn: &Connection, now: UnixMillis) -> Result<Vec<AgentView>, AgentE
             state: state(last_seen, now),
             latest,
             checks: r.get(7)?,
+            problems: r.get(18)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)

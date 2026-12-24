@@ -173,6 +173,9 @@ pub struct Client {
     /// Whole-request timeout; panels use `REQUEST_TIMEOUT`.
     pub timeout: Duration,
     pub log: Vec<OpRecord>,
+    /// How long the last TCP connect took, in microseconds: one round trip
+    /// to the server. 0 = not measured.
+    connect_us: std::sync::atomic::AtomicU32,
 }
 
 impl Client {
@@ -226,7 +229,16 @@ impl Client {
             body_limit: BODY_LIMIT,
             timeout: REQUEST_TIMEOUT,
             log: Vec::new(),
+            connect_us: Default::default(),
         }
+    }
+
+    /// Round-trip time of the last TCP connect, taken once.
+    pub fn take_rtt_ms(&self) -> Option<f64> {
+        let us = self
+            .connect_us
+            .swap(0, std::sync::atomic::Ordering::Relaxed);
+        (us > 0).then(|| f64::from(us) / 1000.0)
     }
 
     /// Whether `method path` is on this client's allowlist.
@@ -256,6 +268,10 @@ impl Client {
                 "{method} {path} is not an allowed read operation"
             )));
         }
+        // The log is read after one series of requests, never longer.
+        if self.log.len() >= 256 {
+            self.log.clear();
+        }
         let rec = self.log.len();
         self.log.push(OpRecord {
             method: method.into(),
@@ -275,7 +291,10 @@ impl Client {
         Ok(r)
     }
 
-    async fn exchange(&self, method: &str, path: &str, body: Body) -> Result<Response, PanelError> {
+    /// A verified TLS connection to the configured origin.
+    pub(super) async fn connect(
+        &self,
+    ) -> Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>, PanelError> {
         // Every permitted address is tried in turn, but only for the TCP
         // connect: nothing has been sent yet, so no request is replayed. The
         // TLS name and Host stay those of the configured origin, and the
@@ -286,8 +305,12 @@ impl Client {
         let mut last = PanelError::Transport("connect: no address".into());
         let mut tcp = None;
         for addr in addrs.iter().take(4) {
+            let t0 = std::time::Instant::now();
             match tokio::time::timeout(per, tokio::net::TcpStream::connect(*addr)).await {
                 Ok(Ok(t)) => {
+                    let us = u32::try_from(t0.elapsed().as_micros()).unwrap_or(u32::MAX);
+                    self.connect_us
+                        .store(us.max(1), std::sync::atomic::Ordering::Relaxed);
                     tcp = Some(t);
                     break;
                 }
@@ -298,13 +321,17 @@ impl Client {
         let Some(tcp) = tcp else { return Err(last) };
         let name = rustls::pki_types::ServerName::try_from(self.origin.host.clone())
             .map_err(|_| PanelError::InvalidUrl("invalid host name".into()))?;
-        let tls = tokio_rustls::TlsConnector::from(self.tls.clone())
+        tokio_rustls::TlsConnector::from(self.tls.clone())
             .connect(name, tcp)
             .await
             .map_err(|e| match crate::probes::classify_tls(&e) {
                 "tls_handshake_failed" => PanelError::Transport(format!("TLS: {e}")),
                 code => PanelError::Certificate(code.into()),
-            })?;
+            })
+    }
+
+    async fn exchange(&self, method: &str, path: &str, body: Body) -> Result<Response, PanelError> {
+        let tls = self.connect().await?;
         let (mut sender, conn) =
             hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(tls))
                 .await

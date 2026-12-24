@@ -409,7 +409,7 @@ fn reusable_ca(
     dir: &Path,
     params: &rcgen::CertificateParams,
     now: time::OffsetDateTime,
-) -> Option<(rcgen::Certificate, rcgen::KeyPair, String)> {
+) -> Option<(rcgen::KeyPair, String)> {
     use x509_parser::prelude::*;
     let pem = std::fs::read_to_string(dir.join("lab-ca.pem")).ok()?;
     let key_pem = zeroize::Zeroizing::new(std::fs::read_to_string(dir.join("lab-ca.key")).ok()?);
@@ -423,7 +423,7 @@ fn reusable_ca(
         && old.subject().as_raw() == new.subject().as_raw()
         && old.public_key().raw == new.public_key().raw;
     let left = old.validity().not_after.timestamp() - now.unix_timestamp();
-    (same && left > LAB_LEAF_DAYS * 86_400).then_some((signer, key, pem))
+    (same && left > LAB_LEAF_DAYS * 86_400).then_some((key, pem))
 }
 
 /// Issue a server certificate (90 days) for `host` from the restricted lab CA
@@ -473,13 +473,12 @@ pub fn generate_lab(
     });
     let reused = reusable_ca(dir, &ca, now);
     let new_ca = reused.is_none();
-    let (ca_cert, ca_key, ca_pem) = match reused {
+    let (ca_key, ca_pem) = match reused {
         Some(x) => x,
         None => {
             let k = KeyPair::generate().map_err(g)?;
-            let c = ca.self_signed(&k).map_err(g)?;
-            let pem = c.pem();
-            (c, k, pem)
+            let pem = ca.self_signed(&k).map_err(g)?.pem();
+            (k, pem)
         }
     };
 
@@ -490,9 +489,13 @@ pub fn generate_lab(
     sp.subject_alt_names = vec![san];
     sp.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     sp.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+    // RFC 5280 asks for it, and strict clients refuse a certificate without.
+    sp.use_authority_key_identifier_extension = true;
     sp.not_before = now - time::Duration::days(1);
     sp.not_after = now + time::Duration::days(LAB_LEAF_DAYS);
-    let leaf = sp.signed_by(&key, &ca_cert, &ca_key).map_err(g)?;
+    let leaf = sp
+        .signed_by(&key, &rcgen::Issuer::from_params(&ca, &ca_key))
+        .map_err(g)?;
 
     let files = LabFiles {
         ca_cert: dir.join("lab-ca.pem"),
@@ -543,6 +546,28 @@ mod tests {
         let (_, s) = load_and_verify(&c, &k, "192.0.2.10", UnixMillis::now()).unwrap();
         assert_eq!(s.subject_alt_names, vec!["192.0.2.10"]);
         assert_eq!(s.chain_len, 2);
+        // The certificate names the key of its CA, as strict clients demand.
+        use x509_parser::prelude::*;
+        let (chain, _) = load_pem(&c, &k).unwrap();
+        let ids: Vec<_> = chain
+            .iter()
+            .map(|d| {
+                let (_, x) = X509Certificate::from_der(d).unwrap();
+                let id = |own: bool| {
+                    x.extensions()
+                        .iter()
+                        .find_map(|e| match e.parsed_extension() {
+                            ParsedExtension::SubjectKeyIdentifier(i) if own => Some(i.0.to_vec()),
+                            ParsedExtension::AuthorityKeyIdentifier(a) if !own => {
+                                a.key_identifier.as_ref().map(|i| i.0.to_vec())
+                            }
+                            _ => None,
+                        })
+                };
+                (id(true), id(false))
+            })
+            .collect();
+        assert!(ids[0].1.is_some() && ids[0].1 == ids[1].0, "{ids:?}");
         assert!(matches!(
             load_and_verify(&c, &k, "192.0.2.11", UnixMillis::now()),
             Err(TlsError::NameMismatch { .. })

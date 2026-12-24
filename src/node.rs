@@ -24,7 +24,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{CertificateError, DigitallySignedStruct, SignatureScheme};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -33,7 +33,6 @@ use tokio_util::sync::CancellationToken;
 pub const SECRET_ID: &str = "node.agent_token";
 const PURPOSE: &str = "server node token";
 const MAX_BUFFER: usize = 500;
-const PARALLEL_CHECKS: usize = 8;
 
 static OPS: &[Allowed] = &[
     Allowed {
@@ -197,6 +196,23 @@ fn parse_pin(s: &str) -> Result<[u8; 32], String> {
     Ok(out)
 }
 
+/// Refuse a certificate outside its validity period.
+pub(crate) fn check_dates(c: &CertificateDer<'_>, now: UnixTime) -> Result<(), rustls::Error> {
+    use x509_parser::prelude::*;
+    let bad = |e| Err(rustls::Error::InvalidCertificate(e));
+    let Ok((_, x)) = X509Certificate::from_der(c.as_ref()) else {
+        return bad(CertificateError::BadEncoding);
+    };
+    let t = i64::try_from(now.as_secs()).unwrap_or(i64::MAX);
+    if t < x.validity().not_before.timestamp() {
+        return bad(CertificateError::NotValidYet);
+    }
+    if t >= x.validity().not_after.timestamp() {
+        return bad(CertificateError::Expired);
+    }
+    Ok(())
+}
+
 /// Trusts exactly one certificate, identified by its SHA-256, which the server
 /// presents: normally its CA, verified by WebPKI as the only root (signature,
 /// validity, host name). A Mother with a single self-signed certificate has no
@@ -218,17 +234,7 @@ impl ServerCertVerifier for PinnedAnchor {
         now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
         if Sha256::digest(end_entity.as_ref())[..] == self.pin {
-            let bad = |e| rustls::Error::InvalidCertificate(e);
-            use x509_parser::prelude::*;
-            let (_, x) = X509Certificate::from_der(end_entity.as_ref())
-                .map_err(|_| bad(CertificateError::BadEncoding))?;
-            let t = i64::try_from(now.as_secs()).unwrap_or(i64::MAX);
-            if t < x.validity().not_before.timestamp() {
-                return Err(bad(CertificateError::NotValidYet));
-            }
-            if t >= x.validity().not_after.timestamp() {
-                return Err(bad(CertificateError::Expired));
-            }
+            check_dates(end_entity, now)?;
             rustls::client::verify_server_name(
                 &rustls::server::ParsedCertificate::try_from(end_entity)?,
                 server_name,
@@ -481,6 +487,7 @@ pub fn summarize(ms: &[crate::linux::host::Metric], uptime_s: Option<u64>) -> Me
         rx_bps: net("host.net.rx_bps"),
         tx_bps: net("host.net.tx_bps"),
         uptime_s,
+        extra: crate::linux::host::stack::extra(ms),
     }
 }
 
@@ -491,18 +498,18 @@ enum HbError {
     Other(String),
 }
 
+/// `c` lives as long as the node: a kept TLS session makes every report
+/// after the first one much cheaper for both servers.
 async fn send_heartbeat(
-    nc: &NodeConfig,
-    token: &SecretString,
+    c: &mut Client,
+    pinned: bool,
     hb: &Heartbeat,
 ) -> Result<HeartbeatReply, HbError> {
-    let mut c = client(&nc.server, nc.ca_sha256.as_deref()).map_err(HbError::Other)?;
-    c.bearer = Some(token.clone());
     let v = serde_json::to_value(hb).map_err(|e| HbError::Other(e.to_string()))?;
     let r = c
         .send("POST", "agent/v1/heartbeat", Body::Value(v))
         .await
-        .map_err(|e| HbError::Other(explain(&e, nc.ca_sha256.is_some())))?;
+        .map_err(|e| HbError::Other(explain(&e, pinned)))?;
     match r.status.as_u16() {
         200 => serde_json::from_slice(&r.body)
             .map_err(|_| HbError::Other("unexpected heartbeat answer".into())),
@@ -530,6 +537,24 @@ fn credentials(
         .get(&lock(db), SECRET_ID)
         .map_err(|e| format!("server node token unavailable ({e}); run: sudo ivm node join"))?;
     Ok(Some((nc, token)))
+}
+
+/// Whether this server only reports to a Mother: paired, no web panel, and
+/// nothing of its own to watch or tell. Then the local history would have no
+/// reader. Anything unreadable counts as "no".
+pub fn reports_only(cfg: &Config, db: &Mutex<Db>) -> bool {
+    !cfg.web.enabled
+        && matches!(load(cfg), Ok(Some(_)))
+        && lock(db)
+            .connection()
+            .query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM targets) AND NOT EXISTS(SELECT 1 FROM panels)
+                    AND NOT EXISTS(SELECT 1 FROM subscriptions) AND NOT EXISTS(SELECT 1 FROM agents)
+                    AND NOT EXISTS(SELECT 1 FROM settings WHERE key = 'telegram')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(false)
 }
 
 /// Start the node loop when this server is paired. `None` otherwise. A
@@ -570,26 +595,90 @@ pub fn spawn(
     }))
 }
 
+/// Start what is due; results wait in `buffer` for the next report.
+fn start_checks(
+    runner: &Arc<crate::checks::Runner>,
+    checks: &[Assignment],
+    buffer: &Arc<Mutex<VecDeque<AgentResult>>>,
+) {
+    let items = checks
+        .iter()
+        .map(|a| crate::checks::Item {
+            id: a.id,
+            interval_s: a.interval_s,
+            families: a.families,
+            spec: a.spec(),
+        })
+        .collect();
+    let store = buffer.clone();
+    runner.start(items, UnixMillis::now(), move |f| {
+        let mut b = lock(&store);
+        if b.len() >= MAX_BUFFER {
+            b.pop_front();
+        }
+        // The start names the slot; the end could already be in the next.
+        b.push_back(AgentResult::from_check(f.id, f.started.0, &f.result));
+    });
+}
+
 async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: CancellationToken) {
     let proc = std::path::Path::new("/proc");
-    let mut collector = crate::linux::host::HostCollector::new(proc, std::path::Path::new("/sys"));
+    let mut collector = crate::linux::host::HostCollector::new(proc, std::path::Path::new("/sys"))
+        .stack_period(Duration::ZERO);
     let boot = crate::linux::uptime::collect(proc)
         .ok()
         .and_then(|u| u.boot_id);
     let _ = collector.collect(Instant::now(), boot.as_deref());
+    let pinned = nc.ca_sha256.is_some();
+    let mut mother = match client(&nc.server, nc.ca_sha256.as_deref()) {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::error!(error = %e, "server node cannot start; run: sudo ivm node join");
+            return;
+        }
+    };
+    mother.bearer = Some(token);
     let mut checks: Vec<Assignment> = Vec::new();
-    let done: Arc<Mutex<HashMap<(i64, &'static str), i64>>> = Arc::default();
-    let running: Arc<Mutex<HashSet<(i64, &'static str)>>> = Arc::default();
+    let runner = crate::checks::Runner::new(shutdown.clone());
+    let mut extended = false;
+    // Tests by id: running ones can be stopped, finished ones wait here
+    // until the Mother has them.
+    let mut tasks: std::collections::HashMap<i64, CancellationToken> = Default::default();
+    let (done_tx, mut done_rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut done: Vec<crate::nettools::TaskResult> = Vec::new();
+    // "Test now": checks whose next result is reported at once.
+    let mut awaited: Vec<i64> = Vec::new();
     let buffer: Arc<Mutex<VecDeque<AgentResult>>> = Arc::default();
-    let permits = Arc::new(tokio::sync::Semaphore::new(PARALLEL_CHECKS));
     let mut next_hb = Instant::now() + Duration::from_secs(1);
     let mut backoff = Duration::from_secs(5);
     let mut st = status(&cfg).unwrap_or_default();
+    // The run before this one did not log its stop: it was killed or crashed.
+    let mut life = crate::agents::LifeSigns {
+        crashed: st.events.back().is_some_and(|e| e.kind != "stopped"),
+        ..Default::default()
+    };
     st.log("started", None);
     let mut failing: Option<bool> = None;
     loop {
         tokio::select! {
             () = shutdown.cancelled() => {
+                if extended {
+                    // So that the Mother knows it from a failure.
+                    let hb = Heartbeat {
+                        hostname: hostname(),
+                        version: env!("CARGO_PKG_VERSION").into(),
+                        metrics: Default::default(),
+                        results: lock(&buffer).drain(..).collect(),
+                        done: Vec::new(),
+                        life: Some(crate::agents::LifeSigns {
+                            time_ms: UnixMillis::now().0,
+                            stopping: true,
+                            ..life.clone()
+                        }),
+                    };
+                    let bye = send_heartbeat(&mut mother, pinned, &hb);
+                    let _ = tokio::time::timeout(Duration::from_millis(1500), bye).await;
+                }
                 st.log("stopped", None);
                 let _ = write_private(
                     &status_path(&cfg),
@@ -599,68 +688,114 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
             }
             () = tokio::time::sleep(Duration::from_secs(1)) => {}
         }
-        let now = UnixMillis::now();
-        for a in &checks {
-            let slot = crate::targets::slot_start(now, a.interval_s);
-            for &fam in a.families.list() {
-                let key = (a.id, fam.as_str());
-                if lock(&done).get(&key).is_some_and(|d| *d >= slot)
-                    || lock(&running).contains(&key)
-                {
-                    continue;
-                }
-                let Ok(permit) = permits.clone().try_acquire_owned() else {
-                    break;
-                };
-                lock(&running).insert(key);
-                let (spec, id) = (a.spec(), a.id);
-                let (done, running, buffer, shutdown) = (
-                    done.clone(),
-                    running.clone(),
-                    buffer.clone(),
-                    shutdown.clone(),
-                );
-                tokio::spawn(async move {
-                    let _permit = permit;
-                    let hard = spec.timeout + Duration::from_secs(2);
-                    let r = tokio::select! {
-                        () = shutdown.cancelled() => None,
-                        r = tokio::time::timeout(hard, crate::probes::check(&spec, fam)) =>
-                            Some(r.unwrap_or_else(|_| crate::probes::CheckResult::fail(fam, "check", "timeout"))),
-                    };
-                    if let Some(r) = r {
-                        let mut b = lock(&buffer);
-                        if b.len() >= MAX_BUFFER {
-                            b.pop_front();
-                        }
-                        b.push_back(AgentResult::from_check(id, UnixMillis::now().0, &r));
-                        lock(&done).insert(key, slot);
-                    }
-                    lock(&running).remove(&key);
-                });
+        start_checks(&runner, &checks, &buffer);
+        while let Ok(r) = done_rx.try_recv() {
+            done.push(r);
+            // Someone waits for this one.
+            if failing == Some(false) {
+                next_hb = Instant::now();
+            }
+        }
+        if failing == Some(false) && !awaited.is_empty() {
+            let b = lock(&buffer);
+            let before = awaited.len();
+            awaited.retain(|id| !b.iter().any(|r| r.target_id == *id));
+            if awaited.len() < before {
+                next_hb = Instant::now();
             }
         }
         if Instant::now() < next_hb {
             continue;
         }
+        tokio::spawn(crate::linux::gateway::refresh(proc));
         let uptime = crate::linux::uptime::collect(proc)
             .ok()
             .map(|u| u.uptime_secs.max(0.0) as u64);
         let metrics = summarize(&collector.collect(Instant::now(), boot.as_deref()), uptime);
-        let results: Vec<AgentResult> = lock(&buffer).drain(..).collect();
+        let mut metrics = metrics;
+        let mut results: Vec<AgentResult> = lock(&buffer).drain(..).collect();
+        if !extended {
+            metrics.extra.clear();
+            for r in &mut results {
+                r.facts.clear();
+            }
+        } else if let Some(ms) = mother.take_rtt_ms() {
+            // Measured by the report before this one.
+            metrics.extra.insert(crate::agents::RTT.into(), ms);
+        }
         let hb = Heartbeat {
             hostname: hostname(),
             version: env!("CARGO_PKG_VERSION").into(),
             metrics,
             results,
+            done: if extended { done.clone() } else { Vec::new() },
+            life: extended.then(|| {
+                life.time_ms = UnixMillis::now().0;
+                life.clone()
+            }),
         };
-        match send_heartbeat(&nc, &token, &hb).await {
+        // Checks go on while the Mother takes its time or cannot be reached.
+        let reply = {
+            let send = send_heartbeat(&mut mother, pinned, &hb);
+            tokio::pin!(send);
+            loop {
+                tokio::select! {
+                    r = &mut send => break r,
+                    () = tokio::time::sleep(Duration::from_secs(1)) => start_checks(&runner, &checks, &buffer),
+                }
+            }
+        };
+        match reply {
             Ok(reply) => {
-                let ids: HashSet<i64> = reply.checks.iter().map(|c| c.id).collect();
-                lock(&done).retain(|k, _| ids.contains(&k.0));
+                if hb.life.is_some() {
+                    life = Default::default();
+                }
+                extended = reply.features.iter().any(|f| f == crate::agents::EXTENDED);
                 checks = reply.checks;
+                awaited.retain(|id| checks.iter().any(|c| c.id == *id));
                 next_hb = Instant::now()
                     + Duration::from_secs(u64::from(reply.interval_s.clamp(10, 300)));
+                for id in &hb.done {
+                    done.retain(|d| d.id != id.id);
+                    tasks.remove(&id.id);
+                }
+                for id in reply.run_now.iter().take(50) {
+                    runner.forget(*id);
+                    if !awaited.contains(id) {
+                        awaited.push(*id);
+                    }
+                }
+                tasks.retain(|id, stop| {
+                    let wanted = reply.tasks.iter().any(|t| t.id == *id);
+                    if !wanted {
+                        stop.cancel();
+                    }
+                    wanted
+                });
+                for t in reply.tasks.into_iter().take(10) {
+                    if tasks.contains_key(&t.id) {
+                        continue;
+                    }
+                    // The node judges the destination by its own monitors and
+                    // keeps its own limit.
+                    let known = checks.iter().map(|c| c.host.clone()).collect();
+                    let stop = shutdown.child_token();
+                    tasks.insert(t.id, stop.clone());
+                    let tx = done_tx.clone();
+                    if !crate::nettools::admit(b"mother") {
+                        let _ = tx.send(crate::nettools::TaskResult {
+                            id: t.id,
+                            report: Err("too many tests on this node in one minute".into()),
+                        });
+                        continue;
+                    }
+                    tokio::spawn(async move {
+                        tokio::select! {
+                            () = stop.cancelled() => {}
+                            r = crate::nettools::run(t.id, t.tool, known) => { let _ = tx.send(r); }
+                        }
+                    });
+                }
                 backoff = Duration::from_secs(5);
                 st.last_ok_ms = Some(UnixMillis::now().0);
                 st.checks = checks.len();
@@ -672,6 +807,8 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
                 failing = Some(false);
             }
             Err(e) => {
+                // The Mother may have been rolled back: ask again first.
+                extended = false;
                 // Unsent results go back to the front; the oldest drop first.
                 {
                     let mut b = lock(&buffer);
@@ -689,12 +826,14 @@ async fn run(cfg: Config, nc: NodeConfig, token: SecretString, shutdown: Cancell
                         "this node was removed on the Mother server; pair again with sudo ivm node join".to_string()
                     }
                     HbError::Other(m) => {
-                        backoff = (backoff * 2).min(Duration::from_secs(300));
+                        // Long waits would show a healthy node as offline.
+                        backoff = (backoff * 2).min(Duration::from_secs(60));
                         m
                     }
                 };
                 tracing::warn!(error = %msg, retry_s = backoff.as_secs(), "server node heartbeat failed");
                 st.log("failed", Some(msg.clone()));
+                life.outage = Some(msg.clone());
                 failing = Some(true);
                 st.last_error = Some(msg);
                 st.last_error_ms = Some(UnixMillis::now().0);

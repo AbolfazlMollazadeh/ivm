@@ -2,21 +2,21 @@
 
 ## Setup
 1. Create a bot with @BotFather and copy its token.
-2. In **Telegram Bot**, paste the token and choose **Verify bot**.
+2. In **Telegram**, paste the token and choose **Connect**.
 3. Open the bot's private chat, press **Start**, then confirm
    **Yes, this is me — connect** in the dashboard.
 
 To pair with a numeric ID, use **Enter the chat ID manually instead**.
 Nothing is stored unless the test message is delivered. Language, time zone
-(automatic: Asia/Tehran for Persian, UTC for English), milestones and the
+(automatic by message language, or any zone you choose), milestones and the
 daily summary are under **Notifications**.
 
 The token is stored encrypted and never shown again. Turning Telegram off
 deletes it.
 
 ## Proxy
-If the server cannot reach Telegram, open **Telegram Bot** → **Connection to
-Telegram** → **Proxy**, or `sudo ivm` → **Telegram Bot**.
+If the server cannot reach Telegram, open **Telegram** and choose
+**Advanced · connection to Telegram**, or `sudo ivm` → **Telegram Bot**.
 
 | Type | Telegram's address is looked up by |
 | --- | --- |

@@ -3,6 +3,58 @@
 All notable changes to IVM (Intelligent VPN Monitor). Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.7] - 2026-12-24
+
+The familiar dashboard with a more reliable and lighter monitoring engine, a few network functions, and MikroTik routers.
+
+### Added
+- **MikroTik RouterOS** v6 and v7 under VPN Panels (experimental): resources, interfaces, traffic, VPN connections and sessions, read-only through the encrypted API. Tested with a simulated router; real devices are not verified yet. Setup: [MIKROTIK.md](docs/MIKROTIK.md).
+- **Degraded** and **Outage risk** on monitors: slower or less reliable than usual, and failures that come and go. Both are kept apart from a confirmed outage.
+- **MTU Discovery**, **Route Analysis** and **Route changes** on the Network page, from the Mother or a node.
+- Nine standard monitors for every server: google.com, cloudflare.com, github.com and six public DNS services. Added once; existing, changed and deleted monitors are respected.
+- Incidents for a server node that goes offline, and for its CPU, memory, disk and disk waits.
+- The default gateway of every server is checked. A gateway that ignores ping is not reported as down.
+- Use of the network link when its speed is known or entered.
+
+### Fixed
+- Heavy packet loss was shown as healthy, and the loss rule could not open at the default interval.
+- Ping lost its packet counts when it reached its deadline.
+- A valid HTTP answer on a kept-open connection was reported as a timeout, and an answer that is not HTTP counted as success.
+- A DNS answer for another name was accepted, and a shortened one was reported as no answer.
+- Incidents did not name the server that measured, and stayed open after a monitor was deleted or paused.
+- The block on cloud metadata addresses could be passed by writing them inside an IPv6 address.
+- A monitor created right after another was deleted could receive the last
+  results and the schedule of the deleted one. Numbers of monitors and nodes are no longer used twice.
+- An outage that began inside a ping check could open a packet loss incident as well.
+- Monitors of a node with a short interval looked outdated between two reports.
+- A server node skipped checks while it waited for a Mother that did not answer.
+- A server node could take five minutes to report again after a longer connection loss; now at most one.
+- Certificates of the built-in CA lacked the authority key identifier, so strict clients (Python 3.13, for example) refused them. New and renewed certificates have it; the CA and its pins stay.
+- The Server page could show the packet loss, latency or trouble of a node as those of the Mother.
+- All checks of a node started at the same moment.
+- With many monitors, checks that were due together lost their turn instead of waiting: with 106 monitors every ten seconds, 1.0.6 stored fewer than one result in five, and a failing monitor could miss its alert.
+- Loss, delay and jitter of one monitor opened up to three incidents; now one.
+- The installer left a copy of itself in `/tmp` when it restarted with sudo.
+- The dashboard could call live readings outdated for up to half of each minute.
+
+### Changed
+- When all destinations of one server fail, or all nodes of one panel, one incident is reported instead of many.
+- Unchanged capacities and idle disks are stored once a minute instead of every ten seconds. Every measurement still counts for alerts.
+- The program is smaller and uses less memory; see [MONITORING.md](docs/MONITORING.md#resources).
+- The command line and installer are in English only.
+
+### Upgrade note
+- The database changes to schema 15 at the first start. Going back to 1.0.6 needs the backup that the installer takes before the update.
+- Update the Mother first. Older nodes keep working and gain the new functions when they are updated.
+- The standard monitors contact public services. To prevent that, set `default_monitors = false` before the update; see [CONFIGURATION.md](docs/CONFIGURATION.md).
+- Monitors of a type other than ping, TCP, UDP, DNS, HTTP and HTTPS exist only in preview builds. They are paused and kept.
+
+### Not verified
+- MikroTik with a real or virtual router. The support stays experimental until then.
+- The nine standard monitors against the real public services; tested with local servers.
+- Live VPN panels, a certificate from a public authority, live Telegram delivery, arm64 hardware, Safari, screen readers, and use by an operator without experience.
+- Endurance was measured for 90 minutes, not for 72 hours.
+
 ## [1.0.6] - 2026-12-22
 
 Hotfix for panel access, certificates and server node pairing. The dashboard design and the database are unchanged.

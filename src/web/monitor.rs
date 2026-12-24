@@ -51,15 +51,52 @@ fn interval_s(st: &AppState) -> i64 {
     i64::try_from(st.cfg().collection.host_interval_secs).unwrap_or(10)
 }
 
+/// What IVM itself uses, apart from the rest of this server: memory now and
+/// processor time since it started.
+fn own() -> serde_json::Value {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let rss = status
+        .lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))
+        .and_then(|l| l.trim().split(' ').next()?.parse::<u64>().ok())
+        .map(|kb| kb * 1024);
+    let cpu = nix::sys::resource::getrusage(nix::sys::resource::UsageWho::RUSAGE_SELF).ok();
+    let secs = cpu.map(|u| {
+        let s = |t: nix::sys::time::TimeVal| t.tv_sec() as f64 + t.tv_usec() as f64 / 1e6;
+        s(u.user_time()) + s(u.system_time())
+    });
+    let up = STARTED.elapsed().as_secs_f64();
+    json!({ "memory": rss, "cpu_pct": secs.filter(|_| up > 60.0).map(|s| s / up * 100.0), "uptime": up as u64 })
+}
+
+static STARTED: std::sync::LazyLock<std::time::Instant> =
+    std::sync::LazyLock::new(std::time::Instant::now);
+
+/// Remember when the process started.
+pub(super) fn started() {
+    std::sync::LazyLock::force(&STARTED);
+}
+
 pub async fn server(State(st): State<AppState>, headers: HeaderMap) -> Response {
     if let Err(r) = st.require(&headers, false).await {
         return r;
     }
     let iv = interval_s(&st);
     let cfg = st.cfg().clone();
+    let cert = st.cert().map(|c| c.summary().not_after_ms);
     let r = st
         .with_db(move |db| -> rusqlite::Result<serde_json::Value> {
             let now = UnixMillis::now();
+            let c = db.connection();
+            // One word per service; the page behind each has the details.
+            let telegram = match (
+                crate::settings::get::<serde_json::Value>(c, crate::telegram::SETTING)?,
+                crate::settings::get::<crate::telegram::Status>(c, crate::telegram::SETTING_STATUS)?,
+            ) {
+                (None, _) => "off".to_string(),
+                (_, Some(s)) if matches!(s.state.as_str(), "ok" | "conflict" | "error") => s.state,
+                _ => "waiting".into(),
+            };
             let latest = history::latest(db.connection(), SERVER_KINDS)?;
             let recs = analysis::capacity(db.connection(), now, iv)?;
             let newest = latest.iter().map(|l| l.ts_ms).max();
@@ -71,6 +108,12 @@ pub async fn server(State(st): State<AppState>, headers: HeaderMap) -> Response 
                 "freshness": freshness,
                 "latest": latest,
                 "capacity": recs,
+                "process": own(),
+                "services": {
+                    "certificate_days": cert.map(|t| (t - now.0).div_euclid(86_400_000)),
+                    "engine": crate::subs::engine_path().is_some(),
+                    "telegram": telegram,
+                },
             }))
         })
         .await;
@@ -144,6 +187,7 @@ pub async fn list_targets(
                 let c = db.connection();
                 let mut out = Vec::new();
                 let agents = sources(c, now)?;
+                let warned = crate::incidents::warnings(c)?;
                 for t in targets::list(c)? {
                     let since = targets::measured_from(c, t.id)?;
                     let latest = targets::latest_results(c, t.id)?;
@@ -159,7 +203,7 @@ pub async fn list_targets(
                         let last = latest.iter().find(|r| r.family == fam).cloned();
                         let fresh = last
                             .as_ref()
-                            .is_some_and(|r| now.0 - r.ts_ms <= i64::from(t.interval_s) * 3000);
+                            .is_some_and(|r| now.0 - r.ts_ms <= t.fresh_ms());
                         fams.push(json!({
                             "family": fam,
                             "latest": last,
@@ -173,6 +217,7 @@ pub async fn list_targets(
                         "changed_ms": (since > 0).then_some(since),
                         "next_ms": next_ms(&t, now),
                         "source": source(&t, &agents),
+                        "warning": warned.get(&t.id),
                         "target": t,
                     }));
                 }
@@ -488,10 +533,11 @@ async fn run_checks(st: &AppState, id: i64) -> Response {
     };
     // A check assigned to a server node runs only there: its first result
     // arrives with the node's next heartbeat, never from the Mother server.
-    if t.agent_id.is_some() {
+    if let Some(a) = t.agent_id {
+        crate::agents::run_soon(a, id);
         return (
             StatusCode::ACCEPTED,
-            Json(json!({ "queued": true, "message": "The server node runs this check; its first result arrives with the next heartbeat." })),
+            Json(json!({ "queued": true, "message": "The server node runs this check after its next report, within half a minute." })),
         )
             .into_response();
     }
@@ -499,11 +545,8 @@ async fn run_checks(st: &AppState, id: i64) -> Response {
     let slot = targets::slot_start(UnixMillis::now(), t.interval_s);
     let mut out = Vec::new();
     for &fam in t.families.list() {
-        let hard = spec.timeout + std::time::Duration::from_secs(2);
         let started = UnixMillis::now();
-        let r = tokio::time::timeout(hard, crate::probes::check(&spec, fam))
-            .await
-            .unwrap_or_else(|_| crate::probes::CheckResult::fail(fam, "check", "timeout"));
+        let r = crate::probes::check(&spec, fam).await;
         let stored = r.clone();
         let _ = st
             .with_db(move |db| {
@@ -559,7 +602,7 @@ pub async fn diagnosis(State(st): State<AppState>, headers: HeaderMap) -> Respon
                 .collect();
             let observed: Vec<Observed<'_>> = results
                 .iter()
-                .map(|(i, r)| Observed { target: &list[*i], result: r, fresh: now.0 - r.ts_ms <= i64::from(list[*i].interval_s) * 3000 })
+                .map(|(i, r)| Observed { target: &list[*i], result: r, fresh: now.0 - r.ts_ms <= list[*i].fresh_ms() })
                 .collect();
             let pressure = analysis::capacity(c, now, iv)
                 .map(|v| v.iter().any(|r| r.assessment.state == analysis::Sustain::Sustained))
@@ -601,6 +644,7 @@ pub async fn traffic_history(
 pub fn traffic_window(r: &str) -> Option<(i64, i64)> {
     const H: i64 = 3_600_000;
     Some(match r {
+        "1h" => (H, 60_000),
         "6h" => (6 * H, 60_000),
         "12h" => (12 * H, 120_000),
         "24h" => (24 * H, 300_000),

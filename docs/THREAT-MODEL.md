@@ -29,3 +29,17 @@ Scope: single-operator monitor on one Linux host (spec E06). Updated per phase.
 | Compromised dependencies | Lockfile, `--locked` CI, small dependency set; SBOM and audit | Partial (SBOM Phase 8) |
 | `unsafe` code | `unsafe_code = "forbid"` crate-wide | Implemented |
 | Hidden telemetry | None exists; no outbound connections in Phase 1 | Implemented |
+
+## Network tools and routers (1.0.7)
+
+| Threat | Control |
+| --- | --- |
+| A monitor or tool reaches cloud metadata | Link-local and metadata addresses, also written inside an IPv6 address, are refused after every name resolution, and the checked address is the one connected to, so a changed DNS answer does not help. Redirects are reported, never followed |
+| A tool floods a destination | On request only, one at a time per source, ten starts a minute for each session, bounded packets, 75 seconds; there is no throughput test |
+| A stolen session maps a private network with the tools | Private, loopback and shared addresses are refused after name resolution unless a running monitor of that source uses the destination; metadata addresses always. No ranges can be entered, and starts are limited |
+| A compromised node reports false results | It can only answer its own open tasks and monitors, once; text is stripped of control characters, redacted and shortened. It cannot start work or read other nodes' data |
+| A compromised Mother gives a node harmful work | The node validates every task itself, refuses the same addresses for every check, and accepts no commands |
+| A compromised IVM changes a router | The recommended account may only read, from the address of IVM; the adapter has no command that writes |
+| Someone between IVM and the router reads the password | TLS with a verified or explicitly trusted certificate; there is no switch to skip it and no plain API |
+| A hostile router answers without end | Limits for words, rows, bytes and time of a reading |
+| Configuration credentials leak through nodes | Configurations are tested on the Mother only; the node protocol has no field for them |

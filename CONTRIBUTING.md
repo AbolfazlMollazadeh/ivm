@@ -14,6 +14,7 @@
   fields as `None`, and add fixtures in the upstream response shape.
 * Never report a feature as verified without the evidence; update
   ACCEPTANCE.md with the exact test.
-* Code, comments, commit messages and the web interface are in English;
-  the terminal menu and the Telegram bot keep English and Persian.
+* Code, comments, commit messages, the web interface, the installer and the
+  `ivm` command line are in English. Only Telegram messages have an optional
+  second language (Persian).
 * By contributing you agree to license your work under AGPL-3.0-only.

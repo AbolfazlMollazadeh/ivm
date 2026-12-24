@@ -27,6 +27,7 @@ live-verified yet.
 | T11 | S-UI | `s-ui` | API token (`Token` header, apiv2) | online count, CPU, memory, sing-box state | last 10-second stats cycle | Controlled |
 | T12 | H-UI | `h-ui` | JSON sign-in or token | online now, Hysteria2 state/version, host CPU/memory | users online now | Controlled |
 | T14 | VPN-UI (Sir-MmD/vpn-ui) | `vpn-ui` (3X-UI dialect) | form session only (API answers 404 without a session) | as T02 | connected now | Controlled (source read 2026-12-20; upstream identity inferred, see note) |
+| T15 | MikroTik RouterOS v6 and v7 | `mikrotik` | read-only account over API-SSL (8729) | CPU, memory, storage, uptime, version, model, temperature, interfaces with speed, errors and drops, VPN connections and peers, PPP and Hotspot sessions, API response time | not a user panel: no user count | **Experimental**, mock-tested only; see [MIKROTIK.md](MIKROTIK.md) |
 | T13 | Generic REST | `generic` | token (Bearer or named header) | reviewed JSON Pointer mapping over ≤4 GET paths | as declared | Controlled |
 
 PasarGuard node addresses: `api/nodes/simple` returns id, name, status and

@@ -51,7 +51,7 @@ pub async fn list(
                     m
                 },
             );
-            Json(json!({ "incidents": inc.iter().map(|i| json!({"incident": i, "code": i.code()})).collect::<Vec<_>>(), "outbox": ob, "delivery": counts })).into_response()
+            Json(json!({ "incidents": inc.iter().map(incidents::view).collect::<Vec<_>>(), "outbox": ob, "delivery": counts })).into_response()
         }
         _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
@@ -338,6 +338,8 @@ pub async fn telegram_test(State(st): State<AppState>, headers: HeaderMap) -> Re
         evidence: None,
         number: None,
         text: None,
+        source: None,
+        explanation: None,
     };
     match st
         .with_db(move |db| {
@@ -355,7 +357,7 @@ pub async fn profile_get(State(st): State<AppState>, headers: HeaderMap) -> Resp
         return r;
     }
     match st.with_db(|db| crate::settings::get::<Profile>(db.connection(), incidents::rules::SETTING_PROFILE)).await {
-        Some(Ok(p)) => Json(json!({ "profile": p.unwrap_or_default(), "defaults": Profile::default(), "policy_version": incidents::POLICY_VERSION })).into_response(),
+        Some(Ok(p)) => Json(json!({ "profile": p.unwrap_or_default(), "defaults": Profile::default(), "rules": incidents::resources::RULES, "policy_version": incidents::POLICY_VERSION })).into_response(),
         _ => err(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
 }

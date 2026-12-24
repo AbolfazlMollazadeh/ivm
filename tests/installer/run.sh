@@ -64,6 +64,40 @@ mkdir -p "$T/bin"; for c in bash curl tar gzip sha256sum install useradd awk sed
 expect "missing utility (openssl)" 1 "missing tools: openssl" env PATH="$T/bin" bash -c "$(declare -f run); T=$T; COMMON=(${COMMON[*]}); run --prerelease"
 installed && echo "NOTE: IVM was already installed before the tests"
 
+# --- the sudo re-run leaves no copy of the installer behind (unprivileged
+# user, stand-in sudo; nothing runs as root here)
+U="$T/unpriv"; mkdir -p "$U/bin" "$U/tmp"; echo keep > "$T/victim"; chmod 755 "$T" "$U" "$U/bin"
+cp "$T/install.sh" "$U/install.sh"; chmod 644 "$U/install.sh" "$T/victim"
+cat > "$U/bin/sudo" <<'FAKE'
+#!/bin/bash
+# sudo bash SCRIPT ARGS...
+d=$(dirname "$2"); echo "handoff mode=$(stat -c %a "$d") args=${*:3}"
+cmp -s "$2" "$IVM_T/unpriv/install.sh" && echo "same script"
+case "$FAKE_SUDO" in
+  fail) exit 7 ;;
+  link) rm -f "$2"; ln -s "$IVM_T/victim" "$2"; ln -s "$IVM_T" "$d/dir"; exit 0 ;;
+  int) kill -INT 0; sleep 5 ;;
+esac
+FAKE
+chmod 755 "$U/bin/sudo"; chown -R 65534:65534 "$U/tmp"
+handoff() { # handoff MODE: exit code of the unprivileged parent
+  env IVM_T="$T" FAKE_SUDO="$1" TMPDIR="$U/tmp" PATH="$U/bin:$PATH" setsid -w \
+    setpriv --reuid=65534 --regid=65534 --clear-groups bash "$U/install.sh" --yes --version v1.2.3 </dev/null >"$T/out" 2>&1
+}
+clean_handoff() { [ -z "$(ls -A "$U/tmp")" ] && [ "$(cat "$T/victim")" = keep ]; }
+expect "sudo handoff passes the script and options" 0 "mode=700 args=--yes --version v1.2.3" handoff ok
+check() { # check NAME CONDITION...
+  local name=$1; shift
+  if "$@"; then PASS=$((PASS+1)); echo "PASS $name"; else FAIL=$((FAIL+1)); echo "FAIL $name"; fi
+}
+same_and_clean() { grep -q "same script" "$T/out" && clean_handoff; }
+code_and_clean() { local got=0; handoff "$1" || got=$?; [ "$got" -ne 0 ] && { [ -z "$2" ] || [ "$got" -eq "$2" ]; } && clean_handoff; }
+link_and_clean() { handoff link || return 1; clean_handoff && [ -f "$T/install.sh" ]; }
+check "sudo success leaves nothing" same_and_clean
+check "sudo failure keeps its exit code, leaves nothing" code_and_clean fail 7
+check "interruption leaves nothing" code_and_clean int ""
+check "substituted links are not followed" link_and_clean
+
 # --- integrity failures change nothing
 cp "$S/dl/$TAG/$TARBALL" "$T/good.tgz"
 printf 'x' >> "$S/dl/$TAG/$TARBALL"

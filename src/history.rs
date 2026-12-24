@@ -1,40 +1,59 @@
 //! Persistent history: raw samples, rollups with counts and denominators,
 //! retention, range queries and availability/coverage (M03, E05).
 
-use crate::domain::{MissingReason, UnixMillis};
+use crate::domain::{MissingReason, Unit, UnixMillis};
 use crate::linux::host::Metric;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::Entry};
 
 /// Retention (E05 proposed defaults).
 pub const RAW_RETENTION_MS: i64 = 7 * 86_400_000;
 pub const ROLLUP_5M_RETENTION_MS: i64 = 30 * 86_400_000;
 pub const ROLLUP_1H_RETENTION_MS: i64 = 365 * 86_400_000;
 pub const CHECK_RETENTION_MS: i64 = 30 * 86_400_000;
+pub const OBSERVATION_RETENTION_MS: i64 = 3_600_000;
 
 /// Cached series ids for a writer.
 #[derive(Default)]
 pub struct SeriesCache {
-    ids: HashMap<(String, String), i64>,
+    ids: HashMap<(&'static str, String), Kept>,
 }
 
-fn series_id(tx: &Connection, cache: &mut SeriesCache, m: &Metric) -> rusqlite::Result<i64> {
-    let key = (m.kind.to_string(), m.subject.clone());
-    if let Some(id) = cache.ids.get(&key) {
-        return Ok(*id);
-    }
+struct Kept {
+    id: i64,
+    ts_ms: i64,
+    value: Option<f64>,
+    /// A disk that was idle ever since.
+    idle: bool,
+}
+
+/// Capacities change rarely and a disk may never be used: an equal value is
+/// stored again after this time, so every minute still has one.
+const REPEAT_MS: i64 = 50_000;
+
+fn slow(kind: &str) -> bool {
+    matches!(
+        kind,
+        "host.cpu.count"
+            | "host.mem.total"
+            | "host.swap.total"
+            | "host.fs.size"
+            | "host.fs.used"
+            | "host.fs.free"
+    )
+}
+
+fn series_id(tx: &Connection, m: &Metric) -> rusqlite::Result<i64> {
     tx.execute(
         "INSERT INTO series(kind, subject, unit, source) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(kind, subject) DO NOTHING",
         params![m.kind, m.subject, m.unit.as_str(), m.source],
     )?;
-    let id: i64 = tx.query_row(
+    tx.query_row(
         "SELECT id FROM series WHERE kind = ?1 AND subject = ?2",
         params![m.kind, m.subject],
         |r| r.get(0),
-    )?;
-    cache.ids.insert(key, id);
-    Ok(id)
+    )
 }
 
 /// Write one collection pass atomically.
@@ -47,17 +66,45 @@ pub fn write_samples(
     let tx = conn.transaction()?;
     let mut n = 0;
     for m in metrics {
-        let id = series_id(&tx, cache, m)?;
         let (v, r) = match m.value {
+            // Whole bytes take half the space of a fraction.
+            Ok(v) if v.is_finite() && matches!(m.unit, Unit::Bytes | Unit::BytesPerSecond) => {
+                (Some(v.round()), None)
+            }
             Ok(v) if v.is_finite() => (Some(v), None),
             Ok(_) => (None, Some(MissingReason::ParseError.as_str())),
             Err(reason) => (None, Some(reason.as_str())),
         };
-        n += tx.execute(
-            "INSERT INTO samples(series_id, ts_ms, value, reason) VALUES (?1, ?2, ?3, ?4)
+        let quiet = v.is_none_or(|v| v == 0.0);
+        let id = match cache.ids.entry((m.kind, m.subject.clone())) {
+            Entry::Occupied(mut e) => {
+                let k = e.get_mut();
+                k.idle &= quiet;
+                if k.value == v
+                    && (slow(m.kind) || k.idle)
+                    && (0..REPEAT_MS).contains(&(ts.0 - k.ts_ms))
+                {
+                    continue;
+                }
+                (k.ts_ms, k.value) = (ts.0, v);
+                k.id
+            }
+            Entry::Vacant(e) => {
+                e.insert(Kept {
+                    id: series_id(&tx, m)?,
+                    ts_ms: ts.0,
+                    value: v,
+                    idle: quiet && m.kind.starts_with("host.disk."),
+                })
+                .id
+            }
+        };
+        n += tx
+            .prepare_cached(
+                "INSERT INTO samples(series_id, ts_ms, value, reason) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(series_id, ts_ms) DO NOTHING",
-            params![id, ts.0, v, r],
-        )?;
+            )?
+            .execute(params![id, ts.0, v, r])?;
     }
     tx.commit()?;
     Ok(n)
@@ -95,7 +142,11 @@ pub fn maintain(
             Some(v) => v,
             None => {
                 let first: Option<i64> =
-                    conn.query_row("SELECT MIN(ts_ms) FROM samples", [], |r| r.get(0))?;
+                    conn.query_row(
+                        "SELECT MIN((SELECT MIN(ts_ms) FROM samples WHERE series_id = s.id)) FROM series s",
+                        [],
+                        |r| r.get(0),
+                    )?;
                 match first {
                     Some(f) => f.div_euclid(b) * b,
                     None => closed_until,
@@ -108,15 +159,16 @@ pub fn maintain(
             if bucket_s == 300 {
                 tx.execute(
                     "INSERT OR REPLACE INTO rollups(series_id, bucket_s, bucket_start_ms, n, n_missing, sum, min, max)
-                     SELECT series_id, 300, ?1, COUNT(value), COUNT(*) - COUNT(value), SUM(value), MIN(value), MAX(value)
-                     FROM samples WHERE ts_ms >= ?1 AND ts_ms < ?2 GROUP BY series_id",
+                     SELECT x.series_id, 300, ?1, COUNT(x.value), COUNT(*) - COUNT(x.value), SUM(x.value), MIN(x.value), MAX(x.value)
+                     FROM series s CROSS JOIN samples x ON x.series_id = s.id AND x.ts_ms >= ?1 AND x.ts_ms < ?2 GROUP BY s.id",
                     params![from, to],
                 )?;
             } else {
                 tx.execute(
                     "INSERT OR REPLACE INTO rollups(series_id, bucket_s, bucket_start_ms, n, n_missing, sum, min, max)
-                     SELECT series_id, 3600, ?1, SUM(n), SUM(n_missing), SUM(sum), MIN(min), MAX(max)
-                     FROM rollups WHERE bucket_s = 300 AND bucket_start_ms >= ?1 AND bucket_start_ms < ?2 GROUP BY series_id",
+                     SELECT r.series_id, 3600, ?1, SUM(r.n), SUM(r.n_missing), SUM(r.sum), MIN(r.min), MAX(r.max)
+                     FROM series s CROSS JOIN rollups r ON r.series_id = s.id AND r.bucket_s = 300
+                       AND r.bucket_start_ms >= ?1 AND r.bucket_start_ms < ?2 GROUP BY s.id",
                     params![from, to],
                 )?;
             }
@@ -126,22 +178,36 @@ pub fn maintain(
             done += 1;
         }
     }
-    conn.execute(
-        "DELETE FROM samples WHERE ts_ms < ?1",
-        [now.0 - RAW_RETENTION_MS],
-    )?;
-    conn.execute(
-        "DELETE FROM rollups WHERE bucket_s = 300 AND bucket_start_ms < ?1",
-        [now.0 - ROLLUP_5M_RETENTION_MS],
-    )?;
-    conn.execute(
-        "DELETE FROM rollups WHERE bucket_s = 3600 AND bucket_start_ms < ?1",
-        [now.0 - ROLLUP_1H_RETENTION_MS],
-    )?;
-    conn.execute(
-        "DELETE FROM check_results WHERE ts_ms < ?1",
-        [now.0 - CHECK_RETENTION_MS],
-    )?;
+    // Every statement below seeks by primary key: no index on the time alone
+    // is kept only to delete with it.
+    let ids = |sql: &str| -> rusqlite::Result<Vec<i64>> {
+        conn.prepare_cached(sql)?
+            .query_map([], |r| r.get(0))?
+            .collect()
+    };
+    for id in ids("SELECT id FROM series")? {
+        conn.prepare_cached("DELETE FROM samples WHERE series_id = ?1 AND ts_ms < ?2")?
+            .execute([id, now.0 - RAW_RETENTION_MS])?;
+        let mut st = conn.prepare_cached(
+            "DELETE FROM rollups WHERE series_id = ?1 AND bucket_s = ?2 AND bucket_start_ms < ?3",
+        )?;
+        st.execute([id, 300, now.0 - ROLLUP_5M_RETENTION_MS])?;
+        st.execute([id, 3600, now.0 - ROLLUP_1H_RETENTION_MS])?;
+    }
+    for id in ids("SELECT id FROM targets")? {
+        for family in ["v4", "v6"] {
+            conn.prepare_cached(
+                "DELETE FROM check_results WHERE target_id = ?1 AND family = ?2 AND slot_start_ms < ?3",
+            )?
+            .execute(params![id, family, now.0 - CHECK_RETENTION_MS])?;
+        }
+    }
+    // The uptime is needed as of now; the last good one is kept for reboots.
+    conn.prepare_cached(
+        "DELETE FROM observations WHERE observed_at_ms < ?1 AND id NOT IN
+           (SELECT MAX(id) FROM observations WHERE outcome = 'ok' GROUP BY kind, subject)",
+    )?
+    .execute([now.0 - OBSERVATION_RETENTION_MS])?;
     Ok(done)
 }
 
@@ -150,6 +216,8 @@ pub fn maintain(
 pub enum Range {
     #[serde(rename = "1h")]
     H1,
+    #[serde(rename = "6h")]
+    H6,
     #[serde(rename = "1d")]
     D1,
     #[serde(rename = "7d")]
@@ -162,7 +230,8 @@ impl Range {
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
             "1h" => Range::H1,
-            "1d" => Range::D1,
+            "6h" => Range::H6,
+            "1d" | "24h" => Range::D1,
             "7d" => Range::D7,
             "30d" => Range::D30,
             _ => return None,
@@ -171,6 +240,7 @@ impl Range {
     pub fn span_ms(self) -> i64 {
         match self {
             Range::H1 => 3_600_000,
+            Range::H6 => 6 * 3_600_000,
             Range::D1 => 86_400_000,
             Range::D7 => 7 * 86_400_000,
             Range::D30 => 30 * 86_400_000,
@@ -181,7 +251,7 @@ impl Range {
     pub fn bucket_s(self) -> Option<i64> {
         match self {
             Range::H1 => None,
-            Range::D1 | Range::D7 => Some(300),
+            Range::H6 | Range::D1 | Range::D7 => Some(300),
             Range::D30 => Some(3600),
         }
     }

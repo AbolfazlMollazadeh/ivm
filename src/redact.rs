@@ -3,7 +3,7 @@
 //! so they never format themselves; this module is the second line of defence
 //! for text that came from elsewhere, such as an upstream error message.
 
-use regex::Regex;
+use regex_lite::Regex;
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::LazyLock;

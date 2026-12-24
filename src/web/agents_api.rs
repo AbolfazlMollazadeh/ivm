@@ -380,16 +380,27 @@ pub async fn heartbeat(
         return err(StatusCode::BAD_REQUEST, "invalid_request");
     };
     let addr = peer.ip().to_canonical().to_string();
+    let defaults = st.cfg().collection.default_monitors;
     let r = st
         .with_db(
             move |db| -> Result<Option<agents::HeartbeatReply>, AgentError> {
                 let Some(id) = agents::authenticate(db.connection(), &token)? else {
                     return Ok(None);
                 };
-                agents::heartbeat(db.connection_mut(), id, &hb, &addr, UnixMillis::now())?;
+                let now = UnixMillis::now();
+                agents::heartbeat(db.connection_mut(), id, &hb, &addr, now)?;
+                if defaults
+                    && let Err(e) =
+                        crate::targets::defaults::seed(db.connection_mut(), Some(id), now)
+                {
+                    tracing::warn!(agent = id, error = %e, "standard monitors not added");
+                }
                 Ok(Some(agents::HeartbeatReply {
-                    interval_s: agents::HEARTBEAT_S,
+                    interval_s: agents::next_report_s(db.connection(), id, now)?,
                     checks: agents::assignments(db.connection(), id)?,
+                    features: vec![agents::EXTENDED.into()],
+                    tasks: crate::nettools::open_tasks(db.connection(), id, now)?,
+                    run_now: agents::take_run_now(id),
                 }))
             },
         )

@@ -4,5 +4,5 @@ install.sh text eol=lf
 *.png binary
 *.woff binary
 *.svg text
-Cargo.lock linguist-generated=false
+Cargo.lock linguist-generated=true
 src/web/panel/*.js linguist-language=JavaScript

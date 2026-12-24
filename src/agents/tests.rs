@@ -54,6 +54,7 @@ fn result(target_id: i64, ts: i64) -> AgentResult {
         sent: None,
         received: None,
         detail: None,
+        facts: Default::default(),
     }
 }
 
@@ -116,16 +117,16 @@ fn heartbeat_stores_samples_and_only_own_results() {
     let mine = target(&mut db, Some(a.id), "one.example");
     let theirs = target(&mut db, Some(b.id), "two.example");
     let local = target(&mut db, None, "three.example");
-    assert_eq!(
-        assignments(db.connection(), a.id)
-            .unwrap()
-            .iter()
-            .map(|x| x.id)
-            .collect::<Vec<_>>(),
-        vec![mine]
-    );
+    let given_ids: Vec<i64> = assignments(db.connection(), a.id)
+        .unwrap()
+        .iter()
+        .map(|x| x.id)
+        .collect();
+    assert_eq!(given_ids, [mine]);
     assert_eq!(list(db.connection(), now).unwrap()[0].state, "waiting");
     let hb = Heartbeat {
+        life: None,
+        done: vec![],
         hostname: "edge-1".into(),
         version: "1.0.0".into(),
         metrics: Metrics {
@@ -280,6 +281,8 @@ fn gaps_and_edited_checks() {
     let mine = target(&mut db, Some(a.id), "one.example");
     let mut beat = |at: i64, results: Vec<AgentResult>| {
         let hb = Heartbeat {
+            life: None,
+            done: vec![],
             hostname: "e".into(),
             version: "1".into(),
             metrics: Metrics::default(),
@@ -334,6 +337,8 @@ fn gaps_and_edited_checks() {
     targets::update(db.connection_mut(), mine, &new, true, edit).unwrap();
     let mut beat = |at: i64, results: Vec<AgentResult>| {
         let hb = Heartbeat {
+            life: None,
+            done: vec![],
             hostname: "e".into(),
             version: "1".into(),
             metrics: Metrics::default(),
@@ -350,4 +355,89 @@ fn gaps_and_edited_checks() {
     };
     assert_eq!(beat(t0 + 660_000, vec![result(mine, t0 + 655_000)]), 0);
     assert_eq!(beat(t0 + 690_000, vec![result(mine, t0 + 685_000)]), 1);
+}
+
+#[test]
+fn a_node_tells_about_stops_crashes_and_its_clock() {
+    let d = tempfile::tempdir().unwrap();
+    let mut db = Db::open(&d.path().join("d.db"), OpenMode::ReadWriteMigrate).unwrap();
+    db.connection()
+        .execute(
+            "INSERT INTO agents(id, name, token_hash, created_ms) VALUES (1, 'a', x'01', 1)",
+            [],
+        )
+        .unwrap();
+    let mut say = |at: i64, l: LifeSigns| {
+        let hb = Heartbeat {
+            life: Some(l),
+            done: vec![],
+            hostname: "edge".into(),
+            version: "1.0.7".into(),
+            metrics: Metrics::default(),
+            results: vec![],
+        };
+        heartbeat(db.connection_mut(), 1, &hb, "198.51.100.4", UnixMillis(at)).unwrap();
+        crate::autopsy::node::life(db.connection(), 1).unwrap()
+    };
+    let l = say(
+        1_000_000,
+        LifeSigns {
+            time_ms: 1_090_000,
+            crashed: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        (l.clock_off_ms, l.crashed_ms, l.stopped_ms),
+        (Some(90_000), Some(1_000_000), None)
+    );
+    let l = say(
+        1_100_000,
+        LifeSigns {
+            time_ms: 1_100_000,
+            stopping: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        (l.clock_off_ms, l.crashed_ms, l.stopped_ms),
+        (Some(0), Some(1_000_000), Some(1_100_000))
+    );
+    let l = say(
+        1_200_000,
+        LifeSigns {
+            time_ms: 1_200_000,
+            outage: Some("cannot reach the Mother server (\u{1b}[31mtimed out)".into()),
+            ..Default::default()
+        },
+    );
+    assert_eq!((l.stopped_ms, l.back_ms), (None, Some(1_200_000)));
+    assert!(!l.outage.unwrap().contains('\u{1b}'));
+}
+
+#[test]
+fn a_node_reports_sooner_only_while_someone_tests_from_it() {
+    let (_d, mut db) = db();
+    let now = UnixMillis(1_000_000_000);
+    let mut ids = Vec::new();
+    for name in ["a", "b"] {
+        let (code, _) = pair(&mut db, name, now);
+        ids.push(
+            join(db.connection_mut(), &req(&code), "192.0.2.1", now)
+                .unwrap()
+                .unwrap()
+                .id,
+        );
+    }
+    let c = db.connection();
+    assert_eq!(next_report_s(c, ids[0], now).unwrap(), HEARTBEAT_S);
+    c.execute(
+        "INSERT INTO diagnostics(agent_id, kind, subject, state, params, created_ms) VALUES (?1, 'tool', 'ping x', 'done', '{}', ?2)",
+        params![ids[0], now.0],
+    )
+    .unwrap();
+    assert_eq!(next_report_s(c, ids[0], now).unwrap(), 10);
+    assert_eq!(next_report_s(c, ids[1], now).unwrap(), HEARTBEAT_S);
+    let later = UnixMillis(now.0 + 180_001);
+    assert_eq!(next_report_s(c, ids[0], later).unwrap(), HEARTBEAT_S);
 }

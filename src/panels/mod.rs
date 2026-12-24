@@ -10,6 +10,7 @@ pub mod fastapi;
 pub mod generic;
 pub mod http;
 pub mod marzban;
+pub mod mikrotik;
 pub mod nodehist;
 pub mod tokenapi;
 pub mod xui;
@@ -98,7 +99,7 @@ impl PanelError {
     }
 }
 
-/// Catalog of the 13 targets (P02). `adapter` names the code path that may
+/// Catalog of the targets (P02). `adapter` names the code path that may
 /// read the target; it does not certify the target (see `evidence`).
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct CatalogEntry {
@@ -132,6 +133,7 @@ pub enum PanelKind {
     HUi,
     #[serde(rename = "vpn-ui")]
     VpnUi,
+    Mikrotik,
 }
 
 /// Kinds offered for new connections, in display order. Legacy X-UI 0.3.x
@@ -148,6 +150,7 @@ pub const KINDS: &[PanelKind] = &[
     PanelKind::Hiddify,
     PanelKind::SUi,
     PanelKind::HUi,
+    PanelKind::Mikrotik,
     PanelKind::Generic,
 ];
 
@@ -165,6 +168,7 @@ pub const ALL_KINDS: &[PanelKind] = &[
     PanelKind::Hiddify,
     PanelKind::SUi,
     PanelKind::HUi,
+    PanelKind::Mikrotik,
     PanelKind::Generic,
 ];
 
@@ -184,6 +188,7 @@ impl PanelKind {
             Self::SUi => "s-ui",
             Self::HUi => "h-ui",
             Self::VpnUi => "vpn-ui",
+            Self::Mikrotik => "mikrotik",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -208,6 +213,7 @@ impl PanelKind {
             Self::SUi => "S-UI (alireza0/s-ui)",
             Self::HUi => "H-UI (jonssonyan/h-ui)",
             Self::VpnUi => "VPN-UI (Sir-MmD/vpn-ui, 3X-UI based)",
+            Self::Mikrotik => "MikroTik RouterOS (experimental)",
         }
     }
     pub fn allowed(self) -> &'static [http::Allowed] {
@@ -224,6 +230,7 @@ impl PanelKind {
             Self::Hiddify => tokenapi::ALLOWED_HIDDIFY,
             Self::SUi => tokenapi::ALLOWED_SUI,
             Self::HUi => tokenapi::ALLOWED_HUI,
+            Self::Mikrotik => mikrotik::READS,
         }
     }
     pub fn auth_modes(self) -> &'static [AuthMode] {
@@ -231,7 +238,9 @@ impl PanelKind {
             Self::ThreeXui => &[AuthMode::Password, AuthMode::Token],
             Self::Marzban => &[AuthMode::Password, AuthMode::Token],
             Self::Generic => &[AuthMode::Token],
-            Self::AlirezaXui | Self::XuiLegacy | Self::VpnUi => &[AuthMode::Password],
+            Self::AlirezaXui | Self::XuiLegacy | Self::VpnUi | Self::Mikrotik => {
+                &[AuthMode::Password]
+            }
             Self::Rebecca | Self::Pasarguard | Self::Marzneshin | Self::HUi => {
                 &[AuthMode::Password, AuthMode::Token]
             }
@@ -248,7 +257,7 @@ impl PanelKind {
     }
 }
 
-pub const CATALOG: [CatalogEntry; 14] = [
+pub const CATALOG: [CatalogEntry; 15] = [
     CatalogEntry {
         id: "T01",
         name: "X-UI",
@@ -346,6 +355,13 @@ pub const CATALOG: [CatalogEntry; 14] = [
         kind: Some(PanelKind::VpnUi),
         evidence: "Upstream identified as Sir-MmD/vpn-ui (\"an enhanced version of 3X-UI 2.9.3\"), read from its source on 2026-12-20: form login (username, password, twoFactorCode), GET panel/api/inbounds/list, POST panel/api/inbounds/onlines, GET panel/api/server/status; the API answers 404 without a session. Session cookie only, so password sign-in only. Uses the 3X-UI adapter. Other projects named VPN UI (for example an OpenVPN panel) are not covered. Controlled tests only.",
         next_action: "Authorized read-only account on an owner VPN-UI panel for a live read.",
+    },
+    CatalogEntry {
+        id: "T15",
+        name: "MikroTik RouterOS (experimental)",
+        kind: Some(PanelKind::Mikrotik),
+        evidence: "Experimental. Adapter from MikroTik's documented API protocol (binary sentences over TLS, api-ssl on port 8729) for RouterOS v6 and v7, including the sign-in before 6.43. Sends only sign-in and print commands. Tested against a mock router; no reading of a real device yet.",
+        next_action: "Read-only account on an owner router, one v6 and one v7, for a live read.",
     },
 ];
 
@@ -651,6 +667,9 @@ pub struct Snapshot {
     /// Individual nodes, when the panel lists them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub node_list: Vec<NodeInfo>,
+    /// What only a router reports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<mikrotik::Device>,
     /// Fields the panel did not provide in this read, with the reason.
     pub unavailable: Vec<String>,
 }
@@ -679,6 +698,9 @@ pub async fn read(
     spec: Option<&generic::Spec>,
     allow_private: &[ipnet::IpNet],
 ) -> ReadOutcome {
+    if kind == PanelKind::Mikrotik {
+        return mikrotik::read_once(origin, ca_pem, creds, allow_private).await;
+    }
     let t0 = Instant::now();
     if kind == PanelKind::Generic && spec.is_none() {
         return ReadOutcome {
@@ -741,6 +763,7 @@ pub async fn read(
             (PanelKind::SUi, _) => tokenapi::collect_sui(&mut client).await,
             (PanelKind::HUi, _) => tokenapi::collect_hui(&mut client).await,
             (PanelKind::Generic, None) => Err(PanelError::InvalidUrl("missing mapping".into())),
+            (PanelKind::Mikrotik, _) => Err(PanelError::Refused("not an HTTP API".into())),
         };
         match &result {
             Err(PanelError::SessionExpired) if attempt == 0 && !fresh => {
@@ -802,6 +825,7 @@ async fn login(
         ) => Err(PanelError::InvalidUrl(
             "this panel is read with an API token".into(),
         )),
+        (PanelKind::Mikrotik, _) => Err(PanelError::Refused("not an HTTP API".into())),
         (PanelKind::Generic, Credentials::Password { .. }) => Err(PanelError::InvalidUrl(
             "the generic adapter uses an API token".into(),
         )),
@@ -922,7 +946,13 @@ impl NewPanel {
         if self.ca_pem.as_deref().is_some_and(|p| p.len() > 6 * 1024) {
             return Err(PanelError::InvalidUrl("CA file too large".into()));
         }
-        http::Origin::parse(&self.url)
+        let o = http::Origin::parse(&self.url)?;
+        if self.kind == PanelKind::Mikrotik && o.base_path != "/" {
+            return Err(PanelError::InvalidUrl(
+                "enter only the host and the API-SSL port of the router".into(),
+            ));
+        }
+        Ok(o)
     }
 }
 
@@ -1126,7 +1156,24 @@ pub fn record(
     ts: UnixMillis,
     r: &ReadOutcome,
 ) -> Result<(), rusqlite::Error> {
-    let (ok, kind, detail, snap) = match &r.result {
+    // A router: rates come from the reading before, and only the newest
+    // reading keeps its long lists (the history of interfaces is in samples).
+    let device = r.result.as_ref().ok().filter(|s| s.device.is_some());
+    let mut before = None;
+    let with_rates = match device {
+        Some(s) => {
+            let mut s = s.clone();
+            before = last_good(conn, panel)?;
+            mikrotik::rates(&mut s, before.as_ref(), ts.0);
+            Some(s)
+        }
+        None => None,
+    };
+    let result = match &with_rates {
+        Some(s) => Ok(s),
+        None => r.result.as_ref(),
+    };
+    let (ok, kind, detail, snap) = match result {
         Ok(s) => (1, None, None, serde_json::to_string(s).ok()),
         Err(e) => (
             0,
@@ -1140,7 +1187,13 @@ pub fn record(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![panel, ts.0, ok, kind, detail, r.latency_ms, snap],
     )?;
-    if let Ok(s) = &r.result {
+    if let Some((t, _)) = before.filter(|b| b.0 != ts.0) {
+        conn.execute(
+            "UPDATE panel_reads SET snapshot = json_remove(snapshot, '$.device.interfaces', '$.device.vpn') WHERE panel_id = ?1 AND ts_ms = ?2",
+            params![panel, t],
+        )?;
+    }
+    if let Ok(s) = result {
         conn.execute(
             "UPDATE panels SET verified_version = COALESCE(?2, verified_version) WHERE id = ?1",
             params![panel, s.version],
@@ -1160,6 +1213,24 @@ pub fn record(
                 n.cpu_pct,
                 n.mem_used.map(|v| v as f64),
                 n.mem_total.map(|v| v as f64)
+            ])?;
+        }
+        for i in s
+            .device
+            .iter()
+            .flat_map(|d| &d.interfaces)
+            .filter(|i| i.tracked)
+        {
+            st.execute(params![
+                panel,
+                mikrotik::sample_id(&i.name),
+                ts.0,
+                if i.state == "up" { "online" } else { "offline" },
+                i.down_bps.map(|v| v as f64),
+                i.up_bps.map(|v| v as f64),
+                None::<f64>,
+                None::<f64>,
+                None::<f64>
             ])?;
         }
     }
@@ -1208,7 +1279,7 @@ pub fn recent_reads(
 /// adapter expects. Only the fragment and query are removed: the scheme,
 /// host, port and the whole path stay, so credentials are never sent to a
 /// different origin or path. See `suggest_base` for web-interface pages.
-pub fn normalize_url(_kind: PanelKind, url: &str) -> (String, Vec<&'static str>) {
+pub fn normalize_url(kind: PanelKind, url: &str) -> (String, Vec<&'static str>) {
     // Only changes that never alter which server path is addressed are made
     // automatically: the browser route after `#` and the query string are
     // never part of the API base. A path (even `/panel` or `/dashboard`) is
@@ -1222,6 +1293,17 @@ pub fn normalize_url(_kind: PanelKind, url: &str) -> (String, Vec<&'static str>)
     if let Some(i) = out.find('?') {
         out.truncate(i);
         notes.push("removed the query string");
+    }
+    if kind == PanelKind::Mikrotik
+        && let Some(host) = out
+            .strip_prefix("https://")
+            .map(|h| h.trim_end_matches('/'))
+        && !host.is_empty()
+        && !host.contains('/')
+        && (host.ends_with(']') || !host.contains(':'))
+    {
+        out = format!("https://{host}:{}", mikrotik::PORT);
+        notes.push("added the API-SSL port 8729");
     }
     (out, notes)
 }

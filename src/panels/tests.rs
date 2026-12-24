@@ -1059,14 +1059,14 @@ fn backoff_grows_and_caps() {
 }
 
 #[test]
-fn catalog_has_fourteen_rows_with_status() {
-    assert_eq!(CATALOG.len(), 14);
+fn catalog_has_fifteen_rows_with_status() {
+    assert_eq!(CATALOG.len(), 15);
     let ids: Vec<_> = CATALOG.iter().map(|c| c.id).collect();
     assert_eq!(
         ids,
         [
             "T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10", "T11", "T12",
-            "T13", "T14"
+            "T13", "T14", "T15"
         ]
     );
     assert!(
@@ -1543,7 +1543,12 @@ fn every_kind_round_trips_and_declares_operations() {
         assert!(*k == PanelKind::Generic || !k.allowed().is_empty());
         // Writes are limited to sign-in and documented read-only POSTs.
         for a in k.allowed() {
-            assert!(a.method == "GET" || a.method == "POST", "{k:?} {a:?}");
+            let api =
+                *k == PanelKind::Mikrotik && (a.path == "/login" || a.path.ends_with("/print"));
+            assert!(
+                a.method == "GET" || a.method == "POST" || (a.method == "API" && api),
+                "{k:?} {a:?}"
+            );
         }
     }
     let covered: Vec<_> = CATALOG
@@ -1551,7 +1556,7 @@ fn every_kind_round_trips_and_declares_operations() {
         .filter(|c| c.kind.is_some())
         .map(|c| c.id)
         .collect();
-    assert_eq!(covered.len(), 14, "{covered:?}");
+    assert_eq!(covered.len(), 15, "{covered:?}");
     // Legacy X-UI still parses for stored panels but is not offered.
     assert_eq!(PanelKind::parse("x-ui"), Some(PanelKind::XuiLegacy));
     assert_eq!(PanelKind::parse_new("x-ui"), None);

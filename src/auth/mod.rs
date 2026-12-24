@@ -383,6 +383,10 @@ pub fn validate_session(
 }
 
 impl SessionInfo {
+    /// Names this session where requests are counted; never leaves the process.
+    pub fn key(&self) -> &[u8] {
+        &self.token_hash
+    }
     /// Constant-time CSRF comparison.
     pub fn csrf_matches(&self, presented: &str) -> bool {
         use subtle::ConstantTimeEq;

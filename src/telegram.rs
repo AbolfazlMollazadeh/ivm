@@ -318,6 +318,8 @@ pub async fn setup(
         evidence: None,
         number: None,
         text: None,
+        source: None,
+        explanation: None,
     };
     let text = render(
         &p,
@@ -956,6 +958,8 @@ impl Bot {
                 evidence: None,
                 number: Some(old.len() as i64),
                 text: Some(summary),
+                source: None,
+                explanation: None,
             };
             let text = render_html(&p, &style, false);
             match call(

@@ -16,6 +16,10 @@ fn engine() -> Option<PathBuf> {
         .filter(|p| p.is_file())
 }
 
+/// The orphan check counts and stops every worker of this process, so tests
+/// that start workers take turns.
+static WORKERS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 struct Lab {
     _dir: tempfile::TempDir,
     cert: PathBuf,
@@ -170,6 +174,7 @@ async fn all_supported_families_verify_end_to_end_and_fail_closed() {
         eprintln!("skipped: set IVM_SHOES to the pinned shoes binary");
         return;
     };
+    let _turn = WORKERS.lock().await;
     let lab = lab();
     let (dport, hits) = destination(&lab).await;
     let e = env(&lab, Some(eng.clone()));
@@ -289,10 +294,8 @@ async fn all_supported_families_verify_end_to_end_and_fail_closed() {
             Outcome::HandshakeFailed,
         ),
         (
-            format!(
-                "vless://{UUID}@127.0.0.1:{}?security=tls&sni=127.0.0.1&allowInsecure=1",
-                p[8]
-            ),
+            // Nothing listens here, and no test beside this one is given it.
+            format!("vless://{UUID}@127.0.0.1:1?security=tls&sni=127.0.0.1&allowInsecure=1"),
             Outcome::TransportFailed,
         ),
     ] {
@@ -399,14 +402,14 @@ mod wireguard {
     use smoltcp::socket::tcp;
     use smoltcp::wire::{IpAddress, IpCidr};
 
-    fn b64(k: &[u8; 32]) -> String {
+    pub(super) fn b64(k: &[u8; 32]) -> String {
         let s = base64::engine::general_purpose::STANDARD.encode(k);
         s.replace('+', "%2B")
             .replace('/', "%2F")
             .replace('=', "%3D")
     }
 
-    fn lab_for(host: &str) -> Lab {
+    pub(super) fn lab_for(host: &str) -> Lab {
         let dir = tempfile::tempdir().unwrap();
         let cert = dir.path().join("s.pem");
         let key = dir.path().join("s.key");
@@ -438,7 +441,7 @@ mod wireguard {
 
     /// Responder: accepts one in-tunnel TCP connection on 192.0.2.1:443 and
     /// relays it to the local HTTPS destination.
-    async fn responder(
+    pub(super) async fn responder(
         server: [u8; 32],
         client_pub: [u8; 32],
         psk: Option<[u8; 32]>,
@@ -477,7 +480,7 @@ mod wireguard {
         port
     }
 
-    fn keys(n: u8) -> ([u8; 32], [u8; 32]) {
+    pub(super) fn keys(n: u8) -> ([u8; 32], [u8; 32]) {
         let s = StaticSecret::from([n; 32]);
         (s.to_bytes(), PublicKey::from(&s).to_bytes())
     }

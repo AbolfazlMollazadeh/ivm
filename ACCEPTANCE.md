@@ -203,7 +203,7 @@ commands were tested against a local fake Bot API only. Evidence:
 
 ## Release-candidate audit (2026-12-19, `phase-8/completion`, 1.0.0-rc.1)
 
-Machine-readable form: [`acceptance.json`](acceptance.json). Status words:
+Machine-readable form of this rc.1 audit (a historical snapshot): [`acceptance.json`](acceptance.json). Status words:
 IMPLEMENTED, LOCALLY VERIFIED (tests in this sandbox), INTEGRATION VERIFIED
 (against independent software, e.g. `shoes`, Pebble, kernel peers in CI),
 LIVE VERIFIED (real external systems), PARTIALLY IMPLEMENTED, BLOCKED,
@@ -393,3 +393,11 @@ Hotfix for panel access, certificates and server node pairing.
 Debian 12 runs in CI. Not tested: a certificate from the public Let's Encrypt
 service (needs a public address), a firewall or NAT in front of the server, real
 SSH tunnels, live VPN panels, live Telegram delivery, arm64 hosts.
+
+## v1.0.7 (2026-12-24)
+
+State: **ready, waiting for the approval of the owner**. Scope and gates are in
+[docs/V1.0.7-SCOPE.md](docs/V1.0.7-SCOPE.md); measurements are in
+[docs/V1.0.7-RESOURCES.md](docs/V1.0.7-RESOURCES.md). Not executed, and not
+claimed: 72-hour endurance (waived by the owner; 90 minutes were run), a real or virtual MikroTik router, arm64 hardware, live VPN panels, a public
+certificate authority, live Telegram delivery, Safari.

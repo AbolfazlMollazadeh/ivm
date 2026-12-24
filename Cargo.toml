@@ -1,6 +1,6 @@
 [package]
 name = "ivm"
-version = "1.0.6"
+version = "1.0.7"
 edition = "2024"
 rust-version = "1.89"
 license = "AGPL-3.0-only"
@@ -18,7 +18,8 @@ test-hooks = []
 clap = { version = "4.5", features = ["derive"] }
 chacha20poly1305 = "0.10"
 getrandom = "0.2"
-regex = "1"
+# Redaction only: the small engine needs a tenth of the memory.
+regex-lite = "0.1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -29,15 +30,17 @@ tokio-util = "0.7"
 toml = "0.8"
 tracing = "0.1"
 tracing-appender = "0.2"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json", "std"] }
 zeroize = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "logging", "tls12"] }
 hyper = { version = "1", features = ["server", "http1", "client"] }
-hyper-util = { version = "0.1", features = ["server", "http1", "tokio", "client", "client-legacy"] }
+hyper-util = { version = "0.1", features = ["server", "http1", "tokio"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 argon2 = { version = "0.5", features = ["std"] }
 sha2 = "0.10"
+# Sign-in of RouterOS before 6.43 (inside TLS); nothing else uses it.
+md-5 = "0.10"
 # GeoIP updates: npm registry signature (ECDSA P-256) and the gzip tarball.
 ring = "0.17"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
@@ -45,12 +48,13 @@ base64 = "0.22"
 subtle = "2"
 rpassword = "7"
 ipnet = { version = "2", features = ["serde"] }
-x509-parser = "0.16"
-rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+x509-parser = "0.18"
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
-instant-acme = { version = "0.8", default-features = false, features = ["ring", "hyper-rustls", "rcgen", "time"] }
+instant-acme = { version = "0.8", default-features = false, features = ["ring", "rcgen", "time"] }
 rustix = { version = "0.38", features = ["fs", "termios"] }
-surge-ping = "0.8"
+# Socket error queue and TTL options (already used by boringtun).
+nix = { version = "0.31", default-features = false, features = ["socket", "uio", "net", "time", "resource"] }
 rustls-native-certs = "0.8"
 http-body-util = "0.1"
 socket2 = "0.6"
@@ -76,8 +80,24 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
+# IVM waits most of the time: smaller code keeps the memory of a node low.
+# Work that is measured in throughput or guards the login stays fast.
+[profile.release.package.argon2]
+opt-level = 3
+[profile.release.package.blake2]
+opt-level = 3
+[profile.release.package.sha2]
+opt-level = 3
+[profile.release.package.boringtun]
+opt-level = 3
+[profile.release.package.smoltcp]
+opt-level = 3
+[profile.release.package.libsqlite3-sys]
+opt-level = 2
+
 [profile.release]
-lto = "thin"
+opt-level = "z"
+lto = "fat"
 codegen-units = 1
 strip = "symbols"
 panic = "unwind"

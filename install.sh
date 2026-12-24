@@ -35,7 +35,6 @@ BIN=/usr/local/bin/ivm
 # Pinned release key (Ed25519, PEM). The private half is kept offline by the
 # project owner. A key downloaded next to a release is never trusted by
 # itself: it must match this one (or a key given with --trust-root).
-# Empty until the owner publishes the first signed release.
 PINNED_KEY_PEM="-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEAw4q+6h2pJKx3KLi1wsYm8R3qdmtN2tK/Exah3XQXoZM=
 -----END PUBLIC KEY-----"
@@ -164,16 +163,20 @@ trap 'die "interrupted; nothing was installed beyond the steps shown"' INT TERM
 # ------------------------------------------------------------------ privileges
 if [ "$(id -u)" -ne 0 ]; then
   command -v sudo >/dev/null 2>&1 || die "$(t root) Run: sudo bash <(curl -fsSL $RAW_INSTALLER)"
-  # Under process substitution there is no file to re-run: fetch a copy and
-  # re-run it with sudo, passing the same options.
-  self=$(mktemp)
+  # Under process substitution there is no file to re-run: put a copy in a
+  # private directory and run it with sudo, passing the same options. This
+  # unprivileged shell stays the parent (no exec), so its own EXIT trap
+  # removes the copy; root is never told which path to delete.
+  WORK=$(mktemp -d "${TMPDIR:-/tmp}/ivm-sudo.XXXXXXXX")
+  trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
   if [ -f "${BASH_SOURCE[0]:-}" ] && [ "${BASH_SOURCE[0]}" != /dev/stdin ] && [[ "${BASH_SOURCE[0]}" != /dev/fd/* ]] && [[ "${BASH_SOURCE[0]}" != /proc/* ]]; then
-    cp -- "${BASH_SOURCE[0]}" "$self"
+    cp -- "${BASH_SOURCE[0]}" "$WORK/install.sh"
   else
-    curl -fsSL --proto '=https' --retry 3 --connect-timeout 15 "$RAW_INSTALLER" -o "$self" || die "could not fetch the installer for sudo"
+    curl -fsSL --proto '=https' --retry 3 --connect-timeout 15 "$RAW_INSTALLER" -o "$WORK/install.sh" || die "could not fetch the installer for sudo"
   fi
-  chmod 0644 "$self"
-  exec sudo bash "$self" ${ORIG[@]+"${ORIG[@]}"}
+  code=0
+  sudo bash "$WORK/install.sh" ${ORIG[@]+"${ORIG[@]}"} || code=$?
+  exit "$code"
 fi
 
 # The installer and the ivm command line are English only. --lang en is
@@ -308,7 +311,7 @@ elif [ -n "$VERSION_REQ" ]; then
 else
   if fetch "$API/releases/latest" "$WORK/latest.json"; then
     TAG=$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$WORK/latest.json" | head -1)
-  elif grep -q ' 404' "$WORK/curl.err"; then
+  elif grep -qE 'error: 404( |$)' "$WORK/curl.err"; then
     TAG=""
   else
     # API limit or outage: the release page redirect names the latest stable tag.
@@ -349,7 +352,7 @@ else
   step "$(t dl)"
   for f in SHA256SUMS SHA256SUMS.sig "$NAME.tar.gz"; do
     fetch "$DL/$TAG/$f" "$WORK/$f" || {
-      if grep -q ' 404' "$WORK/curl.err"; then die "$f is not published for $TAG (is $ARCH built for this release?)"; fi
+      if grep -qE 'error: 404( |$)' "$WORK/curl.err"; then die "$f is not published for $TAG (is $ARCH built for this release?)"; fi
       die "download of $f failed after retries: $(tail -1 "$WORK/curl.err")"; }
   done
   ok "$(du -h "$WORK/$NAME.tar.gz" | cut -f1)"

@@ -19,12 +19,19 @@ struct Web {
     child: Option<Child>,
 }
 
+/// Never the same port twice: tests run in parallel, and one would reach the
+/// server of the other.
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    static GIVEN: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+    loop {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let mut given = GIVEN.lock().unwrap();
+        if !given.contains(&port) {
+            given.push(port);
+            return port;
+        }
+    }
 }
 
 impl Web {
@@ -736,7 +743,7 @@ fn panels_api_contract() {
     ];
     let v = w.req("GET", "/api/v1/panels", &h[..1], None).json();
     assert_eq!(v["panels"].as_array().unwrap().len(), 0);
-    assert_eq!(v["catalog"].as_array().unwrap().len(), 14);
+    assert_eq!(v["catalog"].as_array().unwrap().len(), 15);
     assert_eq!(v["verified_live"], 0);
     // Mutations need the CSRF token.
     let body = r#"{"kind":"3x-ui","name":"A","url":"https://127.0.0.1:1/","auth":"password","username":"u","password":"p"}"#;
@@ -896,5 +903,130 @@ fn access_code_change_and_web_backup() {
     assert_eq!(w.req("GET", "/api/v1/status", &no_csrf, None).status, 401);
     assert_eq!(w.login(PIN).status, 401);
     assert_eq!(w.login("40719385").status, 200);
+    w.stop();
+}
+
+/// The three tools, followed routes and the link settings.
+#[test]
+fn network_tools_refuse_what_they_were_not_made_for() {
+    let mut w = Web::new("127.0.0.1/32");
+    w.start();
+    let ok = w.login(PIN);
+    let csrf = ok.json()["csrf"].as_str().unwrap().to_string();
+    let cookie = ok.cookie();
+    let h = [("Cookie", cookie.as_str()), ("X-CSRF-Token", csrf.as_str())];
+    for p in ["tools", "routes", "network", "tools/1"] {
+        let r = w.req("GET", &format!("/api/v1/{p}"), &[], None);
+        assert_eq!(r.status, 401, "{p}");
+    }
+    // Every request that is not a plain destination is refused, and the
+    // answer never repeats what was sent.
+    let run = |b: &str| w.req("POST", "/api/v1/tools", &h, Some(b));
+    let follow = |b: &str| w.req("POST", "/api/v1/routes", &h, Some(b));
+    let long = "a".repeat(300);
+    for t in [
+        "https://example.com/x",
+        "example.com:443",
+        "user@example.com",
+        "example.com; id",
+        "$(id).example.com",
+        "-oProxyCommand=x",
+        "ex\\nample.com",
+        "\u{4f8b}\u{5b50}.example",
+        "0x7f000001",
+        "2130706433",
+        "",
+        &long,
+    ] {
+        for r in [
+            run(&format!(r#"{{"run":{{"tool":"mtu","target":"{t}"}}}}"#)),
+            follow(&format!(r#"{{"target":"{t}"}}"#)),
+        ] {
+            assert_eq!(r.status, 400, "{t:?}: {}", r.body);
+            assert!(!r.body.contains("ProxyCommand") && !r.body.contains(&long));
+        }
+    }
+    for b in [
+        "{}",
+        "[]",
+        r#"{"run":{"tool":"shell","target":"example.com"}}"#,
+        r#"{"run":{"tool":"ping","target":"example.com"}}"#,
+        r#"{"run":{"tool":"route","target":"example.com","command":"id"}}"#,
+        r#"{"source":99,"run":{"tool":"route","target":"example.com"}}"#,
+    ] {
+        assert_eq!(run(b).status, 400, "{b}");
+    }
+    let big = format!(
+        r#"{{"run":{{"tool":"mtu","target":"{}"}}}}"#,
+        "a".repeat(5000)
+    );
+    assert_eq!(run(&big).status, 413);
+    // Another site cannot start one, even with the cookie and the token.
+    let evil = [h[0], h[1], ("Origin", "https://attacker.example")];
+    let b = r#"{"run":{"tool":"mtu","target":"127.0.0.1"}}"#;
+    assert_eq!(w.req("POST", "/api/v1/tools", &evil, Some(b)).status, 403);
+    assert_eq!(
+        w.req("POST", "/api/v1/tools", &h[..1], Some(b)).status,
+        403,
+        "no CSRF token"
+    );
+
+    // This server's own addresses need the approval of a monitor.
+    let id = run(b).json()["id"].as_i64().unwrap();
+    let get = |id: i64| w.req("GET", &format!("/api/v1/tools/{id}"), &h[..1], None);
+    let t0 = Instant::now();
+    let v = loop {
+        let v = get(id).json();
+        if v["state"] != "queued" && v["state"] != "running" {
+            break v;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let said = v["report"]["summary"].as_str().unwrap();
+    assert!(said.contains("private network"), "{v}");
+    assert!(v["report"]["measured"].as_array().unwrap().is_empty());
+    let stop = |id: i64| {
+        let p = format!("/api/v1/tools/{id}/cancel");
+        w.req("POST", &p, &h, Some("{}")).json()
+    };
+    assert_eq!(stop(id)["stopped"], false, "it is over");
+    assert_eq!(stop(999)["stopped"], false);
+    assert_eq!(get(999).status, 404);
+
+    // A followed route: once, then removable. It is never measured outside
+    // the approval above.
+    let r = follow(r#"{"target":"127.0.0.1"}"#);
+    assert_eq!(r.status, 201, "{}", r.body);
+    assert_eq!(follow(r#"{"target":"127.0.0.1"}"#).status, 400);
+    let routes = || w.req("GET", "/api/v1/routes", &h[..1], None).json();
+    assert_eq!(routes()["routes"][0]["target"], "127.0.0.1");
+    let one = format!("/api/v1/routes/{}", r.json()["id"]);
+    assert_eq!(w.req("DELETE", &one, &h, None).status, 200);
+    assert_eq!(w.req("DELETE", &one, &h, None).status, 404);
+
+    // The link: no percentage before its speed is known.
+    let link = |b: &str| w.req("PUT", "/api/v1/network/link", &h, Some(b)).status;
+    for b in [
+        r#"{"mbps":0}"#,
+        r#"{"mbps":-5}"#,
+        r#"{"mbps":1e9}"#,
+        r#"{"mbps":"fast"}"#,
+        r#"{"mbps":100,"x":1}"#,
+    ] {
+        assert_eq!(link(b), 400, "{b}");
+    }
+    assert_eq!(link(r#"{"source":99,"mbps":100}"#), 404);
+    assert_eq!(link(r#"{"mbps":500}"#), 200);
+    let v = w.req("GET", "/api/v1/network", &h[..1], None).json();
+    let l = &v["sources"][0]["link"];
+    assert_eq!(
+        (&l["limit_mbps"], &l["limit_from"]),
+        (&500.0.into(), &"operator".into())
+    );
+
+    // Too many starts in one minute.
+    let n = (0..11).filter(|_| run(b).status == 429).count();
+    assert!(n >= 1, "no limit");
     w.stop();
 }

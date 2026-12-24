@@ -12,6 +12,7 @@ dashboard.
 | paths | `state_dir` | `/var/lib/ivm` | database, keys (`keys/` 0700), certificates, backups |
 | collection | `host_interval_secs` | 10 | server sampling interval, 1-3600 (`sudo ivm` → 10) |
 | collection | `host_deadline_ms` | 2000 | per-sample deadline, shorter than the interval |
+| collection | `default_monitors` | true | add the nine standard monitors once to this server and to each node; `false` adds none. Existing monitors are never changed |
 | runtime | `max_inflight_light` | 4 | concurrent lightweight collector jobs |
 | runtime | `shutdown_grace_ms` | 5000 | bound on graceful shutdown |
 | logging | `level`, `format` | `info`, `text` | `IVM_LOG` overrides the level |

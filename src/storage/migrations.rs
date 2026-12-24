@@ -509,4 +509,143 @@ DROP TABLE node_locations;
 ALTER TABLE node_locations_new RENAME TO node_locations;
 "#,
     },
+    Migration {
+        version: 14,
+        name: "probe_engine",
+        sql: r#"
+-- 1.0.7: TLS and QUIC monitors. The type is checked by the program, so a
+-- new one needs no table rebuild. `options` holds per-protocol settings.
+-- AUTOINCREMENT: a node may still measure a deleted monitor, so its number must
+-- never belong to a new one. The same holds for diagnostics and nodes.
+CREATE TABLE targets_new (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    grp TEXT NOT NULL CHECK (grp IN ('domestic', 'international', 'custom')),
+    protocol TEXT NOT NULL CHECK (length(protocol) BETWEEN 1 AND 20),
+    host TEXT NOT NULL,
+    port INTEGER,
+    path TEXT,
+    expect TEXT,
+    families TEXT NOT NULL CHECK (families IN ('v4', 'v6', 'both')),
+    interval_s INTEGER NOT NULL CHECK (interval_s BETWEEN 10 AND 3600),
+    timeout_ms INTEGER NOT NULL CHECK (timeout_ms BETWEEN 100 AND 30000),
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    approved_at_ms INTEGER NOT NULL,
+    created_ms INTEGER NOT NULL,
+    agent_id INTEGER REFERENCES agents(id) ON DELETE CASCADE,
+    options TEXT NOT NULL DEFAULT '{}'
+) STRICT;
+INSERT INTO targets_new SELECT id, name, grp, protocol, host, port, path, expect, families, interval_s, timeout_ms, enabled, approved_at_ms, created_ms, agent_id, '{}' FROM targets;
+DROP TABLE targets;
+ALTER TABLE targets_new RENAME TO targets;
+CREATE TABLE agents_new (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    token_hash BLOB NOT NULL UNIQUE,
+    hostname TEXT,
+    version TEXT,
+    last_addr TEXT,
+    created_ms INTEGER NOT NULL,
+    last_seen_ms INTEGER,
+    -- Orderly stops, crashes, clock difference and last interruption (JSON).
+    life TEXT
+) STRICT;
+INSERT INTO agents_new SELECT id, name, token_hash, hostname, version, last_addr, created_ms, last_seen_ms, NULL FROM agents;
+DROP TABLE agents;
+ALTER TABLE agents_new RENAME TO agents;
+-- Named numbers of a check (phases, certificate days) as JSON.
+ALTER TABLE check_results ADD COLUMN facts TEXT;
+-- Deletion and rollups seek by series and monitor. These took a third of the
+-- space of the history.
+DROP INDEX samples_time;
+DROP INDEX check_results_time;
+-- Further server metrics of a node as JSON: missing stays missing.
+ALTER TABLE agent_samples ADD COLUMN extra TEXT;
+
+-- Diagnoses, run on request. agent_id NULL: the Mother.
+CREATE TABLE diagnostics (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_id INTEGER REFERENCES agents(id) ON DELETE CASCADE,
+    target_id INTEGER REFERENCES targets(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'done', 'failed')),
+    params TEXT NOT NULL,
+    result TEXT,
+    created_ms INTEGER NOT NULL,
+    finished_ms INTEGER
+) STRICT;
+
+-- Usual latency and jitter of a monitor, recomputed every half hour.
+CREATE TABLE baselines (
+    target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+    family TEXT NOT NULL,
+    computed_ms INTEGER NOT NULL,
+    checks INTEGER NOT NULL,
+    ms REAL NOT NULL,
+    ms_spread REAL NOT NULL,
+    jitter_ms REAL,
+    jitter_spread REAL,
+    PRIMARY KEY (target_id, family)
+) STRICT, WITHOUT ROWID;
+
+-- What a feed says about its own validity (Subscription-Userinfo header).
+ALTER TABLE subscriptions ADD COLUMN used_bytes INTEGER;
+ALTER TABLE subscriptions ADD COLUMN total_bytes INTEGER;
+ALTER TABLE subscriptions ADD COLUMN expire_ms INTEGER;
+-- Configurations of one feed on the same server share the number of the
+-- first one; the server itself stays sealed.
+ALTER TABLE sub_configs ADD COLUMN server_group TEXT;
+
+-- An incident explained by a wider one, and the explanation itself (JSON).
+ALTER TABLE incidents ADD COLUMN parent_id INTEGER;
+ALTER TABLE incidents ADD COLUMN explanation TEXT;
+-- The node that measured it, by display name; NULL is this server.
+ALTER TABLE incidents ADD COLUMN source TEXT;
+"#,
+    },
+    Migration {
+        version: 15,
+        name: "six_monitor_types",
+        sql: r#"
+-- 1.0.7 runs six monitor types: ICMP, TCP, UDP, DNS, HTTP and HTTPS. Preview
+-- builds could store others (TLS, QUIC) and extra settings. Such a monitor
+-- is paused, never converted or deleted: its settings and history stay, and
+-- the operator edits it into a supported type or deletes it.
+INSERT INTO target_schedule(target_id, interval_s, enabled, effective_from_ms)
+    SELECT id, interval_s, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER) FROM targets
+    WHERE enabled = 1 AND (protocol NOT IN ('icmp', 'tcp', 'udp', 'dns', 'http', 'https') OR options <> '{}');
+UPDATE targets SET enabled = 0
+    WHERE protocol NOT IN ('icmp', 'tcp', 'udp', 'dns', 'http', 'https') OR options <> '{}';
+-- Results of the removed diagnosis pages; network tests are repeated on demand.
+DELETE FROM diagnostics;
+
+-- Routes the operator follows, and the paths seen on each.
+CREATE TABLE route_watches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_id INTEGER REFERENCES agents(id) ON DELETE CASCADE,
+    target TEXT NOT NULL,
+    family TEXT CHECK (family IN ('v4', 'v6')),
+    created_ms INTEGER NOT NULL,
+    due_ms INTEGER NOT NULL,
+    last_ms INTEGER,
+    last_error TEXT,
+    -- A different path that waits for its confirmation (JSON).
+    pending TEXT
+) STRICT;
+CREATE TABLE routes (
+    id INTEGER PRIMARY KEY,
+    watch_id INTEGER NOT NULL REFERENCES route_watches(id) ON DELETE CASCADE,
+    dest TEXT NOT NULL,
+    first_ms INTEGER NOT NULL,
+    last_ms INTEGER NOT NULL,
+    seen INTEGER NOT NULL,
+    reached INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    change TEXT,
+    hops TEXT NOT NULL
+) STRICT;
+CREATE INDEX routes_watch ON routes(watch_id, last_ms);
+"#,
+    },
 ];

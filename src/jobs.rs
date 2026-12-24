@@ -5,18 +5,12 @@ use crate::domain::UnixMillis;
 use crate::history::{self, SeriesCache};
 use crate::linux::host::HostCollector;
 use crate::linux::uptime;
-use crate::probes::Family;
 use crate::runtime::{JobCtx, JobError, JobFn};
 use crate::storage::Db;
 use crate::targets;
-use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
-use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
-
-/// Maximum ordinary in-flight network checks (E05).
-pub const MAX_INFLIGHT_CHECKS: usize = 4;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -38,6 +32,9 @@ pub fn host_metrics_job(cfg: &Config, db: Arc<Mutex<Db>>) -> JobFn {
         let db = db.clone();
         let proc_root = proc_root.clone();
         Box::pin(async move {
+            // On its own: a silent gateway takes a few seconds.
+            let root = proc_root.clone();
+            tokio::spawn(async move { crate::linux::gateway::refresh(&root).await });
             let r = tokio::task::spawn_blocking(move || {
                 let boot = uptime::collect(&proc_root).ok().and_then(|s| s.boot_id);
                 let ts = UnixMillis::now();
@@ -58,11 +55,12 @@ pub fn host_metrics_job(cfg: &Config, db: Arc<Mutex<Db>>) -> JobFn {
     })
 }
 
-pub fn maintenance_job(db: Arc<Mutex<Db>>) -> JobFn {
+pub fn maintenance_job(cfg: Config, db: Arc<Mutex<Db>>, idle: Arc<AtomicBool>) -> JobFn {
     Arc::new(move |_ctx: JobCtx| {
-        let db = db.clone();
+        let (cfg, db, idle) = (cfg.clone(), db.clone(), idle.clone());
         Box::pin(async move {
             let r = tokio::task::spawn_blocking(move || {
+                idle.store(crate::node::reports_only(&cfg, &db), Ordering::Relaxed);
                 let mut g = lock(&db);
                 crate::panels::prune(g.connection(), UnixMillis::now())
                     .map_err(|e| JobError(e.to_string()))?;
@@ -126,26 +124,17 @@ pub fn geoip_job(state_dir: std::path::PathBuf, db: Arc<Mutex<Db>>) -> JobFn {
     })
 }
 
-/// Dispatches due target checks with bounded concurrency. One run per
-/// target, family and slot; a check still running is never started again;
-/// a slot that could not start in time is missed (and shows as lost
-/// coverage) rather than queued.
+/// Runs the checks assigned to the Mother itself.
 pub struct TargetRunner {
     db: Arc<Mutex<Db>>,
-    permits: Arc<Semaphore>,
-    running: Mutex<HashSet<(i64, Family)>>,
-    done: Mutex<HashMap<(i64, Family), i64>>,
-    shutdown: CancellationToken,
+    runner: Arc<crate::checks::Runner>,
 }
 
 impl TargetRunner {
     pub fn new(db: Arc<Mutex<Db>>, shutdown: CancellationToken) -> Arc<Self> {
         Arc::new(Self {
             db,
-            permits: Arc::new(Semaphore::new(MAX_INFLIGHT_CHECKS)),
-            running: Mutex::new(HashSet::new()),
-            done: Mutex::new(HashMap::new()),
-            shutdown,
+            runner: crate::checks::Runner::new(shutdown),
         })
     }
 
@@ -158,57 +147,56 @@ impl TargetRunner {
 
     async fn dispatch(self: Arc<Self>) -> Result<(), JobError> {
         let db = self.db.clone();
+        let route = tokio::task::spawn_blocking(move || {
+            let g = lock(&db);
+            let c = g.connection();
+            let due = crate::nettools::routes::due(c, UnixMillis::now())?;
+            Ok::<_, rusqlite::Error>(match due {
+                // A node takes it with its next report.
+                Some((id, None, t)) => Some((id, t, crate::nettools::known_hosts(c, None)?)),
+                _ => None,
+            })
+        })
+        .await
+        .map_err(|e| JobError(e.to_string()))?
+        .map_err(|e| JobError(e.to_string()))?;
+        if let Some((id, tool, known)) = route {
+            let db = self.db.clone();
+            tokio::spawn(async move {
+                let r = crate::nettools::run(id, tool, known).await;
+                let _ = tokio::task::spawn_blocking(move || {
+                    crate::nettools::finish(lock(&db).connection(), None, r, UnixMillis::now())
+                })
+                .await;
+            });
+        }
+        let db = self.db.clone();
         let list = tokio::task::spawn_blocking(move || targets::list(lock(&db).connection()))
             .await
             .map_err(|e| JobError(e.to_string()))?
             .map_err(|e| JobError(e.to_string()))?;
-        let now = UnixMillis::now();
         // Checks assigned to an agent run there and arrive with its heartbeat.
-        for t in list
+        let items = list
             .into_iter()
             .filter(|t| t.enabled && t.agent_id.is_none())
-        {
-            let slot = targets::slot_start(now, t.interval_s);
-            for &fam in t.families.list() {
-                let key = (t.id, fam);
-                if lock(&self.done).get(&key).is_some_and(|d| *d >= slot)
-                    || lock(&self.running).contains(&key)
-                {
-                    continue;
-                }
-                let Ok(permit) = self.permits.clone().try_acquire_owned() else {
-                    return Ok(());
-                };
-                lock(&self.running).insert(key);
-                let me = self.clone();
-                let spec = t.spec();
-                let id = t.id;
-                tokio::spawn(async move {
-                    let _permit = permit;
-                    let hard = spec.timeout + Duration::from_secs(2);
-                    let result = tokio::select! {
-                        () = me.shutdown.cancelled() => None,
-                        r = tokio::time::timeout(hard, crate::probes::check(&spec, fam)) => Some(r.unwrap_or_else(|_| crate::probes::CheckResult::fail(fam, "check", "timeout"))),
-                    };
-                    if let Some(r) = result {
-                        let db = me.db.clone();
-                        let _ = tokio::task::spawn_blocking(move || {
-                            targets::record(
-                                lock(&db).connection(),
-                                id,
-                                slot,
-                                &r,
-                                now,
-                                UnixMillis::now(),
-                            )
-                        })
-                        .await;
-                        lock(&me.done).insert(key, slot);
-                    }
-                    lock(&me.running).remove(&key);
-                });
-            }
-        }
+            .map(|t| crate::checks::Item {
+                id: t.id,
+                interval_s: t.interval_s,
+                families: t.families,
+                spec: t.spec(),
+            })
+            .collect();
+        let db = self.db.clone();
+        self.runner.start(items, UnixMillis::now(), move |f| {
+            let _ = targets::record(
+                lock(&db).connection(),
+                f.id,
+                f.slot,
+                &f.result,
+                f.started,
+                UnixMillis::now(),
+            );
+        });
         Ok(())
     }
 }
@@ -218,6 +206,7 @@ pub fn incidents_job(cfg: &Config, db: Arc<Mutex<Db>>) -> JobFn {
     let observer = cfg.observer.label.clone();
     let interval = i64::try_from(cfg.collection.host_interval_secs).unwrap_or(10);
     let cfg = cfg.clone();
+    let started = std::time::Instant::now();
     Arc::new(move |_ctx: JobCtx| {
         let db = db.clone();
         let observer = observer.clone();
@@ -238,15 +227,15 @@ pub fn incidents_job(cfg: &Config, db: Arc<Mutex<Db>>) -> JobFn {
                         .ok()
                         .flatten()
                         .unwrap_or_default();
-                let signals = crate::incidents::rules::evaluate(
-                    g.connection(),
-                    cfg.observer.id.as_str(),
-                    now.0,
-                    interval,
-                    &profile,
+                let env = crate::incidents::rules::Env {
+                    observer: cfg.observer.id.as_str(),
+                    now: now.0,
+                    interval_s: interval,
                     cert,
-                )
-                .map_err(|e| JobError(e.to_string()))?;
+                    running_s: i64::try_from(started.elapsed().as_secs()).unwrap_or(0),
+                };
+                let signals = crate::incidents::rules::evaluate(g.connection(), &env, &profile)
+                    .map_err(|e| JobError(e.to_string()))?;
                 let a = crate::incidents::apply(g.connection_mut(), &observer, &signals, now)
                     .map_err(|e| JobError(e.to_string()))?;
                 for id in &a.opened {

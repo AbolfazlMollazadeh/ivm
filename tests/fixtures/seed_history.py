@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Seed synthetic monitoring history into a throwaway IVM database.
 
-Synthetic data only. Usage: seed_history.py <ivm.db> <panel_id>
+Synthetic data only. Usage: seed_history.py <ivm.db> <panel_id> [zone offset in minutes]
 
 Scenarios (times in Asia/Tehran, UTC+03:30):
   Germany 01      1-minute samples for 30 days around a usual ~80 Mbps at
@@ -22,7 +22,8 @@ Scenarios (times in Asia/Tehran, UTC+03:30):
 import json, math, sqlite3, sys, time
 
 DB, PANEL = sys.argv[1], int(sys.argv[2])
-TEHRAN = 12600_000  # +03:30, no daylight saving
+# The zone the test reads in, without daylight saving: +03:30 unless given.
+ZONE = int(sys.argv[3]) * 60_000 if len(sys.argv) > 3 else 12600_000
 MIN, H, D = 60_000, 3_600_000, 86_400_000
 NOW = int(time.time() * 1000) - 90_000
 c = sqlite3.connect(DB, timeout=30)
@@ -34,7 +35,7 @@ snap = json.loads(row[0])
 ids = {n["name"]: n["id"] for n in snap.get("node_list", [])}
 
 def local_hours(ts):
-    return ((ts + TEHRAN) % D) / H
+    return ((ts + ZONE) % D) / H
 
 def mbps(v):
     return v * 1e6 / 8
@@ -47,7 +48,7 @@ def usual(ts, peak, k):
     return peak * (1 + 0.35 * math.cos(2 * math.pi * (local_hours(ts) - 21.0) / 24)) * noise(ts, k)
 
 # Germany 01 incident anchor: the latest local 03:05 at least 70 min ago.
-day0 = (NOW + TEHRAN) // D * D - TEHRAN
+day0 = (NOW + ZONE) // D * D - ZONE
 anchor = day0 + 3 * H + 5 * MIN
 while anchor > NOW - 70 * MIN:
     anchor -= D

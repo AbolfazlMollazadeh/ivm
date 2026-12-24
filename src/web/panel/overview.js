@@ -71,7 +71,7 @@ function cfgState(c,s,now){
   if(h.last_attempt_ms!=null&&now-h.last_attempt_ms>Math.max(3*iv,15*60e3))return 'unconfirmed';
   return o==='verified'?'ok':'bad';
 }
-const RULE={host_cpu:'CPU pressure',host_memory:'Low memory',host_disk:'Disk almost full',host_io:'Disk I/O pressure',check_failure:'Monitor unreachable',packet_loss:'Packet loss',panel_read:'Panel connection lost',node_down:'Node disconnected',node_traffic:'Node traffic drop',nodes_multi:'Several nodes down',subscription_refresh:'Subscription refresh failing',config_failure:'Configuration failing',certificate:'Certificate renewal due',notification_queue:'Notification queue stuck'};
+const RULE={outage_risk:'Outage possible',latency:'Slower than usual',jitter:'Unsteady response time',source_network:'Most destinations unreachable',gateway:'Gateway unreachable',host_traffic:'Unusual traffic',host_bandwidth:'Network link near its limit',agent_offline:'Server node offline',agent_degraded:'Server node unstable',config_server:'VPN server not working',router_link:'Router link down',host_cpu:'CPU pressure',host_memory:'Low memory',host_disk:'Disk almost full',host_io:'Disk I/O pressure',check_failure:'Monitor unreachable',packet_loss:'Packet loss',panel_read:'Panel connection lost',node_down:'Node disconnected',node_traffic:'Node traffic drop',nodes_multi:'Several nodes down',subscription_refresh:'Subscription refresh failing',config_failure:'Configuration failing',certificate:'Certificate renewal due',notification_queue:'Notification queue stuck'};
 // Which overview source already shows an incident of this rule.
 const SHOWN_BY={node_down:'node',node_traffic:'node',nodes_multi:'node',panel_read:'panel',config_failure:'config'};
 

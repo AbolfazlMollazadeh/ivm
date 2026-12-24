@@ -1,4 +1,5 @@
 {
+ "scope": "Historical snapshot of the 1.0.0-rc.1 audit. It is not updated for later releases; ACCEPTANCE.md holds the evidence of every version.",
  "version": "1.0.0-rc.1",
  "date": "2026-12-19",
  "branch": "phase-8/completion",

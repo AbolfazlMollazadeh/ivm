@@ -192,6 +192,7 @@ pub fn not_found() -> Response {
 }
 
 pub fn router(state: AppState) -> Router {
+    super::monitor::started();
     Router::new()
         .route("/", get(super::panel::dashboard))
         .route("/login", get(assets::index))
@@ -209,6 +210,7 @@ pub fn router(state: AppState) -> Router {
         .route("/subs.js", get(super::panel::subs_js))
         .route("/network.js", get(super::panel::network_js))
         .route("/pop.js", get(super::panel::pop_js))
+        .route("/tools.js", get(super::panel::tools_js))
         .route("/monitors.js", get(super::panel::monitors_js))
         .route("/nodes.js", get(super::panel::nodes_js))
         .route("/tgproxy.js", get(super::panel::tgproxy_js))
@@ -432,6 +434,32 @@ pub fn router(state: AppState) -> Router {
             get(super::agents_api::geoip).put(super::agents_api::geoip_set),
         )
         .route("/api/v1/geoip/check", post(super::agents_api::geoip_check))
+        .route(
+            "/api/v1/tools",
+            get(super::nettools_api::sources).post(super::nettools_api::start),
+        )
+        .route("/api/v1/tools/{id}", get(super::nettools_api::result))
+        .route(
+            "/api/v1/tools/{id}/cancel",
+            post(super::nettools_api::cancel),
+        )
+        .route(
+            "/api/v1/routes",
+            get(super::nettools_api::routes).post(super::nettools_api::route_add),
+        )
+        .route(
+            "/api/v1/routes/{id}",
+            axum::routing::delete(super::nettools_api::route_delete),
+        )
+        .route(
+            "/api/v1/routes/{id}/check",
+            post(super::nettools_api::route_check),
+        )
+        .route("/api/v1/network", get(super::nettools_api::network))
+        .route(
+            "/api/v1/network/link",
+            axum::routing::put(super::nettools_api::link),
+        )
         .route("/api/v1/agents", get(super::agents_api::list))
         .route("/api/v1/agents/pair", post(super::agents_api::pair))
         .route(
@@ -458,11 +486,27 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
+/// Session and CSRF token before the body of an API request is even read.
+/// Handlers check again, so neither check stands alone.
+async fn signed_in(st: &AppState, path: &str, m: &Method, h: &HeaderMap) -> Result<(), Response> {
+    let open = ["auth/login", "auth/logout", "session"];
+    match path.split_once("/api/v1/") {
+        Some((_, p)) if !open.contains(&p) => {
+            let change = !matches!(*m, Method::GET | Method::HEAD);
+            st.require(h, change).await.map(|_| ())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Host/Origin validation, forwarded-header rejection, content-type checks
 /// and security headers for every response.
 async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Response {
     let w = &st.inner.cfg.web;
-    let h = req.headers();
+    // Copies: a request with its body cannot be shared across an await.
+    let (path, method) = (req.uri().path().to_string(), req.method().clone());
+    let headers = req.headers().clone();
+    let h = &headers;
     let mut resp = if FORWARDED_HEADERS.iter().any(|n| h.contains_key(*n)) {
         err(StatusCode::BAD_REQUEST, "forwarded_header_rejected")
     } else if !h
@@ -490,6 +534,8 @@ async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Response
             })
     {
         err(StatusCode::UNSUPPORTED_MEDIA_TYPE, "json_required")
+    } else if let Err(r) = signed_in(&st, &path, &method, &headers).await {
+        r
     } else {
         next.run(req).await
     };

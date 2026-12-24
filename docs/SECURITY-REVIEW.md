@@ -39,10 +39,7 @@ the installer. Method: code review of trust boundaries, automated
 |---|---|
 | `GET /api/v1/traffic?range=` | Session required; read-only; range is an allow-listed enum; returns aggregated rates only. |
 | `POST /api/v1/targets/{id}/first` | Session + CSRF; runs once, only while the monitor has no result (409 otherwise), so it cannot be used to generate traffic beyond the normal schedule; same address policy as scheduled checks. |
-| `POST /api/v1/sponsor/inmapp` | Session + CSRF; stores one boolean. |
-| INMAPP banner | Logo is served from the binary (`/inmapp.jpg`); no third-party scripts, pixels or redirects; one plain `t.me` link with `rel="noopener noreferrer sponsored"`; CSP unchanged (`img-src 'self' data:`). |
 | Telegram API override | Only in builds with the `test-hooks` feature, only for `https://127.0.0.1:` URLs; release builds do not contain it. Used for the loopback pairing recording. |
-| Connection animations | Steps are marked done only from real server responses; failures show the failing step; no credential, token or subscription URL is placed in the animation text. |
 
 No new high or critical findings.
 
@@ -55,6 +52,23 @@ No new high or critical findings.
 | `POST /api/v1/backup` | Session + CSRF; writes only to the configured backup directory; returns the file name and directory, never contents; one per 60 s (429). |
 | Sign-in | Access code field is `type=password` (no digits shown); same login endpoint, limiter and cookie flags. |
 | Prototype code | Demo data, "Live demo" labels, the demo code hint and artificial delays were not imported; CSP stays `script-src 'self'; style-src 'self'` (no inline styles). |
+
+No new high or critical findings.
+
+## Addendum: v1.0.7 (2026-12-24)
+
+| Change | Review |
+|---|---|
+| Network tools: `GET/POST /api/v1/tools`, `/tools/{id}`, `/tools/{id}/cancel`, `/api/v1/routes` | Session, and CSRF for changes. The operator may enter a destination: the name is checked, resolved once, every address passes the same block list as monitors, and all packets go to the checked address. Private addresses are refused unless a running monitor of the same source uses them. Ten starts a minute per session, twenty per server, one run at a time per source, 75 seconds, fixed packet limits. No ports, ranges or free text. At most ten followed routes, one measurement per 30 minutes each. |
+| Tools on nodes | The Mother sends the named fields of one tool. The node validates them again with its own address policy and limits. Unknown fields are refused. |
+| `GET /api/v1/network`, `PUT /api/v1/network/link` | Session and CSRF; one number within fixed bounds. |
+| MikroTik adapter | API over TLS only; plain API (8728) is not offered. Sends `/login` and ten `print` commands from a fixed list, checked before sending. The certificate is verified, or must be the one the operator pasted, or issued by it. Password sealed like other panel credentials; errors never repeat what was sent. The old sign-in of RouterOS before 6.43 (MD5 challenge) is answered only inside the verified TLS connection. 25 seconds and 4 MB per reading; the same backoff as other panels. |
+| Dependency `md-5` | Used for that challenge only. |
+| Standard monitors | Contact nine public services once a minute per server. `default_monitors = false` turns them off. |
+| Migration 15 | Pauses monitors of retired types; deletes only results of a diagnosis page that no release had. |
+| Certificate requests (ACME) | Own small HTTPS client: HTTPS only, verified roots, one connection per request. Verified against the Pebble test CA, including refusal, renewal and rollback. |
+| SQLite | Built without extension loading, full-text and geographic indexes. |
+| Dashboard | CSP unchanged. Names from routers, panels, feeds and nodes are escaped; the browser suites try markup in them. |
 
 No new high or critical findings.
 

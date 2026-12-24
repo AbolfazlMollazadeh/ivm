@@ -21,12 +21,18 @@ pub(crate) fn summaries(c: &rusqlite::Connection, now: i64) -> rusqlite::Result<
         let mut cfgs = Vec::new();
         for row in subs::configs(c, Some(s.id), true)? {
             let h = subs::health(c, &row.id, now, DAY)?;
+            let state = subs::config_state(
+                h.last_outcome.as_deref(),
+                h.last_attempt_ms,
+                s.test_interval_s,
+                now,
+            );
             let recent: Vec<i32> = subs::recent_tests(c, &row.id, 18)?
                 .iter()
                 .map(|t| i32::from(t.outcome == "verified"))
                 .collect();
             let card = subs::hist::card(c, &row.id, now)?;
-            cfgs.push(json!({ "config": row, "health": h, "history": recent, "card": card }));
+            cfgs.push(json!({ "config": row, "health": h, "state": state, "history": recent, "card": card }));
         }
         out.push(json!({ "subscription": s, "configs": cfgs }));
     }

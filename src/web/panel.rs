@@ -36,6 +36,7 @@ asset!(session_js, "session.js", "text/javascript; charset=utf-8");
 asset!(panels_js, "panels.js", "text/javascript; charset=utf-8");
 asset!(subs_js, "subs.js", "text/javascript; charset=utf-8");
 asset!(network_js, "network.js", "text/javascript; charset=utf-8");
+asset!(tools_js, "tools.js", "text/javascript; charset=utf-8");
 asset!(monitors_js, "monitors.js", "text/javascript; charset=utf-8");
 asset!(pop_js, "pop.js", "text/javascript; charset=utf-8");
 asset!(nodes_js, "nodes.js", "text/javascript; charset=utf-8");
@@ -116,6 +117,14 @@ fn latest_value(
     .optional()
 }
 
+/// When this server was last read. Values that never change, such as the
+/// number of processors, are stored only once a minute and do not tell.
+fn sampled_at(c: &Connection) -> rusqlite::Result<Option<i64>> {
+    let memory = latest_value(c, "host.mem.available_pct", "memory")?;
+    let cpu = latest_value(c, "host.cpu.count", "cpu")?;
+    Ok(memory.map(|v| v.0).max(cpu.map(|v| v.0)))
+}
+
 /// Receive/transmit in Mbps, summed over physical interfaces only (virtual
 /// interfaces, bridges' members and loopback would double count).
 fn traffic(conn: &Connection, from: i64) -> rusqlite::Result<Vec<Value>> {
@@ -159,11 +168,12 @@ fn traffic(conn: &Connection, from: i64) -> rusqlite::Result<Vec<Value>> {
 /// Latency and loss series, oldest first; `None` marks an unknown result.
 type Series = Vec<Option<f64>>;
 
+/// The first ping monitor of this server; nodes have their own pages.
 fn icmp(conn: &Connection, from: i64) -> rusqlite::Result<(Series, Series)> {
     let mut st = conn.prepare(
         "SELECT c.outcome, c.rtt_avg_ms, c.sent, c.received FROM check_results c JOIN targets t ON t.id = c.target_id
-         WHERE t.protocol = 'icmp' AND t.enabled = 1 AND c.ts_ms >= ?1
-           AND t.id = (SELECT MIN(id) FROM targets WHERE protocol = 'icmp' AND enabled = 1)
+         WHERE t.protocol = 'icmp' AND t.enabled = 1 AND c.slot_start_ms >= ?1
+           AND t.id = (SELECT MIN(id) FROM targets WHERE protocol = 'icmp' AND enabled = 1 AND agent_id IS NULL)
          ORDER BY c.ts_ms DESC LIMIT 30",
     )?;
     let mut ping = Vec::new();
@@ -199,7 +209,7 @@ fn icmp(conn: &Connection, from: i64) -> rusqlite::Result<(Series, Series)> {
 fn events(conn: &Connection, now: i64) -> rusqlite::Result<Vec<Value>> {
     let mut st = conn.prepare(
         "SELECT t.name, c.family, c.ts_ms, c.outcome FROM check_results c JOIN targets t ON t.id = c.target_id
-         WHERE c.ts_ms >= ?1 AND c.outcome != 'unknown' ORDER BY c.target_id, c.family, c.slot_start_ms",
+         WHERE c.slot_start_ms >= ?1 AND c.outcome != 'unknown' ORDER BY c.target_id, c.family, c.slot_start_ms",
     )?;
     let mut out = Vec::new();
     let mut prev: Option<(String, String, String)> = None;
@@ -228,6 +238,18 @@ fn events(conn: &Connection, now: i64) -> rusqlite::Result<Vec<Value>> {
     Ok(out)
 }
 
+/// An open incident measured by this server about itself or its monitors, not
+/// one of a node, a panel or a subscription.
+fn server_incident(c: &Connection) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM incidents WHERE state = 'open' AND source IS NULL
+           AND rule NOT IN ('panel_read', 'node_down', 'node_traffic', 'nodes_multi', 'router_link',
+             'subscription_refresh', 'config_failure', 'config_server', 'notification_queue'))",
+        [],
+        |r| r.get(0),
+    )
+}
+
 pub async fn overview(
     State(st): State<AppState>,
     headers: HeaderMap,
@@ -247,7 +269,7 @@ pub async fn overview(
             let c = db.connection();
             let now = UnixMillis::now().0;
             let from = now - i64::from(range) * 1000;
-            let Some((at, _)) = latest_value(c, "host.cpu.count", "cpu")? else {
+            let Some(at) = sampled_at(c)? else {
                 return Ok(None); // no observation yet: nothing to show as "live"
             };
             let cpu = bucketed(c, "host.cpu.util", "cpu", from, now)?;
@@ -255,13 +277,16 @@ pub async fn overview(
             let (ping, loss) = icmp(c, from)?;
             let recs = analysis::capacity(c, UnixMillis(now), interval)?;
             let sustained = recs.iter().any(|r| r.assessment.state == Sustain::Sustained);
-            let failing: i64 = c.query_row(
+            // The newest check of each monitor of this server; nodes have
+            // their own state.
+            let failing_here: i64 = c.query_row(
                 "SELECT COUNT(*) FROM check_results c JOIN targets t ON t.id = c.target_id
-                 WHERE t.enabled = 1 AND c.outcome = 'failed' AND c.ts_ms >= ?1
+                 WHERE t.enabled = 1 AND t.agent_id IS NULL AND c.outcome = 'failed' AND c.ts_ms >= ?1
                    AND c.slot_start_ms = (SELECT MAX(slot_start_ms) FROM check_results WHERE target_id = c.target_id AND family = c.family)",
                 [now - 3 * 3_600_000],
                 |r| r.get(0),
             )?;
+            let troubled = server_incident(c)?;
             let uptime: Option<f64> = c
                 .query_row(
                     "SELECT value FROM observations WHERE kind = 'host.uptime' AND value IS NOT NULL ORDER BY observed_at_ms DESC LIMIT 1",
@@ -269,13 +294,13 @@ pub async fn overview(
                     |r| r.get(0),
                 )
                 .ok();
-            let (panel_items, online, panel_warn) = panel_cards(c, now)?;
+            let (panel_items, online) = panel_cards(c, now)?;
             Ok(Some(json!({
                 "at": at,
                 "interval": interval,
                 "range": range,
                 "host": host,
-                "status": if sustained || failing > 0 || panel_warn || c.query_row("SELECT COUNT(*) FROM incidents WHERE state = 'open'", [], |r| r.get::<_, i64>(0))? > 0 { "warning" } else { "ok" },
+                "status": if sustained || failing_here > 0 || troubled { "warning" } else { "ok" },
                 "online": online,
                 "uptime": uptime,
                 "disk": latest_value(c, "host.fs.used_pct", "/")?.map(|v| v.1),
@@ -311,11 +336,10 @@ pub async fn overview(
 /// Dashboard cards for remote panels plus the summed online count. The sum
 /// is only shown when every enabled panel is fresh and reports "online";
 /// a partial sum would understate the total.
-fn panel_cards(c: &rusqlite::Connection, now: i64) -> rusqlite::Result<(Vec<Value>, Value, bool)> {
+fn panel_cards(c: &rusqlite::Connection, now: i64) -> rusqlite::Result<(Vec<Value>, Value)> {
     let mut items = Vec::new();
     let mut sum: Option<u64> = Some(0);
     let mut any = false;
-    let mut warn = false;
     for s in super::panels_api::summaries(c, now)? {
         let state = s["state"].as_str().unwrap_or("unknown");
         if state == "disabled" {
@@ -327,7 +351,6 @@ fn panel_cards(c: &rusqlite::Connection, now: i64) -> rusqlite::Result<(Vec<Valu
             (Some(a), Some(b), "ok") => Some(a + b),
             _ => None,
         };
-        warn |= matches!(state, "stale" | "failed");
         let recent = s["recent"].as_array().cloned().unwrap_or_default();
         items.push(json!({
             "name": s["panel"]["name"],
@@ -341,7 +364,7 @@ fn panel_cards(c: &rusqlite::Connection, now: i64) -> rusqlite::Result<(Vec<Valu
         (true, Some(n)) => json!(n),
         _ => Value::Null,
     };
-    Ok((items, online, warn))
+    Ok((items, online))
 }
 
 /// One dashboard row per active configuration (anonymized label).
@@ -379,5 +402,81 @@ fn telegram_state(c: &rusqlite::Connection) -> &'static str {
         (Some(_), Some(st)) if st.state == "ok" => "ok",
         (Some(_), Some(st)) if st.state == "conflict" || st.state == "error" => "warning",
         _ => "unknown",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::{Db, OpenMode};
+
+    #[test]
+    fn readings_of_a_node_are_not_shown_as_those_of_this_server() {
+        let d = tempfile::tempdir().unwrap();
+        let db = Db::open(&d.path().join("d.db"), OpenMode::ReadWriteMigrate).unwrap();
+        let c = db.connection();
+        c.execute_batch(
+            "INSERT INTO agents(id, name, token_hash, created_ms) VALUES (1, 'edge', x'01', 1);
+             INSERT INTO targets(id, name, grp, protocol, host, families, interval_s, timeout_ms, enabled, approved_at_ms, created_ms, agent_id)
+               VALUES (1, 'node ping', 'custom', 'icmp', '192.0.2.1', 'v4', 60, 5000, 1, 1, 1, 1);
+             INSERT INTO check_results(target_id, family, slot_start_ms, ts_ms, outcome, stage, reason, sent, received)
+               VALUES (1, 'v4', 60000, 60000, 'failed', 'reply', 'timeout', 5, 0);",
+        )
+        .unwrap();
+        assert_eq!(icmp(c, 0).unwrap(), (vec![], vec![]));
+        c.execute_batch(
+            "INSERT INTO targets(id, name, grp, protocol, host, families, interval_s, timeout_ms, enabled, approved_at_ms, created_ms)
+               VALUES (2, 'own ping', 'custom', 'icmp', '192.0.2.2', 'v4', 60, 5000, 1, 1, 1);
+             INSERT INTO check_results(target_id, family, slot_start_ms, ts_ms, outcome, stage, rtt_avg_ms, sent, received)
+               VALUES (2, 'v4', 60000, 60000, 'ok', 'reply', 9.0, 5, 5);",
+        )
+        .unwrap();
+        assert_eq!(icmp(c, 0).unwrap(), (vec![Some(9.0)], vec![Some(0.0)]));
+        let open = |key: &str, rule: &str, source: Option<&str>| {
+            c.execute(
+                "INSERT INTO incidents(key, rule, resource, severity, state, opened_ms, open_evidence, last_evidence, policy_version, source)
+                 VALUES (?1, ?2, 'x', 'warning', 'open', 1, '{}', '{}', 1, ?3)",
+                rusqlite::params![key, rule, source],
+            )
+            .unwrap();
+            server_incident(c).unwrap()
+        };
+        assert!(!open("a", "check_failure", Some("edge")));
+        assert!(!open("b", "host_cpu", Some("edge")));
+        assert!(!open("c", "panel_read", None));
+        assert!(open("d", "host_cpu", None));
+    }
+
+    #[test]
+    fn the_age_of_a_reading_ignores_values_that_are_stored_rarely() {
+        let d = tempfile::tempdir().unwrap();
+        let mut db = Db::open(&d.path().join("a.db"), OpenMode::ReadWriteMigrate).unwrap();
+        let m = |kind, subject: &str, unit, v| crate::linux::host::Metric {
+            kind,
+            subject: subject.into(),
+            unit,
+            source: "/proc",
+            value: Ok(v),
+        };
+        let mut cache = crate::history::SeriesCache::default();
+        for i in 0..5 {
+            let l = [
+                m("host.cpu.count", "cpu", crate::domain::Unit::Count, 4.0),
+                m(
+                    "host.mem.available_pct",
+                    "memory",
+                    crate::domain::Unit::Percent,
+                    50.0,
+                ),
+            ];
+            crate::history::write_samples(
+                db.connection_mut(),
+                &mut cache,
+                UnixMillis(1_000_000 + i * 10_000),
+                &l,
+            )
+            .unwrap();
+        }
+        assert_eq!(sampled_at(db.connection()).unwrap(), Some(1_040_000));
     }
 }

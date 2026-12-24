@@ -220,8 +220,7 @@ fn udp_migration_keeps_targets_and_their_history() {
         )
         .unwrap();
     assert_eq!(n, 1, "the rebuild must not cascade-delete history");
-    // After migration 12 the table also has agent_id (NULL: the Mother runs it).
-    c.execute("INSERT INTO targets VALUES (2,'u','custom','udp','example.com',9,NULL,NULL,'both',60,5000,1,1,1,NULL)", []).unwrap();
+    c.execute("INSERT INTO targets VALUES (2,'u','custom','udp','example.com',9,NULL,NULL,'both',60,5000,1,1,1,NULL,'{}')", []).unwrap();
     let fk: i64 = c
         .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
             r.get(0)
@@ -232,4 +231,113 @@ fn udp_migration_keeps_targets_and_their_history() {
         .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
         .unwrap();
     assert_eq!(on, 1, "foreign keys are back on after migrating");
+}
+
+/// The v1.0.6 schema (13) with a node, its monitors and results.
+#[test]
+fn upgrade_from_1_0_6_keeps_nodes_monitors_and_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.db");
+    let before: Vec<Migration> = MIGRATIONS
+        .iter()
+        .filter(|m| m.version <= 13)
+        .cloned()
+        .collect();
+    {
+        let db = Db::open_with(&path, OpenMode::ReadWriteMigrate, &before).unwrap();
+        db.connection()
+            .execute_batch(
+                "INSERT INTO agents VALUES (7,'edge',x'00','h','1.0.6','192.0.2.1',1,2);
+                 INSERT INTO agent_samples(agent_id, ts_ms, cpu_pct) VALUES (7, 5, 12.5);
+                 INSERT INTO targets VALUES (1,'a','international','icmp','192.0.2.9',NULL,NULL,NULL,'v4',60,5000,0,1,1,NULL);
+                 INSERT INTO targets VALUES (2,'b','custom','https','example.com',443,'/x','2xx|ok','both',30,4000,1,1,1,7);
+                 INSERT INTO target_schedule VALUES (1,60,0,1),(2,30,1,1);
+                 INSERT INTO check_results(target_id, family, slot_start_ms, ts_ms, outcome, stage, sent, received) VALUES (1,'v4',60000,60001,'ok','icmp',5,4);
+                 INSERT INTO incidents(key, rule, resource, severity, state, opened_ms, open_evidence, last_evidence, policy_version) VALUES ('check:o:2:v4','check_failure','b (IPv4)','critical','open',9,'{}','{}',1);",
+            )
+            .unwrap();
+    }
+    let db = Db::open(&path, OpenMode::ReadWriteMigrate).unwrap();
+    let c = db.connection();
+    let t = crate::targets::list(c).unwrap();
+    assert_eq!(t.len(), 2);
+    let b = t.iter().find(|t| t.id == 2).unwrap();
+    assert_eq!((b.agent_id, b.interval_s, b.enabled), (Some(7), 30, true));
+    assert_eq!(b.expect.as_deref(), Some("2xx|ok"));
+    assert!(b.retired.is_none());
+    assert!(!t.iter().find(|t| t.id == 1).unwrap().enabled);
+    let r = crate::targets::latest_results(c, 1).unwrap();
+    assert_eq!(
+        (r[0].sent, r[0].received, r[0].facts.is_none()),
+        (Some(5), Some(4), true)
+    );
+    let count = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(count("SELECT COUNT(*) FROM target_schedule"), 2);
+    assert_eq!(
+        count("SELECT COUNT(*) FROM agent_samples WHERE cpu_pct = 12.5"),
+        1
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM incidents WHERE state = 'open'"),
+        1
+    );
+    assert_eq!(count("SELECT COUNT(*) FROM pragma_foreign_key_check"), 0);
+    // Removing the node still removes its monitors.
+    c.execute("DELETE FROM agents WHERE id = 7", []).unwrap();
+    assert_eq!(count("SELECT COUNT(*) FROM targets"), 1);
+    // Late results of a removed monitor must not reach a new one.
+    c.execute_batch(
+        "INSERT INTO agents(name, token_hash, created_ms) VALUES ('again', x'09', 1);
+         INSERT INTO targets(name, grp, protocol, host, families, interval_s, timeout_ms, enabled, approved_at_ms, created_ms)
+         VALUES ('new', 'custom', 'icmp', '192.0.2.9', 'v4', 60, 2000, 1, 1, 1);",
+    )
+    .unwrap();
+    assert_eq!(count("SELECT MAX(id) FROM agents"), 8);
+    assert_eq!(count("SELECT MAX(id) FROM targets"), 3);
+}
+
+/// Monitor types of preview builds are paused with their history, never
+/// converted or deleted.
+#[test]
+fn retired_monitor_types_are_paused_and_kept() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("ivm.db");
+    drop(Db::open(&path, OpenMode::ReadWriteMigrate).unwrap());
+    {
+        // As a preview build with schema 14 left it.
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch(
+            "DROP TABLE routes; DROP TABLE route_watches; DELETE FROM schema_migrations WHERE version = 15;
+             INSERT INTO targets(id, name, grp, protocol, host, port, options, families, interval_s, timeout_ms, enabled, approved_at_ms, created_ms) VALUES
+               (1, 'a', 'custom', 'quic', '192.0.2.1', 443, '{\"alpn\":\"h3\"}', 'v4', 60, 2000, 1, 1, 1),
+               (2, 'b', 'custom', 'dns', 'example.com', NULL, '{\"record\":\"MX\"}', 'v4', 60, 2000, 1, 1, 1),
+               (3, 'c', 'custom', 'icmp', '192.0.2.3', NULL, '{}', 'v4', 60, 2000, 1, 1, 1);
+             INSERT INTO target_schedule(target_id, interval_s, enabled, effective_from_ms) SELECT id, 60, 1, 1 FROM targets;
+             INSERT INTO check_results(target_id, family, slot_start_ms, ts_ms, outcome, stage) VALUES (1,'v4',60000,60001,'ok','quic');",
+        )
+        .unwrap();
+    }
+    let db = Db::open(&path, OpenMode::ReadWriteMigrate).unwrap();
+    let c = db.connection();
+    let t = crate::targets::list(c).unwrap();
+    let on: Vec<(i64, bool, Option<&str>)> = t
+        .iter()
+        .map(|t| (t.id, t.enabled, t.retired.as_deref()))
+        .collect();
+    assert_eq!(
+        on,
+        [
+            (1, false, Some("QUIC")),
+            (2, false, Some("DNS")),
+            (3, true, None)
+        ]
+    );
+    let n: i64 = c
+        .query_row("SELECT COUNT(*) FROM check_results", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 1, "the history stays");
+    let stored: String = c
+        .query_row("SELECT options FROM targets WHERE id = 1", [], |r| r.get(0))
+        .unwrap();
+    assert!(stored.contains("h3"), "the settings stay");
 }

@@ -1,6 +1,7 @@
 //! Local Linux host collectors. Phase 1 provides uptime and boot identity;
 //! Phase 3 adds CPU, memory, storage, network and pressure collectors.
 
+pub mod gateway;
 pub mod host;
 pub mod uptime;
 

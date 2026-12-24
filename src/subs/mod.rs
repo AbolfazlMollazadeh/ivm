@@ -126,8 +126,21 @@ pub struct Subscription {
     pub last_format: Option<String>,
     pub parse_issues: i64,
     pub duplicates: i64,
+    pub used_bytes: Option<i64>,
+    pub total_bytes: Option<i64>,
+    pub expire_ms: Option<i64>,
     #[serde(skip)]
     pub secret_id: String,
+}
+
+impl Subscription {
+    pub fn plan(&self) -> crate::autopsy::vpn::Plan {
+        crate::autopsy::vpn::Plan {
+            used: self.used_bytes,
+            total: self.total_bytes,
+            expire_ms: self.expire_ms,
+        }
+    }
 }
 
 fn hex<const N: usize>() -> String {
@@ -245,7 +258,7 @@ pub fn add(
 
 pub fn list(c: &Connection) -> rusqlite::Result<Vec<Subscription>> {
     let mut st = c.prepare(
-        "SELECT id, name, host_hint, interval_s, test_interval_s, enabled, last_fetch_ms, last_ok_ms, last_error, last_format, parse_issues, duplicates, secret_id FROM subscriptions ORDER BY id",
+        "SELECT id, name, host_hint, interval_s, test_interval_s, enabled, last_fetch_ms, last_ok_ms, last_error, last_format, parse_issues, duplicates, secret_id, used_bytes, total_bytes, expire_ms FROM subscriptions ORDER BY id",
     )?;
     st.query_map([], |r| {
         Ok(Subscription {
@@ -262,6 +275,9 @@ pub fn list(c: &Connection) -> rusqlite::Result<Vec<Subscription>> {
             parse_issues: r.get(10)?,
             duplicates: r.get(11)?,
             secret_id: r.get(12)?,
+            used_bytes: r.get(13)?,
+            total_bytes: r.get(14)?,
+            expire_ms: r.get(15)?,
         })
     })?
     .collect()
@@ -340,10 +356,12 @@ pub fn reconcile(
             .collect::<Result<_, _>>()?
     };
     let mut present = HashSet::new();
+    let mut groups: HashMap<&str, String> = HashMap::new();
     for (i, (c, (sid, sealed))) in parsed.configs.iter().zip(sealed).enumerate() {
         let name = parsed.names.get(i).cloned().flatten();
         let id = c.identity();
         present.insert(id.clone());
+        let group = &*groups.entry(&c.server).or_insert_with(|| id.clone());
         match existing.get(&id) {
             None => {
                 // The identity may belong to another feed: keep one row.
@@ -360,15 +378,15 @@ pub fn reconcile(
                     params![sid, sealed.purpose, sealed.key_version, sealed.nonce, sealed.ciphertext, now.0],
                 )?;
                 tx.execute(
-                    "INSERT INTO sub_configs(id, sub_id, family, transport, secret_id, first_seen_ms, last_seen_ms, name) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
-                    params![id, sub, serde_json::to_value(c.family).ok().and_then(|v| v.as_str().map(str::to_string)), c.transport_name(), sid, now.0, name],
+                    "INSERT INTO sub_configs(id, sub_id, family, transport, secret_id, first_seen_ms, last_seen_ms, name, server_group) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8)",
+                    params![id, sub, serde_json::to_value(c.family).ok().and_then(|v| v.as_str().map(str::to_string)), c.transport_name(), sid, now.0, name, group],
                 )?;
                 rec.added += 1;
             }
             Some(removed) => {
                 tx.execute(
-                    "UPDATE sub_configs SET last_seen_ms = ?2, removed_ms = NULL, name = ?3 WHERE id = ?1",
-                    params![id, now.0, name],
+                    "UPDATE sub_configs SET last_seen_ms = ?2, removed_ms = NULL, name = ?3, server_group = ?4 WHERE id = ?1",
+                    params![id, now.0, name, group],
                 )?;
                 if removed.is_some() {
                     rec.returned += 1;
@@ -431,12 +449,13 @@ pub async fn refresh(
     };
     let now = UnixMillis::now();
     let fetched = match u.expose().strip_prefix(INLINE) {
-        Some(text) => Ok(text.as_bytes().to_vec()),
-        None => fetch::get(u.expose(), &env, parse::MAX_FEED_BYTES)
-            .await
-            .map(|b| b.to_vec()),
+        Some(text) => Ok(fetch::Feed {
+            body: text.as_bytes().to_vec(),
+            plan: Default::default(),
+        }),
+        None => fetch::get(u.expose(), &env, parse::MAX_FEED_BYTES).await,
     };
-    let body = match fetched {
+    let fetch::Feed { body, plan } = match fetched {
         Ok(b) => b,
         Err(e) => {
             let _ = record_fetch_error(
@@ -460,7 +479,12 @@ pub async fn refresh(
             return Err(format!("parse failed: {e}"));
         }
     };
-    let rec = reconcile(&mut lock(db), key, sub.id, &parsed, now).map_err(|e| e.to_string())?;
+    let mut g = lock(db);
+    let rec = reconcile(&mut g, key, sub.id, &parsed, now).map_err(|e| e.to_string())?;
+    let _ = g.connection().execute(
+        "UPDATE subscriptions SET used_bytes = ?2, total_bytes = ?3, expire_ms = ?4 WHERE id = ?1",
+        params![sub.id, plan.used, plan.total, plan.expire_ms],
+    );
     Ok((parsed, rec))
 }
 
@@ -478,6 +502,9 @@ pub struct ConfigRow {
     pub name: Option<String>,
     /// Country from a flag in the name, when present.
     pub country: Option<String>,
+    /// Same value: same server.
+    #[serde(skip)]
+    pub group: Option<String>,
 }
 
 pub fn configs(
@@ -486,7 +513,7 @@ pub fn configs(
     include_removed: bool,
 ) -> rusqlite::Result<Vec<ConfigRow>> {
     let mut st = c.prepare(
-        "SELECT id, sub_id, family, transport, removed_ms, secret_id, name FROM sub_configs
+        "SELECT id, sub_id, family, transport, removed_ms, secret_id, name, server_group FROM sub_configs
          WHERE (?1 IS NULL OR sub_id = ?1) AND (?2 = 1 OR removed_ms IS NULL) ORDER BY sub_id, first_seen_ms, id",
     )?;
     st.query_map(params![sub, i64::from(include_removed)], |r| {
@@ -511,6 +538,7 @@ pub fn configs(
             transport: r.get(3)?,
             removed_ms: r.get(4)?,
             secret_id: r.get(5)?,
+            group: r.get(7)?,
         })
     })?
     .collect()
@@ -588,6 +616,23 @@ pub struct Health {
     /// Last transition from failing to verified.
     pub last_recovery_ms: Option<i64>,
     pub cert_unverified: bool,
+}
+
+/// What the last test says about a configuration now: "working", "failed" or
+/// "unconfirmed" (not testable, no clear answer, or too old to count).
+pub fn config_state(
+    outcome: Option<&str>,
+    at_ms: Option<i64>,
+    test_interval_s: u32,
+    now: i64,
+) -> &'static str {
+    let max_age = (i64::from(test_interval_s) * 3000).max(15 * 60_000);
+    match (outcome, at_ms) {
+        (None | Some("waiting" | "inconclusive" | "unsupported" | "unknown"), _) => "unconfirmed",
+        (_, Some(t)) if now - t > max_age => "unconfirmed",
+        (Some("verified"), _) => "working",
+        _ => "failed",
+    }
 }
 
 pub fn health(c: &Connection, config: &str, now: i64, window_ms: i64) -> rusqlite::Result<Health> {

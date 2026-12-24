@@ -271,7 +271,7 @@ pub(crate) async fn https_request<S>(
     env: &Env,
 ) -> Result<String, TestResult>
 where
-    S: AsyncRead + AsyncWrite + Unpin + Send,
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let roots = env
         .dest_roots

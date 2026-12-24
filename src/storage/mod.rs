@@ -101,6 +101,8 @@ impl Db {
         };
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
+        // 512 KiB instead of 2 MiB; the kernel caches the file anyway.
+        conn.pragma_update(None, "cache_size", -512)?;
         if mode == OpenMode::ReadWriteMigrate {
             conn.pragma_update(None, "journal_mode", "WAL")?;
             conn.pragma_update(None, "synchronous", "NORMAL")?;
