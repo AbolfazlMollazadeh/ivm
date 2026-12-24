@@ -116,7 +116,7 @@ pub fn card(c: &Connection, config: &str, now: i64) -> rusqlite::Result<serde_js
         "strip": strip,
         "spark": spark,
         "known_24h": known.len(),
-        "uptime_24h": (!known.is_empty()).then(|| ok as f64 / known.len() as f64 * 100.0),
+        "uptime_24h": (!known.is_empty()).then_some(ok as f64 / known.len() as f64 * 100.0),
         "avg_ms_24h": (!lat.is_empty()).then(|| lat.iter().sum::<f64>() / lat.len() as f64),
     }))
 }
@@ -243,7 +243,7 @@ pub fn config_history(
             "tests": t.len(),
             "known": known.len(),
             "precision_ms": prec,
-            "availability_pct": (!known.is_empty()).then(|| ok as f64 / known.len() as f64 * 100.0),
+            "availability_pct": (!known.is_empty()).then_some(ok as f64 / known.len() as f64 * 100.0),
             "coverage_pct": prec.map(|p| ((t.len() as f64) / ((to - from) as f64 / p as f64).max(1.0) * 100.0).min(100.0)),
             "failures": known.len() - ok,
             "inconclusive": t.len() - known.len(),
@@ -272,7 +272,7 @@ pub fn availability_30d(c: &Connection, now: i64) -> rusqlite::Result<Option<f64
     )?;
     Ok(
         (known >= 50 && first.is_some_and(|f| now - f >= 3 * 86_400_000))
-            .then(|| ok as f64 / known as f64 * 100.0),
+            .then_some(ok as f64 / known as f64 * 100.0),
     )
 }
 
@@ -334,7 +334,7 @@ pub fn feed_history(
         "working": ratio,
         "stats": {
             "fetches": n,
-            "success_pct": (n > 0).then(|| okn as f64 / n as f64 * 100.0),
+            "success_pct": (n > 0).then_some(okn as f64 / n as f64 * 100.0),
             "failures": n - okn,
             "last_ok_ms": fetches.iter().rev().find(|f| f.1).map(|f| f.0),
             "parse_issues": fetches.iter().rev().find(|f| f.1).and_then(|f| f.3),

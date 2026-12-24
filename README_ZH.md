@@ -1,181 +1,147 @@
 <p align="center">
   <a href="https://abolfazlmollazadeh.github.io/ivm/"><picture>
+    <source media="(prefers-reduced-motion: reduce) and (max-width: 600px)" srcset="assets/readme/hero-mobile-still.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/hero-still.webp">
     <source media="(max-width: 600px)" srcset="assets/readme/hero-mobile.webp">
-    <img src="assets/readme/hero.webp" width="100%" alt="IVM — Intelligent VPN Monitor">
+    <img src="assets/readme/hero.webp" width="720" alt="IVM，Intelligent VPN Monitor：先展示桌面端仪表盘，再展示手机端">
   </picture></a>
 </p>
 
-<p align="center"><a href="https://abolfazlmollazadeh.github.io/ivm/">在线演示</a></p>
+<p align="center"><a href="https://abolfazlmollazadeh.github.io/ivm/"><b>▶ 在线演示</b></a><br><sub>模拟数据，无需安装</sub></p>
 
 <p align="center">
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases/latest"><img height="28" src="https://img.shields.io/github/v/release/AbolfazlMollazadeh/ivm?style=for-the-badge&amp;logo=github&amp;logoColor=F5D98E&amp;label=release&amp;labelColor=24262C&amp;color=3A3D45" alt="Latest release"></a>
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/stargazers"><img height="28" src="https://img.shields.io/github/stars/AbolfazlMollazadeh/ivm?style=for-the-badge&amp;logo=github&amp;logoColor=F5D98E&amp;label=stars&amp;labelColor=24262C&amp;color=3A3D45" alt="GitHub stars"></a>
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases"><img height="28" src="https://img.shields.io/github/downloads/AbolfazlMollazadeh/ivm/total?style=for-the-badge&amp;logo=linux&amp;logoColor=F5D98E&amp;label=downloads&amp;labelColor=24262C&amp;color=3A3D45" alt="Downloads"></a>
-  <a href="LICENSE"><img height="28" src="https://img.shields.io/github/license/AbolfazlMollazadeh/ivm?style=for-the-badge&amp;logo=gnu&amp;logoColor=F5D98E&amp;label=license&amp;labelColor=24262C&amp;color=3A3D45" alt="License"></a>
-  <a href="https://github.com/AbolfazlMollazadeh/ivm/actions/workflows/ci.yml"><img height="28" src="https://img.shields.io/github/actions/workflow/status/AbolfazlMollazadeh/ivm/ci.yml?branch=main&amp;style=for-the-badge&amp;logo=githubactions&amp;logoColor=F5D98E&amp;label=build&amp;labelColor=24262C&amp;color=3A3D45" alt="CI"></a>
+  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases/latest"><img src="https://img.shields.io/github/v/release/AbolfazlMollazadeh/ivm?style=flat&amp;logo=github&amp;logoColor=F5D98E&amp;label=release&amp;labelColor=24262C&amp;color=3A3D45" alt="Latest release"></a>
+  <a href="https://github.com/AbolfazlMollazadeh/ivm/stargazers"><img src="https://img.shields.io/github/stars/AbolfazlMollazadeh/ivm?style=flat&amp;logo=github&amp;logoColor=F5D98E&amp;label=stars&amp;labelColor=24262C&amp;color=3A3D45" alt="GitHub stars"></a>
+  <a href="https://github.com/AbolfazlMollazadeh/ivm/releases"><img src="https://img.shields.io/github/downloads/AbolfazlMollazadeh/ivm/total?style=flat&amp;logo=linux&amp;logoColor=F5D98E&amp;label=downloads&amp;labelColor=24262C&amp;color=3A3D45" alt="Release file downloads"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/AbolfazlMollazadeh/ivm?style=flat&amp;logo=gnu&amp;logoColor=F5D98E&amp;label=license&amp;labelColor=24262C&amp;color=3A3D45" alt="License"></a>
+  <a href="https://github.com/AbolfazlMollazadeh/ivm/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/AbolfazlMollazadeh/ivm/ci.yml?branch=main&amp;event=push&amp;style=flat&amp;logo=githubactions&amp;logoColor=F5D98E&amp;label=build&amp;labelColor=24262C" alt="Build status of main"></a>
 </p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/slogan-still.webp">
-    <img src="assets/readme/slogan.webp" width="100%" alt="不只是监控，更要弄清哪里出了问题。">
-  </picture>
-</p>
-
-<h1 align="center">极致性能，<br>极简使用。</h1>
-
-<p align="center">不只是监控，更要弄清哪里出了问题。</p>
-
-<p align="center">自托管监控平台，覆盖 Linux 服务器、网络路径、VPN 面板与订阅配置。一个签名安装包，一个仪表盘，无需云端账号。</p>
 
 <p align="center"><a href="README.md">English</a> · <a href="README_FA.md">فارسی</a> · <a href="README_RU.md">Русский</a> · <b>简体中文</b></p>
 
-<p align="center"><a href="#install">安装</a> · <a href="#capabilities">功能</a> · <a href="#benchmarks">性能实测</a> · <a href="#documentation">文档</a></p>
+IVM 是一款轻量、可自行部署的开源监控工具，用于监控 Linux 服务器、网络、VPN 面板和订阅配置。
 
 <a id="install"></a>
 
-## 快速安装
+## 🚀 快速开始
 
-通过 SSH 在将要运行仪表盘的服务器上执行：
+### 安装
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh)
 ```
 
-安装程序会下载最新稳定版安装包，校验签名与校验和，并以 systemd 服务启动 IVM。在 **Enable Web Panel?** 处输入 **Y**，打开显示的 **Panel URL**，用 **Login Code** 登录。
+1. 在服务器上运行安装命令。
+2. 出现 **Enable Web Panel?** 时输入 **Y**。
+3. 打开 **Panel URL**，输入 **Login Code**。
 
-支持 amd64 架构的 Ubuntu 24.04（已测试）、22.04 或 Debian 12/13，需要 systemd 与 root 权限。[安装指南](docs/INSTALL.md)
-
-> **重要：** 快速安装允许来自任意地址的连接，但必须登录。如需限制访问，请进入 `sudo ivm` → **Settings** → **Advanced Web Settings** → **IP Restrictions**。IVM 不会修改您的防火墙。
-
-<a id="benchmarks"></a>
-
-## 实测数据，而非承诺
-
-在同一台 4 核 amd64 机器上同时实测，每种负载 60 秒，共两轮。
-
-| | v1.0.6 | v1.0.7 |
-| --- | --- | --- |
-| 主服务器内存 | 18.6 MB | **12.6–12.7 MB** |
-| 节点内存 | 17.6–17.7 MB | **11.8–11.9 MB** |
-| 程序大小 | 21.3 MB | **14.2 MB** |
-| CPU，106 个监控项，每 10 秒 | 0.17–0.18% | **0.42–0.43%** |
-| 该负载下丢失的结果 | 87–90% | **无** |
-
-v1.0.7 在高负载下占用更多 CPU，是因为它执行了每一次检测，而旧版本丢弃了其中大部分。CPU 为单核占比。90 分钟运行中内存稳定在 13.8 MB；未进行 72 小时测试。[方法与完整数据](docs/V1.0.7-RESOURCES.md)（英文）
-
-<a id="capabilities"></a>
-
-## IVM 监控什么
-
-<p align="center"><img src="assets/readme/overview.webp" width="100%" alt="总览：未解决事件、流量与服务健康"></p>
-
-<p align="center"><sub>所有截图均为真实仪表盘，数据为示例。</sub></p>
-
-**服务器.** CPU、内存、磁盘、流量、运行时间与默认网关。仅在已知链路速率时才显示链路利用率。
-
-**网络.** Ping、TCP、UDP、DNS、HTTP、HTTPS 检测，记录延迟、丢包与历史。每台服务器自带九个标准监控项。
-
-**分布式节点.** 从多台服务器检测同一目标。每个节点只需一条命令即可配对，并由节点主动连接主服务器（Mother），不会有反向连接。
-
-**VPN 面板.** 以只读方式访问面板，查看用户、流量与节点健康状况。
-
-**订阅.** 通过每条配置发出真实的 HTTPS 请求，而不只是检查端口是否开放。
-
-**告警与 Telegram.** 同一原因合并为一个事件，提供每日摘要与只读状态菜单。 [Telegram 指南](docs/TELEGRAM.md)
-
-缺失的数据就是缺失。IVM 不会用连线掩盖空白，也不会把未测量的检测显示为正常。
-
-<a id="early-warning"></a>
-
-## 在故障发生之前
-
-IVM 将每个监控项与其自身的常态值比较，并把早期征兆与已确认的中断严格区分。
-
-| 状态 | 含义 |
-| --- | --- |
-| **Degraded** | 可用，但存在丢包，或延迟、抖动高于常态。 |
-| **Outage risk** | 检测时好时坏。可能会中断，但目前尚未中断。 |
-| **Failing** | 已确认：最近的检测均失败。事件中给出证据、可能原因与下一步建议。 |
-
-各状态的判定方法见[网络监控](docs/MONITORING.md)（英文）。
-
-<p align="center"><img src="assets/readme/network-detail.webp" width="100%" alt="单个监控项的延迟历史"></p>
-
-- **MTU Discovery:** 找出无需分片即可到达目标的最大数据包。
-- **Route Analysis:** 显示服务器与目标之间的各跳路由器，以及丢包和响应时间。
-- **Route Changes:** 每 30 分钟检查一次路由，并保留简短的变更历史。
-
-<a id="compatibility"></a>
-
-## 面板、订阅与路由器
-
-**面板：** 3X-UI、Alireza X-UI、Marzban、Rebecca、PasarGuard、Marzneshin、Remnawave、Hiddify Manager、S-UI、H-UI、VPN-UI，以及通用 REST 适配器。目前仅在受控服务器上测试，详见[兼容性矩阵](docs/PANEL-COMPATIBILITY.md)。
-
-<p align="center"><img src="assets/readme/panels.webp" width="100%" alt="已连接的 VPN 面板"></p>
-
-**订阅：** VLESS、VMess、Trojan、Shadowsocks、Hysteria2、TUIC v5、WireGuard、SOCKS5 与 HTTP/HTTPS 代理，均从您的服务器发起测试。[协议矩阵](docs/PROTOCOL-COMPATIBILITY.md)
-
-**MikroTik RouterOS v6 与 v7（实验性）：** 通过加密 API 只读获取资源、接口、流量与 VPN 会话。目前仅用模拟路由器测试，尚未在真实设备上验证。[配置方法](docs/MIKROTIK.md)
-
-<a id="operations"></a>
-
-## 更新与故障排查
-
-更新前会先创建并校验备份，保留设置与历史；若新版本无法启动，将自动恢复到之前的版本。
+### 更新
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/ivm/main/install.sh) --action update
 ```
 
-<details>
-<summary><b>快速解决</b></summary>
+### 打开管理菜单
 
-| 现象 | 处理方法 |
-| --- | --- |
-| 仪表盘无法打开 | 使用 `sudo ivm web url` 给出的完整地址，再检查防火墙与 IP 限制 |
-| 忘记登录码 | `sudo ivm auth reset` |
-| 证书或 HTTPS 问题 | `sudo ivm tls check` |
-| 节点持续离线 | 在该节点上执行 `sudo ivm node status` |
-| 其他问题 | `sudo ivm diagnose` |
+```bash
+sudo ivm
+```
 
-</details>
+**支持的系统：** Ubuntu 22.04 / 24.04 和 Debian 12 / 13，amd64。
 
-[故障排查](docs/TROUBLESHOOTING.md) · [运维](docs/OPERATIONS.md) · [备份与恢复](docs/BACKUP-RESTORE.md)
+> **安全提示：** 面板接受来自任何地址的连接，并由登录码保护。您可以[按 IP 限制访问](docs/INSTALL.md#after-installing)。没有公共证书时，浏览器会显示警告。
 
-<a id="security"></a>
+<a id="features"></a>
 
-## 安全与隐私
+## ✨ 功能
 
-- 数据保存在您自己服务器的数据库中。IVM 不含任何遥测。
-- 存储的凭据经过加密，服务以非特权用户运行。
-- 对面板与路由器只读取，绝不修改。
-- 发行版均经签名，安装程序拒绝未通过校验的安装包。 发布密钥指纹（DER 公钥的 SHA-256）：<br><code>324064988d516df6f0a25898e240cbccfab44d1b71367583e750361e81abc8da</code>
-- 标准监控项每分钟访问一次 Google、Cloudflare、GitHub 与公共 DNS 服务，可随时暂停或删除。
+| 功能 | 说明 |
+| :--- | :--- |
+| 🖥️ **服务器监控** | CPU、内存、磁盘、流量和运行时间，含历史记录。 |
+| 🌐 **网络监控** | ICMP、TCP、UDP、DNS、HTTP 和 HTTPS 检测。 |
+| 📡 **分布式节点** | 从多个位置检测同一目标。 |
+| 📉 **质量下降检测** | 发现异常的延迟、抖动和丢包。 |
+| ⚠️ **中断风险检测** | 显示可能出现连接问题的早期迹象。 |
+| 🛠️ **网络诊断** | MTU 探测、路由分析和路由变化检测。 |
+| 🔌 **网关监控** | 发现默认网关的连接问题。 |
+| 📊 **网络容量** | 已知链路速率时，显示带宽使用与饱和情况。 |
+| 🛡️ **VPN 面板** | 以只读方式监控用户、流量和面板状态。 |
+| 🔗 **订阅** | 用真实请求测试每个 VPN 配置。 |
+| 📶 **MikroTik** | 实验性功能：只读监控 RouterOS v6 和 v7。 |
+| 🔔 **智能告警** | 故障发生和恢复时通知您。 |
+| ✈️ **Telegram 机器人** | 通知、每日摘要和当前状态。 |
+| 🎨 **Web 仪表盘** | 桌面和手机上的实时图表，支持深色与浅色主题。 |
+| 💾 **备份与恢复** | 备份、恢复和更新回滚。 |
 
-私下报告漏洞：[安全策略](SECURITY.md)。
+## 🧩 兼容性
+
+### VPN 面板
+
+| 分组 | 面板 |
+| :--- | :--- |
+| **X-UI** | 3X-UI, Alireza X-UI |
+| **Marzban 系列** | Marzban, Marzneshin, PasarGuard, Rebecca |
+| **其他面板** | Remnawave, Hiddify Manager, S-UI, H-UI, VPN-UI |
+| **自定义** | 通用 REST 适配器 |
+
+### VPN 协议
+
+| 类型 | 协议 |
+| :--- | :--- |
+| **加密代理** | VLESS, VMess, Trojan, Shadowsocks |
+| **QUIC** | Hysteria2, TUIC v5 |
+| **隧道** | WireGuard |
+| **标准代理** | SOCKS5, HTTP(S) |
+
+### MikroTik RouterOS（实验性）
+
+支持 RouterOS v6 和 v7，只读。已使用模拟路由器测试，尚未在真实 RouterOS 设备上测试。
+
+详情：[面板](docs/PANEL-COMPATIBILITY.md) · [协议](docs/PROTOCOL-COMPATIBILITY.md) · [MikroTik](docs/MIKROTIK.md)
+
+## 📊 性能
+
+| 指标 | v1.0.7 实测结果 |
+| :--- | :--- |
+| 主服务器内存 | **约 13 MB** |
+| 节点内存 | **约 12 MB** |
+| 程序大小 | **14.2 MB** |
+| 高负载 CPU 占用 | **单核的 0.42–0.43%** |
+| 高负载下丢失的结果 | **0** |
+
+在 4 核 amd64 机器上的实验室测试。内存为轻负载下的数值；高负载指 106 个监控项，每 10 秒检测一次。实际结果可能不同。[完整报告](docs/V1.0.7-RESOURCES.md)
 
 <a id="documentation"></a>
 
-## 文档
+## 📖 文档
 
-详细文档提供英语与波斯语版本：[安装](docs/INSTALL.md) · [配置](docs/CONFIGURATION.md) · [网络监控](docs/MONITORING.md) · [架构](docs/ARCHITECTURE.md) · [Linux 兼容性](docs/COMPATIBILITY.md) · [更新日志](CHANGELOG.md) · [路线图](ROADMAP.md) · [参与贡献](CONTRIBUTING.md) · [支持](SUPPORT.md)
+| 主题 | 指南 |
+| :--- | :--- |
+| **安装配置** | [安装与更新](docs/INSTALL.md) · [配置](docs/CONFIGURATION.md) |
+| **监控** | [网络监控](docs/MONITORING.md) · [VPN 面板](docs/PANEL-COMPATIBILITY.md) · [节点](docs/OPERATIONS.md#server-nodes) · [Telegram](docs/TELEGRAM.md) |
+| **运维** | [备份与恢复](docs/BACKUP-RESTORE.md) · [故障排除](docs/TROUBLESHOOTING.md) |
+| **参考** | [性能](docs/V1.0.7-RESOURCES.md) · [截图](docs/SCREENSHOTS.md) · [更新日志](CHANGELOG.md) |
+
+详细文档目前为英文。
+
+<a id="security"></a>
+
+## 🔒 安全
+
+- 自行部署，不含遥测。
+- 已保存的凭据经过加密。
+- 只读取面板和路由器的数据，不做任何修改。
+- 版本经过签名，安装程序会验证签名。
+- 默认监控项每分钟访问一次 Google、Cloudflare、GitHub 和公共 DNS 服务，可随时暂停或删除。
+
+发布密钥指纹（DER 公钥的 SHA-256）：
+
+`324064988d516df6f0a25898e240cbccfab44d1b71367583e750361e81abc8da`
+
+私下报告漏洞：[安全策略](SECURITY.md)。
+
+## 🤝 社区与许可证
 
 <p align="center">
-  <a href="https://t.me/INMLABS"><picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/inmlabs-still.webp">
-    <img src="assets/readme/inmlabs.webp" width="100%" alt="INM LABS × IVM">
-  </picture></a>
+  <a href="https://t.me/INMLABS"><b>INM LABS</b></a> · <a href="https://t.me/inmapp"><b>INMAPP</b></a> · <a href="SUPPORT.md">支持</a> · <a href="CONTRIBUTING.md">参与贡献</a> · <a href="https://t.me/aqabolbol">赞助</a> · <a href="LICENSE">AGPL-3.0 许可证</a>
 </p>
-
-**[INM LABS](https://t.me/INMLABS)** 是 IVM 的大本营：新版本与公告均在其 Telegram 频道发布。
-
-**[INMAPP](https://t.me/inmapp)** 将 BGP 路由、ASN 情报与网络监控带到 Telegram。
-
-赞助联系：[@aqabolbol](https://t.me/aqabolbol)
-
-<a id="license"></a>
-
-## 许可证
-
-[仅 GNU Affero 通用公共许可证 v3.0](LICENSE)。安装包内附第三方软件声明。
