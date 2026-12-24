@@ -19,16 +19,33 @@ valid. An open port or a sent packet alone never counts for a higher layer.
 | DNS | 53 | Answer to our own question; optionally the expected record | Record values, response code |
 | HTTP | 80 | A complete HTTP response with the expected status and text | Time to first byte |
 | HTTPS | 443 | The same, with a verified certificate | TLS time, certificate days |
-| TLS | 443 | Handshake with a verified certificate for the name | TLS version, ALPN, certificate |
-| QUIC | 443 | QUIC handshake with a verified certificate | Handshake time, ALPN |
 
 Certificates are always verified; there is no option to skip it. Each monitor
 can use IPv4, IPv6 or both, which are measured and shown separately. Link-local
 and cloud metadata addresses are always refused. Private addresses are allowed,
 because monitoring them is a normal use.
 
-Nodes older than 1.0.7 do not know TLS and QUIC monitors, which appear as
-**Not supported** for them until the node is updated.
+### Standard monitors
+
+Each server, the Mother and every node, starts with nine monitors, once a minute:
+
+| Name | Destination | Type |
+| --- | --- | --- |
+| Google, Cloudflare, GitHub | google.com, cloudflare.com, github.com | HTTPS with certificate check |
+| Google DNS Primary, Secondary | 8.8.8.8, 8.8.4.4 | DNS question for example.com |
+| Cloudflare DNS Primary, Secondary | 1.1.1.1, 1.0.0.1 | DNS question for example.com |
+| Quad9 DNS | 9.9.9.9 | DNS question for example.com |
+| OpenDNS | 208.67.222.222 | DNS question for example.com |
+
+They are added once per server. A destination that is already monitored there
+is not added again, and one that you change, pause or delete stays that way.
+`default_monitors = false` in the configuration adds none.
+
+### Retired types
+
+IVM runs the six types above. No published release had others. A monitor of
+another type from a preview build is paused with the note **Not supported**;
+its settings and history stay. Edit it into one of the six types or delete it.
 
 ## Scheduling
 
@@ -45,14 +62,13 @@ Nodes older than 1.0.7 do not know TLS and QUIC monitors, which appear as
 | State | Meaning |
 | --- | --- |
 | Healthy | Measured recently, no sign below |
-| Degraded | Works, with loss, high latency or jitter, intermittent failures or a certificate about to expire |
-| Failing | The last measured result failed |
+| Degraded | Works, with loss, or latency or jitter above its usual value |
+| Outage risk | Checks fail and succeed in turn. The destination may go down; it is not down |
+| Failing | Confirmed: the last checks failed |
+| Waiting | No result yet, or no fresh one |
+| Source offline | The node that measures it does not report |
 | Not supported | Cannot be measured from this server |
-| Unknown | The check ran without a usable result |
-| Stale | No result for three intervals although the server is connected |
-| Server offline | The node that measures it does not report |
-| Maintenance, Paused | Set by you |
-| Waiting | No result yet |
+| Paused | Set by you |
 
 Missing data is never shown as healthy.
 
@@ -65,107 +81,58 @@ the median of the last seven days without the newest two hours, once there are
 newest checks (at least five) exceed the usual value by half, by five times the
 usual spread, and by 25 ms (jitter: 20 ms). One slow answer changes nothing.
 
+**Outage risk** needs three failures in the last six checks with successes in
+between, or 30% failures in ten or more. It ends after six successes in a row.
+An open outage, loss or latency incident of the same monitor replaces it, so
+one problem sends one message. IVM does not predict: it reports a pattern that
+it has measured.
+
 ## Incidents
 
-An incident says what happened, where, the most likely cause, how certain that
-is, the evidence, and what to do. Technical details, such as the failing layer
-and what was not measured, are one click further.
-
-- **Confirmed**: a measurement shows the cause itself.
-- **Probable**: the evidence supports this cause more than others.
-- **Suspected**: possible, with little evidence.
-
-Causes are wording for evidence. IVM does not claim to know who or what
+An incident says what happened, where, what was measured and what to check
+next. Causes are wording for evidence. IVM does not claim to know who or what
 interrupted a connection.
 
-Failures that belong together become one incident: all destinations of one
-server, all nodes of one panel, or all configurations of one VPN server. The
-others are listed below it and send no messages of their own. A node counts as
-offline after three minutes without a heartbeat; its monitors then show
-**Unknown** and raise no incidents.
+- **One destination** fails: an incident for that monitor.
+- **All destinations of one server** fail: one incident for its network
+  connection, after a failed gateway check with the gateway as the cause.
+- **A node** is offline after three minutes without a heartbeat. Its monitors
+  then wait and raise no incidents.
+- **CPU, memory, disk space, disk waits** of the Mother and every node.
 
-Opening and recovery limits differ, so an incident does not flap. The limits
-for CPU, memory, disk space and latency are under **Settings > Alert
-thresholds**. IVM watches other causes in the background and shows them only
-when they matter: disk waits, used-up inodes, a full connection table, a full
-network link, processor time taken by the host, processes killed for lack of
-memory, restarts and a wrong clock.
+Opening and recovery limits differ, so an incident does not flap.
 
-## Diagnose
+## Gateway
 
-**Diagnose** is one button on a monitor, a node and a VPN configuration. It
-repeats what failed, finds the first failing layer, and then measures only what
-can explain that failure. It never changes anything. The same report format is
-used for incidents.
+Every server looks at its own default gateway once a minute: one ping, and
+whether the gateway answers on the local network. Many gateways ignore ping.
+That is shown as **Does not answer ping** and is no incident. An incident opens only
+when the gateway does not answer on the local network either, or when the
+default route is gone, for three minutes. If the gateway answers and
+destinations fail, the fault is further away.
 
-| Subject | Where it runs | What it can measure |
+## Network capacity
+
+**Server** and the page of a node show the traffic and, when the speed of the
+link is known, how much of it is used. The speed is what the network card
+reports, or what you enter under **Link use**. Virtual servers often report
+nothing: then IVM shows traffic without a percentage. After a day of readings,
+traffic far above the usual busy times is reported as well.
+
+## Network tools
+
+Three buttons on the **Network** page. Each one runs alone, from the Mother or
+a node. None starts by itself, and none changes a system.
+
+| Tool | Answers | Limits |
 | --- | --- | --- |
-| Monitor | On the server that measures it | The check itself, name resolution compared between resolvers, the route, packet size, TLS with another server name, the other IP version |
-| Server node | On the Mother | The node's last reports, the other nodes, and whether its last address still answers |
-| VPN configuration | On the Mother only | The test through the configuration, name, port, TLS with its server name, WebSocket path, clock, packet size, and the other configurations on the same server |
+| MTU Discovery | The largest packet that reaches the destination, compared with the network card, and the TCP segment that fits (calculated) | Needs answers to ping; without them the size stays unknown. The way back can differ |
+| Route Analysis | The routers on the way, loss and response time at each, and where answers end | Silent routers are normal. Loss at one router that does not continue behind it is no fault |
+| Route changes | Follows up to ten routes, measured every 30 minutes; keeps the last 20 paths of each | A change counts after a second measurement. Silent routers and balanced traffic are not changes. A change is shown, never alerted |
 
-- One diagnosis or tool runs at a time for each server, for at most 90 seconds.
-- A node receives only the number of a monitor it already runs. It never
-  receives a VPN configuration.
-- Reports never contain passwords, keys, user IDs, secret paths or
-  subscription addresses.
-
-**What a diagnosis cannot tell**
-
-- Whether a VPN server refuses a user because the account expired or because it
-  was removed, unless the subscription states its own expiry or used traffic.
-- Whether REALITY keys are wrong or the target site changed: both look the same
-  from outside. The report says so.
-- Who drops packets on the way. Silent routers are normal, and the way back can
-  differ from the way there.
-
-## Single tools
-
-**Network → Diagnostics** starts with the automatic diagnosis of a monitor.
-Below it, each tool can run alone, from the Mother or a node. Starting one
-never starts another, and none runs by itself.
-
-| Tool | Answers | Note |
-| --- | --- | --- |
-| Ping & loss | Loss, response time, jitter | Without permission for ICMP it opens TCP connections and says so; that is not packet loss |
-| MTU | Largest packet that passes, and the MSS that fits | Needs answers to ICMP echo; without them it reports the size as unknown |
-| DNS | Answer, time and differences between resolvers | |
-| Route | Routers on the way, and where answers end | Silent routers are normal |
-| TCP port | Open, refused or silent | |
-| TLS & certificate | Version, name, chain and expiry | |
-| QUIC | Whether UDP and QUIC reach the server | Silence can be a filter or a missing service; the result says that it cannot tell |
-| IPv4 / IPv6 | Which one works and is faster | |
-
-- A result names the source, the destination, the time, what was measured and
-  what it means. "Not measured" lists what could not be found out.
+- "Not measured" lists what could not be found out.
 - A running test can be stopped. Ten tests can start per minute.
 - An address inside a private network can be tested when a running monitor of
   the same source uses it. This keeps the tools from exploring a network.
-- **History** keeps the last 500 results for up to 90 days, together with incidents and availability.
 
-## Charts
-
-Overview, Network, Subscriptions, VPN Panels, Server and Nodes share one range:
-1H, 6H, 24H, 7D or 30D. A gap in a line means that nothing was measured. A
-range that is only partly covered says since when there are values. The speed
-of a panel comes from the difference of two counter readings; a counter that
-starts again is left out. A panel without a traffic counter is named, never
-counted as zero. Charts of an offline node end at its last report.
-
-## Resources
-
-Six monitors per server at the default interval, dashboard on, one node:
-
-| | v1.0.6 | v1.0.7 | Limit |
-| --- | --- | --- | --- |
-| Mother, memory | 17.6 MB | 12.9 MB | 64 MB |
-| Mother, highest value after a sign-in | 35.0 MB | 30.8 MB | 64 MB |
-| Node, memory | 16.4 MB | 12.1 MB | 20 MB |
-| CPU of one core, Mother / node | 0.08 / 0.05% | 0.08 / 0.05% | 5% |
-| Database of the Mother | 35 MB/day | 12 MB/day | - |
-| Program size | 21.3 MB | 14.0 MB | 40 MB |
-
-Memory of the test engine for some configurations is extra and exists only
-while such a check runs. Full detail is kept for seven days, five-minute values
-for 30 days and hourly values for a year. All loads, targets and the method:
-[V1.0.7-RESOURCES.md](V1.0.7-RESOURCES.md).
+@@RES@@

@@ -24,8 +24,15 @@ fails, nothing is installed. Database migrations run forward at the next start.
 The database changes to a new schema once, at the first start. The installer
 takes a backup before. Settings, history, panels, pairings and certificates
 stay. Update the Mother first, then the nodes: older nodes keep working with
-their existing monitors, and gain the new types, diagnoses and server
-measurements when they are updated.
+their existing monitors, and gain the network tools and the gateway check when
+they are updated.
+
+At the first start each server gets the standard monitors it does not already
+have ([MONITORING.md](MONITORING.md#standard-monitors)). To prevent that, put
+`default_monitors = false` under `[collection]` in `/etc/ivm/config.toml`
+before the update. A monitor of a type that 1.0.7 does not run is paused and
+kept with its history; see
+[Retired types](MONITORING.md#retired-types).
 
 To go back, restore the backup from before the update. 1.0.6 refuses the new
 database rather than damaging it:

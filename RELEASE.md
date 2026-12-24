@@ -67,7 +67,7 @@ checked only on one host so far (see ACCEPTANCE.md).
 
 Every stable release needs all of these. The evidence of each version is in
 [ACCEPTANCE.md](ACCEPTANCE.md); the state of the version being prepared is in
-[docs/V1.0.7-CHECKLIST.md](docs/V1.0.7-CHECKLIST.md).
+[docs/V1.0.7-SCOPE.md](docs/V1.0.7-SCOPE.md).
 
 | # | Gate |
 |---|------|

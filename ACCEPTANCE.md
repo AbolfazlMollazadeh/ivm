@@ -394,10 +394,10 @@ Debian 12 runs in CI. Not tested: a certificate from the public Let's Encrypt
 service (needs a public address), a firewall or NAT in front of the server, real
 SSH tunnels, live VPN panels, live Telegram delivery, arm64 hosts.
 
-## v1.0.7 (2026-12-23)
+## v1.0.7 (2026-12-24)
 
-State: **BLOCKED**. The working list with the evidence for each item is
-[docs/V1.0.7-CHECKLIST.md](docs/V1.0.7-CHECKLIST.md); measurements are in
+State: **BLOCKED**. Scope and open gates are in
+[docs/V1.0.7-SCOPE.md](docs/V1.0.7-SCOPE.md); measurements are in
 [docs/V1.0.7-RESOURCES.md](docs/V1.0.7-RESOURCES.md). Not executed, and not
-claimed: 72-hour endurance, arm64 hardware, live VPN panels, a public
+claimed: 72-hour endurance, a real or virtual MikroTik router, arm64 hardware, live VPN panels, a public
 certificate authority, live Telegram delivery, Safari.

@@ -55,21 +55,20 @@ No new high or critical findings.
 
 No new high or critical findings.
 
-## Addendum: v1.0.7 (2026-12-23)
+## Addendum: v1.0.7 (2026-12-24)
 
 | Change | Review |
 |---|---|
-| `POST /api/v1/diagnose`, `GET /api/v1/diagnose/{id}` | Session + CSRF; accepts a kind and the number of something that already exists, never an address; one at a time per server, at most five waiting, 90 seconds. |
-| Diagnosis on nodes | The Mother sends the number of a monitor the node already runs. The node applies its own address policy again. |
-| Diagnosis of configurations | On the Mother only. Reports leave out server address, path, user ID, keys and passwords (`src/diagnose/config.rs`, test `a_report_never_contains_a_secret`). |
+| Network tools: `GET/POST /api/v1/tools`, `/tools/{id}`, `/tools/{id}/cancel`, `/api/v1/routes` | Session, and CSRF for changes. The operator may enter a destination: the name is checked, resolved once, every address passes the same block list as monitors, and all packets go to the checked address. Private addresses are refused unless a running monitor of the same source uses them. Ten starts a minute per session, twenty per server, one run at a time per source, 75 seconds, fixed packet limits. No ports, ranges or free text. At most ten followed routes, one measurement per 30 minutes each. |
+| Tools on nodes | The Mother sends the named fields of one tool. The node validates them again with its own address policy and limits. Unknown fields are refused. |
+| `GET /api/v1/network`, `PUT /api/v1/network/link` | Session and CSRF; one number within fixed bounds. |
+| MikroTik adapter | API over TLS only; plain API (8728) is not offered. Sends `/login` and ten `print` commands from a fixed list, checked before sending. The certificate is verified, or must be the one the operator pasted, or issued by it. Password sealed like other panel credentials; errors never repeat what was sent. The old sign-in of RouterOS before 6.43 (MD5 challenge) is answered only inside the verified TLS connection. 25 seconds and 4 MB per reading; the same backoff as other panels. |
+| Dependency `md-5` | Used for that challenge only. |
+| Standard monitors | Contact nine public services once a minute per server. `default_monitors = false` turns them off. |
+| Migration 15 | Pauses monitors of retired types; deletes only results of a diagnosis page that no release had. |
 | Certificate requests (ACME) | Own small HTTPS client: HTTPS only, verified roots, one connection per request. Verified against the Pebble test CA, including refusal, renewal and rollback. |
-| Single tools: `GET/POST /api/v1/tools`, `POST /api/v1/diagnose/{id}/cancel`, `GET /api/v1/runs` | Session, and CSRF for changes. The operator may enter a public destination, so this is the one place that accepts an address: names are checked before use, every resolved address passes the same block list as monitors, and the checked address is the one connected to. An address inside a private network is refused unless a running monitor of the same source already uses that destination. Ten starts per minute for a session and twenty for the server, one run at a time per source, 75 seconds, fixed limits for packets and attempts. No port ranges, address ranges or free text. |
-| Tools on nodes | The Mother sends the named fields of one tool. The node validates them again, applies its own address policy with its own monitors, and has its own limit. Unknown fields are refused. While an operator tests from a node, it reports every 10 instead of 30 seconds for three minutes. |
-| `GET /api/v1/charts` | Session; ranges are a fixed list; unknown monitors, links, panels and nodes answer 404; at most 300 values per line; read only. |
-| Sponsor and INMAPP link in Settings | Shown only when the operator filled it in. HTTPS links only, a raster logo up to 64 KB served from IVM itself, no request to the linked page. |
 | SQLite | Built without extension loading, full-text and geographic indexes. |
-| Removed | Benchmarks, load test, default monitors and free text dialogues: the only features that could send large traffic. |
-| Dashboard | CSP unchanged. Names from panels, feeds and nodes are escaped; the browser suites try markup in them. |
+| Dashboard | CSP unchanged. Names from routers, panels, feeds and nodes are escaped; the browser suites try markup in them. |
 
 No new high or critical findings.
 

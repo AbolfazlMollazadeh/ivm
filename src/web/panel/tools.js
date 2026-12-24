@@ -8,7 +8,7 @@ const U=window.UI,by=id=>document.getElementById(id),esc=U.esc,ic=U.ic;
 let csrf='',run=0,sources=[],watches=[],net=null,netAt=0,wait=null;
 const TOOL={mtu:['MTU discovery','Finds the largest packet that reaches a destination without being split.','Start'],
   route:['Route analysis','Shows the routers between a server and a destination, with loss and response time.','Start'],
-  routes:['Route changes','Checks a route every hour and keeps a short history of how it changes.','Follow this route']};
+  routes:['Route changes','Checks a route every 30 minutes and keeps a short history of how it changes.','Follow this route']};
 const ago=v=>{if(!v)return 'never';const s=Math.max(0,Math.round((Date.now()-v)/1000));return s<60?s+' s ago':s<3600?Math.round(s/60)+' min ago':s<172800?Math.round(s/3600)+' h ago':Math.round(s/86400)+' d ago'};
 async function token(){if(csrf)return csrf;const r=await fetch('api/v1/session',{credentials:'same-origin',cache:'no-store'});if(r.status===401){document.dispatchEvent(new CustomEvent('ivm-session-expired'));throw new Error('signed out')}csrf=(await r.json()).csrf||'';return csrf}
 async function api(method,path,body){const h={'Accept':'application/json'};if(method!=='GET'){h['X-CSRF-Token']=await token();h['Content-Type']='application/json'}
@@ -68,7 +68,7 @@ async function list(){
     return U.brow('data-ntwatch="'+w.id+'"','',esc(w.target),'From '+esc(w.source_name||'Mother server')+' · '+(w.last_ms?'checked '+ago(w.last_ms):'waiting for the first check'),U.chip(w.last_error?'Not checked':w.unconfirmed?'Confirming':c?'Changed '+ago(c.first_ms):w.routes.length?'Stable':'Waiting',w.last_error||w.unconfirmed?'warn':'muted'))}).join('')+'</div>':'<p class="small">No route is followed yet.</p>';
 }
 function watch(id){const w=watches.find(x=>x.id===id);if(!w)return;run++;
-  IVMApp.show(esc(w.target),'<p class="small">From '+esc(w.source_name||'Mother server')+' · checked every hour'+(w.last_ms?', last '+ago(w.last_ms):'')+'</p>'
+  IVMApp.show(esc(w.target),'<p class="small">From '+esc(w.source_name||'Mother server')+' · checked every 30 minutes'+(w.last_ms?', last '+ago(w.last_ms):'')+'</p>'
     +(w.last_error?'<p class="small warnline">The last check gave no route: '+esc(w.last_error)+'</p>':'')+(w.unconfirmed?'<p class="small">The last check saw a different route. It counts as a change once a second check confirms it.</p>':'')
     +(w.routes.length?w.routes.map((r,i)=>'<details class="ivm-more ntroute"'+(i?'':' open')+'><summary>'+esc(WORD[r.kind]||r.kind)+'<small>'+esc(U.time(r.first_ms,true,true))+' · seen '+r.seen+' time'+(r.seen===1?'':'s')+'</small></summary>'+(r.change?'<p class="small">'+esc(r.change)+'</p>':'')+'<ol class="nthops">'+path(r.hops)+'</ol>'+(r.reached?'':'<p class="small">The destination itself did not answer these probes. That alone is not an outage.</p>')+'</details>').join(''):'<p class="small">The first check has not finished yet.</p>')
     +'<p class="small">Different routers are normal: networks reroute and balance traffic. A silent router is not a fault while the destination answers.</p><p class="ferr" id="ntErrW" role="alert"></p><div class="flex mdelbtns">'+U.btn('data-ntcheck="'+id+'"','Check now','refresh')+U.btn('data-ntdel="'+id+'"','Stop following','trash','danger')+'</div>')}

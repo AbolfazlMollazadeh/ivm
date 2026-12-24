@@ -12,6 +12,7 @@
 | --- | --- | --- |
 | `observer` | `id`، `label` | شناسه و نام سرور در داشبورد و هشدارها. پیش‌فرض `mother` و `Mother server`. |
 | `paths` | `state_dir` | پایگاه داده، کلیدها، گواهی و بکاپ‌ها. پیش‌فرض `/var/lib/ivm`. |
+| `collection` | `default_monitors` | افزودن یک‌بارهٔ نه مانیتور آماده به هر سرور. پیش‌فرض `true`. |
 | `collection` | `host_interval_secs`، `host_deadline_ms` | فاصلهٔ نمونه‌گیری ۱۰ ثانیه با بازهٔ ۱ تا ۳۶۰۰ ثانیه. مهلت پیش‌فرض هر نمونه ۲۰۰۰ میلی‌ثانیه و کوتاه‌تر از فاصلهٔ نمونه‌گیری است. |
 | `runtime` | `max_inflight_light`، `shutdown_grace_ms` | حداکثر ۴ کار سبک همزمان و ۵۰۰۰ میلی‌ثانیه مهلت توقف. |
 | `logging` | `level`، `format` | پیش‌فرض `info` و `text`. متغیر `IVM_LOG` سطح لاگ را تغییر می‌دهد. |

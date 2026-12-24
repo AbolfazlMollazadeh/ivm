@@ -5,17 +5,16 @@ All notable changes to IVM (Intelligent VPN Monitor). Versions follow
 
 ## [1.0.7] - Unreleased
 
-A calmer dashboard, and an explanation for each problem: what broke, the most likely cause, how certain that is, the evidence, and what to do.
+The familiar dashboard with a more reliable and lighter monitoring engine, a few network functions, and MikroTik routers.
 
 ### Added
-- **Diagnose**: one button on monitors, server nodes and VPN configurations. It finds the first layer that fails, measures only what can explain it, and reports cause, confidence, evidence and next steps. It changes nothing.
-- Incidents carry the same report. Failures with a shared cause become one incident instead of many messages.
-- Incidents for a server node that goes offline, with what it reported before, and for its CPU, memory, disk and I/O.
-- Charts on every page for 1 hour to 30 days: response time, jitter, loss, availability, configuration health, panel traffic, and CPU, memory, disk and network of every server. Gaps, partial data and unsupported values are shown as such.
-- **Network** has three tabs: Monitors, Diagnostics and History. Diagnostics has eight tools that run alone, from the Mother or a node: ping and loss, MTU, DNS, route, TCP port, TLS, QUIC, and IPv4 against IPv6. History keeps past incidents, availability and test results.
-- TLS and QUIC monitors.
-- A monitor learns its usual latency and jitter and reports a lasting deviation. Loss is judged over enough packets.
-- Background evidence: processor time taken by the host, processes killed for lack of memory, inodes, connection table, link use, disk waits, wrong clocks and restarts. It appears only when it explains a problem.
+- **MikroTik RouterOS** v6 and v7 under VPN Panels: resources, interfaces, traffic, VPN connections and sessions, read-only through the encrypted API. Tested with a simulated router; real devices are not verified yet. Setup: [MIKROTIK.md](docs/MIKROTIK.md).
+- **Degraded** and **Outage risk** on monitors: slower or less reliable than usual, and failures that come and go. Both are kept apart from a confirmed outage.
+- **MTU Discovery**, **Route Analysis** and **Route changes** on the Network page, from the Mother or a node.
+- Nine standard monitors for every server: google.com, cloudflare.com, github.com and six public DNS services. Added once; existing, changed and deleted monitors are respected.
+- Incidents for a server node that goes offline, and for its CPU, memory, disk and disk waits.
+- The default gateway of every server is checked. A gateway that ignores ping is not reported as down.
+- Use of the network link when its speed is known or entered.
 
 ### Fixed
 - Heavy packet loss was shown as healthy, and the loss rule could not open at the default interval.
@@ -25,39 +24,30 @@ A calmer dashboard, and an explanation for each problem: what broke, the most li
 - Incidents did not name the server that measured, and stayed open after a monitor was deleted or paused.
 - The block on cloud metadata addresses could be passed by writing them inside an IPv6 address.
 - A monitor created right after another was deleted could receive the last
-  results and the schedule of the deleted one. Numbers of monitors, diagnoses
-  and nodes are no longer used twice.
+  results and the schedule of the deleted one. Numbers of monitors and nodes are no longer used twice.
 - An outage that began inside a ping check could open a packet loss incident as well.
 - Monitors of a node with a short interval looked outdated between two reports.
 - A server node skipped checks while it waited for a Mother that did not answer.
 - A server node could take five minutes to report again after a longer connection loss; now at most one.
 - Certificates of the built-in CA lacked the authority key identifier, so strict clients (Python 3.13, for example) refused them. New and renewed certificates have it; the CA and its pins stay.
 - The Server page could show the packet loss, latency or trouble of a node as those of the Mother.
-- The Alerts page could say that nothing is open for some seconds after an incident opened.
 - All checks of a node started at the same moment.
 - With many monitors, checks that were due together lost their turn instead of waiting: with 106 monitors every ten seconds, 1.0.6 stored fewer than one result in five, and a failing monitor could miss its alert.
 - Loss, delay and jitter of one monitor opened up to three incidents; now one.
 - The installer left a copy of itself in `/tmp` when it restarted with sudo.
-- The Overview kept saying "Everything works" for some seconds after the connection to IVM was lost.
-- After a dialog was closed, buttons on the next page could ignore clicks in Chromium-based browsers.
+- The dashboard could call live readings outdated for up to half of each minute.
 
 ### Changed
-- The dashboard is redesigned: charts first on the Overview, one compact list per page, problems first, technical details on request. A page loads only the files it needs.
-- It speaks plain English. Every problem says what happened, why it matters, the most likely cause, how sure IVM is and what to do; evidence, commands and technical values open on request. A "?" explains words such as jitter or packet loss.
-- Network lists monitors by the server that runs them, closed at first, and remembers which ones are open.
-- A new installation shows the first steps, and Telegram is set up step by step. The address of a new server node is optional.
-- Settings separates everyday choices from advanced ones and says what a change means. Restoring the alert limits, removing a planned pause and cancelling a node request ask first.
-- Titles of incidents are plainer, for example "Slower than usual"; the rules behind them are the same.
-- The program is a third smaller and uses less memory; see [MONITORING.md](docs/MONITORING.md#resources).
+- When all destinations of one server fail, or all nodes of one panel, one incident is reported instead of many.
 - Unchanged capacities and idle disks are stored once a minute instead of every ten seconds. Every measurement still counts for alerts.
+- The program is smaller and uses less memory; see [MONITORING.md](docs/MONITORING.md#resources).
 - The command line and installer are in English only.
 
-### Removed
-- The sponsor card and INMAPP banner on the Overview (both links are now in Settings, About IVM), the preview of Telegram messages, decorative animations, flags and bundled fonts, rarely used filters and custom date ranges. Reasons and the full list: [V1.0.7-SIMPLIFICATION.md](docs/V1.0.7-SIMPLIFICATION.md). Stored data is not deleted.
-
 ### Upgrade note
-- The database changes to schema 14 at the first start. Going back to 1.0.6 needs the backup that the installer takes before the update.
+- The database changes to schema 15 at the first start. Going back to 1.0.6 needs the backup that the installer takes before the update.
 - Update the Mother first. Older nodes keep working and gain the new functions when they are updated.
+- The standard monitors contact public services. To prevent that, set `default_monitors = false` before the update; see [CONFIGURATION.md](docs/CONFIGURATION.md).
+- Monitors of a type other than ping, TCP, UDP, DNS, HTTP and HTTPS exist only in preview builds. They are paused and kept.
 
 ## [1.0.6] - 2026-12-22
 

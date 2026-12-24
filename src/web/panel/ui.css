@@ -413,5 +413,5 @@ svg:has(>.stroke){animation:tlreveal .6s cubic-bezier(.2,.7,.2,1) backwards}
 .ntwait{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.ntwait small{flex:1}
 .nthops{list-style:none;margin:12px 0 0;padding:0}.nthops li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:0 8px;padding:8px 0;border-top:1px solid var(--line)}.nthops i{font-style:normal;color:var(--dim)}.nthops b{font-weight:550;overflow-wrap:anywhere}.nthops small{grid-column:2}
 .ntnotes{margin:8px 0 0;padding-left:18px;color:var(--dim);font-size:13px}.ntnotes li{margin:4px 0}.ntroute summary small{display:block}
-@media(max-width:730px){.card:not(.stat,.hero).msum:has(>:nth-child(6)){grid-template-columns:repeat(3,1fr)}.nthops,.ntres{min-width:0}}
+@media(max-width:730px){.card:not(.stat,.hero).msum:has(>:nth-child(6)){grid-template-columns:repeat(3,1fr)}.msum:has(>:nth-child(6)) button:nth-child(4){border-left:0}.nthops,.ntres{min-width:0}}
 #netToolbox{min-width:0}#netToolbox .clip{white-space:normal}
