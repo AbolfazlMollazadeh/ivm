@@ -1,16 +1,22 @@
 // Opens the preview from disk without a network and uses every page and the
-// new functions. Usage: node tests/preview/test.mjs PREVIEW.html [SCREENSHOT-DIR]
-import { createRequire } from 'node:module'; import fs from 'node:fs'; import path from 'node:path';
+// new functions. Usage: node tests/preview/test.mjs PREVIEW.html|SITE-DIR|https://URL/ [SCREENSHOT-DIR]
+// A SITE-DIR is served under /ivm/ the way GitHub Pages does it.
+import { createRequire } from 'node:module'; import fs from 'node:fs'; import path from 'node:path'; import http from 'node:http';
 const { chromium } = createRequire(import.meta.url)('playwright');
-const [file, shots] = process.argv.slice(2), url = 'file://' + path.resolve(file); if (shots) fs.mkdirSync(shots, { recursive: true });
+const [file, shots] = process.argv.slice(2), web = /^https?:/.test(file), site = web || fs.statSync(file).isDirectory(); let url = web ? file : 'file://' + path.resolve(file); if (shots) fs.mkdirSync(shots, { recursive: true });
+const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', woff: 'font/woff', woff2: 'font/woff2' };
+if (site && !web) { const srv = http.createServer((q, a) => { let f = decodeURIComponent(q.url.split('?')[0]); f = f.startsWith('/ivm/') ? path.join(file, f.slice(5) || 'index.html') : ''; if (f && !fs.existsSync(f) && fs.existsSync(f + '.html')) f += '.html';
+  if (!f || !fs.existsSync(f)) { a.writeHead(404).end(); return } a.writeHead(200, { 'Content-Type': MIME[path.extname(f).slice(1)] || 'application/octet-stream' }).end(fs.readFileSync(f)) }); await new Promise((d) => srv.listen(0, '127.0.0.1', d)); srv.unref(); url = `http://127.0.0.1:${srv.address().port}/ivm/` }
+const own = (u) => /^(file|data|blob|about):/.test(u) || (site && u.startsWith(url) && !u.includes('/api/'));
 let bad = 0, n = 0; const check = (t, ok, d = '') => { n++; if (!ok) bad++; console.log((ok ? 'PASS ' : 'FAIL ') + t + (ok ? '' : ' — ' + String(d).slice(0, 1200))) };
 const b = await chromium.launch(process.env.IVM_CHROME ? { executablePath: process.env.IVM_CHROME } : { channel: 'chrome' });
 const PAGES = ['overview', 'server', 'server/cpu', 'agents', 'agents/3', 'agents/1', 'network', 'network/4', 'network/9', 'network/23', 'panels', 'panels/connect', 'panels/panel/1', 'panels/panel/1/nodes', 'panels/panel/1/traffic', 'panels/panel/1/users', 'panels/panel/1/history', 'panels/panel/1/settings', 'panels/panel/1/node/4', 'panels/panel/3', 'panels/panel/4', 'panels/panel/4/nodes', 'panels/panel/4/traffic', 'panels/panel/4/users', 'panels/panel/4/history', 'panels/panel/4/node/if%3Aether1', 'subs', 'subs/feed/1', 'subs/config/a1c0de0000000003', 'alerts', 'bot', 'settings'];
 async function open(w, h, scheme = 'dark') {
-  const c = await b.newContext({ viewport: { width: w, height: h }, colorScheme: scheme, offline: true, isMobile: w < 600, hasTouch: w < 600, deviceScaleFactor: shots ? 2 : 1 }), p = await c.newPage(); p.errs = [];
-  p.on('pageerror', (e) => p.errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error') p.errs.push(m.text()) }); p.on('request', (r) => { if (!/^(file|data|blob|about):/.test(r.url())) p.errs.push('request ' + r.url()) });
-  await p.goto(url); await p.waitForSelector('#side nav', { state: 'attached' }); await p.waitForTimeout(900); return p;
+  const c = await b.newContext({ viewport: { width: w, height: h }, colorScheme: scheme, offline: !site, isMobile: w < 600, hasTouch: w < 600, deviceScaleFactor: shots ? 2 : 1 }), p = await c.newPage(); p.errs = [];
+  p.on('pageerror', (e) => p.errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error') p.errs.push(m.text()) }); p.on('request', (r) => { if (!own(r.url())) p.errs.push('request ' + r.url()) });
+  await p.goto(url); await p.waitForSelector('#side nav', { state: 'attached' }); await p.waitForTimeout(900); if (site) { p.on('response', (r) => { if (r.status() >= 400) p.errs.push(r.status() + ' ' + r.url()) }) } return p;
 }
+const controls = async (p) => { if (site && await p.locator('#pvbox').isHidden()) await p.click('[data-pv=open]') };
 const go = async (p, h) => { await p.evaluate((x) => { location.hash = x }, '#' + h); await p.waitForTimeout(850) };
 const text = (p, s = '#view') => p.locator(s).innerText();
 const clean = async (p, name) => { const u = await p.evaluate(() => IVMPreview.unknown.join('; ')); check(`${name}: no error, no request, no missing answer`, !p.errs.length && !u, p.errs.join('; ') + u); await p.context().close() };
@@ -22,8 +28,8 @@ async function tour(w, h, scheme, pages, part) {
   await clean(p, name + ' part ' + part);
 }
 async function use() {
-  const p = await open(1360, 900), sel = (v) => p.selectOption('#pv select', v);
-  check('labelled as a preview with synthetic data', /Synthetic preview – not live measurements/.test(await text(p, '#pv')));
+  const p = await open(1360, 900), sel = async (v) => { await controls(p); await p.selectOption('#pv select', v) };
+  await controls(p); check('labelled as a preview with synthetic data', /Synthetic preview – not live measurements|Sample data, nothing is measured/.test(await text(p, '#pv')));
   await sel('healthy'); await p.waitForTimeout(3500); await go(p, 'network'); check('everything works: no failing monitor', await text(p, '.msum [data-mstate=failing] .stat') === '0');
   await sel('mixed'); await go(p, 'agents'); await go(p, 'network');
   check('early warnings and failures are told apart', /Outage risk/.test(await text(p)) && /Degraded/.test(await text(p)) && /Failing/.test(await text(p)));
@@ -42,10 +48,10 @@ async function use() {
   await clean(p, 'use');
 }
 async function other() {
-  const p = await open(1360, 900); await p.selectOption('#pv select', 'empty'); await p.waitForTimeout(3000); for (const x of ['overview', 'agents', 'network', 'panels', 'subs', 'alerts', 'bot']) { await go(p, x); const t = await text(p); check('new installation: ' + x, t.length > 40 && !/undefined|NaN/.test(t), t); if (shots) await p.screenshot({ path: `${shots}/empty-${x}.png` }) }
-  await p.selectOption('#pv select', 'lost'); await go(p, 'overview'); await p.waitForFunction(() => /Offline|Reconnecting/.test(document.querySelector('#bar').innerText), null, { timeout: 15000 }); check('a lost server is not shown as live', true);
-  await p.click('[data-pv=reset]'); await p.waitForFunction(() => /Live/.test(document.querySelector('#bar').innerText), null, { timeout: 40000 }); check('start over', true);
-  await p.click('[data-pv=phone]'); await p.frameLocator('#pvphone iframe').locator('#view .card').first().waitFor(); check('phone size', true); if (shots) await p.screenshot({ path: `${shots}/phone.png` }); await p.click('#pvphone button');
+  const p = await open(1360, 900); await controls(p); await p.selectOption('#pv select', 'empty'); await p.waitForTimeout(3000); for (const x of ['overview', 'agents', 'network', 'panels', 'subs', 'alerts', 'bot']) { await go(p, x); const t = await text(p); check('new installation: ' + x, t.length > 40 && !/undefined|NaN/.test(t), t); if (shots) await p.screenshot({ path: `${shots}/empty-${x}.png` }) }
+  await controls(p); await p.selectOption('#pv select', 'lost'); await go(p, 'overview'); await p.waitForFunction(() => /Offline|Reconnecting/.test(document.querySelector('#bar').innerText), null, { timeout: 15000 }); check('a lost server is not shown as live', true);
+  await controls(p); await p.click('[data-pv=reset]'); await p.waitForFunction(() => /Live/.test(document.querySelector('#bar').innerText), null, { timeout: 40000 }); check('start over', true);
+  if (!site) { await p.click('[data-pv=phone]'); await p.frameLocator('#pvphone iframe').locator('#view .card').first().waitFor(); check('phone size', true); if (shots) await p.screenshot({ path: `${shots}/phone.png` }); await p.click('#pvphone button') }
   await p.click('#side [data-act=logout]'); await p.waitForSelector('#pin-input', { timeout: 9000 }); if (shots) await p.screenshot({ path: `${shots}/login.png` }); await p.fill('#pin-input', '12345678'); await p.waitForSelector('#side nav', { timeout: 15000 }); check('sign out and in', true);
   await clean(p, 'other situations');
 }

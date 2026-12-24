@@ -284,7 +284,7 @@ on('GET', 'network', () => ok({ sources: [{ id: null, name: 'Mother server', rx:
 on('PUT', 'network/link', (_, b) => { speeds[b.source ?? 'm'] = b.mbps; return ok({ ok: true }) });
 // Links in About. The sponsor is an invented example.
 let links;
-on('GET', 'sponsor', () => ok(links ||= { inmapp: true, enabled: true, name: 'Example Hosting', description: 'An invented sponsor, only to show the place', url: 'https://example.com/', has_logo: false, contact: null }));
+on('GET', 'sponsor', () => ok(links ||= window.IVMPreviewSite ? { inmapp: true, enabled: false, name: '', description: '', url: '', has_logo: false, contact: null } : { inmapp: true, enabled: true, name: 'Example Hosting', description: 'An invented sponsor, only to show the place', url: 'https://example.com/', has_logo: false, contact: null }));
 on('PUT', 'sponsor', (_, b) => { if (b.url && !/^https:/.test(b.url)) return no(400, 'link: only https:// addresses'); if (b.enabled && !b.name) return no(400, 'a visible sponsor needs a name'); links = { ...links, ...b, logo: undefined }; return ok(links) });
 on('PUT', 'sponsor/inmapp', (_, b) => { links.inmapp = b.enabled; return ok({ ok: true }) });
 // Telegram

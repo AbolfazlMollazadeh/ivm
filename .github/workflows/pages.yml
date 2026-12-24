@@ -1,0 +1,51 @@
+# The live demo: the dashboard with sample data, as a static website.
+# Needs Settings > Pages > Source: GitHub Actions. It publishes no release.
+name: live demo
+
+on:
+  push:
+    branches: [main]
+    paths: ["src/web/**", "tests/preview/**", "assets/logo.svg", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/preview/site.py "$RUNNER_TEMP/site"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+      - id: deploy
+        uses: actions/deploy-pages@v4
+      - name: The published pages are the ones built here
+        env:
+          URL: ${{ steps.deploy.outputs.page_url }}
+        run: |
+          for i in $(seq 1 12); do
+            ok=1
+            for f in index.html login.html panels.js style.css demo/mock.js; do
+              curl -fsS "${URL%/}/$f?run=$GITHUB_RUN_ID-$i" -o "$RUNNER_TEMP/got" && cmp -s "$RUNNER_TEMP/got" "$RUNNER_TEMP/site/$f" || ok=0
+            done
+            curl -fsS -o /dev/null "${URL%/}/login" || ok=0
+            if [ "$ok" = 1 ]; then echo "$URL is live"; exit 0; fi
+            sleep 10
+          done
+          echo "$URL does not serve this build" >&2; exit 1

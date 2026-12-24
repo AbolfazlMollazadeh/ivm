@@ -1,0 +1,8 @@
+/* The Demo button of the live demo. It is not part of the product. */
+#pv{position:fixed;z-index:70;right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));display:grid;justify-items:end;gap:8px;font:13px/1.45 system-ui,sans-serif;color:#e9ecf2}
+#pv>button{min-width:58px;min-height:32px;padding:0 12px;border:1px solid #6b7280;border-radius:16px;background:#16181df0;color:#e9ecf2;font:600 12px/1 system-ui,sans-serif;cursor:pointer}
+#pvbox{display:grid;gap:10px;width:min(270px,calc(100vw - 24px));padding:14px;border:1px solid #4a5160;border-radius:14px;background:#16181d;box-shadow:0 12px 32px #0006}
+#pvbox[hidden]{display:none}#pvbox p{margin:0;color:#c3c8d2}#pvbox label{display:grid;gap:4px;margin:0;color:#c3c8d2}#pvbox div{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#pvbox select,#pvbox button{width:100%;min-height:40px;padding:0 10px;border:1px solid #4a5160;border-radius:9px;background:#252932;color:#e9ecf2;font:inherit;text-align:center;justify-content:center;cursor:pointer}
+#pvbox select{text-align:start;font-size:16px}#pv :focus-visible{outline:2px solid #f5d98e;outline-offset:2px}
+body{padding-bottom:56px}

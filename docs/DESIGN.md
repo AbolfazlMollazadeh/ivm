@@ -25,6 +25,11 @@
 synthetic answers into one file that works offline; `tests/preview/test.mjs`
 uses every page of it.
 
+`tests/preview/site.py OUT-DIR` builds the same as a static website, the
+[live demo](https://abolfazlmollazadeh.github.io/ivm/). It uses the unchanged
+dashboard files, and its content policy blocks every network request.
+`.github/workflows/pages.yml` deploys it when `main` changes.
+
 Screenshots: `tests/browser/demo-data.py` fills a throwaway instance and
 `tests/browser/readme-shots.mjs` photographs it. Motion previews:
 `tests/browser/record.mjs`.
