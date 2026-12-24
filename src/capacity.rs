@@ -208,7 +208,7 @@ pub fn current(c: &Connection, agent: Option<i64>, now: i64) -> rusqlite::Result
     } else if let Some((used, speed)) = interface(c, agent, now)? {
         out.limit_mbps = Some(speed);
         out.limit_from = Some("interface");
-        out.used_pct = Some(used);
+        out.used_pct = Some((used * 10.0).round() / 10.0);
         out.free_mbps = Some(round(speed * (1.0 - used / 100.0).max(0.0)));
     }
     Ok(out)
@@ -261,6 +261,11 @@ mod tests {
         );
         let x = current(c, Some(71), NOW).unwrap();
         assert_eq!((x.used_pct, x.free_mbps), (Some(4.0), Some(960.0)));
+        // One decimal, like the entered speed: the page shows it as it is.
+        let raw = r#"{"net_util_pct":0.0032176531849,"net_speed_mbps":50000.0}"#;
+        sample(c, NOW + 1, 1.6, Some(raw));
+        let x = current(c, Some(71), NOW + 1).unwrap();
+        assert_eq!((x.used_pct, x.free_mbps), (Some(0.0), Some(49_998.39)));
         // Old readings say nothing about now.
         assert_eq!(
             current(c, Some(71), NOW + 600_000).unwrap(),
