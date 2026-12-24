@@ -135,4 +135,21 @@ a node. None starts by itself, and none changes a system.
 - An address inside a private network can be tested when a running monitor of
   the same source uses it. This keeps the tools from exploring a network.
 
-@@RES@@
+## Resources
+
+Six monitors per server every minute, dashboard on, one node, two rounds:
+
+| | v1.0.5 | v1.0.6 | v1.0.7 | Limit |
+| --- | --- | --- | --- | --- |
+| Mother, memory | 18.7 to 19.2 MB | 18.6 MB | 12.6 to 12.7 MB | 64 MB |
+| Mother, highest value after a sign-in | 36.2 to 36.7 MB | 36.3 to 36.5 MB | 30.6 MB | 64 MB |
+| Node, memory | 17.8 MB | 17.6 to 17.7 MB | 11.8 to 11.9 MB | 20 MB |
+| Mother, CPU of one core | 0.08% | 0.08 to 0.10% | 0.08 to 0.10% | 5% |
+| Node, CPU of one core | 0.08 to 0.10% | 0.10% | 0.07 to 0.08% | 5% |
+| Database of the Mother | 35 MB/day | 35 MB/day | 12 MB/day | - |
+| Program | 21.3 MB | 21.3 MB | 14.2 MB | 40 MB |
+
+Memory of the test engine for some configurations is extra and exists only
+while such a check runs. Full detail is kept for seven days, five-minute values
+for 30 days and hourly values for a year. All loads and the method:
+[V1.0.7-RESOURCES.md](V1.0.7-RESOURCES.md).
