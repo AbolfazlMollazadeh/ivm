@@ -291,7 +291,10 @@ impl Client {
         Ok(r)
     }
 
-    async fn exchange(&self, method: &str, path: &str, body: Body) -> Result<Response, PanelError> {
+    /// A verified TLS connection to the configured origin.
+    pub(super) async fn connect(
+        &self,
+    ) -> Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>, PanelError> {
         // Every permitted address is tried in turn, but only for the TCP
         // connect: nothing has been sent yet, so no request is replayed. The
         // TLS name and Host stay those of the configured origin, and the
@@ -318,13 +321,17 @@ impl Client {
         let Some(tcp) = tcp else { return Err(last) };
         let name = rustls::pki_types::ServerName::try_from(self.origin.host.clone())
             .map_err(|_| PanelError::InvalidUrl("invalid host name".into()))?;
-        let tls = tokio_rustls::TlsConnector::from(self.tls.clone())
+        tokio_rustls::TlsConnector::from(self.tls.clone())
             .connect(name, tcp)
             .await
             .map_err(|e| match crate::probes::classify_tls(&e) {
                 "tls_handshake_failed" => PanelError::Transport(format!("TLS: {e}")),
                 code => PanelError::Certificate(code.into()),
-            })?;
+            })
+    }
+
+    async fn exchange(&self, method: &str, path: &str, body: Body) -> Result<Response, PanelError> {
+        let tls = self.connect().await?;
         let (mut sender, conn) =
             hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(tls))
                 .await

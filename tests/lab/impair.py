@@ -16,7 +16,7 @@ BIN = os.path.realpath(sys.argv[1])
 W = tempfile.mkdtemp()
 BASE, PIN = "/IvmImpairLab001", "01258947"
 MOTHER = "10.90.0.1"
-CLEAN, LOSS, SLOW, JITTER, FLAP, DEAD, SERVICES, NODE = (f"10.90.1.{n}" for n in range(1, 9))
+CLEAN, LOSS, SLOW, JITTER, FLAP, DEAD, SERVICES, NODE, FINE, WELL = (f"10.90.1.{n}" for n in range(1, 11))
 FAR, ROUTER_A, ROUTER_B = "10.90.2.1", "10.90.9.1", "10.90.9.2"
 random.seed(107)
 fails = 0
@@ -168,7 +168,7 @@ def far_side():
     # os.setns exists only since Python 3.12.
     if ctypes.CDLL(None, use_errno=True).setns(os.open(f"/proc/{keeper.pid}/ns/net", os.O_RDONLY), 0x40000000):
         raise OSError(ctypes.get_errno(), "setns")
-    for ip in (CLEAN, FLAP, SLOW):
+    for ip in (CLEAN, FLAP, SLOW, FINE, WELL):
         web(ip, 80)
     web(SERVICES, 443, "stranger")
     for f in (resetter, resolver):
@@ -262,7 +262,7 @@ try:
     ns = ("nsenter", "-t", str(keeper.pid), "-n")
     sh(*ns, "ip", "link", "set", "lo", "up")
     sh(*ns, "ip", "link", "set", "far", "up")
-    for ip in (CLEAN, LOSS, SLOW, JITTER, FLAP, DEAD, SERVICES, NODE, FAR):
+    for ip in (CLEAN, LOSS, SLOW, JITTER, FLAP, DEAD, SERVICES, NODE, FAR, FINE, WELL):
         sh(*ns, "ip", "addr", "add", f"{ip}/32", "dev", "far")
     sh(*ns, "ip", "route", "add", f"{MOTHER}/32", "dev", "far", "src", NODE)
     for x in ((), ns):
@@ -303,6 +303,8 @@ try:
 
     T = {
         "clean": monitor("clean", "http", CLEAN, 80), "clean ping": monitor("clean ping", "icmp", CLEAN),
+        # Most destinations are well, so a loss is one of its own path.
+        "fine": monitor("fine", "tcp", FINE, 80), "well": monitor("well", "tcp", WELL, 80),
         "loss": monitor("loss", "icmp", LOSS), "flap": monitor("flap", "tcp", FLAP, 80), "dead": monitor("dead", "icmp", DEAD),
         "slow": monitor("slow", "tcp", SLOW, 80), "jitter": monitor("jitter", "icmp", JITTER),
         "reset": monitor("reset", "http", SERVICES, 8005), "dns": monitor("dns", "dns", f"lab.example@{SERVICES}"),
@@ -315,7 +317,7 @@ try:
     route = api("POST", "routes", {"target": FAR})["id"]
     paths = lambda: next(w for w in api("GET", "routes")["routes"] if w["id"] == route)
     until("a route is recorded with the router in the middle", 60, lambda: any([ROUTER_A] in x["hops"] for x in paths()["routes"]) or paths())
-    check("a filtered port is a timeout, not a refusal", newest(far).get("reason") == "timeout", newest(far))
+    until("a filtered port is a timeout, not a refusal", 30, lambda: newest(far).get("reason") == "timeout" or newest(far))
 
     bad.update(on=True, node=True, router=ROUTER_B)
     began = time.time()
@@ -343,7 +345,7 @@ try:
         check(f"the likely cause of {name} is {why}", cause(name) == why, cause(name))
     until("the disconnected node: one incident", 260, lambda: any(i["rule"] == "agent_offline" for i in incidents("open")) or "none")
     check("its monitor is not called healthy or failed", state(T["node"]) == "source_offline", state(T["node"]))
-    check("undisturbed destinations stay healthy", all(state(T[x]) == "healthy" for x in ("clean", "clean ping")), (state(T["clean"]), state(T["clean ping"])))
+    check("undisturbed destinations stay healthy", all(state(T[x]) == "healthy" for x in ("clean", "clean ping", "fine", "well")), {x: state(T[x]) for x in T})
     want = {(r, v[0]) for v in seen.values() for r in ((v[1],) if isinstance(v[1], str) else v[1])} | {("agent_offline", "Server node")}
     extra = [(i["rule"], i["resource"]) for i in incidents("open") if not any(i["rule"] == a and i["resource"].startswith(b) for a, b in want)]
     check("nothing else has an incident", not extra, extra)

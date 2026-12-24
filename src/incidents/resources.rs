@@ -333,7 +333,13 @@ fn gateway(
     let Some(newest) = states.first().copied() else {
         return Ok(());
     };
-    let verdict = if states.len() >= enough && states.iter().all(|s| s.failed()) {
+    // A server without a default route (IPv6 only, a closed network) never
+    // had a gateway to lose.
+    let lost = newest != State::NoRoute
+        || gateway_states(c, id, env.now - 86_400_000)?
+            .iter()
+            .any(|s| matches!(s, State::Answers | State::Silent));
+    let verdict = if states.len() >= enough && states.iter().all(|s| s.failed()) && lost {
         Verdict::Bad(simple(
             match newest {
                 State::NoRoute => "the server has no default route any more".into(),

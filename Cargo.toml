@@ -39,6 +39,8 @@ hyper-util = { version = "0.1", features = ["server", "http1", "tokio"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 argon2 = { version = "0.5", features = ["std"] }
 sha2 = "0.10"
+# Sign-in of RouterOS before 6.43 (inside TLS); nothing else uses it.
+md-5 = "0.10"
 # GeoIP updates: npm registry signature (ECDSA P-256) and the gzip tarball.
 ring = "0.17"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }

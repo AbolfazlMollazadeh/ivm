@@ -96,11 +96,15 @@ function card(x){
   const st=nodeBad?['iswarn',`${nc.all-nc.on} node${nc.all-nc.on>1?'s':''} offline`]:(STATE[x.state]||STATE.pending),tr=trends.get(p.id)?.online;
   return `<a class="card pad stack pcard" href="#panels/panel/${p.id}" data-pact="open" data-id="${p.id}">${U.title(esc(p.name),pill(st,'bg'))}
     <small>${esc(x.kind_label)} · API ${last?.latency_ms!=null?Math.round(last.latency_ms)+' ms':'—'} · synced ${ago(x.last_ok_ms)}</small>
-    ${s?`<div class="panelNums"><div><small>Online</small>${U.stat(fmt(u.online))}</div><div><small>Active</small>${U.stat(fmt(u.active))}</div><div><small>Nodes up</small>${U.stat(nc?fmt(nc.on)+' / '+fmt(nc.all):'—')}</div></div>`:'<p>Collecting history</p>'}
+    ${s?.device?deviceNums(s):s?`<div class="panelNums"><div><small>Online</small>${U.stat(fmt(u.online))}</div><div><small>Active</small>${U.stat(fmt(u.active))}</div><div><small>Nodes up</small>${U.stat(nc?fmt(nc.on)+' / '+fmt(nc.all):'—')}</div></div>`:'<p>Collecting history</p>'}
     ${tr&&tr.filter(v=>v!=null).length>1?U.spark(tr):''}
     ${x.last_error&&(x.state!=='ok'||x.last_error.kind==='persistence')?`<p class="small bad">${esc(x.last_error.message||x.last_error.kind)}</p>`:''}
     <div class="between mini">View panel ${U.ic('next')}</div></a>`;
 }
+// A router: load, memory and what it is, instead of users and nodes.
+const isIf=id=>String(id).startsWith('if:');
+function deviceNums(s){const h=s.remote_host||{},d=s.device;
+  return `<div class="panelNums"><div><small>CPU</small>${U.stat(pct(h.cpu_pct))}</div><div><small>Memory</small>${U.stat(pct(h.mem_pct))}</div><div><small>Uptime</small>${U.stat(h.uptime_s!=null?dur(h.uptime_s):'—')}</div></div>${d.model?`<small>${esc(d.model)}${d.uplinks?.length?' · internet over '+esc(d.uplinks.join(', ')):''}</small>`:''}`}
 // Online-users trend per panel from stored reads, refetched whenever the
 // panel's newest read changes (not on a fixed timer that hides new samples).
 async function loadTrends(){if(!data)return;let changed=false;
@@ -126,7 +130,31 @@ function labels(){return (detail?.series||[]).map(p=>hm(p.t))}
 function rates(key){return (detail?.series||[]).map(p=>p[key+'_mbps']??null)}
 function chartBox(id,title,legend=''){return `<section class="card pad full">${U.title(title,legend)}<div class="histplot" id="${id}"></div></section>`}
 function kv(rows){return U.stats(rows.filter(r=>r).map(([k,v,t])=>[k,v+(t?`<small>${esc(t)}</small>`:'')]))}
+function routerTab(x,s){
+  const d=s.device,h=s.remote_host||{},last=detail.series.at(-1),na='Not available',use=(v,a,b)=>v==null?na:pct(v)+(b?` · ${bytes(a)} / ${bytes(b)}`:'');
+  const sum=a=>a.reduce((n,p)=>n+p[1],0),up=(d.vpn||[]).filter(v=>v.state==='up').length;
+  return `<section class="card pad half"><h2>Router</h2>${kv([['Status',pill(STATE[x.state]||STATE.pending)],['Model',d.model?esc(d.model):na],d.identity&&['Name',esc(d.identity)],['RouterOS',s.version?esc(s.version):na],['Uptime',h.uptime_s!=null?dur(h.uptime_s):na],['24 h availability',detail.reads>=12?pct(detail.availability_24h):`collecting · ${fmt(detail.reads)} reads`]])}${x.last_error&&(x.state!=='ok'||x.last_error.kind==='persistence')?`<p class="note ivm-warn"><b>${esc(x.last_error.message||'')}</b><br>${esc(x.last_error.action||'')}</p>`:''}</section>
+  <section class="card pad half"><h2>Resources</h2>${kv([['CPU',use(h.cpu_pct)],['Memory',use(h.mem_pct,h.mem_used,h.mem_total)],['Storage',h.disk_total?use(h.disk_used/h.disk_total*100,h.disk_used,h.disk_total):na],['Temperature',d.temperature_c!=null?Math.round(d.temperature_c)+' °C':na],['API response',last?.lat!=null?Math.round(last.lat)+' ms':'—']])}</section>
+  <section class="card pad half"><h2>Internet traffic</h2>${s.traffic?kv([['Interface',esc(d.uplinks.join(', '))],['Download',bytes(s.traffic.down_bytes)],['Upload',bytes(s.traffic.up_bytes)]])+'<p class="note">Counted by the router since it started. Speed over time is under Traffic.</p>':'<p class="note">IVM found no interface that carries the default route.</p>'}</section>
+  <section class="card pad half"><h2>Sessions</h2>${kv([['PPP sessions',d.ppp?fmt(sum(d.ppp)):na],['Hotspot users',d.hotspot!=null?fmt(d.hotspot):na],['VPN connections',d.vpn?.length?`${up} of ${d.vpn.length} up`:'None']])}</section>
+  ${s.unavailable?.length?`<section class="card pad full"><details class="ivm-more"><summary>Not available from this router (${s.unavailable.length})</summary><ul>${s.unavailable.map(v=>`<li>${esc(v)}</li>`).join('')}</ul></details></section>`:''}`;
+}
+const LINK={up:['isok','Up'],down:['isbad','Down'],idle:['unknown','Idle'],disabled:['unknown','Off'],unknown:['unknown','Unknown']};
+function interfacesTab(pid,s){
+  const a=s.device.interfaces||[];
+  if(!a.length)return '<section class="card pad full"><p class="note">The router did not report its interfaces, or the account may not read them.</p></section>';
+  const line=i=>[esc(i.kind),i.down_bps!=null?`${T.mbps(i.down_bps)} ↓ ${T.mbps(i.up_bps)} ↑`:'',i.errors?`${fmt(i.errors)} errors`:'',i.drops?`${fmt(i.drops)} drops`:'',s.device.uplinks?.includes(i.name)?'internet':''].filter(Boolean).join(' · ');
+  return `<section class="card pad full nlist">${U.title('Interfaces',`<small>${a.filter(i=>i.state==='up').length} of ${a.length} up</small>`)}
+    <div class="rows nrows">${a.map(i=>i.tracked?U.brow(`data-pact="nodepage" data-id="${pid}" data-v="${esc('if:'+i.name)}"`,'',esc(i.name),line(i),pill(LINK[i.state]||LINK.unknown)):`<div class="row"><span class="grow"><b class="clip">${esc(i.name)}</b><small class="clip">${line(i)}</small></span>${pill(LINK[i.state]||LINK.unknown)}</div>`).join('')}</div>
+    <p class="note">Open an interface to see its traffic over time.${a.some(i=>!i.tracked&&i.state!=='disabled')?' IVM keeps the history of the first 16.':''}${s.device.more_interfaces?` ${fmt(s.device.more_interfaces)} more are not listed.`:''} Errors and drops are counted by the router since it started.</p></section>`;
+}
+function linksTab(s){
+  const d=s.device,v=d.vpn||[];
+  return `<section class="card pad half"><h2>VPN connections</h2>${v.length?`<div class="rows">${v.map(l=>`<div class="row"><span class="grow"><b class="clip">${esc(l.name)}</b><small class="clip">${esc(l.kind)}${l.handshake_s!=null?` · last handshake ${dur(l.handshake_s)} ago`:''}</small></span>${pill(LINK[l.state]||LINK.unknown)}</div>`).join('')}</div>${v.some(l=>l.state==='idle')?'<p class="note">Idle: no WireGuard handshake in the last 3 minutes. The peer may be off, or just not sending anything.</p>':''}`:'<p class="note">No VPN connections on this router, or the account may not read them.</p>'}</section>
+  <section class="card pad half"><h2>Sessions</h2>${kv([...(d.ppp?(d.ppp.length?d.ppp.map(([k,n])=>[esc(k),fmt(n)]):[['PPP sessions','0']]):[['PPP sessions','Not available']]),['Hotspot users',d.hotspot!=null?fmt(d.hotspot):'Not available']])}</section>`;
+}
 function overviewTab(x,s){
+  if(s?.device)return routerTab(x,s);
   const u=s?.users||{},h=s?.remote_host,last=detail.series.at(-1);
   const users=[['Online',u.online],['Active',u.active],['Total',u.total],['Disabled',u.disabled],['Expired',u.expired],['Data limit reached',u.limited],['On hold',u.on_hold]].filter(r=>r[1]!=null);
   const res=[];
@@ -192,22 +220,25 @@ function detailView(){
   const id=+view.split(':')[1],x=data?.panels.find(p=>p.panel.id===id);
   if(!x)return `<div class="pagehead"><a class="flex mini backlink" href="#panels" data-pact="go" data-v="list">${U.ic('back')}VPN Panels</a></div><section class="card pad full"><p class="note">${data?'This panel is not connected.':'Loading…'}</p></section>`;
   const s=detail?.latest||x.snapshot,nc=nodeCounts(x);
-  const tabs=[['overview','Overview'],['nodes','Nodes'],['traffic','Traffic'],['users','Users'],['history','History'],['settings','Settings']];
+  const dev=s?.device;
+  const tabs=dev?[['overview','Overview'],['nodes','Interfaces'],['traffic','Traffic'],['users','VPN & sessions'],['history','History'],['settings','Settings']]:[['overview','Overview'],['nodes','Nodes'],['traffic','Traffic'],['users','Users'],['history','History'],['settings','Settings']];
   let body='<section class="card pad full"><div class="skel tlskel"></div></section>';
-  if(tab==='nodes')body=nodesTab(id,s);
+  const wait=body;
+  if(tab==='nodes')body=dev?(detail?interfacesTab(id,s):wait):nodesTab(id,s);
   else if(tab==='settings')body=settingsTab(x);
   else if(!detail&&detailErr)body=`<section class="card pad full"><p class="note ivm-warn">${esc(detailErr)}</p><button type="button" class="secondary" data-pact="retry">Retry</button></section>`;
   else if(detail){
     if(tab==='overview')body=overviewTab(x,s);
-    if(tab==='traffic')body=s?.traffic?chartBox('c-traffic','Panel throughput','<span class="dim">Mbps, all nodes</span>')+'<p class="note">Computed from the change in the panel’s cumulative counters between reads; a counter reset is skipped. This is the whole panel, not one node.</p>':'<section class="card pad full"><p class="note">This panel does not report traffic counters.</p></section>';
-    if(tab==='users')body=chartBox('c-online','Online users')+chartBox('c-active','Active users');
-    if(tab==='history')body=chartBox('c-lat','API response time','<span class="dim">ms</span>')+chartBox('c-res','Panel host CPU and memory','<span class="dim">%</span>')+eventsBox(x);
+    if(tab==='traffic'&&dev)body=s.traffic?chartBox('c-traffic','Internet traffic','<span class="dim">Mbps</span>')+`<p class="note">Speed over ${esc(dev.uplinks.join(', '))}, from the router's counters between two readings. After a restart the next reading starts anew.</p>`:'<section class="card pad full"><p class="note">IVM found no interface that carries the default route. Open an interface to see its traffic.</p></section>';
+    else if(tab==='traffic')body=s?.traffic?chartBox('c-traffic','Panel throughput','<span class="dim">Mbps, all nodes</span>')+'<p class="note">Computed from the change in the panel’s cumulative counters between reads; a counter reset is skipped. This is the whole panel, not one node.</p>':'<section class="card pad full"><p class="note">This panel does not report traffic counters.</p></section>';
+    if(tab==='users')body=dev?linksTab(s):chartBox('c-online','Online users')+chartBox('c-active','Active users');
+    if(tab==='history')body=chartBox('c-lat','API response time','<span class="dim">ms</span>')+chartBox('c-res',dev?'CPU and memory':'Panel host CPU and memory','<span class="dim">%</span>')+eventsBox(x);
   }
   const nodeBad=nc&&nc.on<nc.all&&x.state==='ok';
   return `<div class="stack"><a class="flex mini backlink" href="#panels" data-pact="go" data-v="list">${U.ic('back')}VPN Panels</a>${U.title(esc(x.panel.name),pill(STATE[x.state]||STATE.pending,'bg'))}<small>${esc(x.kind_label)}${s?.version?' '+esc(s.version):''} · synced ${ago(x.last_ok_ms)}</small>
   ${nodeBad&&tab!=='nodes'?`<button type="button" class="notice nwarn" data-pact="tab" data-v="nodes"><span class="mark">${U.ic('warn')}</span><span class="grow"><b>${fmt(nc.on)} of ${fmt(nc.all)} nodes online</b></span><span class="chip warn">View nodes ${U.ic('next')}</span></button>`:''}
   <div class="tabline"><div class="tabs" role="tablist">${tabs.map(([k,l])=>`<button type="button" role="tab" aria-selected="${tab===k}" class="${tab===k?'active':''}" data-pact="tab" data-v="${k}">${l}</button>`).join('')}</div></div>
-  ${['traffic','users','history'].includes(tab)?`<div class="switcher"><span class="small dim">Range</span><div class="tabs" role="group">${RANGES.map(([v,l])=>`<button type="button" data-pact="range" data-v="${v}" class="${range===v?'active':''}" aria-pressed="${range===v}">${l.toUpperCase()}</button>`).join('')}</div></div>`:''}
+  ${['traffic','history'].concat(dev?[]:'users').includes(tab)?`<div class="switcher"><span class="small dim">Range</span><div class="tabs" role="group">${RANGES.map(([v,l])=>`<button type="button" data-pact="range" data-v="${v}" class="${range===v?'active':''}" aria-pressed="${range===v}">${l.toUpperCase()}</button>`).join('')}</div></div>`:''}
   ${detail&&detailErr?`<p class="small ivm-warn">${esc(detailErr)} Showing the previous result.</p>`:''}
   ${detail&&['traffic','users','history'].includes(tab)?`<p class="small dim newdata">${firstReading(x)}</p>`:''}
   <div class="two pagegrid">${body}</div></div>`;
@@ -302,7 +333,10 @@ function evidence(e,prec){
   }
   return `<p class="note">IVM could not read the panel between ${T.when(e.start_ms)} and ${e.end_ms!=null?T.when(e.end_ms):'now'}, so node states for that time are unknown. No node alerts are raised while the panel is unreachable.</p>`;
 }
+// The page of a node also shows the interface of a router.
+const routerWords=(id,t)=>isIf(id)?t.replace(/\bPanel( API)?\b/g,'Router').replace(/\bpanel\b/g,'router').replace(/\bnode\b/g,'interface'):t;
 function nextAction(g){
+  if(isIf(nodeIds()[1])&&g.kinds.has('offline'))return 'Check the cable, the modem or the far end of this link, and the log of the router.';
   if(g.kinds.has('offline')){const off=g.events.find(e=>e.kind==='offline');return g.open?'Check the node service and its server. The panel reports it offline.':'If it repeats, check the node server’s logs between '+T.hm(off.last_ok_ms??off.start_ms)+' and '+T.hm(off.start_ms)+'.'}
   if(g.kinds.has('traffic_drop'))return 'Compare with other nodes on this panel. If all dropped together, the cause is likely upstream; add a direct monitor under Network to measure reachability.';
   return 'Check that the panel is running and reachable from this server.';
@@ -384,8 +418,8 @@ function fillNode(){
   const live=nodes?.nodes?.find(n=>n.id===nid),state=live?.state||h?.node?.state||'unknown';
   const lastTs=h?.last?.ts;
   geoForm(live||h?.node);
-  set('nHead',`<a class="flex mini backlink" href="#panels/panel/${pid}/nodes" data-pact="go" data-v="panel:${pid}" data-t="nodes">${U.ic('back')}${esc(x?.panel.name||h?.panel?.name||'Panel')} · Nodes</a>
-    ${U.title(`<span class="flex">${live?nodeFlag(live):U.flagOf(name)}<span class="clip" title="${esc(nm)}">${esc(nm)}</span></span>`,pill(NODE[state]||NODE.unknown,'bg')+U.btn('data-pact="geo"','IP location','network'))}
+  set('nHead',`<a class="flex mini backlink" href="#panels/panel/${pid}/nodes" data-pact="go" data-v="panel:${pid}" data-t="nodes">${U.ic('back')}${esc(x?.panel.name||h?.panel?.name||'Panel')} · ${isIf(nid)?'Interfaces':'Nodes'}</a>
+    ${U.title(`<span class="flex">${isIf(nid)?'':live?nodeFlag(live):U.flagOf(name)}<span class="clip" title="${esc(nm)}">${esc(nm)}</span></span>`,pill(NODE[state]||NODE.unknown,'bg')+(isIf(nid)?'':U.btn('data-pact="geo"','IP location','network')))}
     <small class="dim">${lastTs?`Last observed ${T.when(lastTs)} · ${ago(lastTs)}`:'No observation yet'}${nodes?.panel_ok===false?' · <span class="warn">panel not answering</span>':''}</small>`);
   const [cls,text]=h?headline(h):['unknown','Loading…'];
   set('nSum',`<span class="mark">${U.ic(cls==='ok'?'trend':cls==='unknown'?'info':'warn')}</span><span class="grow">${esc(text)}</span>`);
@@ -398,6 +432,7 @@ function fillNode(){
     <button data-pact="nshift" data-v="1" aria-label="Next window" ${w.live?'disabled':''}>›</button></div>
     ${w.live?'':'<button class="link live" data-pact="nlive">Back to live</button>'}`);
   const hasCpu=h?.buckets?.some(b=>b.cpu!=null),hasMem=h?.buckets?.some(b=>b.mem_pct!=null);
+  by('nMetric').hidden=isIf(nid);
   set('nMetric',Object.entries(METRICS).map(([k,l])=>{const dis=h&&((k==='cpu'&&!hasCpu)||(k==='mem'&&!hasMem));return `<button type="button" role="tab" data-pact="nmetric" data-v="${k}" aria-selected="${nq.m===k}" class="${nq.m===k?'active':''}" ${dis?'disabled title="Not reported by this panel"':''}>${l}</button>`}).join(''));
   if(!h){set('nLegend','');set('nChart','<div class="tlskel" aria-hidden="true"></div>');set('nEvents','<p class="note">Loading…</p>');return}
   set('nLegend',legend(h));
@@ -414,8 +449,9 @@ function fillNode(){
   const st=h.stats||{},enough=st.samples>=12;
   set('nFacts',`<span><small>Availability</small><b>${enough?T.pct(st.availability_pct):'—'}</b>${enough?'':'<small>collecting</small>'}</span><span><small>Coverage</small><b>${T.pct(st.coverage_pct)}</b><small>${fmt(st.samples)} samples${st.precision_ms?' · every '+T.dur(st.precision_ms):''}</small></span><span><small>Offline observed</small><b>${st.offline_observed_ms?T.dur(st.offline_observed_ms):enough?'none':'—'}</b></span><span><small>Last online</small><b>${st.last_online_ms?T.when(st.last_online_ms):'—'}</b></span>`);
   const n=incidents(evs).length;set('nEvCount',n?`${n} in this range`:'');
-  set('nEvents',eventList(h));
+  set('nEvents',routerWords(nid,eventList(h)));
   const nd=h.node||{};
+  by('nDetails').closest('section').hidden=isIf(nid);
   set('nTech',kv([['Node ID',`<code>${esc(nd.id)}</code>`],['Panel state',esc(nd.state)],nd.message&&['Panel message',esc(nd.message)],nd.core_version&&['Core version',esc(nd.core_version)],nd.node_version&&['Node version',esc(nd.node_version)],nd.uptime_s!=null&&['Node uptime',dur(nd.uptime_s)],nd.mem_total&&['Memory',`${bytes(nd.mem_used)} / ${bytes(nd.mem_total)}`],['Time zone',esc(T.tz())],['Window',`${T.date(h.from)} ${T.hm(h.from)} – ${T.date(h.to)} ${T.hm(h.to)}`],['Points',`${fmt(h.buckets.length)} × ${T.dur(h.bucket_ms)}`],['Sampling',st.precision_ms?`every ${T.dur(st.precision_ms)} (median spacing)`:'—']])+'<p class="note">States come from the panel’s API; IVM does not contact the node directly and never reads node keys. Throughput is the panel’s per-node rate; volume totals stay at panel level.</p>');
 }
 function selectEvent(k,scroll){
@@ -429,7 +465,7 @@ function selectEvent(k,scroll){
 async function loadNode(){
   const [pid,nid]=nodeIds(),w=windowOf(),k=`${pid}|${nid}|${nq.r}|${nq.end||'live'}`;
   if(histKey!==k){hist=null;histKey=k;reveal=true}
-  if(!nodes||nodesFor!==pid)loadNodes(pid);
+  if(!isIf(nid)&&(!nodes||nodesFor!==pid))loadNodes(pid);
   try{const r=await api('GET',`api/v1/panels/${pid}/nodes/${encodeURIComponent(nid)}/history?from=${Math.round(w.from)}&to=${Math.round(w.to)}`);
     if(histKey!==k||!view.startsWith('node:'))return;
     if(r.status===200){hist=r.body;fillNode()}
@@ -454,27 +490,44 @@ const KINDS=[
   ['hiddify','Hiddify Manager',1,'Include the admin proxy path; the key is the admin UUID.'],
   ['s-ui','S-UI',1,'Include the web path if you set one. Create the API token in S-UI settings.'],
   ['h-ui','H-UI',0,'Include the web context path if you set one.'],
+  ['mikrotik','MikroTik RouterOS',0,'The address of the router, as an IP address or a name. RouterOS v6 and v7.'],
   ['generic','Generic API',1,'The API’s base address. IVM sends only the GET requests in your mapping.'],
 ];
 const PATH_EXAMPLES={
   '3x-ui':'your-path','alireza-x-ui':'your-path','vpn-ui':'your-path',
   'hiddify':'admin-proxy-path','h-ui':'context-path','s-ui':'your-path'
 };
+// Commands for the router's terminal. IVM shows them and never sends them.
+const ROUTER_SETUP=`<p class="note">Run these in the terminal of the router. Replace the words in capitals. IVM does not change the router itself.</p>
+<p class="small">1. An account that may only read:</p><pre class="cmd">/user group add name=ivm-read policy=read,api
+/user add name=ivm group=ivm-read address=IVM-SERVER-IP password=LONG-PASSWORD</pre>
+<p class="small">2. A certificate for the encrypted API:</p><pre class="cmd">/certificate add name=ivm-api common-name=ROUTER-ADDRESS days-valid=1825
+/certificate sign ivm-api
+/ip service set api-ssl certificate=ivm-api address=IVM-SERVER-IP/32 disabled=no</pre>
+<p class="small">3. Export the certificate, download the .crt file under Files and paste its text under Advanced:</p><pre class="cmd">/certificate export-certificate ivm-api type=pem</pre>
+<p class="note">Allow TCP port 8729 from the IVM server only. IVM accepts exactly the certificate you paste, or one issued by it.</p>`;
+const routerUrl=f=>{const h=f.url.value.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i,'').replace(/\/+$/,'');if(!h)return '';
+  const v6=/^[0-9a-f:]*:[0-9a-f:]*:[0-9a-f:.]*$/i.test(h),host=v6?'['+h+']':h;
+  return 'https://'+(!v6&&/:\d+$/.test(h)?host:host+':'+(f.port.value.trim()||'8729'))};
+const urlOf=f=>f.kind.value==='mikrotik'?routerUrl(f):f.url.value.trim();
 function connectView(){
   return `<div class="pagehead"><a class="flex mini backlink" href="#panels" data-pact="go" data-v="list">${U.ic('back')}VPN Panels</a><h1>Connect Panel</h1></div>
   <section class="card pad full narrow" id="pcard"><form id="pform" class="ivm-form" autocomplete="off" novalidate>
     <label>Panel type<select name="kind">${KINDS.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></label>
     <label>Name<input name="name" maxlength="48" required placeholder="Main"></label>
-    <label>Panel address<input name="url" inputmode="url" spellcheck="false" autocapitalize="off" autocomplete="off" required><small data-kindhint></small></label><small class="urlnote" data-urlnote role="status"></small>
+    <label><span data-urllabel>Panel address</span><input name="url" inputmode="url" spellcheck="false" autocapitalize="off" autocomplete="off" required><small data-kindhint></small></label><small class="urlnote" data-urlnote role="status"></small>
+    <div data-router hidden><label>API-SSL port<input name="port" inputmode="numeric" maxlength="5" value="8729"></label></div>
     <fieldset data-authset><legend>Sign in with</legend><div class="seg radios"><label><input type="radio" name="auth" value="password" checked><span>Password</span></label><label><input type="radio" name="auth" value="token"><span>API token</span></label></div></fieldset>
     <div data-auth="password"><label>User name<input name="username" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label>Password<input name="password" type="password" autocomplete="new-password"></label></div>
     <div data-auth="token" hidden><label>API token<input name="token" type="password" autocomplete="off" spellcheck="false"></label></div>
+    <div data-router hidden><button type="button" class="link" data-pact="mtsetup">How to prepare the router</button></div>
     <details class="ivm-more"><summary>Advanced</summary>
       <label>Refresh<select name="interval_s"><option value="60">Every minute</option><option value="300" selected>Every 5 minutes</option><option value="900">Every 15 minutes</option></select></label>
-      <label>Private CA certificate (PEM)<textarea name="ca_pem" rows="3" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+      <label><span data-calabel>Private CA certificate (PEM)</span><textarea name="ca_pem" rows="3" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
       <div data-generic hidden><label>Mapping (JSON)<textarea name="spec" rows="6" spellcheck="false"></textarea></label></div>
     </details>
-    <p class="note">Use a read-only account. IVM never changes users, nodes or settings, and sends credentials only to this address.</p>
+    <p class="note" data-router hidden>Use an account that may only read. IVM sends only sign-in and “print” commands, and only over a verified encrypted connection.</p>
+    <p class="note" data-panel>Use a read-only account. IVM never changes users, nodes or settings, and sends credentials only to this address.</p>
     <div class="controls"><button class="primary" type="submit">Test &amp; Connect</button><button type="button" class="link" data-pact="go" data-v="compat">Supported panels</button></div>
   </form><div id="presult" role="status" aria-live="polite"></div></section>`;
 }
@@ -490,19 +543,24 @@ function authModes(kind){
 function applyKind(f){
   const k=KINDS.find(x=>x[0]===f.kind.value)||KINDS[0],modes=authModes(k[0]);
   f.querySelector('[data-generic]').hidden=k[0]!=='generic';
+  const mt=k[0]==='mikrotik';
+  for(const e of f.querySelectorAll('[data-router]'))e.hidden=!mt;
+  f.querySelector('[data-panel]').hidden=mt;
+  f.querySelector('[data-urllabel]').textContent=mt?'Router address':'Panel address';
+  f.querySelector('[data-calabel]').textContent=mt?'Certificate of the router, or of its CA (PEM)':'Private CA certificate (PEM)';
   f.querySelector('[data-authset]').hidden=modes.length<2;
   for(const r of f.querySelectorAll('input[name=auth]')){const ok=modes.includes(r.value);r.disabled=!ok;r.closest('label').hidden=!ok}
   if(!modes.includes(f.auth.value))f.auth.value=modes[0];
   if(!modes.includes('token'))f.token.value='';
   if(!modes.includes('password')){f.username.value='';f.password.value=''}
   const path=PATH_EXAMPLES[k[0]],hint=f.querySelector('[data-kindhint]');
-  f.url.placeholder='https://panel.example.com'+(path?'/'+path+'/':'');
+  f.url.placeholder=mt?'192.0.2.1 or router.example.com':'https://panel.example.com'+(path?'/'+path+'/':'');
   hint.textContent=k[3];
   for(const d of f.querySelectorAll('[data-auth]'))d.hidden=d.dataset.auth!==f.auth.value;
 }
 let normTimer=0;
 async function normalize(f){
-  const note=f.querySelector('[data-urlnote]'),url=f.url.value.trim();
+  const note=f.querySelector('[data-urlnote]'),url=urlOf(f);
   if(!url){note.textContent='';return null}
   try{const r=await api('POST','api/v1/panels/normalize',{kind:f.kind.value,url});
     if(r.status!==200)return null;
@@ -517,6 +575,7 @@ const STAGES=['Connecting to panel','Authenticating','Reading statistics','Disco
 const FAILED_AT={certificate:0,timeout:0,transport:0,redirect:0,invalid_url:0,refused:0,bad_credentials:1,insufficient_scope:2,unsupported_version:2,schema_drift:2};
 // What went wrong, in two or three words, before the explanation.
 const FAILURE={bad_credentials:'Invalid credentials',insufficient_scope:'Insufficient permissions',unsupported_version:'Unsupported panel or version',schema_drift:'Unexpected answer',certificate:'TLS certificate not trusted',timeout:'The panel did not answer in time',transport:'Panel not reachable',redirect:'The address redirects',invalid_url:'Address not valid',refused:'Address not allowed'};
+const ROUTER_HINT={certificate:'Paste the certificate of the router, or of its CA, under Advanced. If the router has none yet, see “How to prepare the router”.',insufficient_scope:'Give the group of the account the policies read and api.',transport:'IVM could not connect. Check that the service api-ssl is on, its port, and that its address list and the firewall allow this server.',timeout:'The router did not answer in time. Check the address, the port and the firewall.',schema_drift:'This is not the encrypted RouterOS API. Check the port of the service api-ssl.',refused:'The address is private. Approve its range under Settings first.'};
 const FAILREASON={path:'Incorrect API path',permission:'Insufficient permissions',rate_limited:'Too many requests',timeout:'The panel did not answer in time'};
 const wait=ms=>new Promise(r=>setTimeout(r,window.IVMFx?.reduced()?0:ms));
 async function connect(f){
@@ -529,28 +588,29 @@ async function connect(f){
   if(nb?.suggested&&f.dataset.keep!==nb.url){
     out.innerHTML=`<div class="notice nwarn"><span class="mark">${U.ic('warn')}</span><div class="grow"><b>Which address is the panel’s API base?</b><small>${esc(nb.url)} ${esc(nb.suggest_note)}. Nothing has been sent yet.</small><span class="controls"><button type="button" class="primary" data-pact="usebase" data-v="${esc(nb.suggested)}">Use ${esc(nb.suggested)}</button><button type="button" class="link" data-pact="keepbase" data-v="${esc(nb.url)}">Keep ${esc(nb.url)}</button></span></div></div>`;
     busy=false;btn.disabled=false;return}
-  const b={kind:f.kind.value,name:f.name.value.trim(),url:nb?.url||f.url.value.trim(),auth:f.auth.value,interval_s:+f.interval_s.value,ca_pem:f.ca_pem.value.trim()||null,spec:f.kind.value==='generic'?f.spec.value.trim():null,approve:true};
+  const b={kind:f.kind.value,name:f.name.value.trim(),url:nb?.url||urlOf(f),auth:f.auth.value,interval_s:+f.interval_s.value,ca_pem:f.ca_pem.value.trim()||null,spec:f.kind.value==='generic'?f.spec.value.trim():null,approve:true};
   if(b.auth==='password'){b.username=f.username.value.trim();b.password=f.password.value}else b.token=f.token.value.trim();
   let host=by('plink');if(!host){host=document.createElement('div');host.id='plink';f.before(host)}
   f.hidden=true;host.scrollIntoView({block:'center',behavior:IVMFx.reduced()?'auto':'smooth'});
-  const L=IVMFx.link(host,{kind:'panel',to:b.name||'Panel',title:'Connecting to '+(b.name||'the panel')}).step(STAGES[0]+'…');
+  const mt=b.kind==='mikrotik',ST=mt?['Connecting to router','Authenticating','Reading the router']:STAGES;
+  const L=IVMFx.link(host,{kind:'panel',to:b.name||(mt?'Router':'Panel'),title:'Connecting to '+(b.name||(mt?'the router':'the panel'))}).step(ST[0]+'…');
   try{
     const r=await api('POST','api/v1/panels',b);
     if(r.status===201){
       const n=r.body.nodes?.nodes_total,name=r.body.name||b.name;
-      L.step(STAGES[0]+'…',true);for(const st of STAGES.slice(1)){L.step(st+'…',null);await wait(160);L.step(st+'…',true)}
-      L.ok({title:'Connection successful',lines:[`<b>${esc(name)}</b>`,n!=null?`${fmt(n)} node${n===1?'':'s'} discovered`:'Node list not provided by this panel','Monitoring started',`<span class="controls"><button class="primary" data-pact="go" data-v="panel:${r.body.id}" data-t="nodes">View nodes</button><button class="link" data-pact="go" data-v="list">All panels</button></span>`]});
+      L.step(ST[0]+'…',true);for(const st of ST.slice(1)){L.step(st+'…',null);await wait(160);L.step(st+'…',true)}
+      L.ok({title:'Connection successful',lines:[`<b>${esc(name)}</b>`,mt?'The router answers':n!=null?`${fmt(n)} node${n===1?'':'s'} discovered`:'Node list not provided by this panel','Monitoring started',`<span class="controls"><button class="primary" data-pact="go" data-v="panel:${r.body.id}" data-t="${mt?'overview':'nodes'}">${mt?'View router':'View nodes'}</button><button class="link" data-pact="go" data-v="list">All panels</button></span>`]});
       f.reset();data=null;refresh();return}
     const er=r.body.error||{};
     const msg=typeof er==='object'?er.message:r.body.message||er;
     const at={connect:0,auth:1,read:2,nodes:3}[er.stage]??FAILED_AT[er.kind]??0;
-    for(let i=0;i<at;i++)L.step(STAGES[i]+'…',true);
-    L.step(STAGES[at]+'…',false);
+    for(let i=0;i<at;i++)L.step(ST[i]+'…',true);
+    L.step(ST[Math.min(at,ST.length-1)]+'…',false);
     const why={path:'The address answered, but this API path was not found (HTTP 404 or an unexpected page). Check the panel type and the web base path. Authentication has not been confirmed.',permission:HINT.insufficient_scope,rate_limited:'The panel is limiting requests (HTTP 429). Wait a minute and try again.',timeout:HINT.timeout}[er.reason];
-    L.fail({title:FAILREASON[er.reason]||FAILURE[er.kind]||'Not connected',lines:[`<b>${esc(msg||'The panel did not accept the connection.')}</b>`,esc(why||HINT[er.kind]||er.action||'Check the details and try again.')]});
+    L.fail({title:FAILREASON[er.reason]||FAILURE[er.kind]||'Not connected',lines:[`<b>${esc(msg||'The panel did not accept the connection.')}</b>`,esc((mt&&ROUTER_HINT[er.kind])||why||HINT[er.kind]||er.action||'Check the details and try again.')]});
     out.innerHTML=r.body.operations?.length?`<details class="ivm-more"><summary>Requests sent (${r.body.operations.length})</summary><ul>${r.body.operations.map(o=>`<li><code>${esc(o.method)} ${esc(o.path)}</code> → ${o.status??'no answer'}</li>`).join('')}</ul></details>`:'';
     f.hidden=false;
-  }catch(e){L.step(STAGES[0]+'…',false);L.fail({title:'Not connected',lines:[esc(e.message)]});f.hidden=false}
+  }catch(e){L.step(ST[0]+'…',false);L.fail({title:'Not connected',lines:[esc(e.message)]});f.hidden=false}
   finally{busy=false;if(btn.isConnected)btn.disabled=false}
 }
 
@@ -577,7 +637,7 @@ async function load(){
   if(view.startsWith('node:'))return loadNode();
   if(!view.startsWith('panel:'))return;
   const id=+view.split(':')[1];
-  if(tab==='nodes')return loadNodes(id);
+  if(tab==='nodes'&&!data?.panels.find(p=>p.panel.id===id)?.snapshot?.device)return loadNodes(id);
   // Only the newest request for this panel AND range may paint.
   const gen=++loadGen,want=range;
   try{const r=await api('GET',`api/v1/panels/${id}/history?range=${want}`);
@@ -591,7 +651,7 @@ async function refresh(){
   try{const r=await api('GET','api/v1/panels');if(r.status===200){data=r.body;if(view==='connect'&&by('pform'))applyKind(by('pform'));
     if(view==='list'||view==='compat'||view.startsWith('panel:'))draw();
     if(view==='list')loadTrends();
-    if(view.startsWith('node:')){const [pid]=nodeIds();await loadNodes(pid);if(!nq.end)await loadNode();else fillNode()}
+    if(view.startsWith('node:')){const [pid,nid]=nodeIds();if(!isIf(nid))await loadNodes(pid);if(!nq.end)await loadNode();else fillNode()}
     else await load()}}catch{}
   timer=setTimeout(refresh,15000);
 }
@@ -619,6 +679,7 @@ document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-pact]');if(!b||!root()?.contains(b))return;
   const act=b.dataset.pact,v=b.dataset.v;if(b.tagName==='A')e.preventDefault();
   if(act==='go')return go(v,b.dataset.t);
+  if(act==='mtsetup')return window.IVMApp.show('Prepare the router',ROUTER_SETUP);
   if(act==='usebase'||act==='keepbase'){const f=by('pform');if(!f)return;if(act==='usebase'){f.url.value=v;}f.dataset.keep=act==='keepbase'?v:'';by('presult').innerHTML='';return connect(f)}
   if(act==='open')return go('panel:'+b.dataset.id);
   if(act==='nodepage')return go('node:'+b.dataset.id+':'+v);

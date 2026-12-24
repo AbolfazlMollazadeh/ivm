@@ -199,7 +199,7 @@ function log(a,h){
 }
 async function detail(id){
   const my=++seq,j=p=>api('GET',p).then(r=>r.status===200?r.body:null).catch(()=>null);let ok=true;
-  const [,h,T]=await Promise.all([load().catch(()=>{ok=false}),j('api/v1/agents/'+id+'/history?range='+range.toLowerCase()),j('api/v1/targets?range=1d')]);
+  const [,h,T]=await Promise.all([load().catch(()=>{ok=false}),j('api/v1/agents/'+id+'/history?range='+range.toLowerCase()),j('api/v1/targets?range=1d'),window.IVMTools?.network()]);
   if(my!==seq||sub()!==id)return;const a=get(id);
   if(!a){paint(U.stack(U.back('agents','Nodes')+U.box('<div class="mempty">'+ic('warn')+(ok?'<b>This node no longer exists</b><p>It was removed from this server.</p>':'<b>This node could not be loaded</b><p>The dashboard could not reach IVM. This page retries by itself.</p>')+'</div>')));return}
   const [t,c]=STATE[a.state]||STATE.waiting,l=a.latest||{},off=a.state!=='online',d=h?bucket(h.points||[],h.from_ms,h.to_ms,h.step_ms,metric):null,D=U.dense(d,['v']);
@@ -214,7 +214,7 @@ async function detail(id){
     +U.box('<div class="between wrap">'+U.tabs(METRICS,metric,v=>'data-ndm="'+v+'"')+U.tabs(U.RANGES,range,v=>'data-ndr="'+v+'"')+'</div><div class="metrics">'+[['CPU',pct(l.cpu_pct)],['Memory',pct(l.mem_pct)],['Disk',pct(l.disk_pct)],['Swap',pct(l.swap_pct)],['Load',Number.isFinite(l.load1)?l.load1.toFixed(2):'—'],['Download',mbps(l.rx_bps)],['Upload',mbps(l.tx_bps)]].map(m=>'<div><small>'+m[0]+'</small><b>'+m[1]+'</b></div>').join('')+'</div>'+(off&&l.ts_ms?'<small>Last reported '+ago(l.ts_ms)+'</small>':'')+chart)
     +'<div class="cols mdcols"><section class="card pad" id="ndLog">'+U.title('Connection log')+'<div class="nodeLog">'+log(a,h)+'</div></section><div class="stack">'
     +U.box(U.title('Monitors',a.checks?'<a class="mini" href="#network" data-nd="checks" data-id="'+id+'">Show in Network</a>':'')+(mons.length?'<div class="rows">'+mons.slice(0,6).map(x=>'<a class="row" href="#network/'+x.target.id+'"><span class="grow"><b class="clip">'+esc(x.target.name)+'</b><small class="clip">'+esc(x.target.host.split('@')[0])+'</small></span>'+ic('next')+'</a>').join('')+'</div>'+(mons.length>6?'<small>'+(mons.length-6)+' more</small>':''):'<p class="small nnone">'+(T?'No monitor runs from this node. Choose it under "Check from" when you add or edit a monitor.':'Monitors could not be loaded.')+'</p>'))
-    +U.box(U.title('About')+U.stats([['Connects from',esc(a.address||'—')],['Host name',esc(a.hostname||'—')],['Version',esc(a.version||'—')],['Uptime',off?'—':up(l.uptime_s)],['Paired',U.time(a.created_ms,true)],['Offline after',limit/1000+' s without heartbeat']]))+'</div></div>'));
+    +U.box(U.title('About')+U.stats([['Connects from',esc(a.address||'—')],['Host name',esc(a.hostname||'—')],['Version',esc(a.version||'—')],['Uptime',off?'—':up(l.uptime_s)],...(off?[]:window.IVMTools?.rows(id)||[]),['Paired',U.time(a.created_ms,true)],['Offline after',limit/1000+' s without heartbeat']]))+'</div></div>'));
 }
 
 // ---- actions --------------------------------------------------------------------------

@@ -369,6 +369,11 @@ const CAUSES: &[(&str, &str, &str)] = &[
         "کاربر کمتر، محدودیت ارائه‌دهنده یا مشکل اتصال نود؛ افت به‌تنهایی هیچ‌کدام را ثابت نمی‌کند.",
     ),
     (
+        "router_link",
+        "The router lost this link: a cable, a modem, the provider or the far end of the tunnel.",
+        "روتر این اتصال را از دست داده است: کابل، مودم، ارائه‌دهنده یا طرف دیگر تونل.",
+    ),
+    (
         "feed_refused",
         "The subscription server refuses the link: it was changed, disabled or has expired.",
         "سرور اشتراک این لینک را نمی‌پذیرد: تغییر کرده، غیرفعال یا منقضی شده است.",
@@ -705,6 +710,10 @@ pub fn steps(code: &str) -> Vec<String> {
         "node_traffic_low" => &[
             "Compare with the number of online users.",
             "Check the traffic allowance of the server at its provider.",
+        ],
+        "router_link" => &[
+            "Look at the interface on the router and in its log.",
+            "Check the cable or modem, or the far end of the tunnel.",
         ],
         "feed_refused" => &["Copy the current link from the panel or provider."],
         "feed_unreachable" => &[

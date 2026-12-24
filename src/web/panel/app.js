@@ -109,7 +109,7 @@ function update(){
  const na=by('navAlerts');if(na){na.hidden=!(d.alerts>0);put('navAlerts',num(d.alerts))}
  const [ht,hc]=fresh()?health[d.status]||health.unknown:[CHIP[s][0],'muted'];html('serverState',U.chip(ht,hc));
  put('uptime',uptime(d.uptime));
- if(by('resources'))html('resources',U.stats([['Host',esc(d.host||'—')],['Uptime',uptime(d.uptime)],['Sampled every',d.interval?num(d.interval)+' s':'—'],['Latency (ICMP)',Number.isFinite(d.ping?.at(-1))?num(d.ping.at(-1))+' ms':'—'],['Packet loss',Number.isFinite(d.loss?.at(-1))?num(d.loss.at(-1),1)+' %':'—'],['Capacity',fresh()?U.chip((health[d.capacity]||health.unknown)[0],(health[d.capacity]||health.unknown)[1]):'—']]));
+ if(by('resources'))html('resources',U.stats([['Host',esc(d.host||'—')],['Uptime',uptime(d.uptime)],['Sampled every',d.interval?num(d.interval)+' s':'—'],...(d.ping?.length?[['Latency (ICMP)',Number.isFinite(d.ping?.at(-1))?num(d.ping.at(-1))+' ms':'—'],['Packet loss',Number.isFinite(d.loss?.at(-1))?num(d.loss.at(-1),1)+' %':'—']]:[]),['Capacity',fresh()?U.chip((health[d.capacity]||health.unknown)[0],(health[d.capacity]||health.unknown)[1]):'—']]));
  if(by('usersSpark'))html('usersSpark',users.filter(Number.isFinite).length>1?U.spark(users):'');
  if(open==='details'&&by('sheetBody'))html('sheetBody',details());
  numbers(1);

@@ -271,6 +271,16 @@ fn gone(c: &Connection, i: &super::Incident, now: i64) -> rusqlite::Result<Optio
                 Some(true) => None,
             }
         }
+        "link" => match there("SELECT enabled FROM panels WHERE id = ?1", id(2))? {
+            None => Some("the router was removed"),
+            Some(false) => Some("the router was paused"),
+            Some(true) => match crate::panels::last_good(c, id(2))?.and_then(|(_, s)| s.device) {
+                Some(d) if !d.interfaces.iter().any(|i| i.name == v[3..].join(":")) => {
+                    Some("the router no longer has this interface")
+                }
+                _ => None,
+            },
+        },
         "feed" => match there("SELECT enabled FROM subscriptions WHERE id = ?1", id(2))? {
             None => Some("the subscription was removed"),
             Some(false) => Some("the subscription was paused"),
@@ -415,6 +425,76 @@ fn node_signals(
 }
 
 /// An explanation with its cause and next steps.
+fn router_links(
+    c: &Connection,
+    pn: &crate::panels::Panel,
+    now: i64,
+    observer: &str,
+) -> rusqlite::Result<Vec<Signal>> {
+    use crate::panels::{mikrotik, nodehist};
+    let read = crate::panels::recent_reads(c, pn.id, 1)?;
+    let newest = crate::panels::last_good(c, pn.id)?;
+    let Some((ts, Some(d))) = newest.map(|(t, s)| (t, s.device)) else {
+        return Ok(vec![]);
+    };
+    if read.last().is_none_or(|r| !r.ok || r.ts_ms != ts) {
+        return Ok(vec![]);
+    }
+    // An uplink that fails is no uplink any more: remember those of today.
+    let mut st = c.prepare_cached(
+        "SELECT DISTINCT u.value FROM panel_reads r, json_each(r.snapshot, '$.device.uplinks') u
+         WHERE r.panel_id = ?1 AND r.ok = 1 AND r.ts_ms >= ?2",
+    )?;
+    let uplinks: Vec<String> = st
+        .query_map(rusqlite::params![pn.id, now - 86_400_000], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut out = Vec::new();
+    for i in d.interfaces.iter().filter(|i| i.tracked) {
+        let uplink = uplinks.contains(&i.name);
+        if !uplink && !i.kind.ends_with("-out") {
+            continue;
+        }
+        let s = nodehist::samples(
+            c,
+            pn.id,
+            &mikrotik::sample_id(&i.name),
+            now - 86_400_000,
+            now + 1,
+        )?;
+        let seq: Vec<Option<bool>> = s.iter().rev().map(|x| Some(x.online())).collect();
+        let what = if uplink {
+            "internet link"
+        } else {
+            "VPN connection"
+        };
+        let verdict = match run_verdict(&seq, 2, 1) {
+            Some(true) => Verdict::Good(simple(format!("the {what} is up"), "", seq.len())),
+            Some(false) if s.iter().any(nodehist::Sample::online) => Verdict::Bad(simple(
+                format!("the router reports the {what} {} as down", i.name),
+                "Check the cable, the modem or the far end of this link.",
+                seq.len(),
+            )),
+            _ => Verdict::Unknown,
+        };
+        out.push(Signal {
+            key: format!("link:{observer}:{}:{}", pn.id, i.name),
+            rule: "router_link",
+            resource: format!("{} · {}", i.name, pn.name),
+            severity: "warning",
+            explanation: matches!(verdict, Verdict::Bad(_)).then(|| {
+                let mut e = because("Link of the router", "router_link", Confidence::Medium);
+                e.evidence
+                    .push("The router itself answers: only this link is down".into());
+                e
+            }),
+            verdict,
+            source: None,
+            parent: None,
+        });
+    }
+    Ok(out)
+}
+
 pub(super) fn because(component: &str, code: &str, c: Confidence) -> Explanation {
     let mut e = Explanation {
         component: component.into(),
@@ -1056,6 +1136,16 @@ fn services(
             source: None,
             parent: None,
         });
+    }
+
+    // Links of routers: the way to the internet and the VPN tunnels a router
+    // opens itself. Ports, and tunnels that were never up, stay silent; while
+    // the router cannot be read, nothing is said about its links.
+    for pn in crate::panels::list(c)?
+        .into_iter()
+        .filter(|x| x.enabled && x.kind == crate::panels::PanelKind::Mikrotik)
+    {
+        out.extend(router_links(c, &pn, now, observer)?);
     }
 
     // Subscriptions and configurations.

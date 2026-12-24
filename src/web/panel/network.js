@@ -40,6 +40,7 @@ function resNow(b){const L=b?.latest||[],v=k=>latest(L,k);
     swap:[swT?swU/swT*100:null,swT?bytes(swU)+' of '+bytes(swT):'No swap configured']}}
 const pct=v=>v==null?'—':v<10?v.toFixed(1):Math.round(v);
 async function renderServer(){
+  window.IVMTools?.network();
   const el=by('serverRes');if(!el)return;
   const r=await api('GET','api/v1/server');if(r.status!==200||!by('serverRes'))return;
   server=r.body;const n=resNow(server),v=n.v;
@@ -47,7 +48,7 @@ async function renderServer(){
   if(el._h!==tiles){el._h=tiles;el.innerHTML=tiles;U.hydrate(el)}observe(el);
   const load=[v('host.load.1m'),v('host.load.5m'),v('host.load.15m')],warn=(server.capacity||[]).filter(c=>c.severity==='warning');
   const more=U.stats([['Load · 1 / 5 / 15m',load.every(x=>x!=null)?load.map(x=>x.toFixed(2)).join(' / '):'—'],['Disk read',v('host.disk.read_bps')!=null?bytes(v('host.disk.read_bps'))+'/s':'—'],['Disk write',v('host.disk.write_bps')!=null?bytes(v('host.disk.write_bps'))+'/s':'—'],
-    ['Network',v('host.net.rx_bps')!=null?'↓ '+(v('host.net.rx_bps')*8/1e6).toFixed(1)+' · ↑ '+(v('host.net.tx_bps')*8/1e6).toFixed(1)+' Mbps':'—'],['Observer',esc(server.observer?.label||'—')]])
+    ['Network',v('host.net.rx_bps')!=null?'↓ '+(v('host.net.rx_bps')*8/1e6).toFixed(1)+' · ↑ '+(v('host.net.tx_bps')*8/1e6).toFixed(1)+' Mbps':'—'],...(window.IVMTools?.rows(null)||[]),['Observer',esc(server.observer?.label||'—')]])
     +(warn.length?warn.map(c=>warnBox('<b>'+esc(c.subject)+'</b> '+esc(c.finding)+'<small>'+esc(c.next_check)+'</small>')).join(''):'');
   const m=by('resMore');if(m&&m._h!==more){m._h=more;m.innerHTML=more}
 }
@@ -79,6 +80,7 @@ window.addEventListener('hashchange',()=>{const s=sub(),p=location.hash.slice(1)
   if(s){wasSub=true;range='24H';const sc=screen();if(sc&&window.IVMFx?.enter)IVMFx.enter(by('view'),1);if(sc)sc._h='';refresh(true);window.scrollTo(0,0);return}
   if(wasSub&&p==='server'){wasSub=false;IVMApp.render()}});
 document.addEventListener('ivm-render',e=>{if(e.detail!=='server'){clearTimeout(timer);return}if(sub()){wasSub=true;const sc=screen();if(sc)sc._h=''}refresh(true)});
+document.addEventListener('ivm-network',()=>refresh());
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&(sub()||by('serverRes')))refresh()});
 if(by('serverRes'))refresh(true);
 })();

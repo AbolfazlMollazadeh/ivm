@@ -339,7 +339,14 @@ pub(crate) fn summaries(
             "kind_label": p.kind.label(),
             "state": state,
             "last_ok_ms": good.as_ref().map(|g| g.0),
-            "snapshot": good.map(|g| g.1),
+            // The long lists of a router are part of its own page only.
+            "snapshot": good.map(|mut g| {
+                if let Some(d) = &mut g.1.device {
+                    d.interfaces.clear();
+                    d.vpn.clear();
+                }
+                g.1
+            }),
             "last_error": last_error,
             "recent": recent,
         }));
@@ -471,8 +478,17 @@ pub struct HistoryQ {
 /// whose newer counter is lower is a reset: no rate, and the point says so.
 pub(crate) fn add_rates(v: &mut [serde_json::Value]) {
     let mut prev: Option<(i64, Option<u64>, Option<u64>)> = None;
+    let mut scope = String::new();
     for p in v.iter_mut() {
         let t = p["t"].as_i64().unwrap_or(0);
+        // Counters of something else (another internet interface of a router)
+        // are not compared with the ones before.
+        if let Some(s) = p["scope"].as_str()
+            && s != scope
+        {
+            scope = s.to_string();
+            prev = None;
+        }
         let up = p["up"].as_u64();
         let down = p["down"].as_u64();
         let mut reset = false;
@@ -573,6 +589,7 @@ pub async fn history(
                 "active": s.and_then(|s| s.users.active),
                 "up": s.and_then(|s| s.traffic.as_ref().map(|t| t.up_bytes)),
                 "down": s.and_then(|s| s.traffic.as_ref().map(|t| t.down_bytes)),
+                "scope": s.and_then(|s| s.device.as_ref().and(s.traffic.as_ref()).map(|t| t.scope.as_str())),
                 "nodes_on": s.and_then(|s| s.nodes.as_ref().map(|n| n.connected)),
                 "nodes": s.and_then(|s| s.nodes.as_ref().map(|n| n.total)),
                 "cpu": s.and_then(|s| s.remote_host.as_ref().and_then(|h| h.cpu_pct)),
@@ -729,7 +746,12 @@ pub async fn node_history(
     if info.is_none() && !s.iter().any(|x| x.ts >= from) {
         return err(StatusCode::NOT_FOUND, "not_found");
     }
-    let ev = nodehist::events(&s, &reads, from, to);
+    let mut ev = nodehist::events(&s, &reads, from, to);
+    let interface = node.strip_prefix("if:");
+    if interface.is_some() {
+        // Little traffic on an interface is no event.
+        ev.retain(|e| e.kind != "traffic_drop");
+    }
     let stats = nodehist::stats(&s, from, to, &ev);
     let width = nodehist::bucket_ms(to - from, stats.precision_ms.unwrap_or(60_000));
     let buckets = nodehist::buckets(&s, from, to, width, true);
@@ -742,7 +764,8 @@ pub async fn node_history(
         "node": info.map(|(n, loc)| json!({ "id": n.id, "name": n.name, "state": n.state, "message": n.message,
             "core_version": n.core_version, "node_version": n.node_version, "cpu_pct": n.cpu_pct,
             "mem_used": n.mem_used, "mem_total": n.mem_total, "uptime_s": n.uptime_s, "location": loc }))
-            .unwrap_or_else(|| json!({ "id": node, "name": node, "state": "unknown" })),
+            .unwrap_or_else(|| json!({ "id": node, "name": interface.unwrap_or(&node),
+                "state": s.last().filter(|_| interface.is_some()).map_or("unknown", |x| x.state.as_str()) })),
         "from": from,
         "to": to,
         "now": now,

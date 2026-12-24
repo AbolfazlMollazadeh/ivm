@@ -36,6 +36,7 @@ asset!(session_js, "session.js", "text/javascript; charset=utf-8");
 asset!(panels_js, "panels.js", "text/javascript; charset=utf-8");
 asset!(subs_js, "subs.js", "text/javascript; charset=utf-8");
 asset!(network_js, "network.js", "text/javascript; charset=utf-8");
+asset!(tools_js, "tools.js", "text/javascript; charset=utf-8");
 asset!(monitors_js, "monitors.js", "text/javascript; charset=utf-8");
 asset!(pop_js, "pop.js", "text/javascript; charset=utf-8");
 asset!(nodes_js, "nodes.js", "text/javascript; charset=utf-8");
@@ -234,7 +235,7 @@ fn events(conn: &Connection, now: i64) -> rusqlite::Result<Vec<Value>> {
 fn server_incident(c: &Connection) -> rusqlite::Result<bool> {
     c.query_row(
         "SELECT EXISTS(SELECT 1 FROM incidents WHERE state = 'open' AND source IS NULL
-           AND rule NOT IN ('panel_read', 'node_down', 'node_traffic', 'nodes_multi',
+           AND rule NOT IN ('panel_read', 'node_down', 'node_traffic', 'nodes_multi', 'router_link',
              'subscription_refresh', 'config_failure', 'config_server', 'notification_queue'))",
         [],
         |r| r.get(0),

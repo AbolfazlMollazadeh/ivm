@@ -743,7 +743,7 @@ fn panels_api_contract() {
     ];
     let v = w.req("GET", "/api/v1/panels", &h[..1], None).json();
     assert_eq!(v["panels"].as_array().unwrap().len(), 0);
-    assert_eq!(v["catalog"].as_array().unwrap().len(), 14);
+    assert_eq!(v["catalog"].as_array().unwrap().len(), 15);
     assert_eq!(v["verified_live"], 0);
     // Mutations need the CSRF token.
     let body = r#"{"kind":"3x-ui","name":"A","url":"https://127.0.0.1:1/","auth":"password","username":"u","password":"p"}"#;

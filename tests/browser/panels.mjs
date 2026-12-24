@@ -164,7 +164,7 @@ check('no horizontal overflow on iPhone', overflow <= 0, String(overflow));
 await p.screenshot({ path: path.join(outDir, 'panels-list-iphone.png'), fullPage: true });
 await p.locator('#panelsView [data-v=compat]').click();
 await p.waitForSelector('.ivm-cat');
-check('supported panels have their own view', (await p.locator('.ivm-cat details').count()) === 14);
+check('supported panels have their own view', (await p.locator('.ivm-cat details').count()) === 15);
 for (const mode of ['light']) {
   await p.goto(base + '/#panels');
   await p.evaluate(() => { localStorage.setItem('ivm-visual-v1', JSON.stringify({ mode: 'light', motion: true })); });

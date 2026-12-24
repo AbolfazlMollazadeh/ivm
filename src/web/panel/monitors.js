@@ -76,6 +76,7 @@ const why=(r)=>{const k=r?.reason,w=WHY[k];return w||[k?String(k).replace(/_/g,'
 function state(x){
   const t=x.target,s=x.source||{},fams=x.families||[],got=fams.filter(f=>f.latest);
   const pick=f=>f&&{f,r:f.latest};
+  if(t.retired)return {cat:'paused',t:'Not supported',c:'muted',icon:'pause',head:t.retired+' monitors are no longer supported',text:'IVM checks ping, TCP, UDP, DNS, HTTP and HTTPS. This monitor is paused and its history is kept. Edit it to choose one of these, or delete it.',...pick(got[0])};
   if(!t.enabled)return {cat:'paused',t:'Paused',c:'muted',icon:'pause',head:'This monitor is paused',text:'No checks run while it is paused. Stored history stays available.',...pick(got[0])};
   if(s.kind==='node'&&s.state!=='online')return {cat:'waiting',t:s.state==='waiting'?'Source waiting':'Source offline',c:'warn',icon:'agents',head:srcName(x)+(s.state==='waiting'?' has not connected yet':' is offline'),
     text:(s.state==='waiting'?'The node is paired but has not sent its first heartbeat, so this monitor has no results.':'The node that runs this check stopped reporting'+(s.last_seen_ms?' '+ago(s.last_seen_ms):'')+'. The destination may be fine; nothing measures it right now.'),...pick(got[0])};
@@ -84,6 +85,7 @@ function state(x){
   if(!cur.length)return {cat:'waiting',t:'No recent check',c:'warn',icon:'clock',head:'No recent check',text:'The last stored result is from '+ago(got[0].latest.ts_ms)+'. New results are expected every '+span(t.interval_s)+'.',...pick(got[0])};
   const bad=cur.find(f=>f.latest.outcome==='failed'),ok=cur.find(f=>f.latest.outcome==='ok');
   if(bad){const w=why(bad.latest);return {cat:'failing',t:ok?ipv(bad.family)+' failing':'Failing',c:'bad',icon:'warn',head:w[0]+(ok?' over '+ipv(bad.family):''),text:w[1],...pick(bad)}}
+  if(ok&&x.warning){const risk=x.warning==='risk';return {cat:'degraded',t:risk?'Outage risk':'Degraded',c:'warn',icon:'warn',head:risk?'An outage is possible':'Working, but worse than usual',text:risk?'The destination still answers, but its checks show a worsening trend. No outage is confirmed. The measurements behind this are in Alerts.':'The destination answers, but clearly slower or less reliably than usual. The measurements behind this are in Alerts.',...pick(ok)}}
   if(ok)return {cat:'healthy',t:'Healthy',c:'mint',icon:'check',head:'The last check succeeded',text:'',...pick(ok)};
   const w=why(cur[0].latest);return {cat:'waiting',t:'Not measured',c:'warn',icon:'info',head:w[0],text:w[1],...pick(cur[0])};
 }
@@ -107,7 +109,7 @@ const spark=x=>{const k='api/v1/targets/'+x.target.id+'/history?range=6h&family=
 function observe(){for(const e of document.querySelectorAll('#netList [data-spark]')){const c=sparks.get(e.dataset.spark);if(!c||Date.now()-c.at>60000)seen.observe(e)}}
 
 // ---- list -------------------------------------------------------------------
-const CATS=[['','Total',''],['healthy','Healthy','mint'],['failing','Failing','bad'],['waiting','Waiting','warn'],['paused','Paused','muted']];
+const CATS=[['','Total',''],['healthy','Healthy','mint'],['degraded','Degraded','warn'],['failing','Failing','bad'],['waiting','Waiting','warn'],['paused','Paused','muted']];
 const active=()=>['protocol','source','state','group'].filter(k=>filter[k]).length;
 const srcKey=x=>x.source?.kind==='node'?String(x.source.id):'mother';
 function matches(x){const t=x.target,q=filter.q.trim().toLowerCase();
@@ -116,7 +118,7 @@ function shell(){
   return '<div id="netTop"></div><div id="netTools" class="mtools"><label class="msearch"><span class="sr">Search by name or destination</span>'+ic('search')+'<input id="netQ" type="search" autocomplete="off" spellcheck="false" placeholder="Search" title="Search by name or destination" value="'+esc(filter.q)+'"></label>'
     +U.btn('data-mact="filters" aria-expanded="'+showFilters+'" aria-controls="netFilters"','<span class="lbl">Filters</span><i class="cnt" id="netFn" hidden></i>','filter','mfbtn')
     +U.btn('data-mact="runall"','<span class="lbl">Run tests</span>','play','mrun')+U.btn('data-mact="add"','<span>Add<span class="lbl2"> monitor</span></span>','add','primary')+'</div>'
-    +'<div id="netFilters" class="mfilters'+(showFilters?' open':'')+'"></div><div id="netList"></div>';
+    +'<div id="netFilters" class="mfilters'+(showFilters?' open':'')+'"></div><div id="netList"></div><div id="netToolbox">'+(window.IVMTools?.box()||'')+'</div>';
 }
 function options(k){const L=list||[],n=f=>L.filter(f).length;
   if(k==='protocol')return Object.entries(PROTO).map(([v,t])=>({v,t,n:n(x=>x.target.protocol===v)})).filter(o=>o.n||filter[k]===o.v);
@@ -130,13 +132,13 @@ function filtersHtml(){
     return '<button type="button" class="pick mini2'+(filter[k]?' on':'')+'" data-mfilter="'+k+'" aria-haspopup="listbox" aria-expanded="false" aria-label="'+FN[k]+': '+esc(o?o.t:'All')+'"><span class="grow clip">'+(o?esc(o.t):FN[k])+'</span>'+ic('next')+'</button>'}).join('')
     +(active()||filter.q?'<button type="button" class="mini clearf" data-mact="clear">Clear filters</button>':'')}
 function topHtml(){const n=c=>(list||[]).filter(x=>!c||state(x).cat===c).length;
-  return '<div class="card msum" role="group" aria-label="Monitors by status">'+CATS.map(([k,t,c])=>{const v=n(k);return '<button type="button" data-mstate="'+k+'" aria-pressed="'+(filter.state===k)+'"><small>'+t+'</small><b class="stat '+(v&&k?c:'')+'">'+v+'</b></button>'}).join('')+'</div>'}
-function rowHtml(x){const t=x.target,s=state(x),f=shown(x),r=f.latest,l=loss(r?.sent,r?.received),cov=f.coverage?.availability_pct,val=s.cat==='healthy';
+  return '<div class="card msum" role="group" aria-label="Monitors by status">'+CATS.filter(([k])=>k!=='degraded'||n(k)||filter.state===k).map(([k,t,c])=>{const v=n(k);return '<button type="button" data-mstate="'+k+'" aria-pressed="'+(filter.state===k)+'"><small>'+t+'</small><b class="stat '+(v&&k?c:'')+'">'+v+'</b></button>'}).join('')+'</div>'}
+function rowHtml(x){const t=x.target,s=state(x),f=shown(x),r=f.latest,l=loss(r?.sent,r?.received),cov=f.coverage?.availability_pct,val=s.cat==='healthy'||s.cat==='degraded';
   const cell=(k,label,v,unit='')=>'<span class="'+k+'"><span class="sr">'+label+' </span>'+v+(unit&&v!=='—'?'<i class="u"> '+unit+'</i>':'')+'</span>';
   return '<div class="mon" role="listitem" data-v="'+t.id+'" data-tid="'+t.id+'" data-cat="'+s.cat+'">'
     +'<a class="mname" href="#network/'+t.id+'" title="'+esc(t.name)+'"><b class="clip">'+esc(t.name)+'</b></a>'
     +'<span class="mdest clip" title="'+esc(dest(t))+'">'+esc(dest(t))+'</span>'
-    +'<span class="mmeta"><span class="mproto">'+PROTO[t.protocol]+'</span><span class="msrc clip" title="Checked from '+esc(srcName(x))+'">'+esc(srcName(x))+'</span></span>'
+    +'<span class="mmeta"><span class="mproto">'+(PROTO[t.protocol]||esc(t.retired||'—'))+'</span><span class="msrc clip" title="Checked from '+esc(srcName(x))+'">'+esc(srcName(x))+'</span></span>'
     +'<span class="mst">'+U.chip(esc(s.t),s.c)+'</span>'
     +cell('mlat','Latency',esc(val?ms(lat(r)):'—'))+cell('mloss','Packet loss',l==null||!val&&s.cat!=='failing'?'—':l+'%','loss')+cell('mavail','Availability, 24 hours',pct(cov),'up')
     +spark(x)+'<span class="mlast">'+(r?ago(r.ts_ms):'Not checked yet')+'</span>'
@@ -172,7 +174,7 @@ const find=id=>(list||[]).find(x=>x.target.id===+id);
 
 // ---- actions ----------------------------------------------------------------
 function menu(b,id){const x=find(id);if(!x)return;const t=x.target,on=t.enabled;
-  IVMPop.open(b,[...(sub()?[]:[{v:'details',t:'View details',icon:'trend'}]),{v:'edit',t:'Edit monitor',icon:'edit'},{v:'run',t:'Test now',icon:'play',off:!on},{v:on?'disable':'enable',t:on?'Pause':'Resume',icon:on?'pause':'play'},null,{v:'remove',t:'Delete',icon:'trash',danger:true}],a=>act(a,id),{label:'Actions for '+t.name})}
+  IVMPop.open(b,[...(sub()?[]:[{v:'details',t:'View details',icon:'trend'}]),{v:'edit',t:'Edit monitor',icon:'edit'},{v:'run',t:'Test now',icon:'play',off:!on},{v:on?'disable':'enable',t:on?'Pause':'Resume',icon:on?'pause':'play',off:!!t.retired},null,{v:'remove',t:'Delete',icon:'trash',danger:true}],a=>act(a,id),{label:'Actions for '+t.name})}
 async function act(a,id){
   const x=find(id);if(!x)return;
   if(a==='details'){location.hash='#network/'+id;return}
@@ -234,7 +236,7 @@ const opt=(l,v)=>l.map(([k,t,s])=>'<option value="'+k+'"'+(String(k)===String(v)
 function sourceOpts(v){const st=a=>a.state==='online'?'':a.state==='waiting'?'Not connected yet':'Offline',l=[['mother','Mother server'],...agents.map(a=>[a.id,a.name,st(a)])];
   const s=editing?.source;if(s?.kind==='node'&&!l.some(o=>String(o[0])===String(s.id)))l.push([s.id,srcName(editing),st(s)]);return opt(l,v)}
 function form(t){
-  const p=t?.protocol||'tcp',web=p==='http'||p==='https',[n,res]=String(t?.host||'').split('@');
+  const p=PROTO[t?.protocol]?t.protocol:'tcp',web=p==='http'||p==='https',[n,res]=String(t?.host||'').split('@');
   const iv=[[30,'30 seconds'],[60,'1 minute'],[300,'5 minutes'],[900,'15 minutes'],[3600,'1 hour']],to=[[2000,'2 seconds'],[5000,'5 seconds'],[10000,'10 seconds']];
   if(t&&!iv.some(x=>x[0]===t.interval_s))iv.push([t.interval_s,'Every '+span(t.interval_s)]);
   if(t&&!to.some(x=>x[0]===t.timeout_ms))to.push([t.timeout_ms,t.timeout_ms+' ms']);
@@ -354,14 +356,14 @@ async function renderDetail(first){
   const M=[['Current latency',last?.outcome==='ok'&&f.fresh?ms(lat(last)):null],['Average',st.avg_ms!=null?ms(st.avg_ms):null],['Minimum',st.min_ms!=null?ms(st.min_ms):null],['Maximum',st.max_ms!=null?ms(st.max_ms):null],['Packet loss',lossV!=null?lossV+'%':null],['Jitter',st.jitter_ms!=null?ms(st.jitter_ms):null],['Availability',cov!=null?pct(cov):null]].filter(m=>m[1]!=null);
   const chart=D.sets[0].some(Number.isFinite)||marks.length;
   const lf=d?.last_failure,tabsR=U.tabs(U.RANGES,range,v=>'data-mrange="'+v+'"');
-  const head='<div class="mdhead">'+U.back('network','Network')+'<div class="between wrap"><div class="grow"><h2 class="mdname">'+esc(t.name)+'</h2><small class="mdsub">'+esc(dest(t))+'</small></div><div class="flex mdacts" data-tid="'+id+'">'+(t.enabled?U.btn('data-mact="run"','Test now','play','primary'):U.btn('data-mact="enable"','Resume','play','primary'))+U.btn('data-mact="edit"','Edit','edit')+U.sq('data-mact="menu" aria-haspopup="menu" aria-expanded="false"','more','More actions')+'</div></div></div>';
+  const head='<div class="mdhead">'+U.back('network','Network')+'<div class="between wrap"><div class="grow"><h2 class="mdname">'+esc(t.name)+'</h2><small class="mdsub">'+esc(dest(t))+'</small></div><div class="flex mdacts" data-tid="'+id+'">'+(t.retired?'':t.enabled?U.btn('data-mact="run"','Test now','play','primary'):U.btn('data-mact="enable"','Resume','play','primary'))+U.btn('data-mact="edit"','Edit','edit')+U.sq('data-mact="menu" aria-haspopup="menu" aria-expanded="false"','more','More actions')+'</div></div></div>';
   const state1='<section class="card mstatecard '+s.c+'" data-cat="'+s.cat+'"><span class="mark">'+ic(s.icon)+'</span><div class="grow"><b>'+esc(s.head)+'</b><small>'+esc(s.text||(s.r?'Measured '+ago(s.r.ts_ms)+' from '+srcName(x)+'.':''))+'</small>'+(s.cat==='failing'&&s.r?.detail?'<code>'+esc(s.r.detail)+'</code>':'')+'</div>'+U.chip(esc(s.t),s.c,'bg')+'</section>';
   const path='<div class="mpath '+s.cat+'" aria-hidden="true"><span>'+ic(x.source?.kind==='node'?'agents':'server')+'<b class="clip">'+esc(srcName(x))+'</b></span><i></i><span>'+ic('trend')+'<b class="clip">'+esc(t.host.split('@')[0])+'</b></span></div>';
   const chartBox=U.box('<div class="between wrap"><h2>Latency</h2><div class="flex wrap">'+(x.families.length>1?U.tabs(x.families.map(z=>[z.family,ipv(z.family)]),fam,v=>'data-mfam="'+v+'"'):'')+tabsR+'</div></div>'
     +(M.length?'<div class="metrics">'+M.map(m=>'<div><small>'+m[0]+'</small><b>'+esc(m[1])+'</b></div>').join('')+'</div>':'')
     +(!h?'<p class="mnone">History could not be loaded. This page retries by itself.</p>':chart?'<div class="histplot">'+U.plot('mon',[D.sets[0]],D.times,'ms',{draw:first&&!reduced(),marks,label:'Latency of '+t.name})+'</div>':'<p class="mnone">'+(n?'No check succeeded in this range, so there is no latency to draw.':'No check was recorded in this range.')+'</p>')
     +(n?'<small class="mcount">'+[st.ok&&st.ok+' succeeded',st.failed&&st.failed+' failed',st.unknown&&st.unknown+' not measured'].filter(Boolean).join(' · ')+(d.stats_from_ms>d.from_ms+1000?' · since the edit on '+esc(U.time(d.stats_from_ms,true)):'')+'</small>':''));
-  const conf=U.box(U.title('Setup')+U.stats([['Source',esc(srcName(x))],['Destination',esc(dest(t))],['Protocol',PROTO[t.protocol]],...(t.expect&&t.protocol!=='udp'?[['Expects',esc(t.expect)]]:t.protocol==='udp'?[['Expects',t.expect==='dns'?'DNS answer':'Echo of a random code']]:[]),['Group',GROUP[t.group]||esc(t.group)],['Interval','Every '+span(t.interval_s)],
+  const conf=U.box(U.title('Setup')+U.stats([['Source',esc(srcName(x))],['Destination',esc(dest(t))],['Protocol',PROTO[t.protocol]||esc(t.retired||'—')],...(t.expect&&t.protocol!=='udp'?[['Expects',esc(t.expect)]]:t.protocol==='udp'?[['Expects',t.expect==='dns'?'DNS answer':'Echo of a random code']]:[]),['Group',GROUP[t.group]||esc(t.group)],['Interval','Every '+span(t.interval_s)],
     ['Next check',!t.enabled?'Paused':x.next_ms?(x.next_ms>Date.now()?'in '+span(Math.max(1,Math.round((x.next_ms-Date.now())/1000))):'due now'):'—'],['Last success',f.last_success_ms?ago(f.last_success_ms):'Never'],['Last failure',lf?ago(lf.to_ms):n?'None in this range':'—'],...(lf?[['Latest error',esc(why(lf)[0])]]:[])]));
   paint(el,U.stack(head+state1+path+chartBox+'<div class="cols mdcols">'+U.box(U.title('Events')+(d?timeline(d,x):'<p class="small">Events could not be loaded.</p>'))+conf+'</div>'));
 }

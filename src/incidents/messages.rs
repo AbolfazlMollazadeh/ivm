@@ -178,6 +178,8 @@ pub fn rule_name(rule: &str, lang: Lang) -> &'static str {
         ("node_traffic", Lang::En) => "Node traffic dropped",
         ("node_traffic", Lang::Fa) => "افت ترافیک نود",
         ("node_down", Lang::Fa) => "قطع ارتباط نود",
+        ("router_link", Lang::En) => "Router link down",
+        ("router_link", Lang::Fa) => "قطع اتصال روتر",
         ("nodes_multi", Lang::En) => "Several nodes down",
         ("nodes_multi", Lang::Fa) => "قطعی هم‌زمان نودها",
         ("panel_read", Lang::En) => "VPN panel cannot be read",
@@ -234,6 +236,7 @@ fn has_source(rule: &str) -> bool {
             | "node_down"
             | "nodes_multi"
             | "node_traffic"
+            | "router_link"
             | "subscription_refresh"
             | "config_failure"
             | "config_server"
@@ -274,6 +277,10 @@ fn headline(rule: &str, kind: &str, lang: Lang) -> String {
                 "🟢 ترافیک نود به حالت عادی برگشت",
             ),
             "nodes_multi" => t("🟢 Nodes are back online", "🟢 نودها دوباره متصل شدند"),
+            "router_link" => t(
+                "🟢 Router link is up again",
+                "🟢 اتصال روتر دوباره برقرار شد",
+            ),
             "panel_read" => t("🟢 Panel connection restored", "🟢 ارتباط با پنل برقرار شد"),
             "check_failure" => t(
                 "🟢 Destination reachable again",
@@ -302,6 +309,7 @@ fn headline(rule: &str, kind: &str, lang: Lang) -> String {
         "check_failure" => t("🔴 Destination unreachable", "🔴 مقصد در دسترس نیست"),
         "packet_loss" => t("🟠 Packet loss detected", "🟠 بسته‌ها در مسیر گم می‌شوند"),
         "panel_read" => t("🔴 Panel connection lost", "🔴 ارتباط با پنل قطع شد"),
+        "router_link" => t("🔴 Router link is down", "🔴 اتصال روتر قطع شد"),
         "node_down" => t("🔴 Node disconnected", "🔴 ارتباط نود قطع شد"),
         "node_traffic" => t("📉 Node traffic dropped", "📉 ترافیک نود افت کرد"),
         "nodes_multi" => t("🚨 Several nodes are down", "🚨 چند نود هم‌زمان قطع شده‌اند"),
@@ -357,6 +365,8 @@ pub fn advice(rule: &str, lang: Lang) -> Option<&'static str> {
         }
         "node_down" if fa => "سرور نود و اتصال آن به پنل را بررسی کنید.",
         "node_down" => "Check the node server and its link to the panel.",
+        "router_link" if fa => "کابل، مودم یا طرف دیگر این اتصال را بررسی کنید.",
+        "router_link" => "Check the cable, the modem or the far end of this link.",
         "nodes_multi" if fa => "قطعی هم‌زمان معمولاً به سرور پنل یا مسیر مشترک شبکه برمی‌گردد.",
         "nodes_multi" => "Simultaneous outages usually point at the panel host or a shared path.",
         "config_failure" if fa => "کانفیگ را در صفحه اشتراک‌ها آزمایش کنید.",

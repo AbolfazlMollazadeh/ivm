@@ -196,6 +196,23 @@ fn parse_pin(s: &str) -> Result<[u8; 32], String> {
     Ok(out)
 }
 
+/// Refuse a certificate outside its validity period.
+pub(crate) fn check_dates(c: &CertificateDer<'_>, now: UnixTime) -> Result<(), rustls::Error> {
+    use x509_parser::prelude::*;
+    let bad = |e| Err(rustls::Error::InvalidCertificate(e));
+    let Ok((_, x)) = X509Certificate::from_der(c.as_ref()) else {
+        return bad(CertificateError::BadEncoding);
+    };
+    let t = i64::try_from(now.as_secs()).unwrap_or(i64::MAX);
+    if t < x.validity().not_before.timestamp() {
+        return bad(CertificateError::NotValidYet);
+    }
+    if t >= x.validity().not_after.timestamp() {
+        return bad(CertificateError::Expired);
+    }
+    Ok(())
+}
+
 /// Trusts exactly one certificate, identified by its SHA-256, which the server
 /// presents: normally its CA, verified by WebPKI as the only root (signature,
 /// validity, host name). A Mother with a single self-signed certificate has no
@@ -217,17 +234,7 @@ impl ServerCertVerifier for PinnedAnchor {
         now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
         if Sha256::digest(end_entity.as_ref())[..] == self.pin {
-            let bad = |e| rustls::Error::InvalidCertificate(e);
-            use x509_parser::prelude::*;
-            let (_, x) = X509Certificate::from_der(end_entity.as_ref())
-                .map_err(|_| bad(CertificateError::BadEncoding))?;
-            let t = i64::try_from(now.as_secs()).unwrap_or(i64::MAX);
-            if t < x.validity().not_before.timestamp() {
-                return Err(bad(CertificateError::NotValidYet));
-            }
-            if t >= x.validity().not_after.timestamp() {
-                return Err(bad(CertificateError::Expired));
-            }
+            check_dates(end_entity, now)?;
             rustls::client::verify_server_name(
                 &rustls::server::ParsedCertificate::try_from(end_entity)?,
                 server_name,

@@ -983,6 +983,7 @@ fn new_rules_have_wording_in_both_languages() {
         "node_down",
         "nodes_multi",
         "node_traffic",
+        "router_link",
         "subscription_refresh",
         "config_failure",
         "config_server",
@@ -1335,6 +1336,37 @@ fn a_dead_gateway_explains_the_outage_behind_it() {
         l.iter()
             .any(|i| i.rule == "source_network" && i.parent_id.is_some())
     );
+}
+
+/// An IPv6-only server or a closed network has no IPv4 default route at all.
+#[test]
+fn a_server_that_never_had_a_gateway_did_not_lose_one() {
+    let (_d, mut db) = db();
+    let p = Profile::default();
+    node(&db, 1, "Edge A", T1 + 60 * MIN);
+    let gw = |db: &Db, i: i64, state: i64| {
+        db.connection()
+            .execute(
+                "INSERT OR REPLACE INTO agent_samples(agent_id, ts_ms, extra) VALUES (1, ?1, json_object('gw_state', ?2))",
+                params![T1 + i * 30_000, state],
+            )
+            .unwrap();
+    };
+    for i in 0..12 {
+        gw(&db, i, 4);
+    }
+    round(&mut db, T1 + 11 * 30_000, &p);
+    assert!(open_rules(&db).is_empty());
+    for i in 12..14 {
+        gw(&db, i, 1);
+    }
+    for i in 14..24 {
+        gw(&db, i, 4);
+    }
+    round(&mut db, T1 + 23 * 30_000, &p);
+    // A route that was there and went.
+    let open: Vec<String> = open_rules(&db).into_iter().map(|r| r.0).collect();
+    assert_eq!(open, ["gateway"]);
 }
 
 /// The dashboard links an alert to what it is about, from its key alone.
