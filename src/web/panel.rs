@@ -117,6 +117,14 @@ fn latest_value(
     .optional()
 }
 
+/// When this server was last read. Values that never change, such as the
+/// number of processors, are stored only once a minute and do not tell.
+fn sampled_at(c: &Connection) -> rusqlite::Result<Option<i64>> {
+    let memory = latest_value(c, "host.mem.available_pct", "memory")?;
+    let cpu = latest_value(c, "host.cpu.count", "cpu")?;
+    Ok(memory.map(|v| v.0).max(cpu.map(|v| v.0)))
+}
+
 /// Receive/transmit in Mbps, summed over physical interfaces only (virtual
 /// interfaces, bridges' members and loopback would double count).
 fn traffic(conn: &Connection, from: i64) -> rusqlite::Result<Vec<Value>> {
@@ -261,7 +269,7 @@ pub async fn overview(
             let c = db.connection();
             let now = UnixMillis::now().0;
             let from = now - i64::from(range) * 1000;
-            let Some((at, _)) = latest_value(c, "host.cpu.count", "cpu")? else {
+            let Some(at) = sampled_at(c)? else {
                 return Ok(None); // no observation yet: nothing to show as "live"
             };
             let cpu = bucketed(c, "host.cpu.util", "cpu", from, now)?;
@@ -437,5 +445,38 @@ mod tests {
         assert!(!open("b", "host_cpu", Some("edge")));
         assert!(!open("c", "panel_read", None));
         assert!(open("d", "host_cpu", None));
+    }
+
+    #[test]
+    fn the_age_of_a_reading_ignores_values_that_are_stored_rarely() {
+        let d = tempfile::tempdir().unwrap();
+        let mut db = Db::open(&d.path().join("a.db"), OpenMode::ReadWriteMigrate).unwrap();
+        let m = |kind, subject: &str, unit, v| crate::linux::host::Metric {
+            kind,
+            subject: subject.into(),
+            unit,
+            source: "/proc",
+            value: Ok(v),
+        };
+        let mut cache = crate::history::SeriesCache::default();
+        for i in 0..5 {
+            let l = [
+                m("host.cpu.count", "cpu", crate::domain::Unit::Count, 4.0),
+                m(
+                    "host.mem.available_pct",
+                    "memory",
+                    crate::domain::Unit::Percent,
+                    50.0,
+                ),
+            ];
+            crate::history::write_samples(
+                db.connection_mut(),
+                &mut cache,
+                UnixMillis(1_000_000 + i * 10_000),
+                &l,
+            )
+            .unwrap();
+        }
+        assert_eq!(sampled_at(db.connection()).unwrap(), Some(1_040_000));
     }
 }

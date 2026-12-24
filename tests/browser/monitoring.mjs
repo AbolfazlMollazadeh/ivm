@@ -22,7 +22,11 @@ const fake = await startFakePanel();
 
 const browser = await chromium.launch({ headless: true, channel: 'chrome' });
 const ctx = await browser.newContext({ ...devices['iPhone 13'], ignoreHTTPSErrors: true, colorScheme: 'dark' });
-await ctx.addInitScript(() => { try { localStorage.setItem('ivm-tz', 'Asia/Tehran'); } catch {} });
+// The incident happens at 03:05 local time and must lie well inside the last
+// 24 hours, so around that hour the story is told in another zone.
+const utcH = new Date().getUTCHours();
+const [zone, offsetMin] = utcH >= 22 || utcH < 3 ? ['Asia/Tokyo', 540] : ['Asia/Tehran', 210];
+await ctx.addInitScript((z) => { try { localStorage.setItem('ivm-tz', z); } catch {} }, zone);
 const p = await ctx.newPage();
 const errors = [];
 p.on('pageerror', (e) => errors.push(String(e)));
@@ -46,7 +50,7 @@ const r = await p.request.post(base + '/api/v1/panels', { headers: H, data: { ki
 const j = await r.json();
 check('panel connects through the API', r.status() === 201 && j.nodes?.nodes_total === 7, JSON.stringify(j));
 const pid = j.id;
-const seed = JSON.parse(execFileSync('python3', [path.join(here, '../fixtures/seed_history.py'), db, String(pid)], { encoding: 'utf8' }));
+const seed = JSON.parse(execFileSync('python3', [path.join(here, '../fixtures/seed_history.py'), db, String(pid), String(offsetMin)], { encoding: 'utf8' }));
 check('fixture seeded', seed.samples > 50000, `${seed.samples} samples, incident at ${new Date(seed.anchor_ms).toISOString()}`);
 
 if (mode === '--serve') { console.log(`serving fake panel on ${fake.port}; panel id ${pid}`); await browser.close(); await new Promise(() => {}); }
@@ -107,7 +111,7 @@ await p.focus('#nChart');
 await p.keyboard.press('End');
 await p.keyboard.press('ArrowLeft');
 const tip = await p.textContent('#nChart .tltip');
-check('keyboard inspection shows date, time and time zone', /GMT\+3:30/.test(tip) && /\d\d:\d\d/.test(tip), tip.replace(/\s+/g, ' '));
+check('keyboard inspection shows date, time and time zone', tip.includes(offsetMin === 540 ? 'GMT+9' : 'GMT+3:30') && /\d\d:\d\d/.test(tip), tip.replace(/\s+/g, ' '));
 // Touch inspection
 await p.keyboard.press('Escape');
 const box = await p.locator('#nChart svg').boundingBox();
